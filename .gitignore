@@ -1,0 +1,79 @@
+# ============================================================
+# KiCad — temporary, backup, and cache files
+# ============================================================
+
+# Autosave and backup copies
+*.000
+*.bak
+*.bck
+*-backups/
+*-save.pro
+*-save.kicad_pcb
+_autosave-*
+*~
+*.tmp
+*.kicad_pcb-bak
+*.kicad_sch-bak
+*.sch-bak
+*.kicad-bak
+*.lck
+~*.lck
+
+# Local project settings (window layout, last-used paths, etc.)
+*.kicad_prl
+*.kicad_prl.lock
+
+# Footprint/symbol library cache — regenerated on open
+fp-info-cache
+fp-info-cache.lock
+
+# ============================================================
+# KiCad — exports
+# ============================================================
+# These are build artifacts: regenerate them rather than commit.
+# If a given export IS the deliverable for your workflow, delete
+# the matching line below so it gets tracked.
+
+# Fabrication / drill outputs
+*.drl
+*.gbr
+*.gbrjob
+*.pos
+*.gerber
+
+# 3D model exports
+*.step
+*.stp
+*.wrl
+*.stl
+*.3mf
+
+# Documentation exports
+*.kicad_sch.pdf
+*.kicad_pcb.pdf
+
+# NOTE: the official GitHub KiCad template also ignores *.net, *.xml, *.csv
+# and *.pdf to catch exported BOMs and netlists. Those rules are left out
+# here on purpose — they are broad enough to swallow source files and
+# hand-maintained BOMs. Add them back if you never track such files.
+
+# ============================================================
+# Fusion 360
+# ============================================================
+# Local/autosave artifacts only. The .f3d/.f3z documents themselves
+# are the source of truth and stay tracked.
+*.f3d.lock
+*Autodesk*
+*.f3z.lck
+
+# ============================================================
+# OS / editor cruft
+# ============================================================
+Thumbs.db
+ehthumbs.db
+desktop.ini
+.DS_Store
+*.swp
+*~
+.idea/
+.vscode/
