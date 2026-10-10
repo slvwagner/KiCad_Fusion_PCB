@@ -1,38 +1,98 @@
 # KiCad_Fusion_routing
 
-KiCad and Fusion 360 workflow for PCB routing.
+Generate correct, fabrication-ready KiCad schematics and PCB layouts from a spec,
+with an agent doing the work and KiCad itself doing the judging.
 
-## Overview
+Generalized from `MotionController_teensy_4.1`, which produced a real six-layer
+board but whose own documentation marks its output **"not for fabrication"**.
+This project exists to close that gap honestly: to make "fabrication-ready" a
+gate with named clauses, where anything we cannot actually verify is reported as
+`not_verified` rather than quietly assumed.
 
-_Describe the board(s) in this repo, the target process, and how the KiCad
-schematic/layout and the Fusion 360 mechanical model relate to each other._
+## Status
 
-## Requirements
+**Phase 0 — skeleton and oracle.** Working today:
 
-- [KiCad](https://www.kicad.org/download/) — version: _e.g. 9.x_
-- [Autodesk Fusion 360](https://www.autodesk.com/products/fusion-360/)
-- Fusion 360 KiCad integration — if using ECAD/MCAD round-trip sync
+- `ir/sexpr.py` — a real s-expression reader/writer, conformance-tested against
+  all 223 KiCad global symbol libraries (222 MB) and the footprint libraries
+- `verify/parity.py` — the netlist oracle, proven on real full-scale artifacts
+- `evidence.py` — hash-binding with torn-read detection
+- `io.py` — atomic Windows-safe writes
+- `cli.py` — `kfr` with the exit-code contract
+
+Not yet built: the symbol resolver, the synthesizer, the emitters, the fab gate.
+See the phase plan in `docs/plan.md`.
+
+## Setup
+
+Nothing is installed by default and **no path is hardcoded anywhere**. Point the
+package at a KiCad installation:
+
+```bash
+export KFR_KICAD_ROOT='E:\<your>\KiCad'   # PowerShell: $env:KFR_KICAD_ROOT='...'
+```
+
+Optional overrides: `KFR_KICAD_CLI`, `KFR_KICAD_PYTHON`, `KFR_KICAD_SYMBOLS`,
+`KFR_KICAD_FOOTPRINTS`. See `src/kicad_fusion/env.py`.
+
+KiCad 9.0.7 is the pinned target. The source project mixed 9.0.7 `pcbnew` with a
+KiCad 10 CLI on the same artifact, recording which engine produced a result
+nowhere — the version now goes into every manifest.
+
+## Usage
+
+```bash
+PYTHONPATH=src python -m kicad_fusion.cli env
+PYTHONPATH=src python -m kicad_fusion.cli parity <expected.xml> <actual.xml>
+PYTHONPATH=src python -m kicad_fusion.cli evidence <root> <manifest.json>
+```
+
+Exit codes are the interface:
+
+| Code | Meaning |
+|---|---|
+| `0` | everything in scope passed |
+| `5` | findings present — a violation or a mismatch, not a crash |
+| `6` | a clause could not be verified and has not been waived |
+| `2` | tooling failure: bad input, missing KiCad, a hash that moved |
+
+`5` and `6` are never folded into `0`.
+
+## Testing
+
+```bash
+# default suite: milliseconds, no KiCad needed
+PYTHONPATH=src python -m unittest discover -s tests
+
+# with the library corpus and real fixtures: ~70 s
+KFR_KICAD_ROOT='E:\Software\KiCad' PYTHONPATH=src python -m unittest discover -s tests
+```
 
 ## Layout
 
 ```
-.
-├── *.kicad_pro        # KiCad project file
-├── *.kicad_sch        # Schematic
-├── *.kicad_pcb        # PCB layout
-├── *.kicad_sym        # Local symbol library (if any)
-├── *.pretty/          # Local footprint library (if any)
-└── fusion/            # Fusion 360 exports / 3D models (if any)
+src/kicad_fusion/
+  ir/       format readers and writers; no design decisions
+  libs/     spec component -> KiCad symbol and footprint          (phase 3)
+  synth/    partition, place, quantize, wire                      (phase 3)
+  emit/     write design objects out as KiCad files               (phase 2)
+  verify/   prove things using KiCad's own tools
+  fab/      export and gate the fabrication-ready claim           (phase 4)
+vendor/     provenance for everything taken from the source project
+skills/     the field manual, for the agent
 ```
 
-## Workflow
+Nothing in `src/` imports from `vendor/`.
 
-1. Open the project in KiCad.
-2. _Routing / ECAD-MCAD sync steps._
-3. _Export and verification steps._
+## Two rules worth knowing up front
 
-## Notes
+**The oracle is KiCad, not us.** Correctness is asserted by comparing the spec's
+intended connectivity against a netlist KiCad produced by reading our output —
+never by our own reader agreeing with our own writer. The source project's manual
+puts it plainly: *"Do not call agreement between two tools using the same
+transform independent validation."*
 
-- KiCad autosaves, backups, and `fp-info-cache` are gitignored — see `.gitignore`.
-- Commit the `.kicad_pro`, `.kicad_sch`, and `.kicad_pcb` files: they are the
-  project source of truth and are plain text, so they diff cleanly.
+**No clause is satisfied by weakening a rule.** The source project's most-repeated
+doctrine is *"Do not relax clearances, hole sizes or other board constraints just
+to obtain a passing result."* The fabrication gate enforces that mechanically, by
+diffing the rule set against the previous run.

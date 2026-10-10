@@ -1,4 +1,34 @@
 # ============================================================
+# Python
+# ============================================================
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# ============================================================
+# Generated design output
+# ============================================================
+# Specs under boards/ are tracked; everything generated from them is not.
+boards/*/out/
+boards/*/fab/
+fabrication_manifest.json
+
+# ============================================================
+# Local scratch
+# ============================================================
+.tmp/
+*.log
+
+# ============================================================
 # KiCad — temporary, backup, and cache files
 # ============================================================
 
@@ -30,9 +60,7 @@ fp-info-cache.lock
 # ============================================================
 # KiCad — exports
 # ============================================================
-# These are build artifacts: regenerate them rather than commit.
-# If a given export IS the deliverable for your workflow, delete
-# the matching line below so it gets tracked.
+# Regenerate rather than commit. Delete a line if that export IS the deliverable.
 
 # Fabrication / drill outputs
 *.drl
@@ -52,20 +80,6 @@ fp-info-cache.lock
 *.kicad_sch.pdf
 *.kicad_pcb.pdf
 
-# NOTE: the official GitHub KiCad template also ignores *.net, *.xml, *.csv
-# and *.pdf to catch exported BOMs and netlists. Those rules are left out
-# here on purpose — they are broad enough to swallow source files and
-# hand-maintained BOMs. Add them back if you never track such files.
-
-# ============================================================
-# Fusion 360
-# ============================================================
-# Local/autosave artifacts only. The .f3d/.f3z documents themselves
-# are the source of truth and stay tracked.
-*.f3d.lock
-*Autodesk*
-*.f3z.lck
-
 # ============================================================
 # OS / editor cruft
 # ============================================================
@@ -74,6 +88,5 @@ ehthumbs.db
 desktop.ini
 .DS_Store
 *.swp
-*~
 .idea/
 .vscode/
