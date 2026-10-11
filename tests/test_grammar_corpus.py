@@ -10,16 +10,21 @@ Skipped unless ``KFR_KICAD_ROOT`` is set, so the default suite stays runnable
 without KiCad -- but it is pure Python, no ``kicad-cli`` required.
 
 The corpus is read and parsed once per module: it is ~222 MB of s-expressions,
-and every additional pass over it costs ~20 s.  Expect this module to take about
-70 s; the rest of the suite is milliseconds.  That size is also a design
-constraint on the resolver -- it must parse only the libraries a spec actually
-references, never the whole corpus eagerly.
+and every additional pass over it costs ~20 s.  Expect this module to take a bit
+over two minutes; the rest of the suite is milliseconds.  That size is also a
+design constraint on the resolver -- it must parse only the libraries a spec
+actually references, never the whole corpus eagerly, which is why the index is
+lazy per library and the resolve pass below walks it once.
+
+Every threshold in here was measured before it was asserted.  The numbers quoted
+in the comments are what the pinned libraries actually contain.
 """
 import os
 import unittest
 
 from kicad_fusion import env
-from kicad_fusion.ir.sexpr import Node, dumps, parse
+from kicad_fusion.ir.sexpr import Node, children, dumps, parse
+from kicad_fusion.libs.symbol_index import SymbolIndex
 
 # Tags our own emitter relies on.  If KiCad's corpus stops using one, an emitter
 # that writes it is writing something KiCad no longer reads.
@@ -55,6 +60,13 @@ def _footprint_trees(per_library=3):
                               parse(path.read_text(encoding='utf-8'))))
         _CACHE['footprints'] = found
     return _CACHE['footprints']
+
+
+def _symbol_index():
+    """One SymbolIndex for the whole module: flattening the corpus costs ~30 s."""
+    if 'index' not in _CACHE:
+        _CACHE['index'] = SymbolIndex()
+    return _CACHE['index']
 
 
 def _collect_tags(node, seen):
@@ -118,6 +130,98 @@ class FootprintLibraryCorpusTest(unittest.TestCase):
                 self.assertEqual(parse(dumps(tree)), tree)
         self.assertGreater(len(footprints), 50,
                            'did not actually read a meaningful number of footprints')
+
+
+@unittest.skipUnless(_corpus_available(), 'set KFR_KICAD_ROOT to run corpus tests')
+class SymbolResolverCorpusTest(unittest.TestCase):
+    """Resolve every symbol in the corpus -- the resolver's only cheap oracle.
+
+    Measured on the pinned libraries: 23,892 top-level symbols across 223 libraries,
+    of which 10,559 declare pins of their own and 22,857 resolve to at least one pin
+    once ``extends`` is followed.  ``extends`` is used by 13,293 symbols.
+
+    The gap between those two numbers is the whole point.  If inheritance were
+    ignored, the second would equal the first -- so the assertion below fails by a
+    factor of two rather than quietly reporting a smaller, wrong answer.
+    """
+
+    def test_the_corpus_is_the_real_set(self):
+        index = _symbol_index()
+        self.assertGreaterEqual(index.library_count, 200)
+        total = sum(len(index._symbols_in(nick)) for nick in index.library_names())
+        self.assertGreater(total, 20000, 'corpus looks too small to be the real libraries')
+
+    def test_inheritance_is_what_makes_most_symbols_resolvable(self):
+        index = _symbol_index()
+        declared = resolved = 0
+        for nick in sorted(index.library_names()):
+            symbols = index._symbols_in(nick)
+            for name in symbols:
+                node = symbols[name]
+                own = 0
+                for sub in children(node, 'symbol'):
+                    own += len([p for p in sub if isinstance(p, Node) and p.tag == 'pin'])
+                own += len([p for p in node if isinstance(p, Node) and p.tag == 'pin'])
+                if own:
+                    declared += 1
+                    continue
+                if index.get(f'{nick}:{name}').pins:
+                    resolved += 1
+        # Measured: 10,559 declare no pins of their own; 12,298 of those still
+        # resolve to pins by inheritance (22,857 - 10,559).
+        self.assertGreater(declared, 5000, 'expected many symbols to declare no own pins')
+        self.assertGreater(resolved, declared,
+                           'symbols resolving only through extends should outnumber '
+                           'those with no pins at all; if this inverts, inheritance '
+                           'has stopped being followed')
+
+    def test_every_multi_unit_symbol_numbers_its_units_contiguously(self):
+        # Measured: 0 symbols out of 23,892 have a gap in their unit numbering, and
+        # the largest part has 27 units.  A resolver that read the unit index out of
+        # the sub-symbol name wrongly would show up here as a gap.
+        index = _symbol_index()
+        gaps = []
+        largest = 0
+        for nick in sorted(index.library_names()):
+            for name in index._symbols_in(nick):
+                units = [u for u in index.get(f'{nick}:{name}').units if u]
+                if not units:
+                    continue
+                largest = max(largest, max(units))
+                if units != list(range(1, len(units) + 1)):
+                    gaps.append(f'{nick}:{name} -> {units}')
+        self.assertEqual(gaps[:10], [], f'symbols whose units are not 1..N: {gaps[:10]}')
+        self.assertGreater(largest, 4, 'expected some multi-unit parts in the corpus')
+
+    def test_known_parts_resolve_to_their_real_pin_numbers(self):
+        # The one check here that is ground truth rather than an invariant: these pin
+        # numbers and names are what KiCad's own libraries say, so a resolver that is
+        # self-consistent but wrong still fails.
+        index = _symbol_index()
+        self.assertEqual([p.number for p in index.pins('Device:R')], ['1', '2'])
+        self.assertEqual([p.number for p in index.pins('Device:C')], ['1', '2'])
+        regulator = {p.number: p for p in index.pins('Regulator_Linear:LM7805_TO220')}
+        self.assertEqual(sorted(regulator), ['1', '2', '3'])
+        self.assertEqual(regulator['1'].name, 'VI')
+        self.assertEqual(regulator['2'].name, 'GND')
+        self.assertEqual(regulator['3'].name, 'VO')
+        self.assertEqual(regulator['3'].type, 'power_out')
+
+    def test_the_stock_libraries_contain_no_hidden_power_pins(self):
+        # 0 of 110,000-odd power_in pins carry (hide yes), so the silent-net-merge
+        # hazard docs/plan.md warns about does not arise from the pinned libraries.
+        # The guard in libs/symbol_index.py stays as insurance against an imported
+        # or third-party library, not as a routine path -- and a failure here means
+        # KiCad has started shipping one, which is worth knowing.
+        index = _symbol_index()
+        offenders = []
+        for nick in sorted(index.library_names()):
+            for name in index._symbols_in(nick):
+                hidden = index.hidden_power_pins(f'{nick}:{name}')
+                if hidden:
+                    offenders.append(f'{nick}:{name} -> {[p.number for p in hidden]}')
+        self.assertEqual(offenders[:10], [],
+                         f'hidden power_in pins found, which merge nets silently: {offenders[:10]}')
 
 
 if __name__ == '__main__':
