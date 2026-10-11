@@ -119,12 +119,27 @@ placement, 4/6-layer stackups.
 
 ## The killer gap: spec → schematic
 
+> **Built, 2026-10-11.** `kfr synth sch boards/blink.yaml` runs the whole path and
+> exits 0: KiCad loads the sheet, its netlister returns exactly the terminals the
+> spec names, ERC reports zero violations, and regeneration is byte-identical.
+> Two things below changed on the evidence — see `docs/findings.md` for each.
+> **(a)** `synth/wire.py` was ported after all, and is the primary path: every net is
+> routed, and a net that will not route falls back to a labelled stub per pin, so a
+> routing bug produces an ugly sheet rather than a disconnected one. **(b)** the
+> hidden-`power_in` instruction below is aimed at a hazard the pinned libraries do not
+> contain (0 of 150,324 `power_in` pins are hidden), but the opposite problem is live:
+> an undriven `power_in` pin passes netlist parity and fails ERC, so a supply net with
+> no `power_out` gets a `PWR_FLAG`.
+
 **Resolver** (`libs/symbol_index.py`): index 223 global `.kicad_sym` + project libs;
 parse with `ir/sexpr.py`; **chase `extends` chains** — verified 170 of 223 libraries
 use them, and a resolver that ignores `extends` reports *zero pins* for three-quarters
 of the library set. Also handle 48 libs with `alternate` pin names, multi-unit parts
 (quad op-amps), non-numeric pins (`EP`, `SHIELD`), and hidden `power_in` pins (which
 silently merge nets — **do not emit them**; only explicit power symbols create supplies).
+And keep **every body style** of a unit, not one per unit index: 1,444 symbols have a
+unit drawn in more than one style, and keeping one silently costs 1,035 of 23,892
+symbols their pins.
 
 Resolution precedence: explicit `symbol:` lib_id → `mpn:` via a project `mpn-map.yaml`
 → `hint:` search that **reports all candidates and picks none if >1 match**. Never guess.
@@ -142,6 +157,10 @@ than silently shifting them.
 splitting). Then mandatorily run the oracle: `kicad-cli sch export netlist` multiset
 == spec. This is KiCad's own netlister agreeing with the spec — genuinely independent,
 not our code agreeing with our code.
+
+*As built:* `synth/wire.py` is that router, ported with four departures recorded in
+`vendor/PROVENANCE.md`. `synth/connect.py` runs it per net and falls back to a labelled
+stub for any net it refuses, so the oracle has to agree either way.
 
 ## Fabrication gate
 

@@ -13,18 +13,32 @@ gate with named clauses, where anything we cannot actually verify is reported as
 
 **Working today:**
 
+- `kfr synth sch` — **a spec goes in, a schematic KiCad vouches for comes out.**
+  `boards/blink.yaml` names six parts by manufacturer part number and no library
+  symbol at all; the resolver finds the symbols, the synthesizer places them and
+  routes a wire tree per net, and KiCad judges the result: its own netlist export is
+  the exact multiset of terminals the spec asked for, and
+  `sch erc --exit-code-violations` exits 0. Regenerating gives byte-identical output.
+  A net the router refuses is connected by a name label instead of a wire, so it is
+  drawn worse rather than connected wrong. See "the acceptance slice" in
+  `docs/findings.md`.
+- `kfr resolve` — resolve a spec's parts to KiCad library symbols, reporting every
+  candidate it rejected and why. 23,892 symbols across 223 libraries, `extends`
+  chains followed.
 - `kfr convert` — read a Fusion `.f3z` and write a KiCad project. The schematic
   path is complete and verified: on a real six-layer board it converts 28
   hierarchical sheets and proves **every sheet's netlist matches the source**.
 - `ir/sexpr.py` — a real s-expression reader/writer, conformance-tested against
   all 223 KiCad global symbol libraries (222 MB) and the footprint libraries
 - `verify/parity.py` — the netlist oracle, proven on real full-scale artifacts
+- `verify/erc.py` — KiCad's electrical rule check as a second, independent verdict
 - `evidence.py` — hash-binding with torn-read detection
 - `io.py` — atomic Windows-safe writes
 - `cli.py` — `kfr` with the exit-code contract
 
-Not yet built: the board path (`.brd` → `.kicad_pcb`), the symbol resolver, the
-synthesizer, the fab gate. See the phase plan in `docs/plan.md`.
+Not yet built: the board path (`.brd` → `.kicad_pcb` emitted from a spec), placement
+that is pleasant to read rather than merely legible, the fab gate. See the phase plan
+in `docs/plan.md`.
 
 ## Setup
 
