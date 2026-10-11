@@ -100,6 +100,28 @@ relative to the source project root.
 | `hardware/tools/pcb_cpsat_backend.py` | `8ddbb0200424d6db` | `synth/placer_cpsat.py` (optional backend) | 6 |
 | `hardware/skills/kicad-pcb/SKILL.md` | `69727c3e2b48ec90` | `skills/kicad-pcb/` | 0 |
 
+### Candidates from a second source project
+
+Not from the source project above.  These come from the sibling `wagniusMotion`
+checkout (branch `planning/io-cost-reduction`), which applied a BGA escape to a
+real six-layer board; that repository froze its own copies by hash under
+`hardware/internal/di16do8-c9-bga-fanout-2026-10-11/routing_adapter/`.  The values
+below were re-checked against the live files rather than copied from that record.
+`docs/findings.md` says what the technique does and what was independently
+verified about it.
+
+| Source | Source sha256 | Target | Phase |
+|---|---|---|---|
+| `hardware/tools/route_supply_fanouts.py` | `b190c1cc99d602ed` | `synth/route_pcb.py` (the exact-geometry `Router`) | 6 |
+| `hardware/tools/grid_multilayer_routes.py` | `96fb15a333781f14` | `synth/route_pcb.py` (the multilayer A\* over it) | 6 |
+
+They are a pair: the search proposes, the Router's exact checks dispose.  Two
+costs are worth stating before anyone takes them.  Both need **Shapely and
+numpy**, which this package has so far avoided entirely, and that is the reason
+the target is Phase 6 rather than the current milestone.  And both carry a
+project-specific routing profile (layer order, reserved return layers, power
+corridors) that must be parameterised rather than copied.
+
 ## Deliberately not carried over
 
 - **The ~290 campaign scripts.** `route_*_2026*`, `apply_*`, `diagnose_*`,

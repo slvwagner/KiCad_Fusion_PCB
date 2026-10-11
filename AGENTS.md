@@ -7,6 +7,10 @@ Short on purpose. This file *points*; the detail lives where it can be checked.
 Generating KiCad schematics and PCB layouts from a spec, with an agent doing the
 work. Read [`README.md`](README.md) for setup and [`docs/plan.md`](docs/plan.md)
 for the phase plan and the reasoning behind the architecture.
+[`docs/findings.md`](docs/findings.md) records verified facts that cost real work
+to establish, each with the command that re-checks it — read it before
+re-deriving anything about the KiCad grammars, the pin-landing transform, or the
+BGA-escape work in the sibling projects.
 
 ## Exit codes are the contract
 
