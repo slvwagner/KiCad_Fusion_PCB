@@ -1,0 +1,74 @@
+# The acceptance spec for the schematic-half keystone: the smallest board that
+# exercises resolve -> synthesize -> KiCad-verified netlist -> ERC.
+#
+# Two properties are deliberate.
+#
+# Every part is named by manufacturer part number, never by a KiCad symbol. The
+# lib_ids live in mpn-map.yaml instead, so `kfr resolve` has to do real resolution
+# work and the acceptance clause "resolved with no hand-supplied lib_id" means
+# something rather than being true by construction.
+#
+# Nothing here is a KiCad-specific fact: a spec says which parts and which nets,
+# and the map beside it says which library symbol each part happens to be.
+#
+# docs/plan.md names "6 nets" for this board. The component list it gives
+# (J1, U1, C1, C2, R1, D1) actually forms 4; the count there is illustrative.
+# What is checked is not a count but that KiCad's own netlister agrees with this
+# file as a multiset of (net, ref, pin) -- 0 missing, 0 extra.
+
+project: blink
+paper: A4
+seed: 0
+mpn_map: mpn-map.yaml
+
+components:
+  - ref: J1
+    value: DC_5V_IN
+    mpn: PJ-002A
+    footprint: Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical
+
+  - ref: U1
+    value: LM7805
+    mpn: LM7805
+    footprint: Package_TO_SOT_THT:TO-220-3_Vertical
+
+  - ref: C1
+    value: 100n
+    mpn: GRM188R71H104KA93D
+    footprint: Capacitor_SMD:C_0805_2012Metric
+    near: U1
+
+  - ref: C2
+    value: 10u
+    mpn: GRM21BR61A106KE19L
+    footprint: Capacitor_SMD:C_0805_2012Metric
+    near: U1
+
+  - ref: R1
+    value: 470R
+    mpn: RC0805FR-07470RL
+    footprint: Resistor_SMD:R_0805_2012Metric
+
+  - ref: D1
+    value: GREEN
+    mpn: LTST-C171KGKT
+    footprint: LED_SMD:LED_0805_2012Metric
+
+nets:
+  # A supply net is one KiCad must treat as power: the emitter gives it an
+  # explicit power symbol, and (where nothing else drives it) a PWR_FLAG, so ERC
+  # sees a driven net rather than an undriven power_in pin.
+  - name: VIN
+    terminals: [J1.1, U1.VI, C1.1]
+    supply: true
+
+  - name: GND
+    terminals: [J1.2, U1.GND, C1.2, C2.2, D1.K]
+    supply: true
+
+  - name: +5V
+    terminals: [U1.VO, C2.1, R1.1]
+    supply: true
+
+  - name: LED_A
+    terminals: [R1.2, D1.A]

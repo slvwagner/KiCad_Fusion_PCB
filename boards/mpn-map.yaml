@@ -1,0 +1,15 @@
+# Manufacturer part number -> KiCad library symbol, for the boards in this
+# directory. A spec names parts the way a bill of materials does; this is where
+# the mapping to a specific library symbol lives, so the spec itself stays free
+# of KiCad-specific identifiers.
+#
+# Kept as a project document rather than a package constant because it is a
+# property of the design, not of the code: the same resolver answers differently
+# for a different project, and that belongs in a file that can be reviewed.
+
+PJ-002A: Connector_Generic:Conn_01x02
+LM7805: Regulator_Linear:LM7805_TO220
+GRM188R71H104KA93D: Device:C
+GRM21BR61A106KE19L: Device:C
+RC0805FR-07470RL: Device:R
+LTST-C171KGKT: Device:LED
