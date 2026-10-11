@@ -1,0 +1,14 @@
+# Line endings: normalize every text file to LF, in the index and in the working
+# tree alike.
+#
+# Why this file exists.  core.autocrlf is true in this machine's system-wide
+# gitconfig, so a plain checkout hands out CRLF working copies while the committed
+# blobs stay LF.  That splits the working tree from what is actually committed,
+# which breaks the sha256 hash-binding this repository leans on everywhere:
+# vendor/PROVENANCE.md tells you to re-check a vendored file with `sha256sum`, and
+# a re-hashed CRLF copy will not match the recorded value.  Measured before adding
+# this: 16 tracked files were i/lf w/crlf, vendor/PROVENANCE.md among them.
+#
+# eol=lf rather than text=auto alone, so the working tree is specified and not left
+# to each machine's gitconfig.  text=auto still detects and skips binaries.
+* text=auto eol=lf
