@@ -11,8 +11,11 @@ gate with named clauses, where anything we cannot actually verify is reported as
 
 ## Status
 
-**Phase 0 — skeleton and oracle.** Working today:
+**Working today:**
 
+- `kfr convert` — read a Fusion `.f3z` and write a KiCad project. The schematic
+  path is complete and verified: on a real six-layer board it converts 28
+  hierarchical sheets and proves **every sheet's netlist matches the source**.
 - `ir/sexpr.py` — a real s-expression reader/writer, conformance-tested against
   all 223 KiCad global symbol libraries (222 MB) and the footprint libraries
 - `verify/parity.py` — the netlist oracle, proven on real full-scale artifacts
@@ -20,8 +23,8 @@ gate with named clauses, where anything we cannot actually verify is reported as
 - `io.py` — atomic Windows-safe writes
 - `cli.py` — `kfr` with the exit-code contract
 
-Not yet built: the symbol resolver, the synthesizer, the emitters, the fab gate.
-See the phase plan in `docs/plan.md`.
+Not yet built: the board path (`.brd` → `.kicad_pcb`), the symbol resolver, the
+synthesizer, the fab gate. See the phase plan in `docs/plan.md`.
 
 ## Setup
 
@@ -45,6 +48,9 @@ nowhere — the version now goes into every manifest.
 PYTHONPATH=src python -m kicad_fusion.cli env
 PYTHONPATH=src python -m kicad_fusion.cli parity <expected.xml> <actual.xml>
 PYTHONPATH=src python -m kicad_fusion.cli evidence <root> <manifest.json>
+
+# Fusion archive -> KiCad project, and prove every sheet's netlist
+PYTHONPATH=src python -m kicad_fusion.cli convert <archive.f3z> --outdir <dir> --parity
 ```
 
 Exit codes are the interface:

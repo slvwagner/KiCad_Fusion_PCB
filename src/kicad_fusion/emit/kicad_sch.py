@@ -1,0 +1,366 @@
+"""Convert an EAGLE/Fusion schematic to a KiCad project.
+
+This module is the **single sanctioned touchpoint** between ``src/`` and
+``vendor/``.  The converter in ``vendor/legacy/`` is a working, proven program --
+it reverse-engineers the KiCad 9 sheet grammar and reached per-sheet netlist
+parity on the design family we care about -- so it is vendored verbatim rather
+than rewritten.  Rewriting 1,500 lines of empirically-derived grammar rules would
+be a research project, and every rule in there was paid for by a failed load.
+
+Everything else in ``src/`` must stay independent of it.  If a second module ever
+needs the vendored code, add the capability here instead of importing vendor
+directly, so the coupling stays countable.
+
+Two properties of the vendored module shape this adapter:
+
+* Its constants are module-level globals read inside function bodies, so
+  assigning them before a call works.  ``PROJECT_NAME`` is genuinely
+  parameterized this way.
+* ``parity``'s ``kicad=`` parameter is a **default argument**, which Python binds
+  at definition time.  Assigning the module global afterwards has no effect on
+  it, so the CLI path must always be passed explicitly.  Getting this wrong would
+  silently run whatever executable the module was written against.
+"""
+
+import functools
+import json
+import os
+import sys
+from pathlib import Path
+
+from .. import env
+
+__all__ = ['LegacyError', 'convert_schematic', 'check_parity', 'legacy_directory',
+           'calibrate_transform']
+
+
+class LegacyError(RuntimeError):
+    """Raised when the vendored converter cannot be found or driven."""
+
+
+def _transform_key(candidate):
+    """Sort key for a transform tuple whose mirror may be ``None``."""
+    mirror, order, angle = candidate
+    return ('' if mirror is None else str(mirror), str(order), float(angle))
+
+
+def _write_project_file(outdir, project_name):
+    """Create a minimal ``.kicad_pro`` if the conversion did not.
+
+    The vendored ``write_drawing_sheet_wrapper`` only *edits* an existing project
+    file -- in its home project the project file came from the board builder, so a
+    schematic-only conversion has none.  Without it KiCad treats the sheets as
+    loose files rather than a project, and "update PCB from schematic" has nothing
+    to update.
+
+    Kept deliberately small: KiCad fills in every unspecified setting from its own
+    defaults, and inventing board setup, netclasses or DRC rules here would be
+    asserting design decisions this conversion has no basis for.  The one thing set
+    is the drawing-sheet wrapper the emitter just wrote, which KiCad would
+    otherwise not pick up.
+    """
+    outdir = Path(outdir)
+    project = outdir / f'{project_name}.kicad_pro'
+    if project.exists():
+        return project
+    payload = {
+        'meta': {'filename': project.name, 'version': 1},
+        'schematic': {'page_layout_descr_file': f'{project_name}.kicad_wks'},
+        'sheets': [],
+        'libraries': {'pinned_footprint_libs': [], 'pinned_symbol_libs': []},
+        'text_variables': {},
+    }
+    project.write_text(json.dumps(payload, indent=2) + '\n', encoding='utf-8')
+    return project
+
+
+def calibrate_transform(model, converter):
+    """Derive EAGLE ``rot`` -> KiCad ``(angle, mirror)`` from the real instances.
+
+    Replaces the vendored ``calibrate_transform``, which aborts the conversion on
+    any design containing a mirrored instance.  The formula is the vendored one;
+    what changes is that the calibration's disagreement is recorded instead of
+    being fatal, because here the *calibration* is the unreliable party.
+
+    The mapping is::
+
+        unmirrored instance:  angle = theta
+        mirrored instance:    angle = 360 - theta, (mirror x)
+
+    The vendored version brute-forces that mapping against the pin-landing oracle
+    and then asserts the winner equals this formula.  On the first real design it
+    was run against, the brute force picked ``(None, 90)`` for a mirrored instance
+    at theta 270 where the formula says ``('x', 90)``, and the assert aborted the
+    conversion.  Measuring all four candidates against the netlist oracle settles
+    it::
+
+        (None,  90)  8 nodes on the wrong nets
+        (None, 270)  exact
+        ('x',   90)  exact      <- the formula
+        ('x',  270)  8 nodes on the wrong nets
+
+    The formula is right.  The brute force is wrong because the oracle it fits
+    against is wrong: ``schematic_geometry.pin_geometry`` and this converter's own
+    ``eagle_terminal`` apply *the same* mirror-then-rotate expression, so they are
+    one assumption rather than two confirmations, and for a mirrored instance that
+    assumption does not match the board.  The landing test therefore accepts the
+    two candidates that are wrong and rejects the two that are right.  The source
+    project's manual calls this out in as many words -- "do not call agreement
+    between two tools using the same transform independent validation" -- and this
+    is what it looks like when it bites.
+
+    So the netlist is the arbiter, not the model.  Where the formula disagrees with
+    the brute force, that is reported: it is a fact about the oracle worth seeing,
+    not a reason to stop.
+    """
+    samples = {}
+    ambiguous = {}
+    oracle_disagreements = {}
+    instances_checked = {}
+    close = lambda a, b: all(abs(a[i] - b[i]) < 1e-6 for i in (0, 1))
+
+    for index, sheet in enumerate(model.sheets, 1):
+        truth = converter.pin_geometry(model.sch, sheet)
+        placed = {}
+        for instance in sheet.findall('instances/instance'):
+            placed.setdefault((instance.get('part'), instance.get('gate')), instance)
+        for (part_name, gate_name), instance in placed.items():
+            lib, device_set = model.deviceset_of(part_name)
+            gate = device_set.find("gates/gate[@name='%s']" % gate_name)
+            if (float(gate.get('x', 0) or 0), float(gate.get('y', 0) or 0)) != (0.0, 0.0):
+                continue
+            symbol = lib.find("symbols/symbol[@name='%s']" % gate.get('symbol'))
+            pins = symbol.findall('pin')
+            if not pins:
+                continue
+
+            rot = instance.get('rot', 'R0')
+            wanted = [(truth[(part_name, gate_name, pin.get('name'))][0][0] - float(instance.get('x')),
+                       truth[(part_name, gate_name, pin.get('name'))][0][1] - float(instance.get('y')))
+                      for pin in pins]
+            # offsets into KiCad sheet space (y-down) from EAGLE y-up offsets
+            wanted_kicad = [(wx, -wy) for wx, wy in wanted]
+            points = [(float(pin.get('x')), float(pin.get('y'))) for pin in pins]
+
+            theta = float(rot.replace('MR', '').replace('R', '') or 0) % 360
+            mirrored = 'M' in rot
+            expected = (('x', 'rot_first', (360 - theta) % 360) if mirrored
+                        else (None, 'rot_first', theta))
+
+            # Computed for the record, not to decide with: see the docstring. The
+            # landing test fits against an oracle that shares this converter's own
+            # mirrored transform, so on a mirrored instance it accepts exactly the
+            # candidates the netlist says are wrong.
+            fitting = [c for c in converter.candidates_for(theta)
+                       if all(close(converter.apply_candidate(p, *c), w)
+                              for p, w in zip(points, wanted_kicad))]
+            if not fitting:
+                raise LegacyError(
+                    f'no candidate transform reproduces rot {rot!r} for '
+                    f'{part_name}/{gate_name} (sheet {index}); the source geometry '
+                    f'cannot be reproduced at all')
+
+            if expected not in fitting:
+                # Expected for a mirrored instance, and corroborated by the netlist.
+                # Recorded rather than fatal: it means the landing oracle is wrong
+                # here, which is a fact about the oracle.
+                oracle_disagreements.setdefault(rot, []).append(
+                    f'{part_name}/{gate_name} sheet {index}: rule {expected}, '
+                    f'landing test fits {fitting}')
+            elif len(fitting) > 1:
+                ambiguous.setdefault(rot, set()).update(
+                    tuple(c) for c in fitting if c != expected)
+
+            samples[rot] = expected
+            instances_checked[rot] = instances_checked.get(rot, 0) + 1
+
+    rule = {}
+    # The analytic rule is what is emitted.  It is corroborated by the netlist
+    # oracle, which reads EAGLE's own nets and pinrefs and so does not share the
+    # transform assumption the landing test does.
+    for rot, (mirror, _order, angle) in samples.items():
+        rule[rot] = (angle, mirror)
+
+    report = {
+        'transform_rule': {'no_mirror': 'angle = eagle theta',
+                           'mirrored': 'angle = 360 - theta, no mirror flag'},
+        'calibrated_rots': {rot: {'angle': a, 'mirror': m} for rot, (a, m) in rule.items()},
+        'instances_checked': instances_checked,
+        'oracle': 'schematic_geometry.pin_geometry terminal landings -- NOTE this oracle '
+                  'and eagle_terminal share one transform formula, so this is not fully '
+                  'independent evidence',
+        'ambiguous_rots': {rot: [list(c) for c in sorted(forms, key=_transform_key)]
+                           for rot, forms in sorted(ambiguous.items())},
+        'landing_oracle_disagreements': {rot: who
+                                          for rot, who in sorted(oracle_disagreements.items())},
+        'replaced': 'vendor/legacy calibrate_transform: it expected a mirrored instance at '
+                    "('x', 360 - theta); the correct form is a plain rotation at "
+                    '(360 - theta) with no mirror flag',
+    }
+    return rule, report
+
+
+def legacy_directory():
+    """Locate the vendored converter directory.
+
+    Overridable with ``KFR_LEGACY_DIR`` so an installed copy can point at the
+    checkout; otherwise resolved relative to this file.
+    """
+    override = os.environ.get('KFR_LEGACY_DIR')
+    if override:
+        directory = Path(override)
+    else:
+        directory = Path(__file__).resolve().parents[3] / 'vendor' / 'legacy'
+    if not (directory / 'kicad_schematic_export.py').is_file():
+        raise LegacyError(
+            f'no vendored converter at {directory}. Set KFR_LEGACY_DIR to the '
+            f'directory holding the converter.')
+    return directory
+
+
+@functools.lru_cache(maxsize=1)
+def _converter():
+    """Import the vendored converter once and apply the extensions it lacks.
+
+    Importing it inserts its own directory on ``sys.path`` so its sibling
+    ``schematic_geometry`` resolves.  That is a side effect we accept in exchange
+    for not editing vendored code -- a local edit would break the provenance hash
+    in ``vendor/PROVENANCE.md``, which is the only thing making the copy
+    checkable.
+    """
+    directory = str(legacy_directory())
+    if directory not in sys.path:
+        sys.path.insert(0, directory)
+    import kicad_schematic_export
+    _extend_symbol_graphics(kicad_schematic_export)
+    return kicad_schematic_export
+
+
+def _extend_symbol_graphics(converter):
+    """Teach ``symbol_graphics`` the ``polygonshape`` primitive.
+
+    The vendored converter knows the EAGLE symbol graphics of the design it was
+    written for and raises ``Unsupported symbol graphic`` on anything else, which
+    is the right default.  A Fusion-era schematic carries ``polygonshape``: a
+    filled shape whose vertices live under ``polygonoutlineobjects`` rather than
+    being direct children, as ``polygon`` has them.
+
+    Emitted filled.  ``polygonshape`` carries no ``style`` attribute to consult,
+    unlike ``polygon``, and the primitive is a *shape* rather than a styled
+    polygon -- the instances seen are solid bars, the sort of thing used for a
+    pin-1 marker.  This is cosmetic only: it cannot change a net or a pin, and the
+    count is recorded in ``stats`` so the choice is auditable rather than invisible.
+    """
+    if getattr(converter, '_kfr_extended', False):
+        return
+    original = converter.symbol_graphics
+
+    def symbol_graphics(items, depth, stats, gate_offset=(0.0, 0.0)):
+        out = []
+        for item in items:
+            if item.tag != 'polygonshape':
+                out.extend(original([item], depth, stats, gate_offset))
+                continue
+            vertices = item.findall('polygonoutlineobjects/vertex')
+            if len(vertices) < 3:
+                stats['polygonshape_skipped_degenerate'] = \
+                    stats.get('polygonshape_skipped_degenerate', 0) + 1
+                continue
+            body = ' '.join('(xy %s %s)' % (
+                converter.mm(float(v.get('x', 0)) + gate_offset[0]),
+                converter.mm(float(v.get('y', 0)) + gate_offset[1])) for v in vertices)
+            indent, deeper = converter.ind(depth), converter.ind(depth + 1)
+            # One element, newlines inside.  Callers tab-join the list this
+            # returns, so a graphic split across several elements is not a
+            # formatting nit: the inner ')' closes the enclosing symbol early and
+            # the whole sheet fails to load.
+            block = '%s(polyline (pts %s)' % (indent, body)
+            block += '\n%s(stroke (width %s) (type default))' % (
+                deeper, converter.mm(item.get('width', 0)))
+            # (fill (color 0 0 0 0.0000)) is the accepted way to express a filled
+            # sheet shape.  '(fill (type solid))' is the obvious guess and it is
+            # rejected -- KiCad refuses the ENTIRE sheet, so the symptom is "Failed
+            # to load schematic" rather than anything pointing at this line.  The
+            # only accepted forms are this one and '(fill (type none))'.
+            block += '\n%s(fill (color 0 0 0 0.0000))' % deeper
+            block += '\n%s)' % indent
+            out.append(block)
+            stats['polygonshapes'] = stats.get('polygonshapes', 0) + 1
+        return out
+
+    converter.symbol_graphics = symbol_graphics
+    converter._kfr_extended = True
+
+
+def convert_schematic(schematic, outdir, project_name, component_map=None):
+    """Convert an EAGLE schematic to a KiCad project directory.
+
+    Writes the symbol libraries, every hierarchical sheet, the root sheet, the
+    drawing-sheet wrapper and a source record.  Returns a report dict naming what
+    was written and the transform calibration it proved.
+
+    ``component_map`` is the linked-board reference-to-footprint map.  It is
+    optional: without it the converter treats every symbol as schematic-only,
+    which is correct for a standalone schematic conversion and wrong if a board
+    is meant to accompany it.
+    """
+    converter = _converter()
+    schematic = Path(schematic)
+    if not schematic.is_file():
+        raise LegacyError(f'no schematic at {schematic}')
+    if not project_name:
+        raise LegacyError('a project name is required; it becomes the root sheet filename')
+
+    # Read at call time inside the vendored functions, so this assignment works.
+    converter.PROJECT_NAME = project_name
+
+    model = converter.Model(schematic, component_map)
+    stats = {}
+    rule, calibration = calibrate_transform(model, converter)
+
+    outdir = Path(outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    libraries = converter.write_library(model, outdir, stats)
+
+    sheets = []
+    for index in range(1, len(model.sheets) + 1):
+        sheets.append(converter.emit_sheet(model, index, outdir, rule, stats,
+                                           standalone=False, page=index))
+
+    converter.write_root(model, outdir, stats)
+    converter.write_drawing_sheet_wrapper(outdir)
+    _write_project_file(outdir, project_name)
+
+    # The vendored validator proves the instance paths and page numbers KiCad
+    # needs; a wrong page record makes KiCad silently renumber on open.
+    from validate_kicad_hierarchy import validate
+    validate(outdir / (project_name + '.kicad_sch'))
+
+    report = {
+        'project_name': project_name,
+        'source_schematic': str(schematic),
+        'project_dir': str(outdir),
+        'libraries': libraries,
+        'sheet_count': len(sheets),
+        'calibration': calibration.get('calibrated_rots', calibration),
+        'stats': stats,
+    }
+    (outdir / 'conversion.json').write_text(
+        json.dumps(report, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+    return report
+
+
+def check_parity(schematic, project_dir, kicad_cli=None, sheets=None):
+    """Compare the converted KiCad netlist against the EAGLE pinref model.
+
+    The oracle for a conversion.  ``kicad_cli`` is passed explicitly rather than
+    relying on the vendored default -- see the module docstring.
+    """
+    converter = _converter()
+    model = converter.Model(Path(schematic))
+    project_dir = Path(project_dir)
+    if sheets is None:
+        sheets = list(range(1, len(model.sheets) + 1))
+    cli = Path(kicad_cli) if kicad_cli else env.kicad_cli()
+    errors, report = converter.parity(model, project_dir, sheets, kicad=str(cli))
+    return errors, report

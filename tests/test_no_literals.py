@@ -36,8 +36,12 @@ RULES = [
         'this package must not know which board it came from',
     ),
     (
-        'source-project version constant',
-        re.compile(r'\bKICAD10\b|\bPROJECT_NAME\b'),
+        'a hardcoded project identity',
+        # An assignment of a *literal* to a project-identity constant.  Merely
+        # naming the constant is fine: `converter.PROJECT_NAME = project_name` is
+        # the parameterization we want, while `PROJECT_NAME = 'someboard'` is the
+        # liability this rule exists to stop.
+        re.compile(r'''\b(?:PROJECT_NAME|KICAD10)\s*=\s*['"]'''),
         'project identity belongs in the spec, not in the code',
     ),
 ]

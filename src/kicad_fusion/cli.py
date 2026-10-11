@@ -22,9 +22,13 @@ check, so that "unverified" is a distinct outcome from both "passed" and "failed
 
 import argparse
 import json
+import re
 import sys
+from pathlib import Path
 
 from . import __version__, env, evidence
+from .emit import kicad_sch
+from .ir.fusion import FusionArchive, FusionError
 from .verify import parity
 
 EXIT_OK = 0
@@ -69,6 +73,61 @@ def _evidence(args):
     return EXIT_OK
 
 
+def _convert(args):
+    """Read a Fusion archive and write a KiCad project."""
+    outdir = Path(args.outdir) if args.outdir else Path(args.archive).with_suffix('')
+    source = outdir / 'source'
+    try:
+        with FusionArchive(args.archive) as archive:
+            written = archive.extract(source)
+            description = archive.describe()
+    except (FusionError, OSError) as error:
+        print(f'kfr convert: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+
+    name = args.name or _project_name(args.archive)
+    try:
+        report = kicad_sch.convert_schematic(written['schematic'], outdir, name)
+    except (kicad_sch.LegacyError, OSError, ValueError) as error:
+        print(f'kfr convert: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+
+    print(f'archive  {description["name"]}')
+    print(f'source   {written["schematic"].name}, {written["board"].name}')
+    print(f'wrote    {report["sheet_count"]} sheets + {len(report["libraries"])} libraries '
+          f'-> {report["project_dir"]}')
+
+    if not args.parity:
+        return EXIT_OK
+
+    try:
+        errors, _ = kicad_sch.check_parity(written['schematic'], outdir)
+    except (OSError, ValueError, env.ConfigError) as error:
+        print(f'kfr convert: parity could not run: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+    if errors:
+        print(f'parity: {len(errors)} sheet(s) disagree with the source schematic',
+              file=sys.stderr)
+        for line in errors[:20]:
+            print(f'  {line}', file=sys.stderr)
+        return EXIT_FINDINGS
+    print('parity   every sheet matches the source schematic')
+    return EXIT_OK
+
+
+def _project_name(archive):
+    """A KiCad-safe project name from the archive filename.
+
+    KiCad uses this as a filename and as the root sheet's project token, so
+    spaces and version suffixes are dropped rather than escaped.
+    """
+    stem = Path(archive).name
+    for suffix in ('.f3z', '.zip'):
+        if stem.lower().endswith(suffix):
+            stem = stem[: -len(suffix)]
+    return re.sub(r'[^A-Za-z0-9._-]+', '_', stem).strip('_') or 'design'
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog='kfr',
@@ -94,6 +153,15 @@ def build_parser():
     bindings.add_argument('root', help='the directory the manifest\'s keys are relative to')
     bindings.add_argument('manifest', help='a JSON report containing a "bindings" block')
     bindings.set_defaults(handler=_evidence)
+
+    convert = subcommands.add_parser(
+        'convert', help='read a Fusion archive and write a KiCad project')
+    convert.add_argument('archive', help='a .f3z archive')
+    convert.add_argument('--outdir', help='where to write the project (default: beside the archive)')
+    convert.add_argument('--name', help='KiCad project name (default: derived from the archive)')
+    convert.add_argument('--parity', action='store_true',
+                         help='also prove each sheet\'s netlist against the source schematic')
+    convert.set_defaults(handler=_convert)
 
     return parser
 

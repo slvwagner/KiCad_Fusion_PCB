@@ -31,15 +31,66 @@ separation is worthless without a record. This is that record.
 The source file has no coupling to any board, so it is adopted rather than
 vendored behind an adapter — an adapter for 38 lines would be ceremony.
 
+## Vendored verbatim into `vendor/legacy/`
+
+The schematic converter and its two dependencies, copied byte-for-byte except
+where noted below. These are driven through the single adapter
+`src/kicad_fusion/emit/kicad_sch.py`.
+
+| Source | Here | Source sha256 | Lines |
+|---|---|---|---|
+| `hardware/tools/kicad_schematic_export.py` | `vendor/legacy/kicad_schematic_export.py` | `1b99cf95bce3b38a` | 1478 |
+| `hardware/tools/schematic_geometry.py` | `vendor/legacy/schematic_geometry.py` | `b3f64a929b9b7f31` | 96 |
+| `hardware/tools/validate_kicad_hierarchy.py` | `vendor/legacy/validate_kicad_hierarchy.py` | `30aa7f0215e1bc3b` | 96 |
+
+### Patch applied to `kicad_schematic_export.py`
+
+One line, marked `kfr-patch` in the file. Original sha256 `1b99cf95bce3b38a`,
+patched sha256 `6738bb909cd017ce`.
+
+    --- a/vendor/legacy/kicad_schematic_export.py
+    +++ b/vendor/legacy/kicad_schematic_export.py
+    @@ emit_sheet, label emission @@
+    -            theta = float(rot.replace('R', '') or '0') % 360
+    +            # kfr-patch: EAGLE label rots may carry the mirror prefix ('MR0').
+    +            # Stripping only 'R' leaves 'M0' and float() raises.  Every other
+    +            # site in this file strips 'MR' first; this one did not.
+    +            theta = float(rot.replace('MR', '').replace('R', '') or '0') % 360
+
+Why: EAGLE label elements can carry a mirrored rotation such as `MR0`. This site
+stripped only `R`, leaving `M0`, and `float()` raised — so any schematic with a
+mirrored label failed to convert. Every other rotation site in the file strips
+`MR` first. The fix is to match them.
+
+Recorded rather than fixed from outside because the fault is inside a 400-line
+function that cannot be wrapped.
+
+## Provenance of behaviour that is *not* copied
+
+Two things the adapter does differently from the vendored code. Both are
+documented in `src/kicad_fusion/emit/kicad_sch.py`.
+
+- **`calibrate_transform` is replaced.** The vendored version brute-forces the
+  EAGLE `rot` -> KiCad `(angle, mirror)` map against the pin-landing oracle, then
+  asserts the winner matches an analytic formula, and aborts on disagreement. The
+  formula is correct; the brute force is not, because the oracle it fits against
+  shares the converter's own mirrored transform. Measured against the netlist
+  oracle on a real board, the brute force picked a candidate that put 8 nodes on
+  the wrong nets while the formula's candidate was exact. The replacement emits
+  the formula and *records* the disagreement as a finding.
+- **`symbol_graphics` is extended** to handle `polygonshape`, a Fusion-era filled
+  shape the vendored code never met (it raises on unknown graphics, which is the
+  right default). The extension is a wrapper, applied at import.
+
 ## To be extracted (planned, not yet copied)
+
 
 Listed so the intent is on record and a reader can check progress. All paths are
 relative to the source project root.
 
 | Source | Source sha256 | Target | Phase |
 |---|---|---|---|
-| `hardware/tools/kicad_schematic_export.py` | `1b99cf95bce3b38a` | split into `emit/kicad_sch.py` (the reverse-engineered sheet grammar), `ir/eagle.py`, `verify/parity.py` | 2 |
-| `hardware/tools/native_geometry.py` | `9d21cc722223b60c` | `ir/eagle.py` + `verify/geometry.py` | 1 |
+| `hardware/tools/native_geometry.py` | `9d21cc722223b60c` | `verify/geometry.py` (the IR-agnostic primitives) | 3 |
 | `hardware/tools/filled_connectivity.py` | `b51931c12c2c311d` | `verify/connectivity.py` | 1 |
 | `hardware/tools/connectivity_regressions.py` | `72e65fed66f208a6` | `verify/regressions.py` | 1 |
 | `hardware/tools/run_kicad_headless.py` | `94b69fd7f8faf900` | `kicad_run.py` (config paths must stop being repo-root-relative) | 1 |
