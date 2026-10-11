@@ -28,7 +28,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, env, evidence
-from .emit import kicad_pcb, kicad_sch
+from .emit import kicad_pcb, legacy_sch
 from .ir import kicad
 from .ir.fusion import FusionArchive, FusionError
 from .verify import parity
@@ -120,14 +120,14 @@ def _convert(args):
 
 
     try:
-        report = kicad_sch.convert_schematic(written['schematic'], outdir, name)
-    except (kicad_sch.LegacyError, OSError, ValueError) as error:
+        report = legacy_sch.convert_schematic(written['schematic'], outdir, name)
+    except (legacy_sch.LegacyError, OSError, ValueError) as error:
         print(f'kfr convert: schematic: {error}', file=sys.stderr)
         return EXIT_TOOLING
     print(f'schematic  {report["sheet_count"]} sheets + {len(report["libraries"])} libraries')
 
     if component_map:
-        attached = kicad_sch.attach_footprints(outdir, component_map)
+        attached = legacy_sch.attach_footprints(outdir, component_map)
         print(f'schematic  {attached} symbol(s) given the footprint their part carries '
               f'on the board')
 
@@ -147,7 +147,7 @@ def _convert(args):
         return EXIT_OK
 
     try:
-        errors, _ = kicad_sch.check_parity(written['schematic'], outdir)
+        errors, _ = legacy_sch.check_parity(written['schematic'], outdir)
     except (OSError, ValueError, env.ConfigError) as error:
         print(f'kfr convert: parity could not run: {error}', file=sys.stderr)
         return EXIT_TOOLING
@@ -168,7 +168,7 @@ def _board_load_problem(board_path):
     property of the file rather than a version disagreement.
     """
     try:
-        cli = env.kicad_import_cli()
+        cli = env.kicad_cli()
     except env.ConfigError:
         return None
     result = subprocess.run(

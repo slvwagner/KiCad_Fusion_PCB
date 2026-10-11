@@ -72,10 +72,13 @@ tests/      unittest, no KiCad · tests/integration/ (needs KiCad, opt-in)
 
 **Boundary rule:** nothing in `src/` imports from `vendor/`. Adapters only.
 
-**Pin one KiCad version: 9.0.7** (`E:\Software\KiCad\`). The old repo mixes 9.0.7
-pcbnew with a KiCad 10 CLI on the same artifacts — a latent correctness hazard.
-Record the version in every manifest. (Verified: KiCad 10 `.kicad_sym` is
-`(version 20251024)` vs 9's `20241209` — the grammars genuinely differ.)
+**Pin one KiCad version: 10.0.6.** The old repo mixes 9.0.7 pcbnew with a KiCad 10
+CLI on the same artifacts — a latent correctness hazard. Record the version in every
+manifest. (Verified: KiCad 10 `.kicad_sym` is `(version 20251024)` vs 9's `20241209`,
+so the symbol-library grammars genuinely differ. But every `.kicad_sch` — including
+the 19 shipped inside KiCad 10's own `template/` tree — still declares
+`(version 20250114)`, byte-identical across both installs. The sheet grammar did not
+move between 9 and 10, which is what makes emitting it safe.)
 
 **Exit codes:** `0` pass · `5` findings present (not a crash) · `6` a clause is
 `not_verified` and unwaived · `2` tooling failure. 5 and 6 must never collapse to 0.
@@ -90,7 +93,7 @@ extracted, hash-binding/snapshot utilities, no-literals test.
 → *Deliverable: the oracle works on the existing real KiCad project, zero synth code.*
 
 **Phase 1 — Board import, EAGLE→KiCad, on real data.** `build_native_drc_copy` ideas
-against the real 5.7 MB board, KiCad 9 pinned, hash-bound `pcb drc`.
+against the real 5.7 MB board, KiCad 10 pinned, hash-bound `pcb drc`.
 → *Exercises read/emit/verify spine with least new logic.*
 
 **Phase 2 — Emit + oracle, direction B, schematic.** EAGLE `.sch` → KiCad sheets with

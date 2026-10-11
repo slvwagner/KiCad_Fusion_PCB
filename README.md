@@ -38,9 +38,10 @@ export KFR_KICAD_ROOT='E:\<your>\KiCad'   # PowerShell: $env:KFR_KICAD_ROOT='...
 Optional overrides: `KFR_KICAD_CLI`, `KFR_KICAD_PYTHON`, `KFR_KICAD_SYMBOLS`,
 `KFR_KICAD_FOOTPRINTS`. See `src/kicad_fusion/env.py`.
 
-KiCad 9.0.7 is the pinned target. The source project mixed 9.0.7 `pcbnew` with a
-KiCad 10 CLI on the same artifact, recording which engine produced a result
-nowhere — the version now goes into every manifest.
+KiCad 10.0.6 is the pinned target — one engine for `kicad-cli`, `pcbnew` and the
+editor, so whatever writes an artifact is what later judges it. The source project
+mixed 9.0.7 `pcbnew` with a KiCad 10 CLI on the same artifact, recording which
+engine produced a result nowhere — the version now goes into every manifest.
 
 ## Usage
 
@@ -71,7 +72,7 @@ Exit codes are the interface:
 PYTHONPATH=src python -m unittest discover -s tests
 
 # with the library corpus and real fixtures: ~70 s
-KFR_KICAD_ROOT='E:\Software\KiCad' PYTHONPATH=src python -m unittest discover -s tests
+KFR_KICAD_ROOT='<your>\KiCad\10.0' PYTHONPATH=src python -m unittest discover -s tests
 ```
 
 ## Layout

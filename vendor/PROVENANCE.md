@@ -35,7 +35,8 @@ vendored behind an adapter — an adapter for 38 lines would be ceremony.
 
 The schematic converter and its two dependencies, copied byte-for-byte except
 where noted below. These are driven through the single adapter
-`src/kicad_fusion/emit/kicad_sch.py`.
+`src/kicad_fusion/emit/legacy_sch.py` — renamed from `kicad_sch.py`, a name
+reserved for the synthesizer emitter that writes sheets from a spec.
 
 | Source | Here | Source sha256 | Lines |
 |---|---|---|---|
@@ -68,7 +69,7 @@ function that cannot be wrapped.
 ## Provenance of behaviour that is *not* copied
 
 Two things the adapter does differently from the vendored code. Both are
-documented in `src/kicad_fusion/emit/kicad_sch.py`.
+documented in `src/kicad_fusion/emit/legacy_sch.py`.
 
 - **`calibrate_transform` is replaced.** The vendored version brute-forces the
   EAGLE `rot` -> KiCad `(angle, mirror)` map against the pin-landing oracle, then

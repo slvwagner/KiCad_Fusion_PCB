@@ -10,10 +10,12 @@ over writing an emitter, and over the source project's ``build_native_drc_copy``
 * KiCad's importer is maintained by the people who define the format, and it
   emits a machine-readable mapping report of every layer it translated.
 
-The one obstacle is that the importer is only reachable through the CLI, and
-``pcb import`` arrived in KiCad 10 -- so the board is imported with a KiCad 10
-binary and comes out in KiCad 10's format.  :func:`kicad_fusion.env.kicad_import_cli`
-makes that a named, recorded choice rather than a silent one.
+The importer is only reachable through the CLI, and ``pcb import`` arrived in
+KiCad 10 -- which is the pinned engine, so the board is imported and emitted in
+the same version the rest of the pipeline runs against.  That matters here more
+than elsewhere: a board imported by an older binary comes out in that older
+format, so the tool that writes the board and the tool that later checks it must
+be the same one.  :func:`kicad_fusion.env.kicad_cli` is that one tool.
 
 The EAGLE importer exposed through ``pcbnew`` as a Python call is *not* used: on a
 real board it terminates the interpreter outright (no exception, exit 127), which
@@ -65,7 +67,7 @@ def import_board(brd_path, output, cli=None):
     staged = output.with_name(output.stem + '.import-source.brd')
     io.write_bytes(staged, normalized)
 
-    cli = Path(cli) if cli else env.kicad_import_cli()
+    cli = Path(cli) if cli else env.kicad_cli()
     report_path = output.with_name(output.stem + '.import-report.json')
     output.parent.mkdir(parents=True, exist_ok=True)
 
