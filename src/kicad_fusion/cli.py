@@ -27,10 +27,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import __version__, env, evidence
+from . import __version__, env, evidence, io
 from .emit import kicad_pcb, legacy_sch
-from .ir import kicad
+from .ir import kicad, spec
 from .ir.fusion import FusionArchive, FusionError
+from .libs import resolve
 from .verify import parity
 
 EXIT_OK = 0
@@ -161,6 +162,54 @@ def _convert(args):
     return EXIT_OK
 
 
+def _resolve(args):
+    """Resolve a spec's parts to library symbols, reporting every rejection."""
+    try:
+        loaded = spec.load_spec(args.spec)
+    except (spec.SpecError, OSError) as error:
+        print(f'kfr resolve: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+
+    summary = spec.spec_summary(loaded)
+    print(f'spec       {summary["project"]}  {summary["component_count"]} part(s), '
+          f'{summary["net_count"]} net(s), {summary["terminal_count"]} terminal(s)')
+
+    try:
+        result = resolve.resolve(loaded)
+    except (resolve.ResolutionError, env.ConfigError, OSError) as error:
+        print(f'kfr resolve: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+
+    for ref in sorted(result['components']):
+        record = result['components'][ref]
+        print(f'  {"ok  " if record["ok"] else "FAIL"} {ref:6} '
+              f'{record["lib_id"] or "-":38} '
+              f'{len(record["pin_numbers"])} pin(s) via {record["selector_used"] or "-"}')
+    for net in result['nets']:
+        if not net['ok']:
+            print(f'  FAIL {net["name"]:6} {len(net["terminals"])} terminal(s)')
+
+    # The report is the anti-plausibility device, so it is written even when it is bad
+    # news -- a run that resolved everything but recorded nothing cannot be audited.
+    out = Path(args.out) if args.out else Path(args.spec).with_suffix('.resolve.json')
+    try:
+        io.write_json(out, result)
+    except (OSError, RuntimeError) as error:
+        print(f'kfr resolve: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+    print(f'wrote   -> {out}')
+
+    if not result['ok']:
+        print(f'findings   {len(result["findings"])} problem(s); '
+              f'{len(result["rejected"])} candidate(s) named and rejected', file=sys.stderr)
+        for finding in result['findings'][:args.limit]:
+            print(f'  {finding["ref"]}: {finding["kind"]}: {finding["detail"]}',
+                  file=sys.stderr)
+        return EXIT_FINDINGS
+    print('resolved   every part, with no hand-supplied symbol')
+    return EXIT_OK
+
+
 def _board_load_problem(board_path):
     """Return None if KiCad can read the board back, else the reason it cannot.
 
@@ -219,6 +268,14 @@ def build_parser():
     bindings.add_argument('root', help='the directory the manifest\'s keys are relative to')
     bindings.add_argument('manifest', help='a JSON report containing a "bindings" block')
     bindings.set_defaults(handler=_evidence)
+
+    resolving = subcommands.add_parser(
+        'resolve', help='resolve a spec\'s parts to KiCad library symbols')
+    resolving.add_argument('spec', help='a board spec, e.g. boards/blink.yaml')
+    resolving.add_argument('--out', help='where to write the resolution report')
+    resolving.add_argument('--limit', type=int, default=20,
+                           help='how many findings to print')
+    resolving.set_defaults(handler=_resolve)
 
     convert = subcommands.add_parser(
         'convert', help='read a Fusion archive and write a KiCad project')

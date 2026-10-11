@@ -129,5 +129,48 @@ class EvidenceCommandTest(unittest.TestCase):
                              cli.EXIT_TOOLING)
 
 
+class ResolveCommandTest(unittest.TestCase):
+    """`kfr resolve` in the tier that has no KiCad.
+
+    Only the failure paths are reachable here: resolving needs the installed
+    libraries, so a success case belongs with the corpus and integration tiers.  That
+    is the point of these three -- a missing spec, a malformed one, and a machine with
+    no KiCad at all must be distinguishable from a spec that simply did not resolve.
+    """
+
+    SPEC = '''project: t
+components:
+  - ref: R1
+    value: 470R
+    symbol: Device:R
+nets:
+  - name: A
+    terminals: [R1.1]
+'''
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.spec = self.root / 'board.yaml'
+        self.spec.write_text(self.SPEC, encoding='utf-8')
+
+    def test_exit_2_when_the_spec_is_missing(self):
+        with mock.patch('sys.stderr'):
+            self.assertEqual(cli.main(['resolve', str(self.root / 'nope.yaml')]),
+                             cli.EXIT_TOOLING)
+
+    def test_exit_2_when_the_spec_is_invalid(self):
+        bad = self.root / 'bad.yaml'
+        bad.write_text('project: p\nnonsense: 1\n', encoding='utf-8')
+        with mock.patch('sys.stderr'):
+            self.assertEqual(cli.main(['resolve', str(bad)]), cli.EXIT_TOOLING)
+
+    def test_exit_2_when_kicad_is_not_configured(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch('sys.stderr'), mock.patch('sys.stdout'):
+                self.assertEqual(cli.main(['resolve', str(self.spec)]), cli.EXIT_TOOLING)
+
+
 if __name__ == '__main__':
     unittest.main()
