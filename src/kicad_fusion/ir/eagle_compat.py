@@ -1,0 +1,104 @@
+"""Normalize a Fusion-written EAGLE document so KiCad's importer will read it.
+
+Fusion writes EAGLE XML that is *almost* EAGLE. Two differences are enough to
+stop KiCad's importer, and both are narrow enough to fix without touching
+anything electrical:
+
+**A layer is missing its ``color`` attribute.** KiCad's EAGLE parser requires
+``color`` on every ``<layer>``. Fusion omits it and writes four themed variants
+instead -- ``blackcolor``, ``whitecolor``, ``coloredcolor`` and their highlight
+forms. The colour is decoration; it never reaches copper. We supply ``color``
+from ``coloredcolor`` with the leading alpha byte dropped, because EAGLE's
+``color`` is a bare 24-bit ``0xRRGGBB`` while Fusion's values are ``0xAARRGGBB``.
+
+**EAGLE layer 97 ("Info") has no KiCad equivalent.** KiCad resolves layers by
+*number* against a fixed table, and 97 is not in it, so anything drawn on it lands
+on a layer called ``UNDEFINED`` and the board refuses to load at all -- *"one or
+more items were found on undefined layers"*. The source project's own convention is
+that free text and annotations belong on 97, so this is not a rare corner: it is
+every board note.
+
+Renaming the layer here does *not* fix that on its own -- the importer ignores a
+name it cannot resolve to a number, which is how this was found out. The rename is
+kept because it makes the normalised document say what it means, and because the
+name is the only handle a reader has; the actual placement is done after import,
+in :func:`kicad_fusion.emit.kicad_pcb._place_unmapped_annotations`.
+
+Everything here is deliberately confined to import. Nothing rewrites geometry,
+nets or placement, and the caller keeps the original bytes.
+"""
+
+import xml.etree.ElementTree as ET
+
+__all__ = ['EagleCompatError', 'normalize_for_kicad', 'LAYER_RENAMES']
+
+# EAGLE layer name -> the KiCad-known name for the same purpose. Only layers with
+# no KiCad counterpart belong here; the importer already handles the rest.
+LAYER_RENAMES = {
+    '97': 'User.Drawings',      # Info  -> documentation
+}
+
+# Preference order for the colour we synthesize.  Fusion writes several themed
+# variants and no plain `color`.  Iterating the attributes would make the result
+# depend on the order Fusion happened to serialize them in, which is not a
+# property worth depending on -- `coloredcolor` is the neutral theme, so take it
+# first and fall back explicitly.
+_THEMED_COLOR = ('coloredcolor', 'blackcolor', 'whitecolor')
+
+
+class EagleCompatError(ValueError):
+    """Raised when a document is not EAGLE XML we can normalize."""
+
+
+def normalize_for_kicad(xml_bytes):
+    """Return EAGLE XML with the two Fusion differences repaired.
+
+    Takes and returns bytes so a caller can hash the input and the output
+    independently and keep both.
+    """
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as error:
+        raise EagleCompatError(f'not parseable as XML: {error}') from None
+    if root.tag != 'eagle':
+        raise EagleCompatError(f'not an EAGLE document: root is <{root.tag}>')
+
+    drawing = root.find('drawing')
+    if drawing is None:
+        raise EagleCompatError('EAGLE document has no <drawing>')
+
+    layers = _add_missing_colors(drawing)
+    renamed = _rename_layers(drawing)
+    return ET.tostring(root, encoding='utf-8', xml_declaration=True), layers, renamed
+
+
+def _add_missing_colors(drawing):
+    """Give every ``<layer>`` a ``color`` attribute. Returns how many were added."""
+    added = 0
+    for layer in drawing.findall('layers/layer'):
+        if layer.get('color'):
+            continue
+        themed = None
+        for name in _THEMED_COLOR:
+            value = layer.get(name)
+            if value and value.startswith('0x'):
+                themed = value
+                break
+        if themed is None:
+            continue
+        rgb = themed[2:][-6:].rjust(6, '0')
+        layer.set('color', '0x' + rgb.upper())
+        added += 1
+    return added
+
+
+def _rename_layers(drawing):
+    """Remap layers that KiCad does not know. Returns ``{old: (new, count)}``."""
+    renamed = {}
+    for element in drawing.iter():
+        layer = element.get('layer')
+        if layer in LAYER_RENAMES:
+            element.set('layer', LAYER_RENAMES[layer])
+            entry = renamed.setdefault(layer, [LAYER_RENAMES[layer], 0])
+            entry[1] += 1
+    return renamed

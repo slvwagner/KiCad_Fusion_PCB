@@ -23,11 +23,12 @@ check, so that "unverified" is a distinct outcome from both "passed" and "failed
 import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 from . import __version__, env, evidence
-from .emit import kicad_sch
+from .emit import kicad_pcb, kicad_sch
 from .ir.fusion import FusionArchive, FusionError
 from .verify import parity
 
@@ -74,7 +75,7 @@ def _evidence(args):
 
 
 def _convert(args):
-    """Read a Fusion archive and write a KiCad project."""
+    """Read a Fusion archive and write a KiCad project: schematic and board."""
     outdir = Path(args.outdir) if args.outdir else Path(args.archive).with_suffix('')
     source = outdir / 'source'
     try:
@@ -86,16 +87,38 @@ def _convert(args):
         return EXIT_TOOLING
 
     name = args.name or _project_name(args.archive)
+    print(f'archive  {description["name"]}')
+    print(f'source   {written["schematic"].name}, {written["board"].name}')
+
     try:
         report = kicad_sch.convert_schematic(written['schematic'], outdir, name)
     except (kicad_sch.LegacyError, OSError, ValueError) as error:
-        print(f'kfr convert: {error}', file=sys.stderr)
+        print(f'kfr convert: schematic: {error}', file=sys.stderr)
         return EXIT_TOOLING
+    print(f'schematic  {report["sheet_count"]} sheets + {len(report["libraries"])} libraries')
 
-    print(f'archive  {description["name"]}')
-    print(f'source   {written["schematic"].name}, {written["board"].name}')
-    print(f'wrote    {report["sheet_count"]} sheets + {len(report["libraries"])} libraries '
-          f'-> {report["project_dir"]}')
+    if not args.schematic_only:
+        try:
+            board = kicad_pcb.import_board(written['board'], outdir / f'{name}.kicad_pcb')
+        except (kicad_pcb.BoardImportError, env.ConfigError, OSError) as error:
+            print(f'kfr convert: board: {error}', file=sys.stderr)
+            return EXIT_TOOLING
+        stats = board['statistics'] or {}
+        print(f'board      {Path(board["output_board"]).name}'
+              + (f'  ({stats.get("footprints", "?")} footprints)' if stats else ''))
+        for warning in board['warnings']:
+            print(f'board      warning: {warning}')
+
+        # An import that cannot be read back has not produced a usable board. The
+        # first attempt at this did exactly that: KiCad wrote the file, then
+        # refused it with "items were found on undefined layers".
+        problem = _board_load_problem(board['output_board'])
+        if problem:
+            print(f'kfr convert: the imported board does not load: {problem}', file=sys.stderr)
+            return EXIT_TOOLING
+        print('board      loads in KiCad')
+
+    print(f'wrote   -> {report["project_dir"]}')
 
     if not args.parity:
         return EXIT_OK
@@ -111,8 +134,28 @@ def _convert(args):
         for line in errors[:20]:
             print(f'  {line}', file=sys.stderr)
         return EXIT_FINDINGS
-    print('parity   every sheet matches the source schematic')
+    print('parity     every sheet matches the source schematic')
     return EXIT_OK
+
+
+def _board_load_problem(board_path):
+    """Return None if KiCad can read the board back, else the reason it cannot.
+
+    Reads it with the same tool that wrote it, so a failure here is a real
+    property of the file rather than a version disagreement.
+    """
+    try:
+        cli = env.kicad_import_cli()
+    except env.ConfigError:
+        return None
+    result = subprocess.run(
+        [str(cli), 'pcb', 'export', 'stats', '-o', str(Path(board_path).with_suffix('.stats.txt')),
+         str(board_path)],
+        capture_output=True, text=True, timeout=300)
+    if result.returncode == 0:
+        return None
+    message = (result.stdout + result.stderr).strip()
+    return message.splitlines()[-1] if message else f'exit {result.returncode}'
 
 
 def _project_name(archive):
@@ -161,6 +204,8 @@ def build_parser():
     convert.add_argument('--name', help='KiCad project name (default: derived from the archive)')
     convert.add_argument('--parity', action='store_true',
                          help='also prove each sheet\'s netlist against the source schematic')
+    convert.add_argument('--schematic-only', action='store_true',
+                         help='convert the schematic but not the board')
     convert.set_defaults(handler=_convert)
 
     return parser

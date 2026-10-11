@@ -1,0 +1,142 @@
+"""Tests for the EAGLE compatibility normalizations and the annotation placement.
+
+The normalizations are pure functions over XML and are tested directly. The
+placement helper is tested against a real KiCad-shaped fragment; the import
+itself needs KiCad 10 and lives in the integration tier.
+"""
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from kicad_fusion.emit.kicad_pcb import (
+    ANNOTATION_LAYER, BoardImportError, _place_unmapped_annotations,
+)
+from kicad_fusion.ir.eagle_compat import (
+    EagleCompatError, LAYER_RENAMES, normalize_for_kicad,
+)
+
+# A layer with the four themed colours and no plain `color`, as Fusion writes it.
+FUSION_LAYERS = b'''<?xml version="1.0" encoding="utf-8"?>
+<eagle version="9.7.0">
+ <drawing>
+  <layers>
+   <layer number="1" name="Top" blackcolor="0xc8d6524b" whitecolor="0xccc90d0c" coloredcolor="0xccc90d0c" active="yes"/>
+   <layer number="97" name="Info" blackcolor="0xc8000000" whitecolor="0xcc808080" coloredcolor="0xcc123456" active="yes"/>
+  </layers>
+  <board>
+   <plain>
+    <text x="25" y="6" layer="97" size="1.27">M3 M2.5</text>
+    <wire x1="0" y1="0" x2="1" y2="1" layer="20" width="0.1"/>
+   </plain>
+  </board>
+ </drawing>
+</eagle>'''
+
+
+class NormalizeTest(unittest.TestCase):
+
+    def _root(self, data=FUSION_LAYERS):
+        return ET.fromstring(normalize_for_kicad(data)[0])
+
+    def test_supplies_the_missing_color_attribute(self):
+        layers = {l.get('number'): l for l in self._root().findall('drawing/layers/layer')}
+        self.assertEqual(layers['1'].get('color'), '0xC90D0C')
+        self.assertEqual(layers['97'].get('color'), '0x123456')
+
+    def test_drops_the_alpha_byte_rather_than_keeping_it(self):
+        # Fusion writes 0xAARRGGBB; EAGLE's color is a bare 0xRRGGBB.
+        for layer in self._root().findall('drawing/layers/layer'):
+            self.assertNotIn('cc', layer.get('color').lower())
+
+    def test_leaves_an_existing_color_alone(self):
+        data = FUSION_LAYERS.replace(b'name="Top" ', b'name="Top" color="0xABCDEF" ')
+        layers = {l.get('number'): l for l in self._root(data).findall('drawing/layers/layer')}
+        self.assertEqual(layers['1'].get('color'), '0xABCDEF')
+
+    def test_renames_the_info_layer_on_items_but_not_the_declaration(self):
+        root = self._root()
+        text = root.find('drawing/board/plain/text')
+        self.assertEqual(text.get('layer'), LAYER_RENAMES['97'])
+        # The declaration is identified by number+name, so it must be untouched.
+        declaration = {l.get('number'): l for l in root.findall('drawing/layers/layer')}['97']
+        self.assertEqual(declaration.get('name'), 'Info')
+
+    def test_reports_what_it_changed(self):
+        _, colors, renamed = normalize_for_kicad(FUSION_LAYERS)
+        self.assertEqual(colors, 2)
+        self.assertEqual(renamed['97'], [LAYER_RENAMES['97'], 1])
+
+    def test_does_not_touch_other_layers(self):
+        wire = self._root().find('drawing/board/plain/wire')
+        self.assertEqual(wire.get('layer'), '20')
+
+    def test_rejects_a_document_that_is_not_eagle(self):
+        with self.assertRaises(EagleCompatError):
+            normalize_for_kicad(b'<?xml version="1.0"?><kicad_pcb/>')
+
+    def test_rejects_unparseable_input(self):
+        with self.assertRaises(EagleCompatError):
+            normalize_for_kicad(b'<eagle><drawing>')
+
+    def test_output_is_parseable_and_keeps_the_eagle_root(self):
+        out, _, _ = normalize_for_kicad(FUSION_LAYERS)
+        self.assertEqual(ET.fromstring(out).tag, 'eagle')
+
+
+BOARD_WITH_UNDEFINED = '''(kicad_pcb
+	(version 20260206)
+	(layers
+		(0 "F.Cu" signal)
+		(44 "Edge.Cuts" user)
+	)
+	(gr_line (start 0 0) (end 1 0)
+		(layer "Edge.Cuts")
+	)
+	(gr_text "M3 M2.5"
+		(at 25 -6 0)
+		(layer "UNDEFINED")
+	)
+	(gr_text "M1 M2.5"
+		(at 33 -93 0)
+		(layer "UNDEFINED")
+	)
+)
+'''
+
+
+class AnnotationPlacementTest(unittest.TestCase):
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.board = Path(self._tmp.name) / 'b.kicad_pcb'
+        self.board.write_text(BOARD_WITH_UNDEFINED, encoding='utf-8')
+
+    def test_moves_items_off_the_undefined_layer(self):
+        self.assertEqual(_place_unmapped_annotations(self.board), 2)
+        text = self.board.read_text(encoding='utf-8')
+        self.assertNotIn('UNDEFINED', text)
+        self.assertEqual(text.count(f'(layer "{ANNOTATION_LAYER}")'), 2)
+
+    def test_leaves_other_layers_untouched(self):
+        _place_unmapped_annotations(self.board)
+        self.assertIn('(layer "Edge.Cuts")', self.board.read_text(encoding='utf-8'))
+
+    def test_is_a_no_op_on_a_board_with_none(self):
+        clean = Path(self._tmp.name) / 'clean.kicad_pcb'
+        clean.write_text(BOARD_WITH_UNDEFINED.replace('UNDEFINED', 'Dwgs.User'), encoding='utf-8')
+        before = clean.read_bytes()
+        self.assertEqual(_place_unmapped_annotations(clean), 0)
+        self.assertEqual(clean.read_bytes(), before)
+
+    def test_raises_if_a_reference_survives(self):
+        # A partial edit must not pass silently.
+        partial = Path(self._tmp.name) / 'partial.kicad_pcb'
+        partial.write_text(BOARD_WITH_UNDEFINED + '\t(net "UNDEFINED")\n', encoding='utf-8')
+        with self.assertRaises(BoardImportError):
+            _place_unmapped_annotations(partial)
+
+
+if __name__ == '__main__':
+    unittest.main()
