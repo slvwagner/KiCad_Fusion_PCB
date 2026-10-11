@@ -55,9 +55,10 @@ components:
     footprint: LED_SMD:LED_0805_2012Metric
 
 nets:
-  # A supply net is one KiCad must treat as power: the emitter gives it an
-  # explicit power symbol, and (where nothing else drives it) a PWR_FLAG, so ERC
-  # sees a driven net rather than an undriven power_in pin.
+  # A supply net is one KiCad must see as driven. Where nothing on the net drives it
+  # -- no power_out pin -- the synthesizer adds a PWR_FLAG, so ERC does not report an
+  # undriven power_in pin. Net names themselves need no power symbol: the wires carry
+  # local labels spelled with the net's name, and KiCad takes a net's name from them.
   - name: VIN
     terminals: [J1.1, U1.VI, C1.1]
     supply: true

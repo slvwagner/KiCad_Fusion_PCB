@@ -28,11 +28,13 @@ import sys
 from pathlib import Path
 
 from . import __version__, env, evidence, io
-from .emit import kicad_pcb, legacy_sch
+from .emit import kicad_pcb, kicad_sch, legacy_sch
 from .ir import kicad, spec
 from .ir.fusion import FusionArchive, FusionError
 from .libs import resolve
-from .verify import parity
+from .libs.symbol_index import SymbolIndex
+from .synth import design
+from .verify import erc, parity
 
 EXIT_OK = 0
 EXIT_FINDINGS = 5
@@ -210,6 +212,142 @@ def _resolve(args):
     return EXIT_OK
 
 
+def _synth_sch(args):
+    """Synthesize a schematic from a spec, then let KiCad judge it.
+
+    Two verdicts, two clauses.  Netlist parity asks whether the connectivity KiCad
+    read back is the connectivity the spec asked for -- multiset equality, so
+    "same number of nodes" is not mistaken for "same design".  ERC asks the separate
+    question of whether the design is electrically sound, which a netlist cannot
+    answer: a pin driven by nothing netlists exactly as intended.  Either can fail
+    the run, and neither can pass it on its own.
+    """
+    try:
+        loaded = spec.load_spec(args.spec)
+    except (spec.SpecError, OSError) as error:
+        print(f'kfr synth: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+
+    try:
+        symbols = SymbolIndex()
+        result = resolve.resolve(loaded, symbols=symbols)
+    except (resolve.ResolutionError, env.ConfigError, OSError, ValueError) as error:
+        print(f'kfr synth: resolve: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+    if not result['ok']:
+        print(f'kfr synth: the spec did not resolve ({len(result["findings"])} '
+              f'finding(s)); run "kfr resolve" to see them', file=sys.stderr)
+        return EXIT_FINDINGS
+
+    try:
+        model, summary = design.build_model(loaded, result, symbols)
+    except (design.DesignError, RuntimeError, ValueError) as error:
+        print(f'kfr synth: {error}', file=sys.stderr)
+        return EXIT_FINDINGS
+
+    outdir = Path(args.outdir) if args.outdir else Path(args.spec).with_suffix('')
+    try:
+        written = design.emit(model, outdir)
+    except (kicad_sch.SchEmitError, OSError) as error:
+        print(f'kfr synth: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+
+    print(f'spec       {summary["project"]}  {summary["components"]} part(s), '
+          f'{summary["nets"]} net(s), {summary["terminals"]} terminal(s)')
+    print(f'synth      {summary["wires"]} wire(s), {summary["labels"]} label(s), '
+          f'{summary["lib_symbols"]} embedded symbol(s)')
+    print(f'wrote   -> {written["schematic"]}')
+
+    try:
+        cli = env.kicad_cli()
+    except env.ConfigError as error:
+        print(f'kfr synth: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+
+    netlist = outdir / f'{summary["project"]}.net.xml'
+    code, out, err = parity.export_netlist(written['schematic'], netlist, cli=cli)
+    if code != 0:
+        print(f'kfr synth: KiCad could not read the schematic we wrote '
+              f'(exit {code}); it has not been verified', file=sys.stderr)
+        print((out + err).strip()[-800:], file=sys.stderr)
+        return EXIT_NOT_VERIFIED
+
+    # The spec names nets; KiCad names a net after its label's sheet path.  A single
+    # sheet design has exactly one path, "/", so the two spellings differ by that
+    # prefix and nothing else -- partition refuses more than one sheet, so this is
+    # exact rather than a normalisation that could hide a cross-sheet collision.
+    intended = parity.Netlist(
+        parity.nodes_from_pairs([(f'/{net}', ref, pin)
+                                 for net, ref, pin in resolve.intended_nodes(result)]),
+        {}, {})
+    try:
+        comparison = parity.compare(intended, netlist, check_components=False)
+    except (parity.NetlistError, OSError, ValueError) as error:
+        print(f'kfr synth: parity: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+
+    verdicts = 0
+    if comparison.ok:
+        print(f'parity     KiCad netlists exactly the {summary["terminals"]} '
+              f'terminal(s) the spec names')
+    else:
+        verdicts += 1
+        print(f'parity     {comparison.summary()}', file=sys.stderr)
+        for line in comparison.report(limit=args.limit).splitlines()[1:]:
+            print(line, file=sys.stderr)
+
+    erc_report = outdir / f'{summary["project"]}.erc.json'
+    code, out, err = erc.run_erc(written['schematic'], erc_report, cli=cli)
+    if not Path(erc_report).is_file():
+        print(f'kfr synth: ERC produced no report (exit {code}); the sheet is '
+              f'unverified, not clean', file=sys.stderr)
+        print((out + err).strip()[-800:], file=sys.stderr)
+        return EXIT_NOT_VERIFIED
+    try:
+        findings = erc.parse_erc_report(erc_report)
+    except (erc.ErcError, OSError) as error:
+        print(f'kfr synth: {error}', file=sys.stderr)
+        return EXIT_NOT_VERIFIED
+    print(f'erc        {erc.summarize(findings)}')
+    if not findings['ok']:
+        verdicts += 1
+        for violation in findings['violations'][:args.limit]:
+            where = violation['position'] or ''
+            print(f'  {violation["severity"]}: {violation["type"]}: '
+                  f'{violation["description"]} {where}', file=sys.stderr)
+
+    report = {
+        'project': summary['project'],
+        'tool': {'kicad_version': env.kicad_version()},
+        'stage': 'synth.sch',
+        'summary': summary,
+        'netlist': {
+            'path': netlist.name,
+            'nodes': intended.node_count,
+            'comparison': comparison.summary(),
+            'ok': comparison.ok,
+        },
+        'erc': {
+            'path': erc_report.name,
+            'count': findings['count'],
+            'by_severity': findings['by_severity'],
+            'violations': findings['violations'],
+            'ok': findings['ok'],
+        },
+        'findings': [f'{violation["type"]}: {violation["description"]}'
+                     for violation in findings['violations']],
+        'ok': not verdicts,
+    }
+    try:
+        report['bindings'] = evidence.bind(outdir, [written['schematic'], netlist])
+        io.write_json(outdir / 'synth.json', report)
+    except (evidence.EvidenceError, OSError, RuntimeError) as error:
+        print(f'kfr synth: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+
+    return EXIT_OK if not verdicts else EXIT_FINDINGS
+
+
 def _board_load_problem(board_path):
     """Return None if KiCad can read the board back, else the reason it cannot.
 
@@ -276,6 +414,19 @@ def build_parser():
     resolving.add_argument('--limit', type=int, default=20,
                            help='how many findings to print')
     resolving.set_defaults(handler=_resolve)
+
+    synthesizing = subcommands.add_parser(
+        'synth', help='synthesize a design from a spec (no source project needed)')
+    synth_kinds = synthesizing.add_subparsers(dest='synth_kind', required=True)
+
+    synth_sch = synth_kinds.add_parser(
+        'sch', help='a spec -> a schematic KiCad loads, netlists and passes ERC on')
+    synth_sch.add_argument('spec', help='a board spec, e.g. boards/blink.yaml')
+    synth_sch.add_argument('--outdir', help='where to write the project '
+                                            '(default: beside the spec)')
+    synth_sch.add_argument('--limit', type=int, default=20,
+                           help='how many findings to print')
+    synth_sch.set_defaults(handler=_synth_sch)
 
     convert = subcommands.add_parser(
         'convert', help='read a Fusion archive and write a KiCad project')

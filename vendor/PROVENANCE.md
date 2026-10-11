@@ -27,9 +27,38 @@ separation is worthless without a record. This is that record.
 | Source | Here | Source sha256 | Notes |
 |---|---|---|---|
 | `hardware/tools/cad_io.py` | `src/kicad_fusion/io.py` | `7554a37c29836ce8` | Logic unchanged: temp file + `replace`, no-op on identical bytes, concurrent-edit assertion, Windows `EACCES`/`EINVAL`/`EBUSY` retry. Added typing, chunked hashing neighbours, and `write_json`. |
+| `hardware/tools/native_schematic.py` | `src/kicad_fusion/synth/wire.py` | `a547d7387d3f2f5f` | `class Router` only. Costs preserved: base 1, turn 2, foreign-net 12. Grid `1.27` and the pin-launch reservation are the source's. |
 
 The source file has no coupling to any board, so it is adopted rather than
 vendored behind an adapter — an adapter for 38 lines would be ceremony.
+
+### What changed in the router, and why
+
+Four departures. The first two are corrections to the ported algorithm, found by
+KiCad's own netlist and ERC refusing the sheets the faithful copy produced; the
+last two are this package's requirements.
+
+1. **A cell holds a *list* of occupants, not one.** The source keeps a single
+   `(net, axis, endpoint)` per cell, which cannot express "two nets cross here
+   without joining". That is the one distinction the whole router turns on —
+   crossing is fine in KiCad, overlapping is a short — so it is made explicit
+   rather than approximated. `_claim` refuses only a *collinear* foreign claim.
+2. **The interior of a routed path is claimed, and a net that would still touch a
+   neighbour is unrouted rather than emitted.** The source leaves searched-path
+   interiors out of its occupancy map, and derives junctions afterwards; since
+   splitting a tree at its branch points turns an interior node into a wire
+   *endpoint*, a net merely crossing another's branch point is joined to it. The
+   source could not see this coming either — where a tree branches is only known
+   once the whole tree exists — so the check is made after the fact.
+3. **Dead-end spurs are pruned, and junctions are only where three wires meet.**
+   The source splits at bends too, which is right (a KiCad wire is two points), but
+   it does not distinguish a bend from a junction; reporting every bend as a
+   junction put 36 dots on a four-net sheet.
+4. **The search is bounded by the sheet, not by the source's hardcoded
+   `6..323, 8..216`**, which is one board's grid.
+
+Not taken: everything around the class — `configure_symbols`, `redraw`,
+`compact_two_pin`, and the rest of that file's single-board hardcoding.
 
 ## Vendored verbatim into `vendor/legacy/`
 
@@ -85,9 +114,9 @@ documented in `src/kicad_fusion/emit/legacy_sch.py`.
 
 ## To be extracted (planned, not yet copied)
 
-
 Listed so the intent is on record and a reader can check progress. All paths are
-relative to the source project root.
+relative to the source project root.  One row below is already taken — it stays
+listed, marked, so the list keeps saying where every file came from.
 
 | Source | Source sha256 | Target | Phase |
 |---|---|---|---|
@@ -96,7 +125,7 @@ relative to the source project root.
 | `hardware/tools/connectivity_regressions.py` | `72e65fed66f208a6` | `verify/regressions.py` | 1 |
 | `hardware/tools/run_kicad_headless.py` | `94b69fd7f8faf900` | `kicad_run.py` (config paths must stop being repo-root-relative) | 1 |
 | `hardware/tools/check_native_drc.py` | `8960aa586e523419` | `verify/drc.py` | 1 |
-| `hardware/tools/native_schematic.py` | `a547d7387d3f2f5f` | `synth/wire.py` (the A\* router: turn cost 2, foreign-net crossing 12) | 3 |
+| `hardware/tools/native_schematic.py` | `a547d7387d3f2f5f` | *taken* — `src/kicad_fusion/synth/wire.py` | 3 |
 | `hardware/tools/pcb_cpsat_backend.py` | `8ddbb0200424d6db` | `synth/placer_cpsat.py` (optional backend) | 6 |
 | `hardware/skills/kicad-pcb/SKILL.md` | `69727c3e2b48ec90` | `skills/kicad-pcb/` | 0 |
 
