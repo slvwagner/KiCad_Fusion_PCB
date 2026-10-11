@@ -193,6 +193,49 @@ class SymbolResolverCorpusTest(unittest.TestCase):
         self.assertEqual(gaps[:10], [], f'symbols whose units are not 1..N: {gaps[:10]}')
         self.assertGreater(largest, 4, 'expected some multi-unit parts in the corpus')
 
+    def test_no_symbol_loses_a_pin_to_its_unit_styles(self):
+        # The bug this exists for was silent and was found only because a supply flag
+        # needed a symbol with one pin.  A unit keyed by its unit index alone keeps
+        # whichever body style came last, so a pin declared in `_0_0` vanishes behind
+        # the artwork in `_0_1`.  Measured before the fix: 1,035 of 23,892 symbols
+        # resolved with no pins at all.  Measured after: 40, and every one of those is
+        # a logo or a mounting screw with no terminals by design.
+        index = _symbol_index()
+        pinless = []
+        for nick in sorted(index.library_names()):
+            for name in index._symbols_in(nick):
+                if not index.get(f'{nick}:{name}').pins:
+                    pinless.append(f'{nick}:{name}')
+        self.assertLess(len(pinless), 60,
+                        f'{len(pinless)} symbols resolve with no pins; the known set is '
+                        f'graphics and hardware only: {pinless[:10]}')
+        # power:PWR_FLAG is the shape that exposed it, so it is asserted by name.
+        flag = index.pins('power:PWR_FLAG')
+        self.assertEqual([p.number for p in flag], ['1'])
+        self.assertEqual(flag[0].type, 'power_out')
+
+    def test_a_unit_keeps_every_body_style_it_declares(self):
+        # 1,788 unit indices in the corpus carry more than one style.  For a symbol
+        # that does not inherit, the styles it declares are exactly the ones the index
+        # hands back -- no more, no fewer.
+        index = _symbol_index()
+        wrong = []
+        checked = 0
+        for nick in sorted(index.library_names()):
+            symbols = index._symbols_in(nick)
+            for name, node in symbols.items():
+                if _contains_tag(node, 'extends'):
+                    continue
+                declared = sum(1 for sub in children(node, 'symbol')
+                               if len(sub) > 1 and not isinstance(sub[1], Node))
+                if declared < 2:
+                    continue
+                checked += 1
+                if len(index.get(f'{nick}:{name}').unit_nodes) != declared:
+                    wrong.append(f'{nick}:{name}')
+        self.assertGreater(checked, 1000, 'expected many multi-style symbols')
+        self.assertEqual(wrong[:10], [], f'symbols losing a body style: {wrong[:10]}')
+
     def test_known_parts_resolve_to_their_real_pin_numbers(self):
         # The one check here that is ground truth rather than an invariant: these pin
         # numbers and names are what KiCad's own libraries say, so a resolver that is

@@ -17,7 +17,14 @@ Three things about the real grammar drive the design, each measured against the
 * **Pins live inside nested unit sub-symbols**, named ``<Symbol>_<unit>_<style>``.
   Unit 0 is the part common to every unit; units 1..N are the individual units --
   63 libraries declare a unit 2 or higher, so multi-unit parts are ordinary.
-  Style 2 is the De Morgan alternate body; style 1 is the default.
+* **A unit has several *styles*, and they are all part of it.**  ``_<unit>_0`` is
+  the body common to every style, ``_1`` the default drawing, ``_2`` the De Morgan
+  alternate.  Keying units by the unit index alone therefore *loses* whichever
+  styles collide -- and 1,788 unit indices carry more than one.  Getting that wrong
+  is quiet and expensive: 1,035 of the 23,892 symbols came back with **no pins at
+  all**, including ``power:PWR_FLAG``, whose single pin sits in ``_0_0`` while the
+  flag's drawing sits in ``_0_1``.  No pin number ever occurs in two styles of the
+  same unit, which is what makes keeping all of them safe.
 * **A pin number is an opaque string.**  ``1``, ``EP``, ``SHIELD``, ``A`` and
   ``K`` all occur.  Anything that calls ``int()`` on one will work on the
   resistor and raise on the regulator.
@@ -45,8 +52,15 @@ class SymbolIndexError(RuntimeError):
 
 PinDef = collections.namedtuple(
     'PinDef', 'number name type unit hidden alternates at length style')
+# ``property_nodes`` and ``unit_nodes`` carry the *parsed nodes* rather than the
+# summarized values, because a caller that has to write the symbol back out needs
+# the property's own ``at`` and ``effects`` and the unit body's graphics -- none of
+# which survive ``properties`` and ``units``.  They are kept here, dialect-neutral,
+# rather than reconstructed by the emitter, because reconstruction would be this
+# module's flattening done a second time and the two could disagree.
 SymbolDef = collections.namedtuple(
-    'SymbolDef', 'library name lib_id units pins power properties node')
+    'SymbolDef', 'library name lib_id units pins power properties node '
+                 'property_nodes unit_nodes')
 
 
 def iter_library_paths():
@@ -104,16 +118,20 @@ class SymbolIndex:
         if flat is None:
             flat = self._flatten(nick, name, ())
             self._flattened[key] = flat
-        pins = tuple(self._pin(node, unit) for unit, node in flat['units'].items()
+        pins = tuple(self._pin(node, unit) for unit in sorted(flat['units'])
+                     for node in flat['units'][unit]
                      for node in self._pin_nodes(node))
-        pins = tuple(sorted(pins, key=lambda p: (p.unit, p.number)))
+        pins = tuple(sorted(pins, key=lambda p: (p.unit, p.number, p.style)))
         return SymbolDef(
             library=nick, name=name, lib_id=key,
             units=tuple(sorted(flat['units'])),
             pins=pins,
             power=flat['power'],
             properties=flat['properties'],
-            node=flat['node'])
+            node=flat['node'],
+            property_nodes=flat['property_nodes'],
+            unit_nodes=tuple((unit, sub) for unit in sorted(flat['units'])
+                             for sub in flat['units'][unit]))
 
     def names(self, nick):
         """Every top-level symbol name in a library, sorted."""
@@ -183,11 +201,13 @@ class SymbolIndex:
         if name not in symbols:
             raise SymbolIndexError(f'{nick}: no symbol named {name!r}')
         node = symbols[name]
-        own_units = {index: sub for index, sub in self._unit_nodes(node)}
+        own_units = _group_units(self._unit_nodes(node))
+        own_properties = tuple(children(node, 'property'))
         base_ref = child(node, 'extends')
         if base_ref is None:
             return {'name': name, 'node': node, 'units': own_units,
                     'properties': self._properties(node),
+                    'property_nodes': own_properties,
                     'power': child(node, 'power') is not None}
         if len(base_ref) < 2 or isinstance(base_ref[1], Node):
             raise SymbolIndexError(f'{nick}:{name}: extends names no symbol')
@@ -196,13 +216,16 @@ class SymbolIndex:
         # The base's units, renamed onto this symbol.  A derived symbol may still
         # declare its own units; they win, because they are the more specific.
         units = {}
-        for index, sub in base['units'].items():
-            units[index] = self._rename_unit(sub, name, index)
+        for index, subs in base['units'].items():
+            units[index] = [self._rename_unit(sub, name, index) for sub in subs]
         units.update(own_units)
         properties = dict(base['properties'])
         properties.update(self._properties(node))
         return {'name': name, 'node': node, 'units': units,
-                'properties': properties, 'power': base['power']}
+                'properties': properties,
+                'property_nodes': _merge_properties(base['property_nodes'],
+                                                    own_properties),
+                'power': base['power']}
 
     @staticmethod
     def _rename_unit(sub, name, index):
@@ -217,13 +240,13 @@ class SymbolIndex:
         return renamed
 
     def _unit_nodes(self, node):
-        """The nested unit sub-symbols of a symbol, keyed by unit index."""
+        """The nested unit sub-symbols of a symbol, as ``(unit, style, node)``."""
         for sub in children(node, 'symbol'):
             if len(sub) < 2 or isinstance(sub[1], Node):
                 continue
             match = _UNIT_NAME.match(str(sub[1]))
             if match:
-                yield int(match.group('unit')), sub
+                yield (int(match.group('unit')), int(match.group('style')), sub)
 
     def _pin_nodes(self, node):
         """Every pin in a unit sub-symbol, including any declared directly."""
@@ -260,13 +283,47 @@ class SymbolIndex:
             style=str(node[2]) if len(node) > 2 and not isinstance(node[2], Node) else '')
 
 
+def _merge_properties(base_nodes, own_nodes):
+    """Base property nodes with the derived symbol's own overriding them by name.
+
+    Order is the base's, so a derived symbol that overrides ``Value`` keeps the
+    base's position in the list -- which is what KiCad writes, because the field
+    order in the library is a display convention, not an artefact of inheritance.
+    """
+    merged = {}
+    for node in base_nodes:
+        if len(node) > 1 and not isinstance(node[1], Node):
+            merged[str(node[1])] = node
+    for node in own_nodes:
+        if len(node) > 1 and not isinstance(node[1], Node):
+            # Assigning to an existing key keeps its position, so an override stays
+            # where the base put it.
+            merged[str(node[1])] = node
+    return tuple(merged.values())
+
+
+def _group_units(pairs):
+    """``{unit index: [sub-symbol, ...]}``, each unit's styles in ascending order.
+
+    A unit is a *list* of styles, not one style, because ``_<unit>_0`` holds what is
+    common to every drawing of that unit while ``_<unit>_1`` holds the default
+    drawing itself.  Keeping only one loses the other: for ``power:PWR_FLAG`` that
+    means losing the pin, and a symbol with no pins resolves, netlists and passes
+    every check that does not involve its pins.
+    """
+    grouped = {}
+    for index, style, sub in pairs:
+        grouped.setdefault(index, []).append((style, sub))
+    return {index: [sub for _, sub in sorted(styles)]
+            for index, styles in grouped.items()}
+
+
 def _text(raw):
     """A pin name or number as text.  ``~`` is KiCad's 'unnamed'."""
     if raw is None:
         return ''
     text = str(raw)
     return '' if text == '~' else text
-
 
 def _number(raw):
     """A coordinate or length as a float; anything unparseable is 0.0.

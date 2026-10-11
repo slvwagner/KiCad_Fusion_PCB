@@ -222,8 +222,37 @@ POWER_SYMBOL = '''\t(symbol "GND"
 \t)
 '''
 
-CYCLE_A = '''\t(symbol "CycA"
-\t\t(extends "CycB")
+# The shape power:PWR_FLAG really has in the pinned libraries: the pin is in style 0
+# (common to every drawing) and the artwork in style 1.  Keyed by unit alone, one
+# overwrites the other and the symbol comes back with no pins at all.
+STYLED = '''\t(symbol "Styled"
+\t\t(power global)
+\t\t(exclude_from_sim no)
+\t\t(in_bom yes)
+\t\t(on_board yes)
+\t\t(symbol "Styled_0_0"
+\t\t\t(pin power_out line
+\t\t\t\t(at 0 0 90)
+\t\t\t\t(length 0)
+\t\t\t\t(name ""
+\t\t\t\t\t(effects (font (size 1.27 1.27)))
+\t\t\t\t)
+\t\t\t\t(number "1"
+\t\t\t\t\t(effects (font (size 1.27 1.27)))
+\t\t\t\t)
+\t\t\t)
+\t\t)
+\t\t(symbol "Styled_0_1"
+\t\t\t(polyline
+\t\t\t\t(pts (xy 0 0) (xy 0 1.27))
+\t\t\t\t(stroke (width 0) (type default))
+\t\t\t\t(fill (type none))
+\t\t\t)
+\t\t)
+\t)
+'''
+
+CYCLE_A = '''\t(symbol "CycA"\t\t(extends "CycB")
 \t\t(property "Value" "CycA"
 \t\t\t(at 0 0 0)
 \t\t\t(effects (font (size 1.27 1.27)))
@@ -361,8 +390,21 @@ class ExtendsTest(IndexCase):
         index = self.index(self.library('Device', BASE, DERIVED))
         index.get('Device:Derived')
         flat = index._flattened['Device:Derived']
-        names = sorted(str(sub[1]) for sub in flat['units'].values())
+        names = sorted(str(sub[1]) for subs in flat['units'].values() for sub in subs)
         self.assertEqual(names, ['Derived_0_1', 'Derived_1_1'])
+
+    def test_every_style_of_a_unit_is_kept(self):
+        # The failure this guards against is silent and was real: a unit keyed by its
+        # unit index alone keeps whichever style came last, so a pin declared in
+        # `_0_0` disappears behind the drawing in `_0_1`.  power:PWR_FLAG is exactly
+        # that shape, and it came back with zero pins from the live libraries.
+        index = self.index(self.library('Device', STYLED))
+        definition = index.get('Device:Styled')
+        self.assertEqual([pin.number for pin in definition.pins], ['1'])
+        self.assertEqual([pin.at for pin in definition.pins], [(0.0, 0.0, 90.0)])
+        names = [str(sub[1]) for _, sub in definition.unit_nodes]
+        self.assertIn('Styled_0_0', names)
+        self.assertIn('Styled_0_1', names)
 
 
 class SpecialSymbolTest(IndexCase):
