@@ -55,7 +55,7 @@ def import_board(brd_path, output, cli=None):
         raise BoardImportError(f'no board at {brd_path}')
 
     try:
-        normalized, colors_added, renamed = normalize_for_kicad(brd_path.read_bytes())
+        normalized, colors_added, renamed, stack = normalize_for_kicad(brd_path.read_bytes())
     except EagleCompatError as error:
         raise BoardImportError(f'{brd_path}: {error}') from None
 
@@ -92,6 +92,7 @@ def import_board(brd_path, output, cli=None):
         'import_cli': str(cli),
         'colors_added': colors_added,
         'layers_renamed': renamed,
+        'stack_remapped': stack,
         'unmapped_annotations_placed': placed,
         'source_format': importer.get('source_format'),
         'statistics': importer.get('statistics', {}),

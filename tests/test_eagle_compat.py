@@ -13,8 +13,33 @@ from kicad_fusion.emit.kicad_pcb import (
     ANNOTATION_LAYER, BoardImportError, _place_unmapped_annotations,
 )
 from kicad_fusion.ir.eagle_compat import (
-    EagleCompatError, LAYER_RENAMES, normalize_for_kicad,
+    EagleCompatError, LAYER_RENAMES, MAX_STANDARD_LAYER, normalize_for_kicad,
 )
+
+# A six-copper-layer board as Fusion writes it: the inner signal layers carry
+# extended IDs (62, 63, 64) while the layer table names them 302, 303, 304.
+EXTENDED_STACK = b'''<?xml version="1.0" encoding="utf-8"?>
+<eagle version="9.7.0">
+ <drawing>
+  <layers>
+   <layer number="1" name="Top" coloredcolor="0xcc111111" active="yes"/>
+   <layer number="2" name="GND" coloredcolor="0xcc222222" active="yes"/>
+   <layer number="3" name="Power" coloredcolor="0xcc333333" active="yes"/>
+   <layer number="302" name="Signal 1" coloredcolor="0xcc444444" active="yes"/>
+   <layer number="303" name="Signal 2" coloredcolor="0xcc555555" active="yes"/>
+   <layer number="304" name="Bottom" coloredcolor="0xcc666666" active="yes"/>
+   <layer number="21" name="SilkscreenTop" coloredcolor="0xcc777777" active="yes"/>
+  </layers>
+  <board>
+   <designrules>
+    <param name="layerSetup" value="(1+2*3+62*63+64)"/>
+   </designrules>
+   <plain>
+    <wire x1="0" y1="0" x2="1" y2="1" layer="303" width="0.15"/>
+   </plain>
+  </board>
+ </drawing>
+</eagle>'''
 
 # A layer with the four themed colours and no plain `color`, as Fusion writes it.
 FUSION_LAYERS = b'''<?xml version="1.0" encoding="utf-8"?>
@@ -63,7 +88,7 @@ class NormalizeTest(unittest.TestCase):
         self.assertEqual(declaration.get('name'), 'Info')
 
     def test_reports_what_it_changed(self):
-        _, colors, renamed = normalize_for_kicad(FUSION_LAYERS)
+        _, colors, renamed, _stack = normalize_for_kicad(FUSION_LAYERS)
         self.assertEqual(colors, 2)
         self.assertEqual(renamed['97'], [LAYER_RENAMES['97'], 1])
 
@@ -80,7 +105,7 @@ class NormalizeTest(unittest.TestCase):
             normalize_for_kicad(b'<eagle><drawing>')
 
     def test_output_is_parseable_and_keeps_the_eagle_root(self):
-        out, _, _ = normalize_for_kicad(FUSION_LAYERS)
+        out, _, _, _ = normalize_for_kicad(FUSION_LAYERS)
         self.assertEqual(ET.fromstring(out).tag, 'eagle')
 
 
@@ -140,3 +165,56 @@ class AnnotationPlacementTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ExtendedStackTest(unittest.TestCase):
+    """Fusion's extended copper IDs must land on KiCad's standard 1..16 stack.
+
+    Unmapped, KiCad's importer keeps the layers it recognises and silently drops
+    the rest: a real six-layer board arrives as four, and it is unroutable.
+    """
+
+    def _normalized(self):
+        out, _, _, stack = normalize_for_kicad(EXTENDED_STACK)
+        return ET.fromstring(out), stack
+
+    def test_maps_six_layers_onto_the_standard_stack(self):
+        _, stack = self._normalized()
+        # Both numberings of the same layers must move: the table's 302/303/304 and
+        # layerSetup's 62/63/64.
+        self.assertEqual(stack, {302: 4, 303: 5, 304: 16, 62: 4, 63: 5, 64: 16})
+        self.assertEqual(stack[64], MAX_STANDARD_LAYER)
+
+    def test_rewrites_the_layer_setup(self):
+        root, _ = self._normalized()
+        param = [p for p in root.findall('drawing/board/designrules/param')
+                 if p.get('name') == 'layerSetup'][0]
+        self.assertEqual(param.get('value'), '(1+2*3+4*5+16)')
+
+    def test_rewrites_the_layer_table_numbers(self):
+        root, _ = self._normalized()
+        numbers = [l.get('number') for l in root.findall('drawing/layers/layer')]
+        self.assertIn('4', numbers)
+        self.assertIn('5', numbers)
+        self.assertIn('16', numbers)
+        self.assertNotIn('302', numbers)
+        self.assertNotIn('303', numbers)
+
+    def test_rewrites_layer_references_in_geometry(self):
+        root, _ = self._normalized()
+        wire = root.find('drawing/board/plain/wire')
+        self.assertEqual(wire.get('layer'), '5')
+
+    def test_leaves_non_copper_layers_alone(self):
+        root, _ = self._normalized()
+        numbers = [l.get('number') for l in root.findall('drawing/layers/layer')]
+        self.assertIn('21', numbers)
+
+    def test_a_standard_stack_is_left_untouched(self):
+        standard = EXTENDED_STACK.replace(b'(1+2*3+62*63+64)', b'(1+2*16)')
+        _, _, _, stack = normalize_for_kicad(standard)
+        self.assertEqual(stack, {})
+
+    def test_a_board_with_no_layer_setup_is_left_untouched(self):
+        _, _, _, stack = normalize_for_kicad(FUSION_LAYERS)
+        self.assertEqual(stack, {})
