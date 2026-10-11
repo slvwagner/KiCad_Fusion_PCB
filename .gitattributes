@@ -1,14 +1,74 @@
-# Line endings: normalize every text file to LF, in the index and in the working
-# tree alike.
+# Line endings and byte preservation.
 #
-# Why this file exists.  core.autocrlf is true in this machine's system-wide
+# Why this file exists. core.autocrlf is true in this machine's system-wide
 # gitconfig, so a plain checkout hands out CRLF working copies while the committed
-# blobs stay LF.  That splits the working tree from what is actually committed,
-# which breaks the sha256 hash-binding this repository leans on everywhere:
-# vendor/PROVENANCE.md tells you to re-check a vendored file with `sha256sum`, and
-# a re-hashed CRLF copy will not match the recorded value.  Measured before adding
-# this: 16 tracked files were i/lf w/crlf, vendor/PROVENANCE.md among them.
+# blobs stay LF. git status still reports clean, because it normalises both sides
+# before comparing - so the split is invisible. But this repository asserts
+# correctness by sha256, and a working copy that hashes differently from what is
+# committed breaks that outright. Measured before the first version of this file:
+# 16 tracked files were i/lf w/crlf.
 #
-# eol=lf rather than text=auto alone, so the working tree is specified and not left
-# to each machine's gitconfig.  text=auto still detects and skips binaries.
-* text=auto eol=lf
+# The rules are split by ROLE, which is the part that is easy to get wrong:
+#
+#   source   -> force LF, in the index and in the working tree, so the tree is
+#               specified by the repository rather than by each machine's gitconfig.
+#   evidence -> never convert. Anything whose bytes are hashed, parsed or compared
+#               must be stored and restored exactly. eol=lf rewrites line endings on
+#               checkout, which changes the very bytes under test.
+#
+# A blanket `* text=auto eol=lf` is therefore WRONG here. Ask per path whether the
+# file's bytes are *checked*, not whether the file looks like text.
+
+* text=auto
+
+# ---- Source: normalise to LF, and pin the working tree ----------------------
+*.py            text eol=lf
+*.md            text eol=lf
+*.yaml          text eol=lf
+*.yml           text eol=lf
+*.toml          text eol=lf
+*.cfg           text eol=lf
+*.txt           text eol=lf
+*.js            text eol=lf
+*.mjs           text eol=lf
+*.c             text eol=lf
+*.h             text eol=lf
+*.in            text eol=lf
+.gitignore      text eol=lf
+.gitattributes  text eol=lf
+
+# ---- Evidence: preserve the exact bytes -------------------------------------
+# vendor/PROVENANCE.md records a sha256 per vendored file and tells you to re-check
+# it with `sha256sum`. A converted copy cannot match, so nothing under vendor/ may
+# be rewritten by a checkout.
+vendor/**          -text
+
+# Netlist fixtures are parsed and compared by the parity oracle. They are evidence,
+# not source: preserve them exactly.
+tests/fixtures/**  -text
+
+# CAD artifacts. Exporter line endings and padding are evidence, not formatting, and
+# these formats are routinely re-emitted by their own tools, so their bytes must not
+# move. `-text` disables conversion while leaving the files diffable.
+*.kicad_sch  -text
+*.kicad_pcb  -text
+*.kicad_pro  -text
+*.kicad_prl  -text
+*.kicad_dru  -text
+*.kicad_sym  -text
+*.kicad_wks  -text
+*.brd        -text
+*.sch        -text
+*.lbr        -text
+*.dsn        -text
+*.ses        -text
+*.net        -text
+
+# ---- Real binaries: never converted, never diffed ---------------------------
+*.f3z   binary
+*.flbr  binary
+*.step  binary
+*.stp   binary
+*.pdf   binary
+*.png   binary
+*.jpg   binary
