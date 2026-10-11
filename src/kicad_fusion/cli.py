@@ -29,6 +29,7 @@ from pathlib import Path
 
 from . import __version__, env, evidence
 from .emit import kicad_pcb, kicad_sch
+from .ir import kicad
 from .ir.fusion import FusionArchive, FusionError
 from .verify import parity
 
@@ -90,13 +91,12 @@ def _convert(args):
     print(f'archive  {description["name"]}')
     print(f'source   {written["schematic"].name}, {written["board"].name}')
 
-    try:
-        report = kicad_sch.convert_schematic(written['schematic'], outdir, name)
-    except (kicad_sch.LegacyError, OSError, ValueError) as error:
-        print(f'kfr convert: schematic: {error}', file=sys.stderr)
-        return EXIT_TOOLING
-    print(f'schematic  {report["sheet_count"]} sheets + {len(report["libraries"])} libraries')
-
+    # The board goes first, because the schematic needs to know the footprint each
+    # part carries.  KiCad binds the two halves through the symbol's Footprint
+    # field, and an EAGLE schematic has no such field -- the package lives on the
+    # board element.  Converted alone, every symbol comes out with an empty
+    # footprint and KiCad rejects the lot when asked to reconcile them.
+    component_map = None
     if not args.schematic_only:
         try:
             board = kicad_pcb.import_board(written['board'], outdir / f'{name}.kicad_pcb')
@@ -109,14 +109,37 @@ def _convert(args):
         for warning in board['warnings']:
             print(f'board      warning: {warning}')
 
-        # An import that cannot be read back has not produced a usable board. The
-        # first attempt at this did exactly that: KiCad wrote the file, then
-        # refused it with "items were found on undefined layers".
+        # An import that cannot be read back has not produced a usable board.
         problem = _board_load_problem(board['output_board'])
         if problem:
             print(f'kfr convert: the imported board does not load: {problem}', file=sys.stderr)
             return EXIT_TOOLING
-        print('board      loads in KiCad')
+
+        component_map = kicad.board_components(board['output_board'])
+        print(f'board      loads in KiCad; {len(component_map)} parts placed')
+
+
+    try:
+        report = kicad_sch.convert_schematic(written['schematic'], outdir, name)
+    except (kicad_sch.LegacyError, OSError, ValueError) as error:
+        print(f'kfr convert: schematic: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+    print(f'schematic  {report["sheet_count"]} sheets + {len(report["libraries"])} libraries')
+
+    if component_map:
+        attached = kicad_sch.attach_footprints(outdir, component_map)
+        print(f'schematic  {attached} symbol(s) given the footprint their part carries '
+              f'on the board')
+
+        # The importer brings geometry across but not the design rules, so the board
+        # would otherwise be checked against KiCad's defaults rather than the rules it
+        # was designed to.  Done here, not in the board step, because the project file
+        # is written by the schematic conversion.
+        applied = kicad_pcb.apply_design_rules(outdir / f'{name}.kicad_pro', written['board'])
+        print(f'project    design rules from source: '
+              f'clearance {applied["rules"]["min_clearance"]} mm, '
+              f'width {applied["rules"]["min_track_width"]} mm, '
+              f'{len(applied["classes"])} netclass(es)')
 
     print(f'wrote   -> {report["project_dir"]}')
 

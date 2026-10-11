@@ -27,7 +27,7 @@ from pathlib import Path
 from .. import env, io
 from ..ir.eagle_compat import EagleCompatError, normalize_for_kicad
 
-__all__ = ['BoardImportError', 'import_board']
+__all__ = ['BoardImportError', 'import_board', 'apply_design_rules']
 
 # Where annotations land when the importer has no mapping for their EAGLE layer.
 # EAGLE's "Info" layer is the documentation layer -- the source project's own
@@ -98,6 +98,81 @@ def import_board(brd_path, output, cli=None):
         'warnings': importer.get('warnings', []),
         'layer_mapping': importer.get('layer_mapping', {}),
     }
+
+
+def _round(value, places=4):
+    """Round a millimetre value, because 6 mil is 0.15239999999999998 as a float."""
+    return None if value is None else round(value, places)
+
+
+def apply_design_rules(project_path, eagle_board):
+    """Write the source design rules into the KiCad project file.
+
+    KiCad's importer brings geometry and placement across but not the design
+    rules, so the board arrives with KiCad's defaults -- 0.2 mm clearance on a
+    design built to 0.125 mm.  The result is hundreds of violations that are not
+    real: on the first board this was run against, 691 clearance errors, every one
+    of them "clearance 0.2000 mm; actual 0.1250 mm".
+
+    Rules come from the EAGLE ``designrules`` parameters, converted from mil where
+    that is how EAGLE records them.
+    """
+    import xml.etree.ElementTree as ET
+    board = ET.parse(str(eagle_board)).getroot().find('drawing/board')
+    if board is None:
+        raise BoardImportError(f'{eagle_board} has no <board>')
+    rules = {n.get('name'): n.get('value') for n in board.findall('designrules/param')}
+
+    def mm(name, default=None):
+        value = rules.get(name)
+        if value is None:
+            return default
+        value = value.strip()
+        if value.endswith('mil'):
+            return float(value[:-3]) * 0.0254
+        if value.endswith('mm'):
+            return float(value[:-2])
+        return float(value)
+
+    project_path = Path(project_path)
+    project = json.loads(project_path.read_text(encoding='utf-8'))
+    settings = project.setdefault('board', {}).setdefault('design_settings', {})
+    settings.setdefault('rules', {}).update({
+        'min_clearance': _round(mm('mdWireWire')),
+        'min_track_width': _round(mm('msWidth')),
+        'min_through_hole_diameter': _round(mm('msDrill')),
+        'min_hole_to_hole': _round(mm('mdDrill')),
+        'min_copper_edge_clearance': _round(mm('mdCopperDimension')),
+        'min_via_annular_width': _round(mm('rlMinViaOuter')),
+    })
+
+    # EAGLE classes carry their own width/drill and per-class clearances.  Class 0
+    # is the base class in both formats, but EAGLE spells it "default" and KiCad
+    # spells it "Default" -- and KiCad matches that name literally, so a class left
+    # as "default" is not recognised and the board silently falls back to KiCad's
+    # own 0.2 mm, which is what makes the converted board report clearance errors on
+    # a design built to 0.125 mm.
+    classes = []
+    for number, source in enumerate(board.findall('classes/class')):
+        clearances = [float(c.get('value')) for c in source.findall('clearance')]
+        width = float(source.get('width') or 0)
+        drill = float(source.get('drill') or 0)
+        name = source.get('name') or 'Default'
+        if number == 0 or name.lower() == 'default':
+            name = 'Default'
+        classes.append({
+            'name': name,
+            'clearance': _round(max([mm('mdWireWire')] + clearances)),
+            'track_width': _round(max(mm('msWidth'), width)),
+            'via_diameter': _round(drill * 2) if drill else 0.6,
+            'via_drill': _round(drill) if drill else 0.3,
+            'diff_pair_width': 0.2,
+            'diff_pair_gap': 0.25,
+        })
+    project.setdefault('net_settings', {})['classes'] = classes
+
+    io.write_json(project_path, project)
+    return {'rules': settings['rules'], 'classes': [c['name'] for c in classes]}
 
 
 def _place_unmapped_annotations(board_path):

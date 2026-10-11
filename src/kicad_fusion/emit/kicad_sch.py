@@ -29,9 +29,10 @@ import sys
 from pathlib import Path
 
 from .. import env
+from ..ir.sexpr import Node, Q, atoms, child, children, dumps, parse
 
 __all__ = ['LegacyError', 'convert_schematic', 'check_parity', 'legacy_directory',
-           'calibrate_transform']
+           'calibrate_transform', 'attach_footprints']
 
 
 class LegacyError(RuntimeError):
@@ -72,6 +73,79 @@ def _write_project_file(outdir, project_name):
     }
     project.write_text(json.dumps(payload, indent=2) + '\n', encoding='utf-8')
     return project
+
+
+def attach_footprints(project_dir, components):
+    """Give each converted symbol the footprint its part carries on the board.
+
+    KiCad binds a schematic symbol to a board footprint through the symbol's
+    ``Footprint`` field.  An EAGLE schematic has no such field -- EAGLE keeps the
+    package on the board element -- so a converted schematic is correct but
+    unbindable: KiCad rejects every symbol with "Cannot add <ref> (no footprint
+    assigned)".
+
+    Done here rather than through the converter's own component map, because that
+    map is read as "this part is physically on the board" and it changes far more
+    than the footprint: parts absent from it are renamed to synthetic supplies,
+    and its presence switches on multi-land pin expansion.  Measured on the real
+    board, supplying a complete map moved 113 netlist nodes across 11 sheets,
+    while the conversion without it is exact on all 28.  So the conversion stays
+    as verified and the footprint is attached afterwards.
+
+    Only parts the board actually carries are touched; schematic-only symbols keep
+    no footprint, which is correct -- there is nothing for them to bind to.
+    """
+    project_dir = Path(project_dir)
+    sheets = sorted((project_dir / 'sheets').glob('*.kicad_sch')) if (project_dir / 'sheets').is_dir() else []
+    sheets += sorted(p for p in project_dir.glob('*.kicad_sch'))
+    attached = 0
+    for path in sheets:
+        tree = parse(path.read_text(encoding='utf-8'))
+        changed = False
+        for symbol in children(tree, 'symbol'):
+            reference = _reference_of(symbol)
+            footprint = components.get(reference, {}).get('footprint') if reference else None
+            if not footprint:
+                continue
+            if _set_footprint(symbol, footprint):
+                attached += 1
+                changed = True
+        if changed:
+            path.write_text(dumps(tree) + '\n', encoding='utf-8')
+    return attached
+
+
+def _reference_of(symbol):
+    for prop in children(symbol, 'property'):
+        if len(prop) > 2 and prop[1] == 'Reference':
+            return prop[2]
+    return None
+
+
+def _set_footprint(symbol, footprint):
+    """Set or insert the Footprint property. Returns True if anything changed."""
+    existing = None
+    value_index = None
+    for position, prop in enumerate(symbol):
+        if not isinstance(prop, Node) or prop.tag != 'property' or len(prop) < 2:
+            continue
+        if prop[1] == 'Footprint':
+            existing = prop
+        elif prop[1] == 'Value':
+            value_index = position
+    if existing is not None:
+        if len(existing) > 2 and existing[2] == footprint:
+            return False
+        del existing[2:]
+        existing.append(Q(footprint))
+        return True
+    at = child(symbol, 'at')
+    placement = Node(['at', '0', '0', '0']) if at is None else Node(['at', *atoms(at)])
+    prop = Node(['property', Q('Footprint'), Q(footprint), placement,
+                 Node(['effects', Node(['font', Node(['size', '1.27', '1.27'])]),
+                       Node(['hide', 'yes'])])])
+    symbol.insert((value_index + 1) if value_index is not None else 2, prop)
+    return True
 
 
 def calibrate_transform(model, converter):
