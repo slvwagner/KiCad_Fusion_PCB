@@ -36,9 +36,11 @@ gate with named clauses, where anything we cannot actually verify is reported as
 - `io.py` — atomic Windows-safe writes
 - `cli.py` — `kfr` with the exit-code contract
 
-Not yet built: the board path (`.brd` → `.kicad_pcb` emitted from a spec), placement
-that is pleasant to read rather than merely legible, the fab gate. See the phase plan
-in `docs/plan.md`.
+Not yet built: the board path (`.brd` → `.kicad_pcb` emitted from a spec) and the fab
+gate. Placement readability has had its first pass — cell sizing, paper wrapping and
+connectivity-ordered placement, the faults found by plotting the sheet rather than by
+reasoning it out (see "Reading the sheet, not just the netlist" in `docs/findings.md`);
+scale is still open. See the phase plan in `docs/plan.md`.
 
 ## Setup
 
@@ -94,14 +96,15 @@ KFR_KICAD_ROOT='<your>\KiCad\10.0' PYTHONPATH=src python -m unittest discover -s
 ```
 src/kicad_fusion/
   ir/       format readers and writers; no design decisions
-  libs/     spec component -> KiCad symbol and footprint          (phase 3)
-  synth/    partition, place, quantize, wire                      (phase 3)
-  emit/     write design objects out as KiCad files               (phase 2)
+  libs/     spec component -> KiCad symbol and footprint
+  synth/    partition, design, place, quantize, connect, wire
+  emit/     write design objects out as KiCad files
   verify/   prove things using KiCad's own tools
-  fab/      export and gate the fabrication-ready claim           (phase 4)
 vendor/     provenance for everything taken from the source project
-skills/     the field manual, for the agent
 ```
+
+Not yet created: `fab/` (export and gate the fabrication-ready claim) and `skills/`
+(the field manual, for the agent).
 
 Nothing in `src/` imports from `vendor/`.
 

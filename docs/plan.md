@@ -36,8 +36,9 @@ Two findings reframe the work:
 **Refactor behind an interface** — `native_geometry.py` → split EAGLE reader vs
 IR-agnostic geometry; `filled_connectivity.py` → pluggable object source;
 `kicad_schematic_export.py` (1478 lines) → split three ways into `emit/kicad_sch.py`
-(the reverse-engineered sheet grammar — highest-value artifact), `ir/eagle.py`, and
-`verify/parity.py` (the correctness oracle). Router cost model from `native_schematic.py`.
+(the reverse-engineered sheet grammar — highest-value artifact), `ir/eagle_compat.py`,
+and `verify/parity.py` (the correctness oracle). Router cost model from
+`native_schematic.py`.
 
 **Reimplement** — `build_native_drc_copy.py`, `link_kicad_project.py` (version-locked,
 EAGLE-shaped). Carry over two good ideas: content-fingerprinted footprint cataloging,
@@ -56,10 +57,10 @@ Library + CLI. The old repo's dominant liability is 297 module-level-constant
 
 ```
 src/kicad_fusion/
-  ir/       sexpr.py (real parser) · spec.py · eagle.py · kicad.py
+  ir/       sexpr.py (real parser) · spec.py · fusion.py · eagle_compat.py · kicad.py
   libs/     symbol_index.py · footprint_index.py · resolve.py     ← NEW, highest risk
-  synth/    partition.py · place.py · quantize.py · wire.py      ← NEW
-  emit/     kicad_sch.py · kicad_pcb.py · eagle_sch.py            ← NEW inverse
+  synth/    partition.py · design.py · place.py · quantize.py · connect.py · wire.py
+  emit/     kicad_sch.py · kicad_pcb.py · legacy_sch.py           ← NEW inverse
   verify/   parity.py · drc.py · erc.py · geometry.py · regressions.py
   fab/      export.py · stackup.py · derate.py · gate.py          ← NEW
   roundtrip/  snapshot.py · cli.py
