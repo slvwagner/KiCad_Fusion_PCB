@@ -9,7 +9,7 @@ import collections
 import unittest
 
 from kicad_fusion.libs.symbol_index import PinDef, SymbolDef
-from kicad_fusion.synth import connect, partition, place, quantize
+from kicad_fusion.synth import connect, design, partition, place, quantize
 
 
 def pin(number, x=0.0, y=0.0, angle=0.0, unit=1, kind='passive'):
@@ -30,7 +30,8 @@ def resolution(components, nets, ok=True):
         'ok': ok,
         'components': {
             ref: {'ref': ref, 'unit': 1, 'rotate': 0, 'mirror': None,
-                  'near': spec.get('near'), 'lib_id': spec['lib_id'],
+                  'near': spec.get('near'), 'around': spec.get('around'),
+                  'lib_id': spec['lib_id'],
                   'pin_numbers': [p.number for p in spec['pins']]}
             for ref, spec in components.items()},
         'nets': [{'name': name, 'supply': False, 'ok': True, 'terminals': terminals}
@@ -180,6 +181,110 @@ class PlaceTest(unittest.TestCase):
         found = resolution(self.components, self.nets)
         with self.assertRaises(place.PlaceError):
             place.place(partition.partition(SPEC, found), found, paper='A0')
+
+
+class RingTest(unittest.TestCase):
+    """The ring a hub's test lands go on: where each one goes, and which way it faces."""
+
+    def setUp(self):
+        # A hub with one pin on each edge, and one land per pin.  The land's own pin has
+        # angle 90, which is `Connector:TestPoint`'s: its lead runs up into the body, so
+        # the body is on the far side of the connection point from the lead.
+        self.components = {'U1': {'lib_id': 'demo:U', 'pins': (
+            pin('L', -10.16, 0.0), pin('R', 10.16, 0.0),
+            pin('T', 0.0, 10.16), pin('B', 0.0, -10.16))}}
+        for ref in ('TP1', 'TP2', 'TP3', 'TP4'):
+            self.components[ref] = {'lib_id': 'demo:TP', 'pins': (pin('1', 0, 0, 90),),
+                                    'around': 'U1'}
+        self.nets = [('N1', [terminal('U1', 'L'), terminal('TP1', '1')]),
+                     ('N2', [terminal('U1', 'R'), terminal('TP2', '1')]),
+                     ('N3', [terminal('U1', 'T'), terminal('TP3', '1')]),
+                     ('N4', [terminal('U1', 'B'), terminal('TP4', '1')])]
+
+    def place(self, anchors):
+        found = resolution(self.components, self.nets)
+        return place.place(partition.partition(SPEC, found), found, paper='A2',
+                           hub_reach=10, ring_anchors=anchors)
+
+    @staticmethod
+    def lead_direction(spot):
+        """The way a land's wire must leave it, from the angle it was placed at."""
+        return quantize.direction_transform(spot['angle'], spot['mirror'],
+                                            *connect.OUTWARD[90])
+
+    def test_a_land_faces_its_lead_back_at_the_hub(self):
+        # The property, not the constant.  A pin's lead leaves in the direction away
+        # from its body, so a land turned to send its wire outward has its *body*
+        # inward -- on top of the corridor the wire has to arrive by, which walls off
+        # the last cells before the connection point and reads as congestion.
+        placed = self.place({'TP1': (-10, 0), 'TP2': (10, 0),
+                             'TP3': (0, 10), 'TP4': (0, -10)})
+        centre = (placed['U1']['x'], placed['U1']['y'])
+        for ref in ('TP1', 'TP2', 'TP3', 'TP4'):
+            spot = placed[ref]
+            out = self.lead_direction(spot)
+            outward = (spot['x'] - centre[0], spot['y'] - centre[1])
+            self.assertLess(out[0] * outward[0] + out[1] * outward[1], 0,
+                            f'{ref} faces away from the hub, so its body sits between it '
+                            f'and the wire that has to reach it')
+
+    def test_a_land_sits_outside_the_hub_it_rings(self):
+        placed = self.place({'TP1': (-10, 0), 'TP2': (10, 0),
+                             'TP3': (0, 10), 'TP4': (0, -10)})
+        centre = (placed['U1']['x'], placed['U1']['y'])
+        for ref in ('TP1', 'TP2', 'TP3', 'TP4'):
+            distance = max(abs(placed[ref]['x'] - centre[0]),
+                           abs(placed[ref]['y'] - centre[1]))
+            self.assertGreaterEqual(distance, 10 * quantize.PITCH)
+
+    def test_two_lands_cannot_be_given_the_same_ring_position(self):
+        with self.assertRaises(place.PlaceError) as caught:
+            self.place({'TP1': (10, 0), 'TP2': (10, 0),
+                        'TP3': (0, 10), 'TP4': (0, -10)})
+        self.assertIn('both take the ring position', str(caught.exception))
+
+
+class RingAnchorTest(unittest.TestCase):
+    """Which hub pin each land is put radially outward from."""
+
+    def anchors(self, nets):
+        found = resolution(self.components, nets)
+        sheets = partition.partition(SPEC, found)
+        definitions = {ref: symbol('demo:X', *spec['pins'])
+                       for ref, spec in self.components.items()}
+        return design._ring_anchors(sheets, found, definitions)
+
+    def setUp(self):
+        # Three balls along one edge, and three lands around the part.  The middle ball
+        # is declared first, so declaration order and position order disagree -- which is
+        # what makes this a test of the pairing rather than of the sort.
+        self.components = {'U1': {'lib_id': 'demo:U', 'pins': (
+            pin('B', 0.0, 12.7), pin('A', -12.7, 12.7), pin('C', 12.7, 12.7))}}
+        for ref in ('TP1', 'TP2', 'TP3'):
+            self.components[ref] = {'lib_id': 'demo:TP', 'pins': (pin('1'),),
+                                    'around': 'U1'}
+
+    def test_one_ball_per_land_pairs_through_the_net(self):
+        found = self.anchors([('GND', [terminal('U1', 'A'), terminal('TP1', '1')]),
+                              ('VDD', [terminal('U1', 'B'), terminal('TP2', '1')]),
+                              ('N3', [terminal('U1', 'C'), terminal('TP3', '1')])])
+        self.assertEqual(found, {'TP1': (-10, -10), 'TP2': (0, -10), 'TP3': (10, -10)})
+
+    def test_a_net_of_several_balls_gives_each_land_a_ball_of_its_own(self):
+        # A part's ground is many balls and one node.  Each ball still has its own land,
+        # so the pairing has to be made rather than read off the net -- and made in
+        # declaration order, so that the lands come out in the order the spec numbered
+        # them and every wire stays a straight run outward.
+        found = self.anchors([('GND', [terminal('U1', 'B'), terminal('U1', 'A'),
+                                       terminal('U1', 'C'),
+                                       terminal('TP1', '1'), terminal('TP2', '1'),
+                                       terminal('TP3', '1')])])
+        self.assertEqual(found, {'TP1': (0, -10), 'TP2': (-10, -10), 'TP3': (10, -10)})
+        self.assertEqual(len(set(found.values())), 3, 'lands share a ring position')
+
+    def test_a_net_with_no_land_is_not_a_ring_at_all(self):
+        self.assertIsNone(self.anchors([('N1', [terminal('U1', 'A'),
+                                                terminal('U1', 'B')])]))
 
 
 class QuantizeTest(unittest.TestCase):

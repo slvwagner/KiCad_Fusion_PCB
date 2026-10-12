@@ -68,6 +68,15 @@ def connect(partition, resolution, quantized, pins_by_ref, placements, definitio
         if definition is not None:
             blocked |= wire_module.blocked_cells(definition, spot)
 
+    # Nothing may obstruct a pin's connection point.  A wire has to be able to reach it,
+    # and a *neighbouring* part's body is the thing most likely to be sitting on it: a
+    # test land 5.08 mm away had its pin covered by the body of the land below it, so
+    # 148 of 196 nets came back unroutable with a message that read like congestion.
+    # A pin's own body is allowed to surround it as much as it likes; its connection
+    # point is not.
+    reachable = {cell for table in quantized['landings'].values() for cell in table.values()}
+    blocked -= {_cell(landing) for landing in reachable}
+
     stub_rows, problems = [], []
     nets = []
     for sheet in partition['sheets']:

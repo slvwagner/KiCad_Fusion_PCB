@@ -31,7 +31,7 @@ from .. import io
 from ..ir.sexpr import Node, Q, dumps
 
 __all__ = ['SchEmitError', 'SHEET_VERSION', 'GENERATOR_VERSION', 'FONT_SIZE',
-           'sheet_symbol', 'render_sheet', 'write_project', 'mm']
+           'sheet_symbol', 'render_sheet', 'render_lib_table', 'write_project', 'mm']
 
 SHEET_VERSION = '20250114'
 GENERATOR_VERSION = '9.0'
@@ -221,17 +221,38 @@ def render_sheet(model):
     return dumps(root) + '\n'
 
 
+def render_lib_table(libraries):
+    """A project ``sym-lib-table`` registering ``{nickname: source file}``.
+
+    Kept here rather than fetched from a template: the grammar is three lines and was
+    read off the table KiCad 10 writes for itself.  ``${KIPRJMOD}`` and not an absolute
+    path, so the project moves with its library.
+    """
+    rows = ''.join(
+        f'\t(lib (name "{name}") (type "KiCad") '
+        f'(uri "${{KIPRJMOD}}/{Path(source).name}") (options "") (descr ""))\n'
+        for name, source in sorted(libraries.items()))
+    return f'(sym_lib_table\n\t(version 7)\n{rows})\n'
+
+
 def write_project(model, outdir):
-    """Write the sheet and its project file.  Returns the paths written.
+    """Write the sheet, its project file, and the libraries it names.  Returns the paths.
 
     The project file is deliberately near-empty: KiCad fills every unset option from
     its own defaults, and anything asserted here -- netclasses, DRC rules, board
     setup -- would be a design decision this pipeline has no basis for.  No ``erc``
     block is written either, so KiCad's default severity set is what the ERC clause
     is measured against rather than a set we picked to pass it.
+
+    The libraries *are* written, because the sheet's symbols name them.  Nothing here
+    needs them -- every symbol is embedded, which is why the sheet loads, netlists and
+    ERC-checks without them -- but a project that names a library it does not hold is a
+    project nobody can edit, and KiCad reports exactly that.  Copying the file in and
+    pointing the table at it is the whole fix.
     """
     outdir = Path(outdir)
     project = model['project']
+    libraries = model.get('libraries') or {}
     paths = {'schematic': outdir / f'{project}.kicad_sch',
              'project': outdir / f'{project}.kicad_pro'}
     try:
@@ -246,6 +267,13 @@ def write_project(model, outdir):
         }
         io.write_bytes(paths['project'],
                        (json.dumps(payload, indent=2, sort_keys=True) + '\n').encode('utf-8'))
+        if libraries:
+            paths['lib_table'] = outdir / 'sym-lib-table'
+            io.write_bytes(paths['lib_table'], render_lib_table(libraries).encode('utf-8'))
+            for name, source in sorted(libraries.items()):
+                target = outdir / Path(source).name
+                paths[f'library:{name}'] = target
+                io.write_bytes(target, Path(source).read_bytes())
     except (OSError, RuntimeError) as error:
         raise SchEmitError(f'{outdir}: {error}') from None
     return paths

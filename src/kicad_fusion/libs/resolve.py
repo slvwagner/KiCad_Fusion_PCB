@@ -27,16 +27,41 @@ from pathlib import Path
 
 from .. import env, evidence
 from ..ir import spec as spec_module
+from . import redraw
 from .footprint_index import FootprintIndex
 from .symbol_index import SymbolIndex
 
-__all__ = ['ResolutionError', 'resolve', 'intended_nodes', 'selectors_of']
+__all__ = ['ResolutionError', 'resolve', 'symbol_index_for', 'intended_nodes',
+           'selectors_of', 'load_mpn_map']
 
 _SELECTOR_ORDER = ('symbol', 'mpn', 'hint')
 
 
 class ResolutionError(RuntimeError):
     """Raised when resolution cannot run at all -- a bad spec, or an unreadable map."""
+
+
+def symbol_index_for(spec, symbols=None):
+    """The symbol index a spec should be resolved against.
+
+    KiCad's own libraries, plus whatever libraries the spec names.  A spec that needs
+    a part KiCad does not ship -- a specific BGA, a part from a converted design -- has
+    to be able to say where it lives, and that is project data, not something to be
+    guessed at or baked into this package.  A path that does not exist is refused here
+    rather than surfacing later as an unexplained "no such symbol".
+    """
+    if symbols is not None:
+        return symbols
+    paths = list(env.symbol_libraries())
+    for entry in spec.get('libs') or ():
+        path = Path(entry)
+        if not path.is_absolute() and spec.get('path'):
+            path = Path(spec['path']).parent / entry
+        if not path.is_file():
+            raise ResolutionError(f'the spec names a symbol library that is not '
+                                  f'there: {path}')
+        paths.append(path)
+    return SymbolIndex(paths)
 
 
 def selectors_of(component):
@@ -54,7 +79,7 @@ def resolve(spec, symbols=None, footprints=None, mpn_map=None):
     """
     if not isinstance(spec, dict) or 'components' not in spec:
         raise ResolutionError('not a spec: no components')
-    symbols = symbols if symbols is not None else SymbolIndex()
+    symbols = symbol_index_for(spec, symbols)
     footprints = footprints if footprints is not None else FootprintIndex()
     if mpn_map is None:
         mpn_map = load_mpn_map(spec)
@@ -144,9 +169,13 @@ def _resolve_component(component, symbols, footprints, mpn_map):
         'ref': ref,
         'value': component.get('value'),
         'unit': component.get('unit', 1),
-        'rotate': component.get('rotate', 0),
+        # None, not 0, when the spec said nothing: placement supplies a rotation
+        # of its own for a part on a ring, and a default of 0 here would shadow it.
+        'rotate': component.get('rotate'),
         'mirror': component.get('mirror'),
         'near': component.get('near'),
+        'around': component.get('around'),
+        'merge_units': bool(component.get('merge_units')),
         'supply': bool(component.get('supply')),
         'lib_id': None,
         'footprint': None,
@@ -171,6 +200,12 @@ def _resolve_component(component, symbols, footprints, mpn_map):
         findings.append({'ref': ref, 'kind': 'no-such-symbol',
                          'detail': f'{lib_id} is not in the installed libraries'})
         return record, considered, findings, None
+
+    # A component may ask to be drawn as one symbol instead of the units the library
+    # ships.  Applied *here* rather than at the emitter, because it decides which pins
+    # exist: a 196-pin part whose units stay separate resolves to the 32 pins of unit 1
+    # and reports the other 164 as "no such pin".
+    definition = redraw.for_component(record, definition)
 
     unit = record['unit']
     pins = [pin for pin in definition.pins if pin.unit in (0, unit)]

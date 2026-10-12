@@ -210,6 +210,33 @@ class WriteProjectTest(unittest.TestCase):
             written = kicad_sch.write_project(model(), out)
             self.assertTrue(written['schematic'].is_file())
 
+    def test_a_project_carries_every_library_its_symbols_name(self):
+        # The sheet embeds its symbols, so nothing here needs the library to load.  But
+        # a project that names a library it does not hold is a project nobody can edit,
+        # and KiCad reports exactly that, so the file is copied in and registered.
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / 'mypart.kicad_sym'
+            source.write_bytes(b'(kicad_symbol_lib (version 20251024))\n')
+            out = Path(folder) / 'out'
+            written = kicad_sch.write_project(
+                model(libraries={'mypart': str(source)}), out)
+            table = (out / 'sym-lib-table').read_text(encoding='utf-8')
+            self.assertIn('(name "mypart")', table)
+            self.assertIn('${KIPRJMOD}/mypart.kicad_sym', table)
+            self.assertNotIn(str(source), table)
+            self.assertEqual((out / 'mypart.kicad_sym').read_bytes(),
+                             source.read_bytes())
+            self.assertEqual(written['library:mypart'].name, 'mypart.kicad_sym')
+
+    def test_a_project_naming_no_library_writes_no_table(self):
+        # Every other board in this repository resolves against the installed ones.  An
+        # empty table would be a claim that the project depends on nothing.
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / 'out'
+            written = kicad_sch.write_project(model(), out)
+            self.assertFalse((out / 'sym-lib-table').exists())
+            self.assertNotIn('lib_table', written)
+
 
 if __name__ == '__main__':
     unittest.main()

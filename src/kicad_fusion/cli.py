@@ -32,7 +32,6 @@ from .emit import kicad_pcb, kicad_sch, legacy_sch
 from .ir import kicad, spec
 from .ir.fusion import FusionArchive, FusionError
 from .libs import resolve
-from .libs.symbol_index import SymbolIndex
 from .synth import design
 from .verify import erc, parity
 
@@ -229,7 +228,7 @@ def _synth_sch(args):
         return EXIT_TOOLING
 
     try:
-        symbols = SymbolIndex()
+        symbols = resolve.symbol_index_for(loaded)
         result = resolve.resolve(loaded, symbols=symbols)
     except (resolve.ResolutionError, env.ConfigError, OSError, ValueError) as error:
         print(f'kfr synth: resolve: {error}', file=sys.stderr)

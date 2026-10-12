@@ -75,59 +75,86 @@ def _number(raw, default=0.0):
         return default
 
 
-def _points(node):
-    """Every drawable coordinate in a unit sub-symbol, in library space."""
-    for item in node:
-        if not isinstance(item, Node):
-            continue
-        if item.tag == 'rectangle':
-            for tag in ('start', 'end'):
-                found = child(item, tag)
-                if found is not None and len(found) >= 3:
-                    yield _number(found[1]), _number(found[2])
-        elif item.tag == 'polyline':
-            pts = child(item, 'pts')
-            for xy in children(pts, 'xy') if pts is not None else ():
-                if len(xy) >= 3:
-                    yield _number(xy[1]), _number(xy[2])
-        elif item.tag == 'circle':
-            centre = child(item, 'center')
-            radius = _number(value(item, 'radius'))
-            if centre is not None and len(centre) >= 3:
-                x, y = _number(centre[1]), _number(centre[2])
-                yield x - radius, y - radius
-                yield x + radius, y + radius
-        elif item.tag == 'arc':
-            for tag in ('start', 'mid', 'end'):
-                found = child(item, tag)
-                if found is not None and len(found) >= 3:
-                    yield _number(found[1]), _number(found[2])
+def _fill(a, b):
+    """Every cell in the box spanned by two cells."""
+    return {(x, y) for x in range(min(a[0], b[0]), max(a[0], b[0]) + 1)
+            for y in range(min(a[1], b[1]), max(a[1], b[1]) + 1)}
 
 
-def blocked_cells(definition, placement):
-    """The cells a placed part's body covers, as ``{(x, y)}`` grid cells.
+def _disc(centre, radius):
+    """Every cell within ``radius`` cells of ``centre``."""
+    span = int(radius) + 1
+    return {(centre[0] + dx, centre[1] + dy)
+            for dx in range(-span, span + 1) for dy in range(-span, span + 1)
+            if (dx * dx + dy * dy) <= (radius + 0.5) ** 2}
 
-    A wire crossing a symbol's outline is electrically nothing -- KiCad connects only
-    at endpoints and junctions -- but it makes the sheet unreadable, which is the only
-    thing this module is for.  So the body is an obstacle.
 
-    Pins count as part of the body: a wire that runs the length of a pin and past it
-    looks like a connection and is not one.
+def _line(a, b):
+    """Every cell a straight segment passes through, sampled at half-cell steps."""
+    span = max(abs(b[0] - a[0]), abs(b[1] - a[1]))
+    if not span:
+        return {a}
+    steps = max(2, span * 2)
+    return {(round(a[0] + (b[0] - a[0]) * i / steps),
+             round(a[1] + (b[1] - a[1]) * i / steps)) for i in range(steps + 1)}
+
+
+def _dilate(cells, rounds):
+    for _ in range(rounds):
+        cells = cells | {(x + dx, y + dy) for x, y in cells
+                         for dx in (-1, 0, 1) for dy in (-1, 0, 1)}
+    return cells
+
+
+def blocked_cells(definition, placement, margin=_BODY_MARGIN):
+    """The cells a placed part's *drawn body* covers, as ``{(x, y)}`` grid cells.
+
+    Rasterized from the symbol's own geometry rather than taken as its bounding box.
+    A box is wildly conservative for a small symbol, and the cost is not theoretical:
+    ``Connector:TestPoint`` is a circle 0.76 mm in radius sitting 3.3 mm above its pin,
+    so its box is five cells wide and five tall -- enough that two test lands 5.08 mm
+    apart on a ring each walled in the other's pin, and 148 of 196 nets had nowhere to
+    land.  The drawing was fine; the obstacle model was not.
+
+    Rectangles and circles are filled, because a wire through the middle of a body
+    looks like a connection and is not one.  Wires are stroked, not filled.
     """
-    points = []
     x, y = placement['x'], placement['y']
     angle, mirror = placement.get('angle', 0), placement.get('mirror')
-    for _, unit in definition.unit_nodes:
-        for lx, ly in _points(unit):
-            points.append(symbol_transform(angle, mirror, x, y, lx, ly))
-    if not points:
-        return set()
 
-    xs = [to_cell(px) for px, _ in points]
-    ys = [to_cell(py) for _, py in points]
-    left, right = min(xs) - _BODY_MARGIN, max(xs) + _BODY_MARGIN
-    top, bottom = min(ys) - _BODY_MARGIN, max(ys) + _BODY_MARGIN
-    return {(cx, cy) for cx in range(left, right + 1) for cy in range(top, bottom + 1)}
+    def at(px, py):
+        return to_cell(symbol_transform(angle, mirror, x, y, px, py)[0]),                to_cell(symbol_transform(angle, mirror, x, y, px, py)[1])
+
+    covered = set()
+    for _, unit in definition.unit_nodes:
+        for item in unit:
+            if not isinstance(item, Node):
+                continue
+            if item.tag == 'rectangle':
+                a, b = child(item, 'start'), child(item, 'end')
+                if a is not None and b is not None and len(a) >= 3 and len(b) >= 3:
+                    covered |= _fill(at(_number(a[1]), _number(a[2])),
+                                     at(_number(b[1]), _number(b[2])))
+            elif item.tag == 'circle':
+                centre = child(item, 'center')
+                if centre is not None and len(centre) >= 3:
+                    covered |= _disc(at(_number(centre[1]), _number(centre[2])),
+                                     _number(value(item, 'radius')) / PITCH)
+            elif item.tag == 'polyline':
+                pts = child(item, 'pts')
+                xy = children(pts, 'xy') if pts is not None else []
+                corners = [at(_number(p[1]), _number(p[2])) for p in xy if len(p) >= 3]
+                for a, b in zip(corners, corners[1:]):
+                    covered |= _line(a, b)
+            elif item.tag == 'arc':
+                corners = []
+                for tag in ('start', 'mid', 'end'):
+                    found = child(item, tag)
+                    if found is not None and len(found) >= 3:
+                        corners.append(at(_number(found[1]), _number(found[2])))
+                for a, b in zip(corners, corners[1:]):
+                    covered |= _line(a, b)
+    return _dilate(covered, margin) if covered else set()
 
 
 class _Router:

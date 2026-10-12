@@ -46,10 +46,10 @@ _FLOAT = re.compile(r'^-?\d+\.\d+$')
 
 _COMPONENT_KEYS = frozenset([
     'ref', 'value', 'symbol', 'mpn', 'hint', 'footprint',
-    'unit', 'rotate', 'mirror', 'near', 'supply',
-])
+    'unit', 'rotate', 'mirror', 'near', 'around', 'supply', 'merge_units'])
 _SELECTORS = ('symbol', 'mpn', 'hint')
-_TOP_KEYS = frozenset(['project', 'paper', 'seed', 'mpn_map', 'components', 'nets'])
+_TOP_KEYS = frozenset(['project', 'paper', 'seed', 'mpn_map', 'libs',
+                       'components', 'nets'])
 
 
 class SpecError(ValueError):
@@ -305,6 +305,12 @@ def _validate(spec, source):
     if not isinstance(spec['seed'], int) or isinstance(spec['seed'], bool):
         bad(f'seed {spec["seed"]!r} must be an integer')
     spec.setdefault('mpn_map', 'mpn-map.yaml')
+    spec.setdefault('libs', [])
+    if not isinstance(spec['libs'], list):
+        bad('libs must be a list of paths to KiCad symbol libraries')
+    for entry in spec['libs']:
+        if not isinstance(entry, str) or not entry.strip():
+            bad(f'each entry in libs must be a non-empty path, found {entry!r}')
 
     components = spec['components']
     if not isinstance(components, list) or not components:
@@ -316,11 +322,21 @@ def _validate(spec, source):
             bad(f'duplicate component ref {ref!r}')
         refs[ref] = entry
 
-    # A near: hint is a placement instruction, so it must name a real component.
+    # near: and around: are placement instructions, so each must name a real
+    # component.  A hint that names nothing is a layout the author asked for and did
+    # not get, which would otherwise pass silently as a merely ugly sheet.
     for ref, entry in refs.items():
-        target = entry.get('near')
-        if target is not None and target not in refs:
-            bad(f'{ref}: near {target!r} names a component that is not declared')
+        for key in ('near', 'around'):
+            target = entry.get(key)
+            if target is None:
+                continue
+            if not isinstance(target, str):
+                bad(f'{ref}: {key} must name a component')
+            if target not in refs:
+                bad(f'{ref}: {key} {target!r} names a component that is not declared')
+    for ref, entry in refs.items():
+        if 'merge_units' in entry and not isinstance(entry['merge_units'], bool):
+            bad(f'{ref}: merge_units must be true or false')
 
     nets = spec['nets']
     if not isinstance(nets, list) or not nets:
@@ -409,6 +425,7 @@ def spec_summary(spec):
         'paper': spec['paper'],
         'seed': spec['seed'],
         'mpn_map': spec['mpn_map'],
+        'libs': list(spec['libs']),
         'component_count': len(spec['components']),
         'net_count': len(spec['nets']),
         'terminal_count': sum(len(net['terminals']) for net in spec['nets']),

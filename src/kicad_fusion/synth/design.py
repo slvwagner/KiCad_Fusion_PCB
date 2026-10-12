@@ -16,8 +16,12 @@ Determinism is a property of the whole: same spec and same libraries give the sa
 model, therefore the same bytes.
 """
 
+import math
+from pathlib import Path
+
 from ..emit import kicad_sch
 from . import connect as connect_module
+from ..libs import redraw
 from . import partition as partition_module
 from . import place as place_module
 from . import quantize as quantize_module
@@ -139,16 +143,28 @@ def build_model(spec, resolution, symbols, paper=None):
     asked = terminals_of(resolution)
     resolution, flags = _with_flags(resolution, symbols)
     sheets = partition_module.partition(spec, resolution)
-    placements = place_module.place(sheets, resolution, paper=paper)
 
-    pins_by_ref = {}
+    # Definitions come first, because placement needs to know how big the hub is: a
+    # ring is only outside a part if it is drawn outside that part's *body*, and the
+    # body is a property of the symbol rather than of the spec.
     definitions = {}
-    for ref in sorted(placements):
+    for ref in sorted(resolution['components']):
         record = resolution['components'][ref]
         definition = symbols.get(record['lib_id'])
         if definition is None:
             raise DesignError(f'{ref}: {record["lib_id"]} is no longer in the libraries')
+        definition = redraw.for_component(record, definition)
         definitions[ref] = definition
+
+    placements = place_module.place(
+        sheets, resolution, paper=paper,
+        hub_reach=_hub_reach(resolution, definitions),
+        ring_anchors=_ring_anchors(sheets, resolution, definitions))
+
+    pins_by_ref = {}
+    for ref in sorted(placements):
+        record = resolution['components'][ref]
+        definition = definitions[ref]
         pins_by_ref[ref] = [pin for pin in definition.pins
                             if pin.unit in (0, record['unit'])]
 
@@ -203,6 +219,7 @@ def build_model(spec, resolution, symbols, paper=None):
         'wires': sorted(wiring['wires'], key=lambda item: (item['net'], item['key'])),
         'junctions': sorted(set(wiring['junctions'])),
         'labels': sorted(wiring['labels'], key=lambda item: (item['net'], item['key'])),
+        'libraries': {name: str(path) for name, path in sorted(_libraries(spec).items())},
     }
     report = {
         'project': spec['project'],
@@ -219,6 +236,110 @@ def build_model(spec, resolution, symbols, paper=None):
         'lib_symbols': len(model['lib_symbols']),
     }
     return model, report
+
+
+def _ring_anchors(sheets, resolution, definitions):
+    """``{follower ref: (px, py)}`` -- the hub pin, in cells, each follower should be
+    radially outward from.
+
+    This is the whole difference between a fanout that routes and one that does not.
+    Handing ring positions out in name order left a pin on one edge with the test land
+    diametrically opposite, so its wire had to get past every other wire; 164 of 196
+    nets came back unroutable.  Handing them out by angle was better but still wrong:
+    the ring is bigger than the part, so the wires spread as they leave and all the
+    bends land on the same column, where they overlap -- and overlapping is what the
+    router refuses, correctly, because in KiCad it is a short.
+
+    Matching *edge and fraction* instead makes every wire a straight line along one
+    axis, from its pin to a point radially beyond it.  Straight radial wires from a
+    convex outline cannot cross or lie along one another, so there is nothing left for
+    the search to get wrong.
+
+    A net may hold more than one of the hub's pins -- the part's ground is 19 balls, and
+    a supply is 9 -- because those balls are one node inside the package.  Each of them
+    still has its own land on the ring, so the pins are paired with the lands in the
+    order both were declared.  The spec numbers its lands in the symbol's own pin order,
+    so pairing in that order puts every land radially outward from the ball it serves,
+    which keeps the wires straight; which ball serves which land is otherwise a free
+    choice, ground being ground.
+    """
+    hubs = sorted({entry['around'] for entry in resolution['components'].values()
+                   if entry.get('around')})
+    if len(hubs) != 1:
+        return None
+    hub = hubs[0]
+    definition = definitions.get(hub)
+    if definition is None:
+        return None
+    pins = {pin.number: pin for pin in definition.pins}
+    declared = {pin.number: index for index, pin in enumerate(definition.pins)}
+
+    anchors = {}
+    for net in sheets['sheets'][0]['nets']:
+        mine = [t['number'] for t in net['terminals'] if t['ref'] == hub]
+        theirs = [t['ref'] for t in net['terminals'] if t['ref'] != hub]
+        if not mine or len(mine) != len(theirs):
+            continue
+        mine.sort(key=lambda number: declared.get(number, 0))
+        for number, ref in zip(mine, sorted(theirs, key=_ref_index)):
+            pin = pins.get(number)
+            if pin is None:
+                continue
+            # The pin's own library coordinate is already its offset from the part's
+            # origin -- but library y points up and the sheet's points down, so it is
+            # negated here.  Get that wrong and every land lands on the opposite side of
+            # the part from its pin, which is not an error the router can report: it just
+            # draws long wires that cross everything on the way, and eventually refuses.
+            anchors[ref] = (int(round(pin.at[0] / quantize_module.PITCH)),
+                            -int(round(pin.at[1] / quantize_module.PITCH)))
+    return anchors or None
+
+
+def _ref_index(ref):
+    """A reference as ``(its number, itself)``, so TP9 sorts before TP10."""
+    digits = ''.join(character for character in str(ref) if character.isdigit())
+    return (int(digits) if digits else 0, str(ref))
+
+
+def _libraries(spec):
+    """``{nickname: path}`` for the project libraries the spec names.
+
+    The sheet embeds every symbol it draws, so it opens and netlists without these --
+    but its symbols still name a library, and a project that names a library it does not
+    hold is a project nobody can edit.  KiCad says exactly that in ERC.  The spec already
+    has to say where its libraries are, for the resolver's sake; the emitter needs the
+    same answer, and it comes from the same place.
+    """
+    found = {}
+    for entry in spec.get('libs') or ():
+        path = Path(entry)
+        if not path.is_absolute() and spec.get('path'):
+            path = Path(spec['path']).parent / entry
+        found[path.stem] = path
+    return found
+
+
+def _hub_reach(resolution, definitions):
+    """How far, in grid cells, the widest hub's body reaches from its own origin.
+
+    Measured from the symbol's own geometry rather than assumed from the pin spread,
+    because the body is what a ring has to clear.
+    """
+    reach = 0
+    for ref, entry in resolution['components'].items():
+        if not entry.get('around'):
+            continue
+        definition = definitions.get(entry['around'])
+        if definition is None:
+            continue
+        points = []
+        for _, unit in definition.unit_nodes:
+            for lx, ly in redraw.body_points(unit):
+                points.append((lx, ly))
+        if points:
+            reach = max(reach, max(abs(x) for x, _ in points),
+                        max(abs(y) for _, y in points))
+    return int(reach / quantize_module.PITCH) + 1 if reach else 0
 
 
 def _symbol_entry(ref, placement, record, definition):
