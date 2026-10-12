@@ -205,3 +205,45 @@ like a finding, and each was one command away from being settled.
 4. **If a number is mine rather than a tool's, say so — or do not report it.**
 5. **When a tool refuses to answer** (missing calibration, ambiguous input), that refusal is the correct output.
    Do not substitute a guess for it.
+
+### Three more, from the end of the same session
+
+6. **A check that examines nothing is not a pass.** One verification reported *"member ids fresh: 0 new, 0
+   collide"* and printed PASS — it had found no ids at all, so the intersection was empty for the wrong reason.
+   Every check must report **the quantity it examined** (*"72 parts, max deviation 0.00046 mm"*, *"4 bundles
+   compared"*), so that a green tick cannot stand in for an empty set.
+7. **Log the work as it happens, through the documented wrapper** — `python -m tools.eventlog run --name … --
+   <cmd>`, or `hardware/tools/time_process.py --label … -- <cmd>`. Redirecting output to a `.log` captures the
+   transcript but emits no spans and reaches no database: an entire evening of agent runs, builds and fixes went
+   unrecorded that way, and the gap had to be logged as **unclassified** rather than reconstructed.
+8. **Report what was not done, not only what was.** The resolved-placement build stated plainly that moving the
+   pads left the agreed routing disconnected from them, and that only Fusion could confirm the import. That
+   disclosure is the difference between a handover and a hidden defect — demand it in the brief.
+
+## 10. The sentence comes after the command
+
+Section 9 named the failure — reading second. This session sharpened *where* it happens: **not when acting, but
+when explaining.** Four claims were made in answers and disproved by the very next command.
+
+| Claimed | The command that killed it |
+| --- | --- |
+| "The board embeds no libraries" | searched `drawing/library`; EAGLE 9.7 puts them at `drawing/board/libraries` — four were there |
+| "The placement is confirmed in Fusion" | Fusion **stored** the file (its export echoes the counts); it does not **render** it |
+| "Missing devicesets explain the empty board" | three of four boards used for review have zero devicesets too |
+| "The recorder import fails silently as a script" | ran it both ways; both logged to the database fine |
+
+Each was plausible, each was stated plainly, and each cost a correction. The pattern is specific, and therefore
+fixable: **the acting is careful; the explaining is not.**
+
+### The rule
+
+**A causal claim in an answer must already have been printed by a command.** If that command has not run, the
+answer says *"not established"* and names the test that would settle it — it does not offer the tidy story.
+
+Two corollaries:
+
+- **Storage is not working, and acceptance is not rendering.** A tool that accepts a file and re-emits it has
+  proved only that it holds the bytes. Only the reviewer's own eyes prove display.
+- **A refuted hypothesis is progress only if it is labelled as refuted where it was first claimed.** A review page
+  kept reading "leading suspect: devicesets" after the evidence had killed it. The page had to be amended, not just
+  the conversation.

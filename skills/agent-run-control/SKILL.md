@@ -133,4 +133,23 @@ Verified on 2026-10-12 against the live service: `session.board_variant` written
 (`JSON_EXTRACT(payload,'$.attributes.board_variant')` → `io16c-flex16`), and
 `summary --run-id … --name session.board_variant --group-by name,attributes.board_variant` returned
 `selected_events: 1` of 7 with the session scope. **Known gap:** `--all-sessions` combined with a `--name`-filtered
-grouping returned `groups: null` — per-run filtering and grouping worked.
+grouping returned `groups: null` — per-run filtering and grouping worked. The service is a background process, not
+a Windows service: **after a reboot it is not running and the page is simply dead** — `status` returns `null`;
+run `python -m tools.eventlog start` and it answers on `http://127.0.0.1:8768`.
+
+## 8. A causal claim in the report must be preceded by its test
+
+Four times in one session a tidy explanation was given in an answer and disproved by the next command: *"the board
+embeds no libraries"* (wrong XML path — EAGLE 9.7 nests them under `drawing/board/libraries`), *"the placement is
+confirmed in Fusion"* (that proved storage, not rendering), *"missing devicesets explain the empty board"* (three of
+four review boards have none either), *"the recorder import fails silently when run as a script"* (both invocations
+logged fine).
+
+The acting was careful; the explaining was not. Before a cause goes into a report, a handover or a page:
+
+1. **Run the command that decides it, and quote its output.** If it has not run, write **"not established"** and
+   name the test that would settle it — never the plausible story.
+2. **Storage is not working, and acceptance is not rendering.** A tool that accepts a file and re-emits it has
+   proved it holds the bytes, nothing more.
+3. **When evidence kills a claim already on a page or in a skill, amend the page.** A refuted suspect left standing
+   is worse than no suspect.
