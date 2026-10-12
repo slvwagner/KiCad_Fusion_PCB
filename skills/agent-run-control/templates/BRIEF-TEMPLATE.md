@@ -24,6 +24,12 @@ If the work changes placement, or any artifact the reviewer inspects:
 
 A changed placement without its snapshot and page is not reviewable.
 
+**The review page must carry the upload itself.** Put a **sticky header** on the page with the project name and a
+labelled download button for **each** file — the `.f3z` and the `.flbr` — showing its **size and sha256**. Then the
+reviewer takes the right files from the page they are already looking at, and can detect a wrong file by hash.
+Re-inject after every new upload; the injection must be **idempotent** (replace, never duplicate) and must pick up
+**whatever pair is newest**.
+
 ## 4. What it must not do
 
 Named prohibitions. At minimum: the rejected arrangement; relaxing a clearance, a DRC severity or a netclass;

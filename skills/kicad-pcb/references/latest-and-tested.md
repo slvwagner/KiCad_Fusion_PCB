@@ -114,3 +114,22 @@ The template is `BRIEF-TEMPLATE.md` in the `agent-run-control` skill, and the re
 it — including the single rule they all enforce:
 
 > **No sentence about an artifact that a command has not just printed.**
+
+## 7. The review page carries the upload, and errors are reproduced before they are repaired
+
+**A page without the download links is half a page.** The review page must carry a **sticky header** with the
+project name and a labelled download button for **each** file — the `.f3z` and the `.flbr` — showing its **size
+and sha256**. The reviewer then takes the right files from the page they are already reading, and can detect a
+wrong file by hash instead of by trust. Re-inject after every new upload: the injection must be **idempotent**
+(replace, never duplicate) and must pick up **whatever pair is newest**, so the page cannot drift behind the
+artifacts it points at.
+
+**When the reviewer reports an error, reproduce it before repairing it.** Ask for the evidence bundle, unpack it,
+and put the failing line or value in front of yourself **verbatim** — then find what *writes* the bad value and fix
+the **writer**, not only the output. Keep the fix minimal, verify it by showing the line clean and re-running the
+repo's own validators and `--verify-only`, and **never claim the consumer application will accept it** — only that
+application can confirm that. Report what was verified and what remains for the reviewer to test.
+
+A worked case: a Fusion library failed with `line 123: unknown attribute 'urn' in tag <library>`. The bytes were
+identical to an upload that had already been accepted, so the defect had shipped repeatedly — the tell was that
+the library hash never changed across bundles.
