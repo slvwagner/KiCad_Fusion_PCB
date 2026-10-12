@@ -132,6 +132,18 @@ placement, 4/6-layer stackups.
 > an undriven `power_in` pin passes netlist parity and fails ERC, so a supply net with
 > no `power_out` gets a `PWR_FLAG`.
 
+> **Scaled, 2026-10-12.** `boards/rt1062/` — 196 balls, 196 lands, 197 parts, 164 nets
+> — runs the same path: KiCad's netlister agrees on all 392 terminals and 196 of 196
+> nets route. Three things had to be learned to get there, all in `docs/findings.md`
+> under "A 196-ball fanout": a ring land's rotation is the opposite of the obvious one
+> (point its lead *back* at the part, or its own body walls off its connection point,
+> which reads exactly like congestion); `merge_units` must take the `hide` flag off the
+> pins it draws, because a hidden pin is one KiCad connects by name rather than by the
+> wire; and nets group by **pin name**, not by ball, because 196 balls are 164 nodes.
+> ERC here is deliberately not clean — the part's library types all 48 supply balls
+> `power_out`, so an honest netlist makes KiCad report `pin_to_pin` 31 times, and
+> re-typing the part to clear that would be editing the thing under test.
+
 **Resolver** (`libs/symbol_index.py`): index 223 global `.kicad_sym` + project libs;
 parse with `ir/sexpr.py`; **chase `extends` chains** — verified 170 of 223 libraries
 use them, and a resolver that ignores `extends` reports *zero pins* for three-quarters

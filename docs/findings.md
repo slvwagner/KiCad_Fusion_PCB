@@ -419,3 +419,209 @@ records the hashes, so they are checkable:
 |---|---|
 | `hardware/tools/grid_multilayer_routes.py` | `96fb15a333781f14902f557de89cb8b16e643412ad1e43314ffca308eb6025bb` |
 | `hardware/tools/route_supply_fanouts.py` | `b190c1cc99d602eda95577cd20c4e1ff510e7ce5b288b0692aa638946be158de` |
+
+## A 196-ball fanout: the land's body belongs on the outside of the ring
+
+The first board that is not a toy.  `boards/rt1062/rt1062.yaml` brings every ball of an
+NXP MIMXRT1062DVJ6B (196 pins, eleven units) out to its own test land, the lands on a
+ring around the part.  `kfr synth sch` on it: **KiCad's netlister agrees with the spec on
+all 392 terminals**, and 196 of 196 nets route.  Getting there cost three bugs, one of
+which took a measurement to tell apart from congestion.
+
+### The rotation of a ring land is the opposite of the obvious one
+
+Symptom: 16 of 196 nets came back unroutable, every one of them failing from a hub pin
+on the part's **right and bottom** edges, and every failure reported as coming from the
+*escape cell* of the hub pin -- the far end of its launch -- rather than from the land.
+
+Every one of those 16 nets **routed perfectly well on its own**.  That is the whole
+diagnosis: congestion and geometry are indistinguishable from the router's message, so
+the experiment that separates them is to route the failing net alone and see whether it
+still fails.
+
+With the failure reproduced at the moment it happens (`wire.route` over the first
+127 nets only, then read the occupancy back), the corridor was clear except for five
+cells:
+
+    nets occupying the straight corridor (x 288..332, y 155 +-1):
+       GPIO_SD_B1_04   3 cells  e.g. [(326, 154), (326, 155), (326, 156)]
+       ... 16 more, one column each, marching 311..326 ...
+       VSS_G7         25 cells  e.g. [(288, 155), (289, 155), ...]
+    blocked (part bodies) on the corridor: [(327,155) .. (331,155)]
+
+The marching column is **harmless** -- those are wires crossing the corridor, and a
+crossing is legal in KiCad.  The five blocked cells are not: they are the **land's own
+body**, sitting between its pin and the part.  `x = 332` is the land's pin, so its body
+covered `327..332`, walling off the last five cells of the only approach, and the land's
+own launch path ran out the far side.
+
+Why.  A pin's lead leaves in the direction **away from its body**, so `OUTWARD[angle]` is
+the way out of the symbol.  The ring code chose each land's rotation from the direction
+its wire should leave in -- outward, away from the part -- which puts the body **inward**,
+on top of the corridor its own wire has to arrive by.  Turning the land the other way
+round (the lead points back *toward* the part, the body sits outward) makes every wire a
+straight run to a free corridor.  All 196 route.
+
+    -            angle = 270 if px < 0 else 90      (right column, left column)
+    -            angle = 180 if py < 0 else 0       (top row, bottom row)
+    +            angle = 270 if px > 0 else 90
+    +            angle = 180 if py > 0 else 0
+
+**Generalisation.** The land is not special; this is the ordinary "which way is out"
+error, and it is invisible because the sheet still loads, still netlists, and still
+routes *most* nets.  A ring layout that puts bodies inward is the same mistake as a
+decoupling cap drawn with its body over the wire, and the router's refusal to route is
+the only symptom either way.
+
+### Merging units must also un-hide the pins it draws
+
+A library hides the balls it expects to be wired by convention rather than drawn: the
+RT1062 hides **31 of its 32 ground balls**.  `merge_units` repositions pins but used to
+copy every child of the source pin node, `(hide yes)` included.  ERC then reported, for
+each of them, `ground_pin_not_ground` -- and the report said `Hidden pin N5`, which is
+how the flag was found.
+
+Taking the flag off is not cosmetic.  A hidden pin is one KiCad connects **by name**,
+not by the wire the sheet draws to it -- which is exactly the silent-net-merge hazard
+`docs/plan.md` warns about, except that the pinned stock libraries contain none of them
+and this project library contains 31.  The name and number `(hide yes)` inside the pin's
+`(effects ...)` are stripped with it: a fanout whose pin numbers are invisible is a
+fanout nobody can check by eye.
+
+Measured after the change, same run otherwise: the ERC item text goes from
+`Symbol U1 Hidden pin N5 [VSS, Power output, Line]` to `Symbol U1 Pin N5 [VSS, Power
+output, Line]`, and the warning count is unchanged -- see below for what it really was.
+
+### Nets are grouped by pin name, because 196 balls are 164 nodes
+
+The symbol declares 196 balls under **164 distinct names**.  Every duplicate is a supply
+or ground ball: 19 `VSS`, 9 `VDD_SOC_IN`, 3 `NVCC_GPIO`, and five pairs.  Those balls are
+one node inside the package, so a fanout that gives each its own net is asserting a
+topology the part cannot have.
+
+Two measurements settled how to write the grouped net list:
+
+- **KiCad's ground rule matches a name pattern, and `VSS` is not in it.**  Renaming one
+  offending net from `VSS_N5` to `GND` removed exactly that one warning; renaming it to
+  `VSS` did not.  So `GND` is the name, not the ball's own function name.
+- The names it *does* accept include `DCDC_GND`, which is left alone and is accepted.
+
+The placer then has to pair each of a net's lands with one of that net's balls.  It does
+so **in the order both were declared**, which is free: the spec numbers its lands in the
+symbol's own pin order, so pairing in that order puts every land radially outward from
+the ball it serves and the wires stay straight.  Which ball serves which land is
+otherwise a free choice -- ground being ground.
+
+`boards/rt1062/make_spec.py` writes the spec from the symbol, which is the only way a
+196-land list should exist.  It was not in the repository before; the file header used to
+point at a `README.md` that did not exist.
+
+### Open, and for a human: `power_out` on a ground ball
+
+The RT1062's library types **every one of its 48 supply balls `power_out`**, hidden, and
+the extraction is faithful -- the source blob hashes the same at both the recorded
+commit and the sibling's current HEAD.
+
+With the ground balls honestly on one net, ERC reports **31 `pin_to_pin` violations** --
+62 items, since KiCad names both pins of each and each is a place a reader has to look:
+"Pins of type Power output and Power output are connected".  The per-ball alternative
+reports **19 `ground_pin_not_ground` warnings** instead.  No net name satisfies both,
+because the two rules are about the same mis-typing from opposite ends: a ground ball is
+not a power *output* -- a chip consumes its ground, it does not drive it, and KiCad's own
+stock libraries type a chip's supply pins `power_in`.
+
+**The board is built grouped**, because grouping states a truth and the per-ball split
+states a falsehood.  Re-typing the part's supply balls to `passive` would clear all 31
+violations and is a one-line change to a board file -- and it is deliberately **not**
+made here.  Editing the thing under test until the check goes green is what `AGENTS.md`
+forbids, and whether this part's supply balls should be `passive`, `power_in`, or left
+alone is a decision about the vendor's library that a human makes.  The finding is
+recorded so the decision is made rather than inherited.
+
+`tests/test_fanout_slice.py` pins the whole ERC surface for exactly this reason: not
+"ERC is clean", which it is not and would be a lie, but the exact set of findings, so the
+board can drift neither into more (a regression) nor into fewer without somebody
+noticing and saying so.
+
+**There is a precedent, and it went the same way.**  The sibling checkout's accepted MCU
+page reaches the same 164 by collapsing the duplicate balls *in the symbol* rather than
+in the net list -- "164 logical pins representing all 196 physical balls, including 42
+separately identified, unconnected pins" -- and shipped with **119 ERC findings against
+135 in its baseline**, recording that "rules were not disabled to obtain a pass".  Two
+independent routes to the same node count, and the same refusal to make the count
+clean by editing something.  Which of the two mechanisms is better is an open question:
+theirs changes the part, ours changes only the drawing.
+
+### The emitted project carries the libraries it names
+
+`lib_symbol_issues`: "The current configuration does not include the symbol library
+'rt1062'".  The sheet embeds every symbol it draws, so it loads, netlists and
+ERC-checks with no library present -- but a project that names a library it does not
+hold is a project nobody can edit, and KiCad says so.  `write_project` now copies each
+`libs:` entry into the output directory and writes the `sym-lib-table` that registers
+its nickname under `${KIPRJMOD}`.
+
+That turns one warning into another, and the second is the more honest of the two:
+`lib_symbol_mismatch` -- "Symbol 'NXP_MIMXRT1062DVJ6B' doesn't match copy in library
+'rt1062'".  It is true.  The sheet draws the part **redrawn**, one unit instead of
+eleven, so the embedded copy genuinely differs from the library's.  A reader who wants
+the vendor's eleven-unit original is told where it is, and is told that updating the
+symbol from it would replace the merged drawing.
+
+### The routing no longer depends on the order the spec lists its nets in
+
+The 16 failures were *caused* by greedy order, so the obvious next move was to make the
+order better -- the sibling's PCB fanout doctrine says exactly that ("route difficult
+ports before easier interconnects; a greedy rejoin pass closed previously available
+corridors").  Before building it, the premise was measured: the same 164 nets were routed
+under eleven orders -- as listed, reversed, alphabetical, widest-span-first,
+narrowest-span-first, most-terminals-first, and five shuffled seeds.
+
+    as the spec lists them     routed= 164 unrouted=  0
+    reversed                   routed= 164 unrouted=  0
+    shuffled (seed 0..4)       routed= 164 unrouted=  0     (all five)
+
+**Every order routes all 164.**  The rotation fix did not merely rescue 16 nets; it left
+the annulus with enough slack that no greedy order can close a corridor, and the result
+is a property of the design rather than of the file's line order.  So the reordering pass
+is **not built**: it would be machinery with no demonstrated need, guarding a dependency
+that measurement says is not there.
+
+That is worth stating as a pattern, because the tempting inference was the wrong one.
+"Sixteen nets failed, so improve the order" reads as a diagnosis and is only a symptom --
+the same symptom a land's own body in the corridor produces.  `tests/test_fanout_slice.py`
+now asks the question on purpose, by rebuilding the board with the net order reversed and
+requiring the same routed count, so the answer cannot quietly change back.
+
+### What the drawing is, and what it is not
+
+A2 sheet; 197 parts; 164 nets; 658 wires; 196 labels; 197 embedded symbols.  196 lands
+on the ring, one per ball, each wired to the ball it serves.  Deterministic: same spec
+and libraries, same bytes.
+
+**The text is illegible, and cannot be made legible.**  A land carries three strings --
+its value, its reference and its net label -- and the net names run to fifteen
+characters, about 19 mm.  At the 2.54 mm pitch the lands inherit from the part's own
+balls that is a 7x overlap; even at the 5.08 mm pitch a ring could be spread to it is
+still 3.7x.  Covering 196 named lands at a legible pitch needs roughly 4 m of ring, and
+no sheet is that size.  Legible output here means fewer strings per land, or a
+hierarchy, and both are presentation decisions this milestone has no basis for.  It is
+the "correct but unusable" risk `docs/plan.md` names, showing up exactly where it said
+it would -- outside the correctness path, and therefore not a defect in it.
+
+**It is a named failure mode with no detector, and that is a gap worth naming.**
+Sibling doctrine states the rule plainly -- "a clean electrical geometry audit is not a
+text/graphic collision check" -- so this project knows the failure exists and has nothing
+that reports it.  `docs/plan.md` says an entry in the check registry with no runnable
+detector is a bug, and this one is prose only.  The honest fix is not to shrink text until
+it fits, which the same doctrine forbids, but to decide what a land should carry: the net
+label is load-bearing (drop it and KiCad auto-names the net, so parity fails), and the
+land's value is the same `TestPoint` on all 196 and carries nothing.  Which of the three
+strings survives is a presentation decision, and it is the same shape of decision as the
+pin typing above -- one a human makes, not one the pipeline makes quietly.
+
+Two further options were considered and not taken, both because they add machinery
+without a measured need: spreading the lands along the ring at 5.08 mm (L-shaped wires
+instead of straight ones, halving the overlap from 7x to 3.7x -- still illegible, and it
+would reintroduce the bend-collision problem the straight radial layout was chosen to
+avoid), and moving 196 lands onto sheets of their own (a hierarchy, which is Phase 6).

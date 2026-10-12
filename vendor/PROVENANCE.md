@@ -151,6 +151,47 @@ the target is Phase 6 rather than the current milestone.  And both carry a
 project-specific routing profile (layer order, reserved return layers, power
 corridors) that must be parameterised rather than copied.
 
+### Skill prose and helper scripts, surveyed against the fanout
+
+Read while building `boards/rt1062/`, and **not** taken.  Each is listed with what
+it holds and why it was left, so a later reader does not have to survey it again.
+Hashes are sha256 as of the `wagniusMotion` revision `76bb1238` (`2026-10-12`);
+the `MotionController_teensy_4.1` files were re-read at the commit pinned at the
+top of this file.
+
+| Source | sha256 | Holds | Left because |
+|---|---|---|---|
+| `wagniusMotion/hardware/skills/kicad-pcb/references/schematic-presentation.md` | `c81e98e132cad821` | User's review preferences for text rotation, anchors, flags and parallel-part banks | Every rule is about *moving an annotation to a clear space*.  At 196 lands there is no clear space to move to, so the rules do not compose.  One line is worth keeping in view anyway: "a clean electrical geometry audit is not a text/graphic collision check" -- see `docs/findings.md` |
+| `MotionController_teensy_4.1/.../references/mcu-exterior-fanout.md` | `b463c245d330518b` | PCB ball escape: via access, retained returns, cut tails, feeds | Board copper, not schematic drawing.  One line transferred: "route difficult ports before easier interconnects" -- measured and found *not* needed here, `docs/findings.md` |
+| `wagniusMotion/hardware/skills/bga-fanout/SKILL.md` (+ `references/verified-escape-strategy.md`) | `22a1cf9d86f8ac66` | The solved ball-grid escape, as a runnable skill | Same domain as the two `synth/route_pcb.py` candidates above, and it depends on them.  Phase 6 |
+| `wagniusMotion/.../references/routing-practice.md` | `a17d91478a790f4c` | 576 lines of routing doctrine | Mostly copper.  Re-read when `synth/route_pcb.py` is built, not before |
+| `MotionController_teensy_4.1/hardware/tools/place_mcu_spare_testpads_20261011.py` | `b98258db981c7edd` | Candidates on a Chebyshev ring around a via, nearest first, each accepted only by an exact clearance check | The pattern -- search proposes, exact checks dispose -- is already in `docs/findings.md`.  Its geometry is board vias, and the schematic form of it was measured unnecessary: the ring's order-independence result |
+| `MotionController_teensy_4.1/hardware/tools/sch_grid_quantize.py` | `e851ea6d50d52f4e` | 1051 lines of grid quantisation | Larger than `synth/quantize.py` and does the same job for one project.  Re-read if quantisation ever needs to handle more than a right angle |
+| `MotionController_teensy_4.1/hardware/tools/repeated_placement.py` | `225e1a7bc6eb3fa4` | Repeating a placement across instances | 72 lines; our placement is a function of the partition and is already deterministic.  Nothing to add |
+
+### Board data extracted from that checkout
+
+Not code, and not vendored: a part, copied out of the sibling's symbol library so
+that `boards/rt1062/` can name it.  It is board data, it lives with the board, and
+it is recorded here because a borrowed artifact with a hash is checkable and one
+without is not.
+
+| Source | Here | Source sha256 |
+|---|---|---|
+| `hardware/internal/native-rt1062/linked-kicad-2026-10-08/load-repair/before/wagniusMotion.kicad_sym` | `boards/rt1062/rt1062.kicad_sym` | `9804f42e3f6c6228` |
+
+The source blob hashes the same at the commit pinned at the top of this file and
+at the sibling's current `HEAD`, so the row is stable across both.  Copied
+**verbatim**: the symbol as it stands, eleven units and all, with its pins hidden
+where the original hides them.  What this repository changes about it, it changes
+at emission, in the sheet's embedded copy -- see `libs/redraw.py` and
+`docs/findings.md`.  The library's own pin typing is a separate question, left
+open there on purpose.
+
+`boards/rt1062/rt1062.kicad_sym` hashes to `cc21530b8df8daa8`, which differs from
+the source only because the extract carries one symbol where the source library
+carries a board's worth.
+
 ## Deliberately not carried over
 
 - **The ~290 campaign scripts.** `route_*_2026*`, `apply_*`, `diagnose_*`,

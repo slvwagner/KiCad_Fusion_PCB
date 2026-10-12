@@ -22,6 +22,14 @@ gate with named clauses, where anything we cannot actually verify is reported as
   A net the router refuses is connected by a name label instead of a wire, so it is
   drawn worse rather than connected wrong. See "the acceptance slice" in
   `docs/findings.md`.
+- `boards/rt1062/` — **the fanout.** A 196-ball NXP MIMXRT1062DVJ6B with every ball
+  brought out to its own test land, the 196 lands on a ring around the part, each wired
+  to the ball it serves. KiCad's netlister agrees with the spec on all 392 terminals and
+  196 of 196 nets route. Generated from the symbol by `boards/rt1062/make_spec.py`.
+  ERC is **not** clean here, and deliberately: the part's library types all 48 of its
+  supply balls `power_out`, so grouping them onto the one node they physically are
+  makes KiCad report `pin_to_pin` 31 times. See "A 196-ball fanout" in `docs/findings.md`
+  for why that is left for a human rather than edited away.
 - `kfr resolve` — resolve a spec's parts to KiCad library symbols, reporting every
   candidate it rejected and why. 23,892 symbols across 223 libraries, `extends`
   chains followed.
