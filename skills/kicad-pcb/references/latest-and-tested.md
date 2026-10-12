@@ -1,6 +1,6 @@
 # Always run the tests, and hand over only the latest
 
-Two rules, both learned on real uploads. Mirrored from the sibling repo's knowledge layer.
+Two rules, both learned here by breaking them on real uploads.
 
 ## 1. Run the artifact's checks BEFORE it leaves your hands
 
@@ -11,32 +11,106 @@ it** — the recipient cannot see the difference, and a bundle that imports wron
   `build_fusion_import_bundle.py`, `check_eagle_consistency.py` (schematic vs board), `check_native_drc.py
   --cli`, `audit_fusion_airwires.py --source-archive … --candidate … --output …`.
 - **A check that fails for an unrelated reason still means "not verified".** A validator pinned to a retired
-  naming rejects every current set. That is a finding about the validator — and it is still not a pass.
+  naming (`MotionController_Teensy41.*` against today's `wagniusMotion.*`) rejects every current set. That is a
+  finding about the validator — and it is still not a pass.
 - **Copy fidelity is not content validity.** A sha256 match proves the bytes travelled; it says nothing about
   whether the design is self-consistent.
-- **Verify what the file actually is before choosing the check.** A Fusion-format `.fsch` begins `PK\x03\x04`
-  (a ZIP), not EAGLE XML — an EAGLE-XML tool reading it fails on line 1, and the failure looks like a corrupt
-  design rather than a wrong file type.
-- **Withdraw anything that fails — from every place it was placed**, including the Desktop, so the next person
-  cannot upload it by mistake.
+- **Verify what the file actually is before choosing the check.** `wagniusMotion.fsch` begins `PK\x03\x04`:
+  a ZIP in Fusion's format, not EAGLE XML. Any EAGLE-XML tool reading it fails on line 1, and the failure
+  looks like a corrupt design rather than a wrong file type.
+- **Withdraw anything that fails — from every place it was placed**, including the Desktop, so the next
+  person cannot upload it by mistake.
+
+Worked example: a `SCH/BRD/FLBR` trio was assembled from the newest board and offered as an upload. Running the
+checks showed the EAGLE route is dead in this repo — there is no EAGLE `.sch` to pair with the board, and the
+bundle validator is pinned to retired naming — so the trio was invalid and was withdrawn. The only valid
+handoff is the `.f3z` produced by the gated publisher.
 
 ## 2. Hand over the LATEST state, never a stale file
 
 Handing over yesterday's file when tonight's exists is a defect the recipient cannot see. Before offering a
 file:
 
-- **Name which state it contains** — revision, commit, date — in the message, not only in the filename.
+- **Name which state it contains** — revision, and commit when it matters — in the message, not only in the
+  filename.
 - **Say what is unverified about it**, explicitly, every time.
 - **If the latest state cannot yet be packaged** — a gated publisher, an open DRC finding — say that, rather
   than substituting the previous artifact and calling it the latest.
-- **If an older file is the only valid one, say so and say why the newest is not available yet.**
+- **If an older file is the only valid one, say so and say why the newest is not available yet.** The
+  recipient's whole reason for asking is to get the current design.
 
-A file one revision behind is a wrong answer to "give me the latest", even when it is the only validated one.
+A file that is one revision behind is a wrong answer to "give me the latest", even when it is the only
+validated one.
 
 ## 3. Give the full path and the filename, every time
 
 Every file you offer comes with its **absolute path and exact filename, in the message** — not a directory,
 not a description, not "it's in the Fusion folder". Write paths so they can be pasted straight into a file
-dialog, and where a name contains spaces, spell it out in full. Include the size, and a hash when the recipient
-might want to confirm the copy. The recipient should never have to ask *where is it* — and when a file has been
-withdrawn, say where it was removed from, so absence is never mistaken for a mistake.
+dialog, and where a name contains spaces, spell it out in full rather than abbreviating or quoting it.
+Include the size, and a hash when the recipient might want to confirm the copy. The recipient should never
+have to ask *where is it* — and when a file has been withdrawn, say where it was removed from, so absence is
+never mistaken for a mistake.
+
+## 4. Show both files: the archive AND its library
+
+A Fusion upload is a **pair**. Name both — the `.f3z` **and** the `.flbr` library — each with its full path,
+filename, size and hash.
+
+- **A matching library is part of the deliverable.** A library from an older revision is worse than none: it
+  imports against the wrong symbols. If it is unchanged from the last accepted upload, **say so explicitly**
+  rather than leaving the recipient to guess whether they need one.
+- **If an archive is genuinely self-contained, say that too.** A Fusion `.f3z` carries `.fbrd`, `.fsch`,
+  `.fprj` and `.f3d` with the schematic's symbols inside it, so the `.f3z` route needs one file — while the
+  older `SCH/BRD/FLBR` route needs the library alongside. The recipient has to know whether to upload one file
+  or two.
+- **Prove the archive is fresh** when a stale one is in circulation: compare the member inside it (a `.fbrd`
+  that grew by the size of the new copper), and the archive hash, against the previous bundle.
+- **Never rename a library to look like it pairs with a newer board.** If the bytes are unchanged, say the bytes
+  are unchanged.
+
+## 5. Steering a long run, and the worktree trap
+
+**Never relaunch a headless agent to change an instruction.** A relaunch re-reads the agent's entire context. On
+this project that was repeated a dozen times in one evening, and the user noticed the token bill before the agent
+noticed the pattern. Put a **control file** in the brief instead:
+
+> At every milestone, and before you finish, re-read `AGENT-CONTROL.md` and follow anything new in it.
+
+Steer by appending directives — `FINISH`, `PRIORITY:`, `STOP:`, `UPLOAD` — and keep the reserved vocabulary in
+that file. Changing course then costs nothing: no kill, no relaunch, no context re-read.
+
+**The worktree trap — the highest-value lesson in this file.** Agents build in isolated worktrees; the repo's
+tooling reads the main checkout. So every refresh succeeds against a state that never contained the work: the page
+renders, the validator passes, `*_hashes_match: true`, and the artifact is two hours old. Every stale artifact
+this project produced traced to this. Before believing a "refreshed" artifact, confirm by **timestamp and hash**
+that the inputs the tool reads carried the new work — never by the tool's exit code.
+
+**A handover is a block, not a summary.** Every run ends with: the revision and its hash; the archive, library and
+manifest with sizes and hashes; **each test with PASS/FAIL and the artifact proving it**; the self-verifying
+snapshot; what the artifact contains and what it does not; and the freshness proof against every previous bundle.
+A run that ends without it is not finished, even if it exited 0.
+
+**Verify the artifact yourself before anyone sees it.** The decisive check is that the member inside the bundle
+matches the source it claims — counted, not asserted. `D:\Projects\_routing-par\verify_handoff.py` does this for
+board bundles (member counts, freshness vs every previous bundle, claimed-board match, companions, evidence,
+snapshot self-test). Exit 0 means present it; any failure means present the failed check instead of the file.
+
+**Container formats lie to keyword counts.** A Fusion `.fbrd` is a nested ZIP of binary blobs, so searching for
+`polygonpour` returns zero whatever the board holds — two agents reported different polygon counts for the same
+file that way. Unwrap the container, or use the repo's own reader, before drawing any conclusion.
+
+## 6. The review gate, and the brief template
+
+**A placement change is a review gate.** Apply the placement, then **before routing**: take a snapshot whose
+`verification.json` passes, render the review page, and **print both paths** — then route. The reviewer inspects
+the arrangement while routing runs, so a disagreement surfaces in minutes instead of after an upload.
+
+**A brief is not ready to launch until it answers eight things**, because a missing one is how each mistake got
+through: the deliverable (one artifact, named) · the arrangement it must carry **by name** · the review gate · the
+prohibitions · the **named** test list · the proof (counted inside the artifact, fresh against every previous
+bundle, `verify_handoff.py` exit 0) · the handover block · the control-file line.
+
+The template is `BRIEF-TEMPLATE.md` in the `agent-run-control` skill, and the reasoning behind each section is in
+it — including the single rule they all enforce:
+
+> **No sentence about an artifact that a command has not just printed.**
