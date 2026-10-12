@@ -87,5 +87,26 @@ timestamp and hash — never by the tool's exit code.
 - Letting an agent's summary stand in for the artifact — count something inside the file.
 - Judging a bundle by its filename: a renamed older archive is indistinguishable from a fresh one. Compare member
   hashes.
-- Believing a keyword count inside a container format: a Fusion `.fbrd` is a nested ZIP of binary blobs, so
-  searching for `polygonpour` returns zero whatever the board contains. Unwrap it, or use the repo's own reader.
+- **Guessing a container's format instead of finding its reader.** A Fusion `.fbrd` looks like an opaque nested ZIP
+  and a keyword search inside it returns nothing useful — but the repo's own `fusion_native_io.read_archive()`
+  parses it into real XML. The `.f3z` was declared "binary blobs, unreadable" on that basis, and the declaration was
+  wrong: the agreed placement was inside the file the whole time. **Grep the repo for a reader before concluding a
+  file cannot be read.**
+
+## 6. Read before you write — the rule that would have prevented most of this
+
+Seven times in one session, work was done before reading what already answered it: a hand-written placement
+legaliser beside an existing `place_mine.py`; a "cannot be read" claim beside an existing reader; an invented
+status value beside the printed list of valid ones; a hand-opened span beside the documented `run` and
+`time_process.py` wrappers; two invented measurements beside the repo's own recorded rule.
+
+1. **Grep the repo for the capability before writing a tool.** It usually exists, and its checks are the ones the
+   reviewer already trusts.
+2. **Verify the file that ships, not the file beside it.** A placement was "verified" on the source board while the
+   deliverable was the archive — which is exactly how uploads the reviewer rejected were produced.
+3. **If a number is yours rather than a tool's, say so — or do not report it.** An invented figure is a story that
+   feels like a finding.
+4. **A tool's refusal is an answer.** When a measurer declines for want of calibration, that is the correct output;
+   never substitute a guess for it.
+5. **Time external processes the documented way** — `python -m tools.eventlog run --name … -- <cmd>`, or
+   `hardware/tools/time_process.py` — rather than hand-opening a span.

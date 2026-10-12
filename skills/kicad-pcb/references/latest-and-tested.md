@@ -177,3 +177,31 @@ first and then treating my own invention as evidence.
 
 > Read the tool, the data and the artifact before writing anything. If a number is mine rather than a tool's,
 > say so — or do not report it.
+
+## 9. The failure mode, named once
+
+Seven times in one session the same thing happened: **work was done before reading the thing that already
+answered it.**
+
+| Done first | Already existed |
+| --- | --- |
+| A hand-written placement legaliser | `place_mine.py` — resolves interferences and records its own check |
+| "The `.fbrd` is binary blobs, unreadable" | `fusion_native_io.read_archive()` — it parses to XML |
+| "The placement is verified" | The artifact is the **archive**; the source board is a neighbour, not the deliverable |
+| "57 pad overlaps" / "43 overlaps" / a 0.30 mm rule | The repo's rule is **0.15 mm**, recorded in `my-placement.json["checks"]` |
+| `--status incomplete` | The valid set (`ok/failed/timeout/cancelled/rejected`), printed one line above |
+| A hand-opened span for an external process | `python -m tools.eventlog run --name … -- <cmd>`, or `hardware/tools/time_process.py` |
+| Killing and relaunching the agent | The control file |
+
+**My reasoning is not evidence. The repo, the file and the tool are.** Every invented figure was a story that felt
+like a finding, and each was one command away from being settled.
+
+### The practice, in order
+
+1. **Grep the repo** for a capability before writing a tool. It usually exists, and its checks are the ones the
+   reviewer already trusts.
+2. **Read the artifact with the reader the repo provides** — never with a guess about its format.
+3. **Verify the file that ships**, not the file next to it.
+4. **If a number is mine rather than a tool's, say so — or do not report it.**
+5. **When a tool refuses to answer** (missing calibration, ambiguous input), that refusal is the correct output.
+   Do not substitute a guess for it.
