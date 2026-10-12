@@ -1,0 +1,212 @@
+<!doctype html>
+<!-- Skeleton for an agent-generated design review page.
+     The renderer replaces the model marker on its own line inside the script below.
+     Everything the page claims comes from that blob, which comes from files with
+     hashes - never computed in the browser. -->
+
+<!-- Do NOT repeat the marker text in a comment: a blanket replace would inject the
+     whole data blob here too. -->
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DESIGN · review</title>
+<style>
+:root{color-scheme:dark;font:15px/1.5 system-ui,sans-serif;background:#111820;color:#e3ecf5}
+*{box-sizing:border-box}body{margin:0}
+header{padding:22px 30px 18px;border-bottom:1px solid #324252;background:#18232e}
+h1{font-size:26px;margin:5px 0}p{margin:8px 0;color:#acbdcb}
+.eyebrow{letter-spacing:.15em;font-size:11px;color:#6adecf}
+.badges{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.badge{padding:3px 10px;background:#263646;border:1px solid #3f5668;border-radius:14px;font-size:12px}
+.amber{color:#ffd28e;border-color:#7a623c}.green{color:#87e6b1}
+main{padding:20px 30px}
+.layout{display:grid;grid-template-columns:minmax(440px,1.7fr) minmax(285px,1fr);gap:18px}
+.panel{background:#17212b;border:1px solid #324252;border-radius:12px;overflow:hidden}
+.panelhead{padding:15px 18px;border-bottom:1px solid #324252}
+.tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0}
+button,select,textarea,input{font:inherit;color:inherit;background:#243340;border:1px solid #496074;border-radius:6px;padding:6px 9px}
+button{cursor:pointer}
+svg{display:block;width:100%;background:#101a22;touch-action:none}
+.board{height:min(70vw,780px);min-height:400px}
+.body{stroke-width:.07;fill-opacity:.16}
+.pad{stroke-width:.02;fill-opacity:.85}
+.ref{font:.67px system-ui;fill:#e1e9ef;text-anchor:middle;paint-order:stroke;stroke:#101a22;stroke-width:.17;pointer-events:none}
+.muted{opacity:.3}.legend{display:flex;flex-wrap:wrap;gap:14px;padding:12px 18px;font-size:12px}
+#tooltip{position:fixed;display:none;pointer-events:none;background:#0d151d;border:1px solid #496074;border-radius:8px;padding:8px 10px;font-size:12px;z-index:9}
+</style>
+
+<header>
+  <div class="eyebrow">PROJECT / REVISION / <span id="date"></span></div>
+  <h1 id="title"></h1>
+  <p id="subtitle"></p>
+  <p id="reviewDecision"></p>
+  <div class="badges" id="badges"></div>
+</header>
+
+<main>
+  <div class="layout">
+    <section class="panel">
+      <div class="panelhead"><h2 id="boardTitle">Proposed locations</h2>
+        <div class="tools">
+          <select id="variant" aria-label="Variant"></select>
+          <label><input id="labels" type="checkbox"> References</label>
+          <label><input id="markMode" type="checkbox"> Mark a comment location</label>
+          <button id="fit">Fit</button>
+        </div>
+        <small>Wheel to zoom. Drag to pan. Enable "Mark a comment location", then click the drawing.</small>
+      </div>
+      <svg id="board" class="board" aria-label="Design drawing"></svg>
+      <div class="legend" id="legend"></div>
+    </section>
+
+    <aside class="panel">
+      <div class="panelhead"><h2>Review basis</h2></div>
+      <div style="padding:0 18px">
+        <div id="stats"></div>
+        <div id="checks"></div>
+        <h3>Comment on a location</h3>
+        <p>Notes stay in this browser until you download or clear them.</p>
+        <textarea id="note" placeholder="What should change here?"></textarea>
+        <div class="tools">
+          <button id="saveNote">Add note</button>
+          <button id="downloadNotes">Download notes</button>
+          <button id="clearNotes">Clear</button>
+        </div>
+        <div id="noteList"></div>
+      </div>
+    </aside>
+  </div>
+
+  <section class="panel" style="margin-top:18px">
+    <div class="panelhead"><h2 id="resultsTitle">Measured result</h2></div>
+    <div id="results" style="padding:15px 18px"></div>
+  </section>
+</main>
+<div id="tooltip"></div>
+
+<script>
+/* The renderer replaces the marker below with:  D = <json>;
+   The default keeps this page loadable if it is ever opened without being rendered.
+   The marker must sit on its own line - injecting into `const D=<marker>{...}` would
+   leave two adjacent objects and blank the entire page with a syntax error. */
+let D={recipe:{},variants:{},checks:{},review:{}};
+/*__MODEL_LINE__*/
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const poly=rs=>rs.map(r=>'M'+r.map(p=>p[0]+','+-p[1]).join('L')+'Z').join('');  /* model y-up -> svg y-down */
+const COLORS={'group-a':'#4adac4','group-b':'#ebb263','retained':'#708394'};
+let view=[-2,-97,99,99], selectedPoint=null, notes=[];
+
+/* Version-stamped: a new revision must not inherit the old revision's notes. */
+const NOTES_KEY=`${D.recipe.project||'design'}-review-notes-${D.recipe.revision||'0'}`;
+try{ notes=JSON.parse(localStorage.getItem(NOTES_KEY)||'[]'); }catch{ /* ignore junk */ }
+
+function drawParts(svg,parts,labels,query=''){
+  let out='';
+  for(const p of parts){
+    const match=!query||(p.ref+' '+p.value).toLowerCase().includes(query);
+    const c=COLORS[p.group]||COLORS.retained;
+    out+=`<g class="part ${match?'':'muted'}" data-ref="${esc(p.ref)}">`;
+    out+=`<path class="body" d="${poly(p.body)}" fill="${c}" stroke="${c}"/>`;
+    for(const pad of p.pads)
+      out+=`<path class="pad" d="${poly(pad.shape)}" fill="${c}" stroke="${c}"/>`;
+    if(labels) out+=`<text class="ref" x="${p.x}" y="${-p.y}">${esc(p.ref)}</text>`;
+    out+='</g>';
+  }
+  svg.innerHTML=out;
+}
+
+function draw(){
+  const m=D.variants[$('variant').value]||{parts:[]};
+  drawParts($('board'),m.parts,$('labels').checked);
+  const board=$('board');
+  notes.forEach((n,i)=>{ if(!n.point)return;
+    board.insertAdjacentHTML('beforeend',
+      `<circle cx="${n.point.x}" cy="${-n.point.y}" r=".9" fill="#ffc06a"/>`+
+      `<text x="${n.point.x}" y="${-n.point.y+.35}" text-anchor="middle" font-size="1.1" fill="#101820">${i+1}</text>`); });
+  if(selectedPoint) board.insertAdjacentHTML('beforeend',
+    `<circle cx="${selectedPoint.x}" cy="${-selectedPoint.y}" r="1.1" stroke="#fff" fill="none" stroke-width=".2"/>`);
+  board.setAttribute('viewBox',view.join(' '));
+}
+
+$('board').onwheel=e=>{
+  e.preventDefault();
+  const f=e.deltaY>0?1.13:.885, cx=view[0]+view[2]/2, cy=view[1]+view[3]/2;
+  const w=Math.min(115,Math.max(8,view[2]*f)), h=view[3]*w/view[2];
+  view=[cx-w/2,cy-h/2,w,h]; draw();
+};
+let drag=null;
+$('board').onpointerdown=e=>{
+  if($('markMode').checked) return;            /* must not fight the comment click */
+  drag={x:e.clientX,y:e.clientY,v:[...view]};
+  $('board').setPointerCapture(e.pointerId);
+};
+$('board').onpointermove=e=>{
+  if(!drag)return;
+  const s=view[2]/$('board').clientWidth;
+  view=[drag.v[0]-(e.clientX-drag.x)*s,drag.v[1]-(e.clientY-drag.y)*s,drag.v[2],drag.v[3]];
+  draw();
+};
+$('board').onpointerup=()=>{ drag=null; };
+$('board').onclick=e=>{
+  if(!$('markMode').checked) return;
+  const p=$('board').createSVGPoint(); p.x=e.clientX; p.y=e.clientY;
+  const q=p.matrixTransform($('board').getScreenCTM().inverse());   /* client -> model */
+  selectedPoint={x:+q.x.toFixed(2),y:+(-q.y).toFixed(2)};
+  draw(); $('note').focus();
+};
+$('fit').onclick=()=>{ view=[-2,-97,99,99]; draw(); };
+$('variant').onchange=draw; $('labels').onchange=draw;
+
+$('board').addEventListener('pointermove',e=>{
+  const g=e.target.closest('.part'), t=$('tooltip');
+  if(!g){ t.style.display='none'; return; }
+  const p=(D.variants[$('variant').value].parts||[]).find(x=>x.ref===g.dataset.ref);
+  if(!p){ return; }
+  t.innerHTML=`<b>${esc(p.ref)}</b> · ${esc(p.group||'')}<br>${esc(p.value||'')}<br>`+
+    `${p.x.toFixed(2)}, ${p.y.toFixed(2)} mm`;
+  Object.assign(t.style,{display:'block',
+    left:Math.min(innerWidth-320,e.clientX+14)+'px',top:(e.clientY+12)+'px'});
+});
+
+function persist(){ localStorage.setItem(NOTES_KEY,JSON.stringify(notes)); renderNotes(); draw(); }
+function renderNotes(){
+  $('noteList').innerHTML=notes.map((n,i)=>
+    `<p><b>${i+1}.</b> ${n.point?`(${n.point.x}, ${n.point.y} mm) `:''}${esc(n.text)}</p>`).join('');
+}
+$('saveNote').onclick=()=>{
+  if(!$('note').value.trim()) return;
+  notes.push({point:selectedPoint,text:$('note').value.trim(),variant:$('variant').value});
+  selectedPoint=null; $('note').value=''; persist();
+};
+$('clearNotes').onclick=()=>{ notes=[]; selectedPoint=null; persist(); };
+$('downloadNotes').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(
+    {source_sha256:D.recipe.source_sha256, notes}, null, 2)],{type:'application/json'}));
+  a.download='review-comments.json'; a.click(); URL.revokeObjectURL(a.href);
+  /* the hash travels with the notes, so the agent can prove the revision */
+};
+
+/* ---- chrome: honesty first ------------------------------------------------- */
+$('date').textContent=D.recipe.date||'';
+$('title').textContent=D.recipe.title||'';
+$('subtitle').textContent=D.recipe.subtitle||'';
+if(D.review&&D.review.approved)
+  $('reviewDecision').textContent=`Approved by the user on ${D.review.date}. ${D.review.scope||''}`;
+const c=D.checks||{};
+$('badges').innerHTML=[`<span class="badge amber">${esc(D.recipe.status||'Proposal · not applied')}</span>`]
+  .concat(c.complete?['<span class="badge green">Complete</span>']
+                    :['<span class="badge amber">Incomplete</span>']).join('');
+$('legend').innerHTML=Object.entries(COLORS).map(([n,col])=>
+  `<span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${col};margin-right:5px"></i>${n.replace('-',' ')}</span>`).join('');
+$('stats').innerHTML=Object.entries(c.stats||{}).map(([k,v])=>
+  `<div><strong>${esc(v)}</strong> ${esc(k)}</div>`).join('');
+$('results').innerHTML=`<p>${esc(c.note||'')}</p>`+
+  (c.required&&c.required.length
+    ?`<h3>Still required</h3><ul>${c.required.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'')+
+  `<p>Source: ${esc(D.recipe.source||'')} · ${esc((D.recipe.source_sha256||'').slice(0,16))}…</p>`+
+  `<p>No 3D, thermal, signal-integrity or fabrication qualification is implied.</p>`;
+
+$('variant').innerHTML=Object.keys(D.variants||{})
+  .map(k=>`<option>${esc(k)}</option>`).join('');
+renderNotes(); draw();
+</script></html>

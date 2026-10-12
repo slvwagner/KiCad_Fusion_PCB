@@ -1,0 +1,186 @@
+---
+name: design-review-page
+description: "Use when rendering a design proposal for human review."
+version: 1.0.0
+author: Hermes Agent
+license: MIT
+platforms: [linux, macos, windows]
+metadata:
+  hermes:
+    tags: [html, svg, design-review, pcb, feedback-loop, headless-chrome]
+    related_skills: [claude-design, architecture-diagram, sketch, external-tool-verification]
+---
+
+# Agent-produced interactive design review pages
+
+Use when a design, layout, plan or proposal needs a human decision and prose plus
+screenshots won't carry it: board placements, routing plans, panel layouts, schema
+changes - anything spatial a reviewer has to *point at*.
+
+The deliverable is one self-contained HTML file, generated from real data by a tiny
+script, holding a comment channel back to the agent. The reviewer zooms, toggles
+layers, clicks a location, writes a note, downloads JSON. No server, no build step,
+no dependencies, renders from `file://`, survives being emailed.
+
+Proven example: `MotionController_teensy_4.1` →
+`hardware/Fusion/IO16-IO-group-placement-preview.html` (4.28 MB, 594 parts, 69-part
+routing trial, reviewed and annotated by the user).
+
+## Architecture: template + renderer + data blob
+
+Three parts; only two are code, and the template is the large one.
+
+| Part | Size | Role |
+|---|---|---|
+| `*_preview_<date>.html` | ~20 KB | Hand-written template: CSS, SVG renderer, review UI, one placeholder |
+| `*_preview_<date>.py` | ~3 KB | Renderer: read source data → build model JSON → substitute into template |
+| `test_*_preview_<date>.mjs` | ~6 KB | Headless-Chrome test asserting the generated page renders |
+
+The template carries a placeholder; the renderer does a literal substitution:
+
+```python
+template = (Path(__file__).with_name('review_template.html')).read_text(encoding='utf-8')
+data = {...}                                    # geometry + checks + review state
+blob = json.dumps(data, separators=(',',':')).replace('</','<\\/')
+marker = '/*__MODEL_LINE__*/'                   # sits on its OWN LINE in the template
+assert marker in template, 'template lost its model marker'
+out = ROOT / 'deliverable/review-page.html'
+out.write_text(template.replace(marker, 'D = ' + blob + ';'), encoding='utf-8')
+```
+
+Three details that are easy to get wrong. All three fail silently, and the first blanks the
+whole page:
+
+- **The marker must occupy a whole line and be replaced by a complete statement.** The
+  template pairs it with a default so the file still loads if opened unrendered:
+  ```js
+  let D={recipe:{},variants:{},checks:{},review:{}};
+  /*__MODEL_LINE__*/
+  ```
+  Injecting into an *expression* position instead — `const D=/*__MODEL__*/{...default...}` —
+  produces `const D=<blob>{...}`: two adjacent objects, a **syntax error**, and every panel
+  on the page stays empty while the console reports an exception with an *empty message*.
+  This was found the hard way; a page can look structurally perfect in the DOM and render
+  nothing at all.
+- `separators=(',',':')` — compact JSON; the default adds ~30% whitespace to a payload that
+  is megabytes.
+- `.replace('</','<\\/')` — without it, any `</script>` inside the data terminates the tag
+  early and the page dies silently.
+
+**Keep the marker out of the template's HTML comments.** A blanket `str.replace` hits *every*
+occurrence, so a comment that mentions the marker gets the entire blob injected into it —
+it looks harmless, but it duplicates megabytes and can end the comment early on a `-->`
+inside the data.
+
+Regenerating swaps the data only; the template never changes.
+page cheap to re-issue whenever a proposal moves.
+
+## The data contract
+
+Everything the page claims must come from a file on disk with a hash. Nothing is
+computed in the browser.
+
+```js
+D = {
+  recipe: {source, source_sha256, schematic_sha256, anchors, maps},  // provenance
+  before: {...}, after: {...}, trial: {...},   // geometry variants, one shape
+  checks: {...},   // written by a VERIFIER - every number the page displays
+  review: {...}    // written by a DECISION file - approvals, with a date
+}
+```
+
+- `checks` is produced by a **separate verification script**, never by the renderer.
+  The page is a view of evidence, not a source of it.
+- `review` is how an approval reaches the page: `review.grouping_concept_approved`
+  renders an approval line with its date. An approval is recorded *separately from*
+  and *without implying* completion.
+- Keep `before` / `after` / `trial` in one shape so a single render function draws
+  all three.
+
+## The comment channel
+
+This is what makes it a conversation instead of a report.
+
+- The reviewer ticks a "mark a comment location" mode; the click handler converts
+  client coordinates to model coordinates with `svg.getScreenCTM().inverse()` and
+  stores `{point: {x, y}, text, view}`.
+- Notes live in `localStorage` under a **version-stamped key**
+  (`'<project>-placement-notes-<date>'`) so a new revision does not inherit the
+  previous revision's notes.
+- "Download notes" emits JSON **carrying `source_sha256`**, so the agent can prove
+  which revision the comments were made against.
+- Annotate note positions on the drawing (numbered dots) and re-render on every
+  change, so the reviewer sees their notes in place.
+
+The hand-off is a manual download. If that friction matters, mirror the notes to a
+file whenever the agent has a local server available.
+
+## Honesty rules - enforce them in the layout, not in prose
+
+A review page is the easiest place in a project to accidentally imply success. Bake
+the limits into the chrome:
+
+- A status badge saying what the artifact is **not**: `Proposal · not applied`.
+- A completion badge driven by `checks` - amber "incomplete" versus green, never
+  assumed. If a trial connects 40 of 49 nets, say `40 / 49` on the front page.
+- A **"still required"** list of the steps that remain.
+- The source hash in the footer (short form), tying the page to a revision.
+- An explicit scope disclaimer: *"No 3D, thermal, signal-integrity or fabrication
+  qualification is implied."*
+- Surface the conflicts the aggregate numbers hide. A "0 overlaps" body check can
+  hide obstructions to retained routing - overlay them and mark them, because a
+  visually clear region is not an empty one.
+
+## Test the page, do not eyeball it
+
+Assert exact counts through CDP against headless Chrome. A rendering regression is
+otherwise invisible until a human opens the file and finds it broken.
+
+See `scripts/review_browser_check.mjs` for a working harness. The rules it encodes:
+
+- **Use a throwaway profile** - `mkdtemp` under a scratch dir, passed as
+  `--user-data-dir`. Never the user's profile: that respects their working browser
+  and keeps runs reproducible.
+- `--headless=new --disable-background-networking --disable-component-update
+  --no-first-run`, and `--remote-debugging-port=0` then read `DevToolsActivePort`
+  for the real port.
+- Poll for readiness on a **content** condition
+  (`querySelectorAll('.part').length === N`), never a fixed timer.
+- Collect `Runtime.exceptionThrown` and fail on any.
+- Assert control *behaviour*, not just initial render: toggle a checkbox, re-query,
+  assert the count changed.
+- Record the outcome to a JSON artifact
+  (`{browser, parts, trial_parts, errors, passed}`) so the check stays auditable.
+
+## Pitfalls
+
+- **Escape every interpolated value.** All text reaching the DOM goes through an
+  `esc()` helper covering `& < > " '`. Net names and part values come from
+  user-supplied CAD files.
+- **Payload size.** Geometry JSON dominates; a 594-part board is already ~4 MB. Past
+  roughly that, externalise the data as a sibling `.json` and `fetch()` it (which
+  then needs a server or `--allow-file-access-from-files`), or accept the size and
+  keep `file://` working. Decide deliberately rather than discovering it.
+- **Two faces, one coordinate system.** Bottom-side parts are drawn in top-view
+  coordinates (negate y). Label it in the UI ("Bottom · top-view coordinates") or
+  reviewers misread the mirrored layout.
+- **Zoom/pan must not fight the comment click.** Gate the drag handler on comment
+  mode being off, or marking a location starts a pan instead.
+- **Do not let the page become the spec.** It renders a proposal; the source CAD file
+  and the verifier stay authoritative.
+- A large regenerable page is usually better gitignored; commit it only when the
+  rendered page *is* the reviewable artifact of record.
+
+## Working example
+
+`MotionController_teensy_4.1`:
+
+```bash
+python hardware/tools/verify_io_group_proposal_20261012.py      # -> checks JSON
+python hardware/tools/io_group_preview_20261012.py <trial.brd>  # -> the page
+node   hardware/tools/test_io_group_preview_20261012.mjs        # -> proves it renders
+```
+
+Its proposal README records the measured scope, the unfinished nets and the
+retained-route conflicts; the page displays those numbers rather than re-deriving
+them.
