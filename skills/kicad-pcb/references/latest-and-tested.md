@@ -28,7 +28,7 @@ handoff is the `.f3z` produced by the gated publisher.
 
 ## 2. Hand over the LATEST state, never a stale file
 
-Handing over yesterday's file when tonight's exists is a defect the recipient cannot see. Before offering a
+Handing over yesterday's file when this session's exists is a defect the recipient cannot see. Before offering a
 file:
 
 - **Name which state it contains** — revision, and commit when it matters — in the message, not only in the
@@ -71,7 +71,7 @@ filename, size and hash.
 ## 5. Steering a long run, and the worktree trap
 
 **Never relaunch a headless agent to change an instruction.** A relaunch re-reads the agent's entire context. On
-this project that was repeated a dozen times in one evening, and the user noticed the token bill before the agent
+this project that was repeated a dozen times in one working session, and the user noticed the token bill before the agent
 noticed the pattern. Put a **control file** in the brief instead:
 
 > At every milestone, and before you finish, re-read `AGENT-CONTROL.md` and follow anything new in it.
@@ -146,7 +146,7 @@ first and then treating my own invention as evidence.
 - **`fusion_native_io.read_archive()`** — settled a two-hour argument with a fact: the agreed placement *was*
   inside the `.f3z` (48/48 roles), which the file had been accused of losing.
 - **The snapshot machinery** — restored `preview-model.json` after I clobbered it. The checkpoint paid for itself
-  on the same evening it was being doubted.
+  on the same working session it was being doubted.
 - **`place_mine.py`** — resolved every interference and recorded its own verdict (0 at the 0.15 mm rule). The repo
   already had the correct tool.
 - **`measure_from_rings.py`** — **refused to return a number** when only one calibration ring was in frame. That
@@ -214,7 +214,7 @@ like a finding, and each was one command away from being settled.
    compared"*), so that a green tick cannot stand in for an empty set.
 7. **Log the work as it happens, through the documented wrapper** — `python -m tools.eventlog run --name … --
    <cmd>`, or `hardware/tools/time_process.py --label … -- <cmd>`. Redirecting output to a `.log` captures the
-   transcript but emits no spans and reaches no database: an entire evening of agent runs, builds and fixes went
+   transcript but emits no spans and reaches no database: an entire working session of agent runs, builds and fixes went
    unrecorded that way, and the gap had to be logged as **unclassified** rather than reconstructed.
 8. **Report what was not done, not only what was.** The resolved-placement build stated plainly that moving the
    pads left the agreed routing disconnected from them, and that only Fusion could confirm the import. That
@@ -315,3 +315,45 @@ trips at **384,000** — 23x the room. Every "I already told you that" in that s
 
 When work keeps being forgotten, measure the window and the threshold before blaming the work. For a `:cloud` model
 the variable is a **request**, not a guarantee — the service may grant less, and only a long session shows which.
+
+## 14. An overlapping span can be the design — check whether the parts collide
+
+I measured four replicated banks, found every adjacent pair's x-spans overlapping by +1.14 / +2.85 / +1.64 mm, and
+reported it as the defect. It was not. The reviewer had laid bank 4 out so the tiles **interleave** — the parts nest
+into each other's gaps — and a picture of two tiles superimposed said so in one look.
+
+The two questions are different, and only one of them is a fault:
+
+- **Do the spans overlap?** Means nothing on its own. Tiles that interleave must overlap.
+- **Do the parts collide?** That is the check: take real pad geometry across the bank boundary and find the pairs
+  under the clearance rule. Here that was a handful — `R222/C171` 0.14, `R179/R149` 0.14, `R150/R122` 0.10 — which
+  needs a nudge on a few parts, not a 10% compression of the whole arrangement.
+
+**What I did instead wasted the reviewer's time a working session**: read the span overlap as the problem, invented a pitch question
+to solve it, and asked him to choose between options that were never in play. He settled it by sending a picture.
+
+Two habits would have prevented it. **Ask what the artist intended before measuring what looks wrong** — a layout
+made by hand encodes intent that a bounding box does not. And **when a measurement produces a question for the
+reviewer, check the measurement is asking the right thing first**: "the spans overlap" generated a question;
+"these 3 pad pairs are 0.01–0.05 mm under the rule" would have generated a fix.
+
+## 15. Never stop a Claude run to correct it — steer it
+
+The reviewer's rule, and it is arithmetic rather than etiquette: **a kill destroys every token the run has spent, and
+a relaunch re-reads the same context and re-derives the same intermediate results. Pure cost for nothing.** He has
+named the relaunch cycle as the largest waste in this project; an earlier session killed three runs in one sitting
+for this class of reason.
+
+**Steer, in this order:**
+
+1. **Append to `AGENT-CONTROL.md`.** Runs re-read it at each milestone and before finishing — it is the steering
+   channel, not documentation.
+2. **Append early.** A note written after a run has started its summary has already missed it. Measured twice in one
+   session: two runs received their correction four minutes after they had decided to finish, and both had to be
+   backfilled afterwards.
+3. **`process(action='write'|'submit')`** for a run blocked on stdin.
+4. **A run that is genuinely wrong gets to finish.** Its artifacts and handover are evidence, and the next brief is
+   written from them. A killed run leaves nothing to learn from.
+
+**Never kill for a course correction, never relaunch to deliver an instruction, and never open a fresh session
+because a run looks stuck.** Read what it has already written first — the worktree usually shows it.

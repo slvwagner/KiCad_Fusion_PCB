@@ -154,7 +154,26 @@ The acting was careful; the explaining was not. Before a cause goes into a repor
 3. **When evidence kills a claim already on a page or in a skill, amend the page.** A refuted suspect left standing
    is worse than no suspect.
 
-## 9. Before blaming the work, measure the window
+## 9. Never stop a run to correct it — steer it
+
+**A kill destroys every token the run has spent; a relaunch re-reads the same context and re-derives the same
+intermediate results. Pure cost for nothing.** The reviewer named the relaunch cycle as the largest waste in this
+project; an earlier session killed three runs in one sitting for this class of reason.
+
+Steer, in this order:
+
+1. **Append to `AGENT-CONTROL.md`** — the steering channel, not documentation. Runs re-read it at each milestone and
+   before finishing.
+2. **Append EARLY.** A note written after a run starts its summary has already missed it. Measured twice in one
+   session: two runs received their correction four minutes after deciding to finish, and both needed backfilling.
+3. **`process(action='write'|'submit')`** for a run blocked on stdin.
+4. **A genuinely wrong run still gets to finish.** Its artifacts and handover are evidence, and the next brief is
+   written from them. A killed run leaves nothing to learn from.
+
+**Never** kill for a course correction, relaunch to deliver an instruction, or open a fresh session because a run
+looks stuck. Read what it has written first — `find <workdir> -newermt '<launch time>'` usually shows the progress.
+
+## 10. Before blaming the work, measure the window
 
 A session that keeps forgetting things written down an hour earlier is not only a discipline problem — it is a budget
 problem, and two settings decide the budget. Neither is obvious:
@@ -175,7 +194,7 @@ a guarantee — only a long session shows what the service grants.
 **`D:/Projects/x`** to interpreter arguments, `PYTHONPATH` and `MOTION_EVENT_HOME`. This cost four runs in one night;
 when a path error looks impossible, check this before checking the file.
 
-## 10. Say what a measurement's scope is
+## 11. Say what a measurement's scope is
 
 I reported a bank routing test as "34/50" for the reviewer's arrangement; he objected that the bank's maze was already
 done. The number was right and the **scope** was unstated: the test strips copper and re-routes from a clean sheet on
@@ -185,7 +204,7 @@ a bank-scoped fixture, so it compares arrangements and says nothing about the bo
 - **When a number surprises the person who knows the hardware, suspect the scope before the arithmetic.** Their
   objection is the signal, not an obstacle to argue past.
 
-## 11. Editing the operation summary page
+## 12. Editing the operation summary page
 
 `tools/eventlog.html` renders the operations table from `/api/summary`, which `tools/eventlog.py` builds. Editing a
 column means touching both:
