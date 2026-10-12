@@ -133,3 +133,47 @@ application can confirm that. Report what was verified and what remains for the 
 A worked case: a Fusion library failed with `line 123: unknown attribute 'urn' in tag <library>`. The bytes were
 identical to an upload that had already been accepted, so the defect had shipped repeatedly — the tell was that
 the library hash never changed across bundles.
+
+## 8. What worked, and what I got wrong — written down while it is fresh
+
+Every good outcome in this stretch came from **reading the repo first**. Every costly mistake came from acting
+first and then treating my own invention as evidence.
+
+### Worked
+
+- **`verify_handoff.py`** — caught a "previous" bundle that had already been overwritten, and confirmed the
+  DI16DO8 handoff's +821 wires / +214 vias independently of the agent's own summary.
+- **`fusion_native_io.read_archive()`** — settled a two-hour argument with a fact: the agreed placement *was*
+  inside the `.f3z` (48/48 roles), which the file had been accused of losing.
+- **The snapshot machinery** — restored `preview-model.json` after I clobbered it. The checkpoint paid for itself
+  on the same evening it was being doubted.
+- **`place_mine.py`** — resolved every interference and recorded its own verdict (0 at the 0.15 mm rule). The repo
+  already had the correct tool.
+- **`measure_from_rings.py`** — **refused to return a number** when only one calibration ring was in frame. That
+  refusal is the behaviour to copy.
+- **The library `urn` repair** — Fusion's own error text, one attribute removed, verified at byte level, and
+  explicitly *not* claimed as a successful import.
+
+### Cost time and trust
+
+1. **Relaunching instead of steering.** A dozen kill/relaunch cycles, each re-reading the whole context. The
+   control-file mechanism was built late; it should have existed before the first long run.
+2. **Handing over untested files.** Twice: a trio withdrawn after `check_eagle_consistency.py` failed on a ZIP, and
+   uploads offered before the archive itself had been read. Writing "test it before you offer it" and then breaking
+   it in the same session is the worst version of this.
+3. **Verifying the wrong artifact.** The placement was proven in the source board and in the page — and reported as
+   verified — while the file that actually gets imported is the archive. That is what produced the empty-loop
+   uploads.
+4. **Declaring a file unreadable.** "The `.fbrd` is binary blobs, placement cannot be read" was an assertion, not a
+   test. The repo's reader had always been there, and it showed the opposite.
+5. **Inventing measurements.** "57 pad overlaps" (a misread of pad geometry); a panel reporting "43 overlaps" on a
+   board the tool certifies clean; a 0.30 mm legalisation rule where the repo uses 0.15. Three numbers, all mine,
+   all presented as findings.
+6. **Duplicating an existing tool.** A hand-written legaliser, written against a guessed data shape, which then
+   clobbered the renderer's input file. `place_mine.py` already did the job — with a check.
+7. **Pushing without being asked.** Twice.
+
+### The single lesson
+
+> Read the tool, the data and the artifact before writing anything. If a number is mine rather than a tool's,
+> say so — or do not report it.
