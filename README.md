@@ -44,11 +44,23 @@ gate with named clauses, where anything we cannot actually verify is reported as
 - `io.py` — atomic Windows-safe writes
 - `cli.py` — `kfr` with the exit-code contract
 
-Not yet built: the board path (`.brd` → `.kicad_pcb` emitted from a spec) and the fab
-gate. Placement readability has had its first pass — cell sizing, paper wrapping and
-connectivity-ordered placement, the faults found by plotting the sheet rather than by
-reasoning it out (see "Reading the sheet, not just the netlist" in `docs/findings.md`);
-scale is still open. See the phase plan in `docs/plan.md`.
+- `kfr gate fab` — **the fabrication gate.** Runs netlist parity and ERC on the
+  synthesized schematic, then the board half (DRC clean, export set complete, closed
+  outline, drill PTH/NPTH, PnP rows == placed refs, fresh fills) when a board exists,
+  and reports impedance, ampacity, thermal, assembly DFM and mechanical fit as
+  `not_verified` until a human waives them with a reason, an `authorized_by` and a
+  date. Exit codes are the contract: `5` for a finding, `6` for an unwaived
+  `not_verified`. It also diffs the design rule set against the previous run, so a
+  clearance, hole size or netclass relaxed between runs is a finding rather than a pass.
+  On `boards/blink.yaml` it exits `6` (no board to check yet); on `boards/rt1062/` it
+  exits `5` (the documented ERC `pin_to_pin` findings, which are left for a human).
+
+Not yet built: the board path (`.brd` → `.kicad_pcb` emitted from a spec), so the gate's
+board clauses are `not_verified` until it lands. Placement readability has had its first
+pass — cell sizing, paper wrapping and connectivity-ordered placement, the faults found
+by plotting the sheet rather than by reasoning it out (see "Reading the sheet, not just
+the netlist" in `docs/findings.md`); scale is still open. See the phase plan in
+`docs/plan.md`.
 
 ## Setup
 
@@ -76,6 +88,9 @@ PYTHONPATH=src python -m kicad_fusion.cli evidence <root> <manifest.json>
 
 # Fusion archive -> KiCad project, and prove every sheet's netlist
 PYTHONPATH=src python -m kicad_fusion.cli convert <archive.f3z> --outdir <dir> --parity
+
+# The fabrication gate: prove a design is fabrication-ready, or say it is not
+PYTHONPATH=src python -m kicad_fusion.cli gate fab <spec.yaml> --outdir <dir>
 ```
 
 Exit codes are the interface:
@@ -108,11 +123,12 @@ src/kicad_fusion/
   synth/    partition, design, place, quantize, connect, wire
   emit/     write design objects out as KiCad files
   verify/   prove things using KiCad's own tools
+  fab/      export and gate the fabrication-ready claim
+checks/     registry.yaml -- machine-readable failure modes and their detectors
 vendor/     provenance for everything taken from the source project
 ```
 
-Not yet created: `fab/` (export and gate the fabrication-ready claim) and `skills/`
-(the field manual, for the agent).
+Not yet created: `skills/` (the field manual, for the agent).
 
 Nothing in `src/` imports from `vendor/`.
 

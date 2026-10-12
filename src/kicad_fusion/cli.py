@@ -29,6 +29,7 @@ from pathlib import Path
 
 from . import __version__, env, evidence, io
 from .emit import kicad_pcb, kicad_sch, legacy_sch
+from .fab import gate
 from .ir import kicad, spec
 from .ir.fusion import FusionArchive, FusionError
 from .libs import resolve
@@ -359,6 +360,60 @@ def _synth_sch(args):
     return EXIT_OK if not verdicts else EXIT_FINDINGS
 
 
+def _gate_fab(args):
+    """Run the fabrication gate: the definition of fabrication-ready.
+
+    The gate re-runs the schematic half (netlist parity + ERC), then checks the
+    board half -- DRC, exports, outline, drill, PnP -- when a board exists, and
+    reports the estimate clauses (impedance, ampacity, thermal, DFM, mechanical
+    fit) as ``not_verified`` until a human waives them.  The exit code is the
+    contract; nothing here ever folds a finding or a ``not_verified`` into 0.
+    """
+    registry = None
+    registry_path = Path(args.registry) if args.registry else Path('checks/registry.yaml')
+    if registry_path.is_file():
+        try:
+            registry = gate.load_registry(registry_path)
+            problems = gate.validate_registry(registry)
+        except gate.GateError as error:
+            print(f'kfr gate: registry: {error}', file=sys.stderr)
+            return EXIT_TOOLING
+        if problems:
+            print('kfr gate: the failure-mode registry is not valid:', file=sys.stderr)
+            for problem in problems[:args.limit]:
+                print(f'  {problem}', file=sys.stderr)
+            return EXIT_TOOLING
+
+    try:
+        manifest, code = gate.run_gate(args.spec, outdir=args.outdir,
+                                       waivers_path=args.waivers, registry=registry)
+    except gate.GateError as error:
+        print(f'kfr gate: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+
+    outdir = Path(args.outdir) if args.outdir else Path(args.spec).with_suffix('')
+    print(gate.summarize(manifest))
+    for clause in manifest['clauses']:
+        note = ''
+        if clause['status'] == 'not_verified':
+            note = ' -- ' + (clause['reason'] or 'not verified')
+        elif clause['status'] == 'waived':
+            waiver = clause['waiver'] or {}
+            note = (f' -- waived by {waiver.get("authorized_by", "?")} '
+                    f'on {waiver.get("date", "?")}')
+        print(f'  {clause["id"]:16} {clause["status"]:12}{note}')
+    if manifest['findings']:
+        print(f'findings   {len(manifest["findings"])} problem(s)')
+        for finding in manifest['findings'][:args.limit]:
+            detail = finding.get('detail')
+            print(f'  {finding["clause"]}: {finding["type"]} '
+                  f'({finding.get("count", 1)}) {detail}')
+    if manifest['not_verified']:
+        print(f'not_verified  {len(manifest["not_verified"])} clause(s) with no waiver')
+    print(f'wrote   -> {outdir / "fabrication_manifest.json"}')
+    return code
+
+
 def _board_load_problem(board_path):
     """Return None if KiCad can read the board back, else the reason it cannot.
 
@@ -438,6 +493,23 @@ def build_parser():
     synth_sch.add_argument('--limit', type=int, default=20,
                            help='how many findings to print')
     synth_sch.set_defaults(handler=_synth_sch)
+
+    gating = subcommands.add_parser(
+        'gate', help='prove a design is fabrication-ready, or say it is not')
+    gate_kinds = gating.add_subparsers(dest='gate_kind', required=True)
+
+    gate_fab = gate_kinds.add_parser(
+        'fab', help='the fabrication gate: exports, DRC, stackup, ampacity, impedance')
+    gate_fab.add_argument('spec', help='a board spec, e.g. boards/blink.yaml')
+    gate_fab.add_argument('--outdir', help='where to write the project and manifest '
+                                           '(default: beside the spec)')
+    gate_fab.add_argument('--waivers', help='a waivers file (default: waivers.yaml '
+                                            'beside the spec)')
+    gate_fab.add_argument('--registry', help='the failure-mode registry '
+                                             '(default: checks/registry.yaml)')
+    gate_fab.add_argument('--limit', type=int, default=20,
+                          help='how many findings to print')
+    gate_fab.set_defaults(handler=_gate_fab)
 
     convert = subcommands.add_parser(
         'convert', help='read a Fusion archive and write a KiCad project')

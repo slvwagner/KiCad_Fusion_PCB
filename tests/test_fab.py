@@ -1,0 +1,456 @@
+"""Tests for the fabrication gate.
+
+Split the way the rest of the suite is: the pure half (stackup, derate, outline,
+drill classification, rule-set diff, waivers, the failure-mode registry) runs in
+the default tier with no KiCad; the one integration test runs the whole gate on
+``boards/blink.yaml`` and is skipped unless ``KFR_KICAD_ROOT`` is set.
+
+The board fixtures here are minimal but *valid* s-expressions: every one loads in
+KiCad 10, which is what makes the outline and zone detectors worth testing against
+them rather than against a hand-built tree.
+"""
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from kicad_fusion import cli, evidence, io
+from kicad_fusion.fab import derate, export, gate, stackup
+
+REPO = Path(__file__).resolve().parents[1]
+BLINK = REPO / 'boards' / 'blink.yaml'
+REGISTRY = REPO / 'checks' / 'registry.yaml'
+
+CLOSED_BOARD = '''(kicad_pcb (version 20260206) (generator "t")
+	(general (thickness 1.6))
+	(layers (0 "F.Cu" signal) (31 "B.Cu" signal) (36 "Edge.Cuts" user))
+	(gr_line (start 0 0) (end 10 0) (layer "Edge.Cuts") (width 0.1))
+	(gr_line (start 10 0) (end 10 10) (layer "Edge.Cuts") (width 0.1))
+	(gr_line (start 10 10) (end 0 10) (layer "Edge.Cuts") (width 0.1))
+	(gr_line (start 0 10) (end 0 0) (layer "Edge.Cuts") (width 0.1))
+)'''
+
+OPEN_BOARD = '''(kicad_pcb (version 20260206) (generator "t")
+	(general (thickness 1.6))
+	(layers (0 "F.Cu" signal) (31 "B.Cu" signal) (36 "Edge.Cuts" user))
+	(gr_line (start 0 0) (end 10 0) (layer "Edge.Cuts") (width 0.1))
+	(gr_line (start 10 0) (end 10 10) (layer "Edge.Cuts") (width 0.1))
+)'''
+
+CIRCLE_BOARD = '''(kicad_pcb (version 20260206) (generator "t")
+	(general (thickness 1.6))
+	(layers (0 "F.Cu" signal) (31 "B.Cu" signal) (36 "Edge.Cuts" user))
+	(gr_circle (center 5 5) (end 8 5) (layer "Edge.Cuts") (width 0.1))
+)'''
+
+ZONED_BOARD = '''(kicad_pcb (version 20260206) (generator "t")
+	(general (thickness 1.6))
+	(layers (0 "F.Cu" signal) (31 "B.Cu" signal) (36 "Edge.Cuts" user))
+	(zone (net 0) (net_name "") (layer "F.Cu")
+		(filled_polygon (pts (xy 0 0) (xy 1 1))))
+	(zone (net 0) (net_name "") (layer "B.Cu"))
+)'''
+
+
+class DerateTest(unittest.TestCase):
+    """The estimates are labelled, and the arithmetic is the standard formulas."""
+
+    def test_ampacity_is_an_estimate_and_monotonic_in_width(self):
+        narrow = derate.ampacity(0.25)
+        wide = derate.ampacity(1.0)
+        self.assertFalse(narrow['verified'])
+        self.assertGreater(wide['amps'], narrow['amps'])
+        self.assertIn('IPC-2221', narrow['formula'])
+
+    def test_internal_traces_carry_less_than_external(self):
+        self.assertLess(derate.ampacity(1.0, internal=True)['amps'],
+                        derate.ampacity(1.0)['amps'])
+
+    def test_microstrip_impedance_refuses_a_degenerate_stack(self):
+        self.assertIsNone(derate.microstrip_impedance(0.0, 0.4))
+        self.assertIsNone(derate.microstrip_impedance(0.4, 0.0))
+
+    def test_microstrip_impedance_is_an_estimate(self):
+        result = derate.microstrip_impedance(0.4, 0.2)
+        self.assertFalse(result['verified'])
+        self.assertGreater(result['ohms'], 0)
+
+    def test_copper_weight_conversion(self):
+        self.assertAlmostEqual(derate.copper_thickness_mm(1.0), 0.035)
+        self.assertAlmostEqual(derate.copper_thickness_mm(2.0), 0.070)
+
+
+class StackupTest(unittest.TestCase):
+
+    def test_reads_copper_layers_and_thickness(self):
+        report = stackup.read_stackup(CLOSED_BOARD)
+        self.assertEqual(report['copper_layers'], ['F.Cu', 'B.Cu'])
+        self.assertEqual(report['layer_count'], 2)
+        self.assertAlmostEqual(report['board_thickness_mm'], 1.6)
+        self.assertFalse(report['verified'])
+
+    def test_rejects_a_non_board(self):
+        with self.assertRaises(stackup.StackupError):
+            stackup.copper_layers('(kicad_sch)')
+
+    def test_no_thickness_when_absent(self):
+        bare = '(kicad_pcb (version 20260206))'
+        self.assertIsNone(stackup.board_thickness_mm(bare))
+
+
+class OutlineTest(unittest.TestCase):
+
+    def test_a_closed_rectangle_is_closed(self):
+        self.assertTrue(gate.outline_closure(CLOSED_BOARD)['closed'])
+
+    def test_an_open_chain_is_open(self):
+        report = gate.outline_closure(OPEN_BOARD)
+        self.assertFalse(report['closed'])
+        self.assertEqual(len(report['open_endpoints']), 2)
+
+    def test_a_circle_is_closed_by_itself(self):
+        report = gate.outline_closure(CIRCLE_BOARD)
+        self.assertTrue(report['closed'])
+        self.assertEqual(report['closed_shapes'], 1)
+
+
+class ZoneFillTest(unittest.TestCase):
+
+    def test_an_unfilled_zone_is_reported(self):
+        report = gate.zone_fill_state(ZONED_BOARD)
+        self.assertEqual(report['zones'], 2)
+        self.assertEqual(report['unfilled'], 1)
+        self.assertFalse(report['ok'])
+
+    def test_a_board_with_no_zones_is_vacuously_filled(self):
+        report = gate.zone_fill_state(CLOSED_BOARD)
+        self.assertEqual(report['zones'], 0)
+        self.assertTrue(report['ok'])
+
+
+class DrillClassificationTest(unittest.TestCase):
+
+    def test_every_hole_classified_passes(self):
+        stats = {'drill_holes': [
+            {'plated': True}, {'plated': False}, {'plated': True}]}
+        report = gate.classify_drill(stats)
+        self.assertTrue(report['ok'])
+        self.assertEqual(report['plated'], 2)
+        self.assertEqual(report['npth'], 1)
+
+    def test_an_unclassified_hole_fails(self):
+        stats = {'drill_holes': [{'plated': True}, {'diameter': 1.0}]}
+        report = gate.classify_drill(stats)
+        self.assertFalse(report['ok'])
+        self.assertEqual(report['unclassified'], 1)
+
+
+class PosRowCountTest(unittest.TestCase):
+
+    def test_counts_data_rows_and_ignores_the_header(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'pos.csv'
+            path.write_text(
+                'Ref,Val,Package,PosX,PosY,Rot,Side\n'
+                '"R1","470","R_0805",1,2,0,top\n'
+                '"U1","LM7805","TO-220",3,4,90,top\n',
+                encoding='utf-8')
+            self.assertEqual(gate.pos_row_count(path), 2)
+
+
+class ExportSetTest(unittest.TestCase):
+
+    @staticmethod
+    def _complete():
+        return {kind: {'kind': kind, 'ok': True, 'files': files}
+                for kind, files in {
+                    'gerbers': ['m-F_Cu.gtl', 'm-B_Cu.gbl', 'm-Edge_Cuts.gm1',
+                                'm-F_Mask.gts', 'm-B_Mask.gbs'],
+                    'drill': ['m-PTH.drl', 'm-NPTH.drl'],
+                    'pos': ['m-pos.csv'],
+                    'stats': ['m-stats.json'],
+                    'step': ['m.step'],
+                    'ipcd356': ['m.ipcd356'],
+                }.items()}
+
+    def test_a_complete_set_passes(self):
+        report = export.check_export_set(self._complete())
+        self.assertTrue(report['ok'], report['missing'])
+
+    def test_a_single_pos_extension_is_enough(self):
+        report = self._complete()
+        report['pos']['files'] = ['m.pos']  # the .pos spelling, no .csv
+        self.assertTrue(export.check_export_set(report)['ok'])
+
+    def test_a_missing_copper_layer_is_reported(self):
+        report = self._complete()
+        report['gerbers']['files'] = ['m-F_Cu.gtl', 'm-B_Cu.gbl']  # no edge cuts
+        checked = export.check_export_set(report)
+        self.assertFalse(checked['ok'])
+        self.assertTrue(any('gerbers' in item for item in checked['missing']))
+
+    def test_a_missing_drill_file_is_reported(self):
+        report = self._complete()
+        report['drill']['files'] = []
+        checked = export.check_export_set(report)
+        self.assertFalse(checked['ok'])
+        self.assertTrue(any('drill' in item for item in checked['missing']))
+
+
+class RuleSetTest(unittest.TestCase):
+    """The doctrine clause: a relaxation is caught, a tightening is not."""
+
+    def test_extracts_rules_netclasses_and_custom_rules_hash(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            project = {'board': {'design_settings': {
+                'rules': {'min_clearance': 0.2, 'min_track_width': 0.25},
+                'drc': {'severities': {'clearance': 'error'}}}},
+                'net_settings': {'classes': [
+                    {'name': 'Default', 'clearance': 0.2, 'track_width': 0.25}]}}
+            (root / 'p.kicad_pro').write_text(json.dumps(project), encoding='utf-8')
+            (root / 'p.kicad_dru').write_text('(version 1)', encoding='utf-8')
+            rules = gate.extract_rule_set(root, 'p')
+            self.assertEqual(rules['rules']['min_clearance'], 0.2)
+            self.assertEqual(rules['netclasses'][0]['track_width'], 0.25)
+            self.assertEqual(rules['drc_severities']['clearance'], 'error')
+            self.assertIsNotNone(rules['custom_rules_sha256'])
+
+    def test_a_decreased_clearance_is_a_relaxation(self):
+        relaxed = gate.diff_rule_set({'rules': {'min_clearance': 0.2}},
+                                     {'rules': {'min_clearance': 0.15}})
+        self.assertEqual([r['rule'] for r in relaxed], ['min_clearance'])
+
+    def test_a_tightened_clearance_is_not_a_relaxation(self):
+        relaxed = gate.diff_rule_set({'rules': {'min_clearance': 0.2}},
+                                     {'rules': {'min_clearance': 0.3}})
+        self.assertEqual(relaxed, [])
+
+    def test_a_netclass_width_decrease_is_a_relaxation(self):
+        before = {'netclasses': [{'name': 'Default', 'track_width': 0.3}]}
+        after = {'netclasses': [{'name': 'Default', 'track_width': 0.2}]}
+        relaxed = gate.diff_rule_set(before, after)
+        self.assertEqual([r['rule'] for r in relaxed], ['Default.track_width'])
+
+    def test_a_severity_downgrade_is_a_relaxation(self):
+        before = {'drc_severities': {'clearance': 'error'}}
+        after = {'drc_severities': {'clearance': 'warning'}}
+        relaxed = gate.diff_rule_set(before, after)
+        self.assertEqual([r['rule'] for r in relaxed], ['drc_severity.clearance'])
+
+    def test_a_custom_rules_change_is_reported(self):
+        before = {'custom_rules_sha256': 'a' * 64}
+        after = {'custom_rules_sha256': 'b' * 64}
+        relaxed = gate.diff_rule_set(before, after)
+        self.assertEqual([r['rule'] for r in relaxed], ['custom_rules'])
+
+
+class WaiverTest(unittest.TestCase):
+
+    def _write(self, folder, text):
+        path = Path(folder) / 'waivers.yaml'
+        path.write_text(text, encoding='utf-8')
+        return path
+
+    def test_a_valid_waiver_loads(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = self._write(folder, (
+                'waivers:\n'
+                '  - clause: N2_ampacity\n'
+                '    reason: "traces are 2x IPC-2221 for the load"\n'
+                '    authorized_by: "Florian Wagner"\n'
+                '    date: "2026-10-12"\n'))
+            waivers = gate.load_waivers(path)
+            self.assertEqual(waivers[0]['clause'], 'N2_ampacity')
+            self.assertEqual(waivers[0]['authorized_by'], 'Florian Wagner')
+
+    def test_a_waiver_on_a_hard_clause_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = self._write(folder, (
+                'waivers:\n'
+                '  - clause: F3_drc\n'
+                '    reason: "x"\n'
+                '    authorized_by: "y"\n'
+                '    date: "2026-10-12"\n'))
+            with self.assertRaises(gate.GateError):
+                gate.load_waivers(path)
+
+    def test_a_waiver_missing_a_field_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = self._write(folder, (
+                'waivers:\n'
+                '  - clause: N2_ampacity\n'
+                '    reason: "x"\n'
+                '    authorized_by: "y"\n'))
+            with self.assertRaises(gate.GateError):
+                gate.load_waivers(path)
+
+    def test_no_waivers_file_is_not_an_error(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(gate.load_waivers(Path(folder) / 'absent.yaml'), [])
+
+    def test_apply_moves_only_a_not_verified_estimate(self):
+        clauses = [
+            {'id': 'N2_ampacity', 'status': 'not_verified', 'waiver': None},
+            {'id': 'F3_drc', 'status': 'fail', 'waiver': None},
+        ]
+        changed = gate.apply_waivers(clauses, [
+            {'clause': 'N2_ampacity', 'reason': 'r', 'authorized_by': 'a', 'date': 'd'}])
+        self.assertEqual(changed, ['N2_ampacity'])
+        self.assertEqual(clauses[0]['status'], 'waived')
+        self.assertEqual(clauses[1]['status'], 'fail')
+
+
+class RegistryTest(unittest.TestCase):
+    """The registry is data, but its integrity is a test, not a convention."""
+
+    def test_every_entry_names_a_runnable_detector(self):
+        entries = gate.load_registry(REGISTRY)
+        self.assertGreater(len(entries), 20)
+        self.assertEqual(gate.validate_registry(entries), [])
+
+    def test_an_entry_without_a_detector_is_a_problem(self):
+        problems = gate.validate_registry([
+            {'id': 'x', 'description': 'd', 'match': 'm', 'clause': 'F2_erc'}])
+        self.assertEqual(len(problems), 1)
+        self.assertIn('detector', problems[0]['problem'])
+
+    def test_an_unknown_detector_is_a_problem(self):
+        problems = gate.validate_registry([
+            {'id': 'x', 'description': 'd', 'detector': 'nope', 'match': 'm',
+             'clause': 'F2_erc'}])
+        self.assertEqual(len(problems), 1)
+        self.assertIn('unknown detector', problems[0]['problem'])
+
+
+class GateCliTest(unittest.TestCase):
+    """The gate's tooling path, reachable without KiCad."""
+
+    SPEC = '''project: t
+components:
+  - ref: R1
+    value: 470R
+    symbol: Device:R
+nets:
+  - name: A
+    terminals: [R1.1]
+'''
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.spec = self.root / 'board.yaml'
+        self.spec.write_text(self.SPEC, encoding='utf-8')
+
+    def test_exit_2_when_the_spec_is_missing(self):
+        with mock.patch('sys.stderr'), mock.patch('sys.stdout'):
+            self.assertEqual(cli.main(['gate', 'fab', str(self.root / 'nope.yaml')]),
+                             cli.EXIT_TOOLING)
+
+    def test_exit_2_when_kicad_is_not_configured(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch('sys.stderr'), mock.patch('sys.stdout'):
+                self.assertEqual(cli.main(['gate', 'fab', str(self.spec)]),
+                                 cli.EXIT_TOOLING)
+
+    def test_exit_2_when_the_registry_is_invalid(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bad_registry = Path(folder) / 'registry.yaml'
+            bad_registry.write_text(
+                'failure_modes:\n  - id: x\n    description: d\n    detector: nope\n'
+                '    match: m\n    clause: F2_erc\n', encoding='utf-8')
+            with mock.patch.dict(os.environ, {}, clear=True):
+                with mock.patch('sys.stderr'), mock.patch('sys.stdout'):
+                    self.assertEqual(
+                        cli.main(['gate', 'fab', str(self.spec),
+                                  '--registry', str(bad_registry)]),
+                        cli.EXIT_TOOLING)
+
+
+def _available():
+    if not os.environ.get('KFR_KICAD_ROOT'):
+        return False
+    try:
+        from kicad_fusion import env
+        env.kicad_root()
+    except Exception:
+        return False
+    return BLINK.is_file()
+
+
+@unittest.skipUnless(_available(), 'set KFR_KICAD_ROOT to run the gate on blink')
+class GateOnBlinkTest(unittest.TestCase):
+    """``kfr gate fab`` end to end, on the board that has no board yet.
+
+    The schematic half passes; the board half is ``not_verified`` because the
+    spec -> board emitter does not exist.  So the gate must exit ``6`` -- not 0,
+    not 5 -- and ``fabrication_ready`` must be false.
+    """
+
+    def test_the_gate_reports_not_verified_for_the_missing_board(self):
+        with tempfile.TemporaryDirectory() as folder:
+            outdir = Path(folder) / 'blink'
+            code = cli.main(['gate', 'fab', str(BLINK), '--outdir', str(outdir),
+                             '--registry', str(REGISTRY)])
+            self.assertEqual(code, cli.EXIT_NOT_VERIFIED)
+
+            manifest = json.loads(
+                (outdir / 'fabrication_manifest.json').read_text(encoding='utf-8'))
+            self.assertFalse(manifest['fabrication_ready'])
+            by_id = {c['id']: c for c in manifest['clauses']}
+            self.assertEqual(by_id['F1_netlist_parity']['status'], 'pass')
+            self.assertEqual(by_id['F2_erc']['status'], 'pass')
+            self.assertEqual(by_id['F3_drc']['status'], 'not_verified')
+            self.assertEqual(by_id['N1_impedance']['status'], 'not_verified')
+            self.assertEqual(manifest['findings'], [])
+            self.assertIn('F3_drc', manifest['not_verified'])
+
+            # The manifest is bound to the bytes it was made about.
+            for name, digest in manifest['bindings'].items():
+                self.assertEqual(
+                    evidence.digest(outdir / name), digest,
+                    f'bound input {name} moved after the gate ran')
+
+    def test_a_waiver_flips_an_estimate_but_not_the_board_clauses(self):
+        with tempfile.TemporaryDirectory() as folder:
+            outdir = Path(folder) / 'blink'
+            waivers = Path(folder) / 'waivers.yaml'
+            waivers.write_text(
+                'waivers:\n'
+                '  - clause: N1_impedance\n'
+                '    reason: "uncontrolled impedance accepted for a toy board"\n'
+                '    authorized_by: "Florian Wagner"\n'
+                '    date: "2026-10-12"\n'
+                '  - clause: N2_ampacity\n'
+                '    reason: "traces oversized for the load"\n'
+                '    authorized_by: "Florian Wagner"\n'
+                '    date: "2026-10-12"\n'
+                '  - clause: N3_thermal\n'
+                '    reason: "no power dissipation to speak of"\n'
+                '    authorized_by: "Florian Wagner"\n'
+                '    date: "2026-10-12"\n'
+                '  - clause: N4_assembly_dfm\n'
+                '    reason: "hand assembled"\n'
+                '    authorized_by: "Florian Wagner"\n'
+                '    date: "2026-10-12"\n'
+                '  - clause: N5_mechanical_fit\n'
+                '    reason: "no enclosure"\n'
+                '    authorized_by: "Florian Wagner"\n'
+                '    date: "2026-10-12"\n', encoding='utf-8')
+            code = cli.main(['gate', 'fab', str(BLINK), '--outdir', str(outdir),
+                             '--waivers', str(waivers), '--registry', str(REGISTRY)])
+            # The estimate clauses are waived, but the board clauses still are not.
+            self.assertEqual(code, cli.EXIT_NOT_VERIFIED)
+            manifest = json.loads(
+                (outdir / 'fabrication_manifest.json').read_text(encoding='utf-8'))
+            by_id = {c['id']: c for c in manifest['clauses']}
+            self.assertEqual(by_id['N1_impedance']['status'], 'waived')
+            self.assertEqual(by_id['F3_drc']['status'], 'not_verified')
+
+
+if __name__ == '__main__':
+    unittest.main()
