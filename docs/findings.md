@@ -667,3 +667,95 @@ along the ring at 5.08 mm (L-shaped wires instead of straight ones, which halves
 field overlap and would reintroduce the bend-collision problem the straight radial
 layout was chosen to avoid), and giving 196 lands sheets of their own (a hierarchy, which
 is Phase 6).
+
+---
+
+## A git worktree does not carry the toolchain, because the toolchain is gitignored
+
+`git worktree add` checks out **tracked** files only. A gitignored dependency directory -- the
+`sys.path` fallback holding `shapely`/`numpy`/`pymupdf`, a venv, a vendored solver -- is simply
+absent, so the pipeline the docs describe is unavailable in the worktree even though the branch
+is identical. Measured twice in one session: one agent correctly reported the routing pipeline
+unavailable and stopped rather than faking progress; a second solved it by copying the untracked
+directory in itself.
+
+Copy the toolchain into the worktree, or point `PYTHONPATH` and the interpreter at the live
+tree's copy, which is read-only use. Do the same for any solver a build chain imports.
+
+Re-check:
+
+```bash
+git worktree add /tmp/wt HEAD
+ls /tmp/wt/<path-to-gitignored-deps>     # absent
+```
+
+## EAGLE writes SMD lands as `<smd>`, not `<pad>`
+
+An EAGLE reader that collects package lands with `package.iter("pad")` finds **nothing** on a
+board of SMD parts, because those lands are `<smd>` elements. Through-hole boards hide the bug,
+since their packages really do use `<pad>`. The symptom is not an error but a silent zero: every
+pad lookup returns nothing.
+
+Measured on the bank-1 fixture: `iter("pad")` alone resolved **0 of 8** open pads; adding
+`iter("smd")` resolved **8 of 8** and then reproduced the board's own copper count exactly
+(550 lines, 113 vias), which is what proved the parse was finally right.
+
+Re-check:
+
+```bash
+python -c "import xml.etree.ElementTree as ET; r=ET.parse('<board>.brd').getroot(); \
+print('pad', len(list(r.iter('pad'))), 'smd', len(list(r.iter('smd'))))"
+```
+
+## A model-injection marker in an expression position blanks the whole page
+
+A generated review page whose template reads `const D=<marker>{...default...}` renders **empty**
+after substitution. The replacement leaves two adjacent objects, the script dies with a syntax
+error, and the DOM still looks structurally correct -- headings present, every panel empty. The
+console reports one exception whose message is **blank**, which is the only clue it gives.
+
+Make the marker a whole line, replaced by a complete statement, so the injection point can never
+be a partial expression. A generated page that shows a title and no panels is this bug, and it is
+the reason the review page is asserted by element count rather than by eye.
+
+Re-check: open the page, assert an expected element count, and treat any exception as failure --
+including one with no message.
+
+## A capped unconnected report is not a total, and it reorders
+
+The native DRC `unconnected_items` list is **capped**, and it reorders when any connection
+changes. A count that sits at exactly 499 before and after a real reconnection is the cap
+showing, not an unchanged design, so it is unusable as a per-net delta.
+
+Use an independent measure for per-net progress: filled-connectivity group counts. Routing the
+DI16DO8 BiSS termination took `BISS_DATA_P` and `BISS_DATA_N` from 3 groups to 2 each, while the
+capped native count stayed at 499 and the DRC violation count stayed at 412.
+
+Re-check: perform the join and compare group counts, not the capped list length.
+
+## A predicate that can never return true is a bug in the check
+
+A negative result is only evidence if the instrument can say yes. Measured in a sibling
+workstream, on the same board: a component-move legality gate judged a **zero-displacement** move
+illegal -- a move of (0, 0) changes nothing, so it cannot be -- and a maze router failed to
+return a path for its own trivially routable control net. Every "no legal move" and
+`no_grid_path` verdict those two had produced was worthless until they were fixed, and the
+conclusions drawn from them had to be withdrawn.
+
+Put a positive control through every feasibility predicate -- a case you know is good -- and
+report what it returned, before trusting any zero. See
+`skills/kicad-pcb/references/verification-evidence-discipline.md`.
+
+Re-check: run the predicate against a known-good case and require a positive.
+
+## `subprocess(text=True)` decodes with the platform locale
+
+Capturing a diff with `subprocess.run(..., text=True)` decodes using the platform's **locale**
+encoding, not UTF-8. On Windows that is cp1252, so em-dashes and arrows in a document come back
+mangled; writing the rebuilt patch back as UTF-8 changes those bytes, the context no longer
+matches, and `git apply` fails with a bare `patch does not apply` and no hint why.
+
+Handle patch data as **bytes** end to end. The corruption is invisible until the apply, and it
+cost three attempts to find.
+
+Re-check: rebuild a patch containing a non-ASCII line and apply it.

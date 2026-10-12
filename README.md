@@ -111,8 +111,9 @@ src/kicad_fusion/
 vendor/     provenance for everything taken from the source project
 ```
 
-Not yet created: `fab/` (export and gate the fabrication-ready claim) and `skills/`
-(the field manual, for the agent).
+Not yet created: `fab/` (export and gate the fabrication-ready claim). `skills/` has
+started — `kicad-pcb/references/` carries board-independent doctrine and `kicad-design/`
+is the new review-and-presentation skill — but the full `kicad-pcb` port is still to come.
 
 Nothing in `src/` imports from `vendor/`.
 
