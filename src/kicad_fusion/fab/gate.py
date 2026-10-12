@@ -42,7 +42,7 @@ from ..ir.sexpr import SExprError, atoms, child, children, parse
 from ..libs import resolve
 from ..synth import design
 from ..verify import erc, parity
-from . import derate, export as export_module, stackup
+from . import export as export_module, stackup
 
 __all__ = [
     'GateError', 'EXIT_OK', 'EXIT_FINDINGS', 'EXIT_NOT_VERIFIED', 'EXIT_TOOLING',
@@ -795,9 +795,11 @@ def _run_gate(loaded, outdir, waivers_path, cli, registry):
     # -- board clauses -------------------------------------------------------
     board = outdir / f'{project}.kicad_pcb'
     board_artifacts = []
+    stackup_report = None
     if board.is_file():
         board_clauses, board_artifacts = _board_clauses(board, outdir, project, cli)
         clauses.extend(board_clauses)
+        stackup_report = stackup.read_stackup(board)
         for clause in board_clauses:
             if clause['status'] == 'fail' and clause['id'] in _FAILURE_TYPE:
                 findings.append({'clause': clause['id'],
@@ -875,6 +877,7 @@ def _run_gate(loaded, outdir, waivers_path, cli, registry):
         'waivers': [clause['waiver'] for clause in clauses if clause['status'] == 'waived'],
         'failure_modes_detected': sorted(set(detected)),
         'failure_modes_unmapped': unmapped,
+        'stackup': stackup_report,
         'rule_set': current_rules,
         'inputs': {'spec': {'path': loaded['path'],
                             'sha256': evidence.digest(loaded['path'])}},
