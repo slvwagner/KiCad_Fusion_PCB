@@ -36,10 +36,12 @@ import subprocess
 from pathlib import Path
 
 from .. import env, evidence, io
+from ..emit import kicad_pcb
 from ..ir import spec as spec_module
 from ..ir.kicad import board_components
 from ..ir.sexpr import SExprError, atoms, child, children, parse
 from ..libs import resolve
+from ..synth import board as board_module
 from ..synth import design
 from ..verify import erc, parity
 from . import export as export_module, stackup
@@ -756,6 +758,20 @@ def _run_gate(loaded, outdir, waivers_path, cli, registry):
 
     waivers = load_waivers(waivers_path)
     artifacts = _synthesize(loaded, outdir, cli)
+
+    # -- synthesize the board -------------------------------------------------
+    # The board is part of the gate: a fabrication-ready claim is about a routed
+    # board, not just a schematic.  Built from the same resolution the schematic
+    # half used, so the two halves cannot disagree about a pin number.
+    if artifacts['resolved']:
+        try:
+            board_model = board_module.build_board(loaded, artifacts['resolution'])
+            kicad_pcb.write_board(board_model, outdir)
+        except board_module.BoardError as error:
+            raise GateError(f'the board could not be routed: {error}',
+                            kind='findings') from None
+        except (OSError, RuntimeError) as error:
+            raise GateError(f'could not write the board: {error}') from None
 
     clauses = []
     findings = []

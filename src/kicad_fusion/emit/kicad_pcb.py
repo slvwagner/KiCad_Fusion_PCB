@@ -28,8 +28,10 @@ from pathlib import Path
 
 from .. import env, io
 from ..ir.eagle_compat import EagleCompatError, normalize_for_kicad
+from ..ir.sexpr import Node, Q, atoms, child, children, dumps, parse
 
-__all__ = ['BoardImportError', 'import_board', 'apply_design_rules']
+__all__ = ['BoardImportError', 'import_board', 'apply_design_rules',
+           'render_board', 'write_board', 'LAYERS']
 
 # Where annotations land when the importer has no mapping for their EAGLE layer.
 # EAGLE's "Info" layer is the documentation layer -- the source project's own
@@ -205,3 +207,215 @@ def _place_unmapped_annotations(board_path):
             f'{remaining} reference(s) to an undefined layer survived placement; '
             f'the board will not load')
     return found
+
+
+# The standard KiCad 10 layer table for a two-copper-layer board.  Layer numbers
+# are part of the format -- a footprint references "F.SilkS" by name, but KiCad
+# resolves the name through this table, so the numbers must be the real ones.
+LAYERS = (
+    (0, 'F.Cu', 'signal'),
+    (31, 'B.Cu', 'signal'),
+    (32, 'B.Adhes', 'user'),
+    (33, 'F.Adhes', 'user'),
+    (34, 'B.Paste', 'user'),
+    (35, 'F.Paste', 'user'),
+    (36, 'B.SilkS', 'user'),
+    (37, 'F.SilkS', 'user'),
+    (38, 'B.Mask', 'user'),
+    (39, 'F.Mask', 'user'),
+    (40, 'Dwgs.User', 'user'),
+    (41, 'Cmts.User', 'user'),
+    (42, 'Eco1.User', 'user'),
+    (43, 'Eco2.User', 'user'),
+    (44, 'Edge.Cuts', 'user'),
+    (45, 'Margin', 'user'),
+    (46, 'B.CrtYd', 'user'),
+    (47, 'F.CrtYd', 'user'),
+    (48, 'B.Fab', 'user'),
+    (49, 'F.Fab', 'user'),
+)
+
+
+def _mm(value):
+    """A coordinate as KiCad spells it: fixed decimals, no trailing zeros."""
+    text = f'{float(value):.4f}'.rstrip('0').rstrip('.')
+    return '0' if text in ('', '-0') else text
+
+
+def _strip(node):
+    """A copy of ``node`` without the per-instance or external bits.
+
+    ``uuid`` is regenerated per placed instance, and ``model`` is a 3D-model
+    reference that is irrelevant to fabrication and would drag a path into the
+    board.  Dropping both leaves the geometry -- pads, graphics, courtyard --
+    byte-for-byte the same as the library's, which is what keeps DRC's
+    ``lib_footprint_mismatch`` quiet: the embedded copy still matches.
+    """
+    if not isinstance(node, Node):
+        return node
+    if node.tag in ('uuid', 'model'):
+        return None
+    copy = Node([node[0]])
+    for item in node[1:]:
+        if isinstance(item, Node):
+            kept = _strip(item)
+            if kept is not None:
+                copy.append(kept)
+        else:
+            copy.append(item)
+    return copy
+
+
+def _embed_footprint(lib_id, ref, value, x, y, angle, pad_nets, source_text):
+    """The library footprint as a placed board footprint.
+
+    The library's ``.kicad_mod`` is embedded verbatim except for the instance
+    specifics: the name gains its library prefix, the Reference and Value fields
+    carry the placed part's, and each pad gains its net.
+    """
+    node = _strip(parse(source_text))
+    node[1] = Q(lib_id)
+    node.insert(2, Node(['tstamp', Q('ts-' + ref)]))
+    node.insert(3, Node(['at', _mm(x), _mm(y), str(int(angle))]))
+    for prop in children(node, 'property'):
+        names = atoms(prop)
+        if names and names[0] == 'Reference':
+            prop[2] = Q(ref)
+        elif names and names[0] == 'Value':
+            prop[2] = Q(value)
+    for pad in children(node, 'pad'):
+        number = atoms(pad)[0] if atoms(pad) else None
+        net = pad_nets.get(number)
+        if net:
+            pad.append(Node(['net', Q(net)]))
+    return node
+
+
+def render_board(model):
+    """Serialize a board model to ``.kicad_pcb`` text.  Pure: same model, same bytes."""
+    root = Node(['kicad_pcb'])
+    root.append(Node(['version', '20260206']))
+    root.append(Node(['generator', 'kfr']))
+    root.append(Node(['general', Node(['thickness', '1.6'])]))
+    layers = Node(['layers'])
+    for number, name, kind in LAYERS:
+        layers.append(Node([str(number), Q(name), kind]))
+    root.append(layers)
+    root.append(Node(['setup', Node(['pad_to_mask_clearance', '0']),
+                      Node(['solder_mask_min_width', '0.25'])]))
+    root.append(Node(['net', '0', Q('')]))
+    codes = {name: index for index, name in enumerate(sorted(model['nets']), start=1)}
+    for name in sorted(model['nets']):
+        root.append(Node(['net', str(codes[name]), Q(name)]))
+
+    for footprint in model['footprints']:
+        pad_nets = {num: net for num, net in footprint['pads'].items() if net}
+        root.append(_embed_footprint(
+            footprint['lib_id'], footprint['ref'], footprint['value'],
+            footprint['x'], footprint['y'], footprint['angle'], pad_nets,
+            Path(footprint['source']).read_text(encoding='utf-8')))
+
+    for track in model['tracks']:
+        root.append(Node(['segment',
+                          Node(['start', _mm(track['start'][0]), _mm(track['start'][1])]),
+                          Node(['end', _mm(track['end'][0]), _mm(track['end'][1])]),
+                          Node(['width', _mm(track['width'])]),
+                          Node(['layer', Q(track['layer'])]),
+                          Node(['net', str(codes[track['net']])])]))
+
+    for via in model['vias']:
+        root.append(Node(['via',
+                          Node(['at', _mm(via['x']), _mm(via['y'])]),
+                          Node(['size', _mm(model['via_diameter'])]),
+                          Node(['drill', _mm(model['via_drill'])]),
+                          Node(['layers', Q('F.Cu'), Q('B.Cu')]),
+                          Node(['net', str(codes[via['net']])])]))
+
+    outline = model['outline']
+    x0, y0, x1, y1 = outline['x0'], outline['y0'], outline['x1'], outline['y1']
+    for a, b, c, d in ((x0, y0, x1, y0), (x1, y0, x1, y1),
+                       (x1, y1, x0, y1), (x0, y1, x0, y0)):
+        root.append(Node(['gr_line', Node(['start', _mm(a), _mm(b)]),
+                          Node(['end', _mm(c), _mm(d)]),
+                          Node(['layer', Q('Edge.Cuts')]), Node(['width', '0.1'])]))
+
+    return dumps(root) + '\n'
+
+
+def _write_design_rules(model, outdir):
+    """Write the board's design rules into the project file, without clobbering it.
+
+    KiCad's DRC reads clearance and track width from the project's netclasses and
+    design rules; a board whose rules are only in the file's defaults is a board
+    checked against whatever KiCad happened to pick.  The rules here are the same
+    ones the router routed with, so DRC is judging the design against the rules it
+    was built to.
+    """
+    project_path = Path(outdir) / f'{model["project"]}.kicad_pro'
+    payload = json.loads(project_path.read_text(encoding='utf-8')) \
+        if project_path.is_file() else {}
+    rules = payload.setdefault('board', {}).setdefault('design_settings', {}) \
+        .setdefault('rules', {})
+    rules.update({
+        'min_clearance': model['clearance'],
+        'min_track_width': model['track_width'],
+        'min_through_hole_diameter': 0.3,
+        'min_hole_to_hole': 0.25,
+        'min_copper_edge_clearance': 0.3,
+        'min_via_annular_width': 0.1,
+    })
+    payload.setdefault('net_settings', {})['classes'] = [{
+        'name': 'Default',
+        'clearance': model['clearance'],
+        'track_width': model['track_width'],
+        'via_diameter': 0.8,
+        'via_drill': 0.4,
+        'diff_pair_width': 0.2,
+        'diff_pair_gap': 0.25,
+    }]
+    io.write_json(project_path, payload)
+
+
+def _write_fab_notes(model, outdir):
+    """Write a factual fab-notes file; the decisions are left for a human.
+
+    The notes state what the board *is* -- layers, thickness, rules, counts -- and
+    flag the fabrication *decisions* (finish, mask colour, copper weight) as open,
+    so a generated board never silently asserts a choice only a human can make.
+    """
+    notes = [
+        f'# Fabrication notes -- {model["project"]}',
+        '',
+        'Generated by `kfr route`; review before sending to a fabricator.',
+        '',
+        '## Board',
+        f'- copper layers: 2 (F.Cu, B.Cu)',
+        '- board thickness: 1.6 mm',
+        f'- clearance: {model["clearance"]:.2f} mm',
+        f'- track width: {model["track_width"]:.2f} mm',
+        '',
+        '## Contents',
+        f'- footprints placed: {len(model["footprints"])}',
+        f'- nets: {len(model["nets"])}',
+        f'- copper tracks: {len(model["tracks"])}',
+        '',
+        '## Decisions a human must make (not asserted here)',
+        '- surface finish (ENIG / HASL / ...)',
+        '- solder mask colour',
+        '- copper weight',
+        '- silkscreen colour',
+        '',
+    ]
+    io.write_bytes(Path(outdir) / 'fab-notes.md',
+                   ('\n'.join(notes)).encode('utf-8'))
+
+
+def write_board(model, outdir):
+    """Write a synthesized board, its project rules and fab notes."""
+    outdir = Path(outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    board = outdir / f'{model["project"]}.kicad_pcb'
+    io.write_bytes(board, render_board(model).encode('utf-8'))
+    _write_design_rules(model, outdir)
+    _write_fab_notes(model, outdir)
+    return {'board': board, 'project': outdir / f'{model["project"]}.kicad_pro'}
