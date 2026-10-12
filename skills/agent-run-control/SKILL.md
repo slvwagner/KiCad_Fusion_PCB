@@ -110,3 +110,27 @@ status value beside the printed list of valid ones; a hand-opened span beside th
    never substitute a guess for it.
 5. **Time external processes the documented way** — `python -m tools.eventlog run --name … -- <cmd>`, or
    `hardware/tools/time_process.py` — rather than hand-opening a span.
+
+## 7. Log every run to the engineering event service — not to a text file
+
+A `.log` from `> file 2>&1` captures the transcript but emits **no spans and reaches no database**: an evening of
+agent runs, archive builds and fixes went unrecorded that way, and the gap could only be logged as **unclassified**
+rather than reconstructed.
+
+- **Time an external process** with the documented wrapper, which keeps the ledger *and* emits spans:
+  `python -m tools.eventlog run --name '<what>' --timeout N -- <cmd>`, or
+  `hardware/tools/time_process.py --label '<what>' --timeout N -- <cmd>`.
+- **One session per board**, with the board in the attributes so logs are attributable:
+  `begin '<task>' --actor ai --attributes '{"board_variant":"io16c-flex16","worktree":"…","repo":"…"}'`, then
+  `emit session.board_variant --attributes '{"board_variant":"…"}'`.
+- **Do not add a table or a column for this.** The schema stores a JSON-validated `payload`, and attributes are
+  already filterable: `summary --where '{"attributes.board_variant":"io16c-flex16"}'`,
+  `--group-by name,attributes.board_variant`, and `export --format jsonl`. Change the schema only if a filter is
+  needed that the JSON genuinely cannot serve.
+- **Say what was not logged.** Unrecorded time is unclassified, never zero.
+
+Verified on 2026-10-12 against the live service: `session.board_variant` written and read back straight from MySQL
+(`JSON_EXTRACT(payload,'$.attributes.board_variant')` → `io16c-flex16`), and
+`summary --run-id … --name session.board_variant --group-by name,attributes.board_variant` returned
+`selected_events: 1` of 7 with the session scope. **Known gap:** `--all-sessions` combined with a `--name`-filtered
+grouping returned `groups: null` — per-run filtering and grouping worked.
