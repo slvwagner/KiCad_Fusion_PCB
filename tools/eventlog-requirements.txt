@@ -1,0 +1,2 @@
+# Pure-Python MySQL/MariaDB driver; install into the project-local tools directory.
+PyMySQL==1.2.3

@@ -247,3 +247,14 @@ Two corollaries:
 - **A refuted hypothesis is progress only if it is labelled as refuted where it was first claimed.** A review page
   kept reading "leading suspect: devicesets" after the evidence had killed it. The page had to be amended, not just
   the conversation.
+
+### Section 4, second form: the missing runtime config
+
+A worktree carries the repository's code but not its ignored local state. On 2026-10-12,
+`D:\Projects\_routing-par\io16c-flex16\.tools\engineering-events\mysql.json` did not exist, while the main
+checkout's did — so `hardware/tools/time_process.py`, whose recorder import is wrapped in a `try`, **silently
+degraded** to its local JSONL ledger. A 536-second agent run produced **no database span at all**, and nothing said
+so. A probe run from the main checkout logged normally, which is what made the difference visible.
+
+Same lesson as the stale artifact, one layer down: **when a tool is silent, check the inputs it reads from the
+checkout** — config, credentials, paths — not only the code it runs.

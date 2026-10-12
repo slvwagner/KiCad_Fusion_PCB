@@ -1,0 +1,165 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Engineering measurements</title>
+<style>
+body{font:16px system-ui;background:#162129;color:#edf3f5;max-width:1200px;margin:2rem auto;padding:0 1rem}h1{font-size:1.6rem}a{color:#83d9ff}select,button{font:inherit;padding:.4rem;background:#243640;color:inherit;border:1px solid #60727c}table{width:100%;border-collapse:collapse;margin:1rem 0}td,th{text-align:left;border-bottom:1px solid #3b4f59;padding:.5rem}th{color:#a7c9d8}.cards{display:flex;gap:1rem;flex-wrap:wrap}.card{padding:1rem;background:#21343d;min-width:180px}.card strong{font-size:1.5rem;display:block}.note{color:#afc3ce;overflow-wrap:anywhere}td{overflow-wrap:anywhere;max-width:300px}input{font:inherit;padding:.3rem;max-width:90%}pre{white-space:pre-wrap;overflow-wrap:anywhere}.error{color:#ffbc96}
+.table-scroll{overflow-x:auto}th button{border:0;background:transparent;color:inherit;padding:0;cursor:pointer;text-align:left;white-space:nowrap}th button:focus-visible{outline:2px solid #83d9ff;outline-offset:4px}.table-controls{display:flex;gap:1rem;align-items:center;flex-wrap:wrap}.table-count{color:#afc3ce;font-size:.9rem}.empty-table{text-align:center;color:#afc3ce}.table-controls input{background:#243640;color:inherit;border:1px solid #60727c}th[aria-sort="ascending"] .sort-column::after{content:' ▲'}th[aria-sort="descending"] .sort-column::after{content:' ▼'}
+th .column-handle{cursor:grab;color:#94afbd;padding-right:.4rem}th.drop-column{background:#345768}.column-options{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;padding:.6rem 0}.column-controls summary{cursor:pointer;color:#83d9ff}.column-options button:disabled{opacity:.4;cursor:default}.column-options label{white-space:nowrap}
+</style>
+<h1>Engineering measurements</h1>
+<p>Inspect task time, individual operations, outcomes and custom measurements.</p>
+<label>Session filter <select id="runs"></select></label>
+<button id="refresh">Refresh</button>
+<label>Group operations by <select id="group"><option value="name">Operation</option><option value="session,name">Session + operation</option><option value="name,attributes.grid_mm">Operation + search grid</option><option value="name,attributes.variant">Operation + variant</option><option value="category">Category</option></select></label>
+<p><label>Operation name <input id="name" placeholder="all operations"></label> <label>Attribute filter (JSON) <input id="where" placeholder='{"attributes.grid_mm":0.1}'></label></p>
+<p id="scope" class="note"></p><p id="error" class="error"></p>
+<div class="cards" id="cards"></div>
+<p class="note" id="time-basis">Recorded intervals are merged to avoid counting parallel or nested work twice. Unclassified time is not automatically thinking, waiting or idleness.</p>
+<h2>Operation durations</h2><div id="operations"></div>
+<p class="note">Click a heading to sort rows. Drag its ⠿ handle to move the column, or use <strong>Arrange columns</strong>. Your column order is saved in this browser. Work type distinguishes AI phases, scripts and other commands; missing historical attribution shows “Not recorded”. Session totals remain unchanged.</p>
+<h2>Reported checkpoint progress by session</h2><div id="progress"></div>
+<h2>Custom measurements</h2><div id="measurements"></div>
+<h2>Incomplete records</h2><pre id="incomplete"></pre>
+<p><a id="events">Raw session events</a> · <a id="download">Download session events (first 10,000)</a></p>
+<p class="note">Loopback service. Record events and measure commands through <code>python -m tools.eventlog</code>. Raw exports retain timestamps, units, scope and outcomes.</p>
+<script>
+const $=id=>document.getElementById(id);
+const ALL_SESSIONS='__all_sessions__';
+function formatDuration(value){
+  if(value==null||!Number.isFinite(Number(value)))return '—';
+  const raw=Number(value),hundredths=Math.round(Math.abs(raw)*100);
+  const hours=Math.floor(hundredths/360000),minutes=Math.floor(hundredths/6000)%60;
+  const seconds=((hundredths%6000)/100).toFixed(2);
+  const sign=raw<0&&hundredths!==0?'-':'';
+  if(hours)return sign+hours+' h '+String(minutes).padStart(2,'0')+' m '+seconds.padStart(5,'0')+' s';
+  if(minutes)return sign+minutes+' m '+seconds.padStart(5,'0')+' s';
+  return sign+seconds+' s';
+}
+const cell=(value,text=value)=>({value,text:text??'—'});
+const duration=value=>cell(value,formatDuration(value));
+  const when=v=>cell(v,v?v.slice(0,19).replace('T',' ')+'Z':'');
+const tableStates=new Map();
+const tableNames={operations:'operations',progress:'checkpoint progress',measurements:'custom measurements'};
+function table(where,heads,rows){
+  let state=tableStates.get(where);
+  if(!state){
+    const controls=document.createElement('div');controls.className='table-controls';
+    const label=document.createElement('label');label.textContent='Search '+tableNames[where]+' ';
+    const input=document.createElement('input');input.id=where+'-search';input.type='search';input.placeholder='Search all columns';
+    label.append(input);const count=document.createElement('span');count.className='table-count';count.setAttribute('aria-live','polite');
+    const arrange=document.createElement('details');arrange.className='column-controls';
+    const summary=document.createElement('summary');summary.textContent='Arrange columns';
+    const options=document.createElement('div');options.className='column-options';
+    const columnLabel=document.createElement('label');columnLabel.textContent='Column ';
+    const select=document.createElement('select');select.id=where+'-column';columnLabel.append(select);
+    const left=document.createElement('button');left.type='button';left.textContent='← Move left';left.className='move-left';
+    const right=document.createElement('button');right.type='button';right.textContent='Move right →';right.className='move-right';
+    const reset=document.createElement('button');reset.type='button';reset.textContent='Reset order';reset.className='reset-columns';
+    options.append(columnLabel,left,right,reset);arrange.append(summary,options);
+    controls.append(label,count,arrange);const scroll=document.createElement('div');scroll.className='table-scroll';
+    $(where).replaceChildren(controls,scroll);
+    const storageKey='engineering-events.columns.v1.'+where;let order=[];
+    try{const saved=JSON.parse(localStorage.getItem(storageKey));if(Array.isArray(saved))order=saved.filter(n=>typeof n==='string')}catch{}
+    const defaultColumn=where==='operations'?heads.indexOf('Median'):null;
+    state={input,count,scroll,select,left,right,storageKey,order,heads:[],rows:[],column:defaultColumn,ascending:defaultColumn===null,dragged:null};tableStates.set(where,state);
+    input.addEventListener('input',()=>drawTable(state));
+    select.onchange=()=>updateColumnControls(state);
+    left.onclick=()=>moveColumn(state,select.value,state.order.indexOf(select.value)-1);
+    right.onclick=()=>moveColumn(state,select.value,state.order.indexOf(select.value)+1);
+    reset.onclick=()=>{state.order=[...state.heads];saveColumnOrder(state);drawTable(state)};
+  }
+  state.heads=heads;state.rows=rows.map(row=>row.map(c=>c&&typeof c==='object'&&'value' in c?c:cell(c)));
+  state.order=[...new Set(state.order.filter(n=>heads.includes(n)))];
+  state.order.push(...heads.filter(n=>!state.order.includes(n)));
+  drawTable(state);
+}
+function saveColumnOrder(state){try{localStorage.setItem(state.storageKey,JSON.stringify(state.order))}catch{}}
+function updateColumnControls(state){
+  const chosen=state.select.value;state.select.replaceChildren();
+  for(const name of state.order){const option=document.createElement('option');option.value=name;option.textContent=name;state.select.append(option)}
+  if(state.order.includes(chosen))state.select.value=chosen;
+  const index=state.order.indexOf(state.select.value);state.left.disabled=index<=0;state.right.disabled=index>=state.order.length-1;
+}
+function moveColumn(state,name,target){
+  const source=state.order.indexOf(name);
+  if(source<0||target<0||target>=state.order.length||source===target)return;
+  state.order.splice(source,1);state.order.splice(target,0,name);state.select.value=name;
+  saveColumnOrder(state);drawTable(state);
+}
+function drawTable(state){
+  if(state.dragged!==null)return; // A refresh must not replace a header during a drag.
+  updateColumnControls(state);
+  const query=state.input.value.trim().toLocaleLowerCase();
+  const rows=state.rows.filter(row=>row.map(c=>String(c.text)).join(' ').toLocaleLowerCase().includes(query));
+  if(state.column!==null)rows.sort((a,b)=>{
+    const x=a[state.column].value,y=b[state.column].value;
+    if(x==null||y==null)return x==null?(y==null?0:1):-1;
+    const order=typeof x==='number'&&typeof y==='number'?x-y:String(x).localeCompare(String(y),undefined,{numeric:true,sensitivity:'base'});
+    return state.ascending?order:-order;
+  });
+  const t=document.createElement('table');const head=t.createTHead().insertRow();
+  const columns=state.order.map(name=>state.heads.indexOf(name));
+  columns.forEach(index=>{
+    const name=state.heads[index];
+    const th=document.createElement('th');th.scope='col';th.dataset.column=name;th.setAttribute('aria-sort',state.column===index?(state.ascending?'ascending':'descending'):'none');
+    const handle=document.createElement('button');handle.type='button';handle.className='column-handle';handle.textContent='⠿';handle.draggable=true;
+    handle.title='Drag to move; Alt + Left/Right also moves this column';handle.setAttribute('aria-label','Move '+name+' column; Alt plus Left or Right');
+    handle.ondragstart=event=>{state.dragged=name;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',name)};
+    handle.ondragend=()=>{if(state.dragged!==null){state.dragged=null;drawTable(state)}};
+    handle.onkeydown=event=>{
+      if(!event.altKey||!['ArrowLeft','ArrowRight'].includes(event.key))return;
+      event.preventDefault();moveColumn(state,name,state.order.indexOf(name)+(event.key==='ArrowLeft'?-1:1));
+      state.scroll.querySelectorAll('.column-handle')[state.order.indexOf(name)].focus();
+    };
+    th.ondragover=event=>{if(state.dragged!==null){event.preventDefault();event.dataTransfer.dropEffect='move';th.classList.add('drop-column')}};
+    th.ondragleave=()=>th.classList.remove('drop-column');
+    th.ondrop=event=>{
+      if(state.dragged===null)return;
+      event.preventDefault();const moved=state.dragged;state.dragged=null;
+      th.classList.remove('drop-column');moveColumn(state,moved,state.order.indexOf(name));
+    };
+    const button=document.createElement('button');button.type='button';button.className='sort-column';button.textContent=name;button.setAttribute('aria-label','Sort by '+name);
+    button.onclick=()=>{
+      state.ascending=state.column===index?!state.ascending:true;state.column=index;drawTable(state);
+      state.scroll.querySelectorAll('.sort-column')[state.order.indexOf(name)].focus();
+    };
+    th.append(handle,button);head.append(th);
+  });
+  const body=t.createTBody();
+  for(const row of rows){const tr=body.insertRow();for(const index of columns)tr.insertCell().textContent=row[index].text}
+  if(!rows.length){const td=body.insertRow().insertCell();td.colSpan=state.heads.length;td.className='empty-table';td.textContent='No matching rows'}
+  state.count.textContent=rows.length+' of '+state.rows.length+' rows';state.scroll.replaceChildren(t);
+}
+let renderGeneration=0;
+async function show(){
+  if(!$('runs').value)return;
+  const generation=++renderGeneration;
+  const all=$('runs').value===ALL_SESSIONS;
+  const params=new URLSearchParams({group_by:$('group').value,...(all?{scope:'all'}:{run_id:$('runs').value})});
+  if($('name').value)params.set('name',$('name').value);
+  if($('where').value)params.set('where',$('where').value);
+  const response=await fetch('/api/summary?'+params);const s=await response.json();
+  if(generation!==renderGeneration)return;if(!response.ok)throw Error(s.error);
+  $('scope').textContent=(s.run_name||s.run_id||'No events')+(s.all_sessions?' · '+s.session_count+' sessions, '+s.open_session_count+' open':'')+' · '+s.events+' total events, '+s.selected_events+' selected · '+(s.closed?'closed':'open')+' · Scope: '+JSON.stringify(s.scope);
+  $('time-basis').textContent=(s.all_sessions?'Session time combines session windows, excluding gaps and counting overlaps once. Operation statistics combine their actual samples; gauges and checkpoint progress retain their original sessions. ':'Recorded intervals are merged to avoid counting parallel or nested work twice. ')+'Unclassified time is not automatically thinking, waiting or idleness.';
+  $('cards').replaceChildren();
+  for(const [name,value]of [[s.all_sessions?'Session time (union)':'Session elapsed',s.wall_seconds],['Recorded activity',s.recorded_activity_union_seconds],['Process time (union)',s.process_union_seconds],['Unclassified',s.unclassified_seconds]]){
+    const e=document.createElement('div');e.className='card';e.textContent=name;const strong=document.createElement('strong');strong.textContent=formatDuration(value);e.append(strong);$('cards').append(e);
+  }
+  table('operations',['Group','Work type','Script / tool','Completed samples','Median','P95','Maximum','Latest','Outcomes'],s.operations.map(r=>[
+    JSON.stringify(r.group),(r.work_types||['Not recorded']).join(' / '),(r.scripts||['Not recorded']).join(', '),r.seconds.n,
+    duration(r.seconds.median),duration(r.seconds.p95),duration(r.seconds.maximum),when(r.latest),JSON.stringify(r.statuses)]));
+  table('progress',[...(s.all_sessions?['Session']:[]),'Design','Before','After','Joins reduced','Per elapsed hour','Denominator'],s.checkpoint_progress.map(r=>[
+    ...(s.all_sessions?[r.session]:[]),r.design,r.before,r.after,r.joins_reduced,cell(r.joins_per_wall_hour,r.joins_per_wall_hour?.toFixed(2)),duration(r.denominator_seconds)]));
+  table('measurements',[...(s.all_sessions?['Session']:[]),'Measurement','Unit / kind','Samples','First','Last','Change / sum','Median'],s.measurements.map(r=>[
+    ...(s.all_sessions?[r.session]:[]),r.name,r.unit+' / '+r.kind,r.n,r.first,r.last,r.kind==='increment'?r.sum:r.change,r.median]));
+  $('incomplete').textContent=JSON.stringify({open_spans:s.open_spans,integrity_notes:s.integrity_notes,explicit_session_bounds:s.explicit_session_bounds},null,2);
+  const exportScope=s.all_sessions?{}:{run_id:s.run_id};
+  $('events').href='/api/events?'+new URLSearchParams(exportScope);$('events').textContent=s.all_sessions?'Raw events (all sessions)':'Raw session events';
+  $('download').href='/api/export?'+new URLSearchParams({...exportScope,limit:10000});$('download').textContent=s.all_sessions?'Download all events (first 10,000)':'Download session events (first 10,000)';$('error').textContent='';
+}
+async function load(){try{const rows=await(await fetch('/api/runs')).json();const chosen=$('runs').value||ALL_SESSIONS;$('runs').replaceChildren();const all=document.createElement('option');all.value=ALL_SESSIONS;all.textContent='All sessions (no filter)';$('runs').append(all);for(const r of rows){const o=document.createElement('option');o.value=r.run_id;o.textContent=(r.label||r.run_id)+' ('+r.events+' events)';$('runs').append(o)}if(chosen===ALL_SESSIONS||rows.some(r=>r.run_id===chosen))$('runs').value=chosen;await show()}catch(e){$('error').textContent=e.message}}
+$('runs').onchange=()=>show().catch(e=>$('error').textContent=e.message);
+const updateView=()=>show().catch(e=>$('error').textContent=e.message);
+$('group').onchange=updateView;$('name').onchange=updateView;$('where').onchange=updateView;$('refresh').onclick=load;load();setInterval(load,5000);
+</script>

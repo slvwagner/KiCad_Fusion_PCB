@@ -153,3 +153,24 @@ The acting was careful; the explaining was not. Before a cause goes into a repor
    proved it holds the bytes, nothing more.
 3. **When evidence kills a claim already on a page or in a skill, amend the page.** A refuted suspect left standing
    is worse than no suspect.
+
+## 9. Editing the operation summary page
+
+`tools/eventlog.html` renders the operations table from `/api/summary`, which `tools/eventlog.py` builds. Editing a
+column means touching both:
+
+- **Add the field to the server group and expose it.** A `Latest` column needed `'times':[]` on the group dict,
+  `item['times'].append(end['at'])` when a span ends, and `latest: max(g['times'])` in the exposed row.
+- **Summarised means one row per group, so a time column shows an extreme.** `max()` is the "latest"; with two
+  same-named operations it correctly reported `06:36:02` over `06:35:56` — test that path, because a summary view
+  is mostly `n=1` rows and a wrong aggregate hides behind them.
+- **Format timestamps as ISO** — `YYYY-MM-DD HH:MM:SSZ`. **Never `toLocaleString()`**: it emits locale order
+  (`09/10/2026`) and sorts as text in the wrong order. ISO zero-pads, so text sort equals chronological sort.
+- **Restart the service after a server-side change**; the page alone needs only a reload.
+
+### A silent failure mode to check first
+
+`time_process.py` wraps its recorder import in a `try`, so **a worktree without `.tools/engineering-events/mysql.json`
+silently degrades to its local JSONL ledger** — the run happens, the time is never recorded, and nothing warns.
+A 536-second agent run produced no database span that way. Before trusting "nothing was logged", confirm the
+config exists in the checkout you are running from, not just in the main one.
