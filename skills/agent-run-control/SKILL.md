@@ -154,7 +154,38 @@ The acting was careful; the explaining was not. Before a cause goes into a repor
 3. **When evidence kills a claim already on a page or in a skill, amend the page.** A refuted suspect left standing
    is worse than no suspect.
 
-## 9. Editing the operation summary page
+## 9. Before blaming the work, measure the window
+
+A session that keeps forgetting things written down an hour earlier is not only a discipline problem — it is a budget
+problem, and two settings decide the budget. Neither is obvious:
+
+- **The window as the runtime actually serves it.** `ollama show <model>` advertises capability;
+  `OLLAMA_CONTEXT_LENGTH` decides what you get. Seen at **32768 against a 1,048,576 model — 3.1% of it.** It lives
+  in `HKCU\Environment` on Windows and **needs a service restart** to take effect.
+- **The client's compaction threshold.** Hermes compresses at `compression.threshold` × window —
+  `hermes config get compression.threshold`. At **0.5 of a 32k window that is 16k of working room**, and the fix is
+  `hermes config set compression.threshold 0.75`.
+
+Measure both before concluding the work is too large to hold. For a `:cloud` model the variable is a **request**, not
+a guarantee — only a long session shows what the service grants.
+
+### Pass native paths to native interpreters
+
+`/d/Projects/x` becomes `D:\d\Projects\x` when a native `python.exe` receives it as an argument. Pass
+**`D:/Projects/x`** to interpreter arguments, `PYTHONPATH` and `MOTION_EVENT_HOME`. This cost four runs in one night;
+when a path error looks impossible, check this before checking the file.
+
+## 10. Say what a measurement's scope is
+
+I reported a bank routing test as "34/50" for the reviewer's arrangement; he objected that the bank's maze was already
+done. The number was right and the **scope** was unstated: the test strips copper and re-routes from a clean sheet on
+a bank-scoped fixture, so it compares arrangements and says nothing about the board's existing copper.
+
+- **State the scope with the number** — "34/50 from a stripped fixture", never bare "34/50".
+- **When a number surprises the person who knows the hardware, suspect the scope before the arithmetic.** Their
+  objection is the signal, not an obstacle to argue past.
+
+## 11. Editing the operation summary page
 
 `tools/eventlog.html` renders the operations table from `/api/summary`, which `tools/eventlog.py` builds. Editing a
 column means touching both:

@@ -258,3 +258,60 @@ so. A probe run from the main checkout logged normally, which is what made the d
 
 Same lesson as the stale artifact, one layer down: **when a tool is silent, check the inputs it reads from the
 checkout** — config, credentials, paths — not only the code it runs.
+
+## 11. Say what a measurement's scope is, or it will mislead
+
+I reported the bank routing test as "34/50" for the reviewer's arrangement and he objected: the bank's maze was
+already done. He was right, and the number was not wrong — it was *scoped* differently from how he read it.
+
+The test **strips the copper** and re-routes from a clean sheet, on a bank-scoped fixture. It is a comparison
+instrument: every arrangement starts from the same stripped fixture with the same parameters, which is exactly what
+makes 34 vs 35 vs 25 vs 20 meaningful. It says **nothing about how much copper the board already has** — the board
+carries 231 wires in the bank region and 9 open nets, not 16.
+
+Two rules follow:
+
+1. **State the scope with the number.** "34/50 from a stripped fixture" is true; "34/50" invites the reader to
+   think it describes the board. A number with the wrong implied scope is worse than no number.
+2. **When a number surprises the person who knows the hardware, suspect the scope before the arithmetic.** He knew
+   the maze was done; that knowledge was the signal, not an obstacle to argue past.
+
+### The fixture decides the net count
+
+`bank_routing_test.py` selects **every net with more than one group** — it does not filter to the bank. `REGION`
+bounds the *router*, not the *selection*. Run it against the whole board and it takes **359 nets** and will time out
+at any sane wall clock, writing nothing. Every comparable run used a bank-scoped fixture (~50 nets):
+`bank4-baseline-unrouted.brd`, `bank4-mine-west-fixture.brd`, `bank4-respread-unrouted.brd`.
+
+Build the fixture first. If a run has been going an hour, read the net count on its first line.
+
+## 12. Restoring lost vias from a reference board
+
+When copper goes missing from an edited board, the last known-good state carries the answer, and the comparison is
+positional:
+
+- Take each via's `(x, y)` from the reference and look for a match in the edited board within a tolerance.
+- What remains is the loss. Insert it with the reference's own geometry (`drill`, `diameter`, `extent`) under the
+  correct `<signal name=…>`.
+- **State the tolerance and what it costs.** At 0.05 mm I found 31 against a raw count difference of 28 — three
+  near-matches. Say which are unambiguous and which are not, rather than quoting one figure as if it were exact.
+- **Never restore vias belonging to connections someone removed on purpose.** Here the BGA's five were lost, but 26
+  more belonged to the bank's nets — exactly the connections he had deleted. Restoring those would have undone his
+  edit. Report them instead of inserting them.
+
+And count before acting: his instinct was "the BGA vias", and the BGA turned out **97% intact** — 1-2 missing of
+355 within 16 mm. Measuring first stopped a far larger and completely wrong change.
+
+## 13. Two settings that silently decide how much a session can hold
+
+Neither is a CAD matter, which is why both went unnoticed for a whole session:
+
+- **`OLLAMA_CONTEXT_LENGTH` was 32768** against a model advertising **1,048,576** — 3.1% of its capability. It is an
+  environment variable (`HKCU\Environment`), and the service must restart to adopt a change.
+- **`compression.threshold` was 0.5** — Hermes compacts at half the available window.
+
+Together: compaction tripped at **16,384 tokens**. After raising the window to 512000 and the threshold to 0.75, it
+trips at **384,000** — 23x the room. Every "I already told you that" in that session is explained here.
+
+When work keeps being forgotten, measure the window and the threshold before blaming the work. For a `:cloud` model
+the variable is a **request**, not a guarantee — the service may grant less, and only a long session shows which.

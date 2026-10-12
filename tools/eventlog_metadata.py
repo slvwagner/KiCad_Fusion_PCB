@@ -54,8 +54,20 @@ def command_metadata(command):
         elif args and args[0].endswith('.sh'):script=basename(args[0])
     elif executable.lower().endswith(('.py','.pyw','.ps1','.sh','.js','.mjs','.cjs','.bat','.cmd')):
         script=executable
+    # an agent launcher is not the agent: ollama launch claude --model X runs Claude on X.
+    if tool == 'ollama' and args and args[0] == 'launch' and len(args) > 1:
+        target = args[1].lower()
+        model = None
+        for index, arg in enumerate(args):
+            if arg == '--model' and index + 1 < len(args): model = args[index + 1]
+            elif arg.startswith('--model='): model = arg.split('=', 1)[1]
+        attrs.update(executable=args[1], execution_kind='agent', agent=target)
+        if model: attrs['model'] = model
+        tool = target
+        script = target + ((' · ' + model) if model else '')
     if script:
-        attrs.update(execution_kind='script',script_name=script)
+        attrs.update(script_name=script)
+        if attrs.get('execution_kind') != 'agent': attrs['execution_kind'] = 'script'
     return attrs
 
 
