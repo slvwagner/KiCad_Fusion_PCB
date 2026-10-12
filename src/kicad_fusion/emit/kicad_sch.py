@@ -210,7 +210,7 @@ def render_sheet(model):
     for label in model['labels']:
         x, y = label['at']
         root.append(Node(['label', Q(label['net']),
-                          Node(['at', mm(x), mm(y), '0']),
+                          Node(['at', mm(x), mm(y), str(int(label.get('angle') or 0))]),
                           _effects(justify='left bottom'),
                           Node(['uuid', Q(_uuid(project, 'label', label['key']))])]))
     for entry in model['symbols']:

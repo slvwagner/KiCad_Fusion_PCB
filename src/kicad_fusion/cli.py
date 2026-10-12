@@ -33,7 +33,7 @@ from .ir import kicad, spec
 from .ir.fusion import FusionArchive, FusionError
 from .libs import resolve
 from .synth import design
-from .verify import erc, parity
+from .verify import erc, legibility, parity
 
 EXIT_OK = 0
 EXIT_FINDINGS = 5
@@ -256,6 +256,18 @@ def _synth_sch(args):
     print(f'synth      {summary["wires"]} wire(s), {summary["labels"]} label(s), '
           f'{summary["lib_symbols"]} embedded symbol(s)')
     print(f'wrote   -> {written["schematic"]}')
+
+    # How readable the drawing is -- reported, never a clause.  Nothing here changes the
+    # exit code: a crowded sheet is a sheet nobody can check by eye, not a wrong design,
+    # and docs/plan.md puts readability outside the correctness path on purpose.  Read
+    # back off the emitted sheet so the number describes what KiCad was handed.
+    legibility_report = legibility.measure(written['schematic'].read_text(encoding='utf-8'))
+    print(legibility.summarize(legibility_report))
+    try:
+        io.write_json(outdir / 'legibility.json', legibility_report)
+    except (OSError, RuntimeError) as error:
+        print(f'kfr synth: legibility: {error}', file=sys.stderr)
+        return EXIT_TOOLING
 
     try:
         cli = env.kicad_cli()

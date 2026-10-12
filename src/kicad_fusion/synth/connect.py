@@ -135,7 +135,8 @@ def connect(partition, resolution, quantized, pins_by_ref, placements, definitio
         # rather than the launch end, because the drawing may have pruned that pin's
         # launch away -- a name at a point no wire reaches is a net KiCad cannot name.
         first = sorted(by_name[name]['pins'], key=lambda pin: pin['key'])[0]
-        labels.append({'key': f'{name}/0', 'net': name, 'at': first['at']})
+        labels.append({'key': f'{name}/0', 'net': name, 'at': first['at'],
+                       'angle': _label_angle(first['out'])})
     for point in routed['junctions']:
         junctions.append(_pair(point))
     for entry in routed['unrouted']:
@@ -148,7 +149,8 @@ def connect(partition, resolution, quantized, pins_by_ref, placements, definitio
             wires.append({'key': f'{entry["net"]}/fallback/{index}', 'net': entry['net'],
                           'start': pin['at'], 'end': pin['end']})
             labels.append({'key': f'{entry["net"]}/fallback/{index}',
-                           'net': entry['net'], 'at': pin['end']})
+                           'net': entry['net'], 'at': pin['end'],
+                           'angle': _label_angle(pin['out'])})
 
     _refuse_shorts(wires, junctions, labels)
     # Every entry is a dict with the same keys, whether it came from a terminal with no
@@ -160,6 +162,25 @@ def connect(partition, resolution, quantized, pins_by_ref, placements, definitio
     return {'stubs': stub_rows, 'wires': wires, 'labels': labels,
             'junctions': junctions, 'routed': routed['routed'],
             'unrouted': problems}
+
+
+def _label_angle(out):
+    """The rotation a net's name is written at, from the direction its wire leaves in.
+
+    Text runs *along its own wire*, and never further than upright: a label on a vertical
+    wire reads upward, one on a horizontal wire reads left to right.  The alternative --
+    turning it to point away from the part like the land itself -- reads right to left on
+    the left-hand column, and a schematic nobody can read quickly is the thing this is
+    for.
+
+    It matters more than it looks.  A ring puts 49 lands along each edge at the pin pitch
+    of 2.54 mm, and a net name is about 13 mm wide; so on the top and bottom edges, where
+    the lands are spread *along* the line the text runs, every name lies across its
+    neighbours.  On the left and right the lands are spread across it instead, and the
+    names do not touch.  Measured on the 196-land fanout: 88 of 164 names overlapped, and
+    every one of them was in a row, none in a column.
+    """
+    return 90 if out[1] else 0
 
 
 def _bounds(paper):

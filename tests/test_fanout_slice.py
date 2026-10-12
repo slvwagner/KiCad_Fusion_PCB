@@ -27,7 +27,7 @@ from kicad_fusion.ir import spec as spec_module
 from kicad_fusion.libs import resolve
 from kicad_fusion.libs.symbol_index import SymbolIndex
 from kicad_fusion.synth import design
-from kicad_fusion.verify import erc, parity
+from kicad_fusion.verify import erc, legibility, parity
 
 REPO = Path(__file__).resolve().parent.parent
 BOARD = REPO / 'boards' / 'rt1062' / 'rt1062.yaml'
@@ -135,8 +135,24 @@ class FanoutSliceTest(unittest.TestCase):
         self.assertEqual(kicad_sch.render_sheet(made['model']),
                          kicad_sch.render_sheet(made['model']))
 
-    def test_the_project_carries_the_library_the_part_came_from(self):
-        # The sheet embeds every symbol, so it loads without this -- but its symbols
+    def test_the_net_names_do_not_lie_across_each_other(self):
+        # The defect this board actually had, pinned so it cannot come back: 88 of the
+        # 164 names overlapped, every one of them in a row and none in a column, because
+        # the rows spread their lands along the direction the text ran.  Writing a name
+        # along its own wire fixed all 88 at once.
+        #
+        # Asserted for the labels alone.  The lands' Reference and Value fields still
+        # overlap and are a presentation decision that has not been made -- see
+        # docs/findings.md -- so this test deliberately does not pretend to cover them.
+        made = artifacts()
+        report = legibility.measure(
+            made['written']['schematic'].read_text(encoding='utf-8'), ('label',))
+        self.assertEqual(report['drawn'], NETS)
+        self.assertEqual(report['overlapping'], 0,
+                         f'{report["overlapping"]} of {report["drawn"]} net names lie '
+                         f'across another: {report["sample"]}')
+
+    def test_the_project_carries_the_library_the_part_came_from(self):        # The sheet embeds every symbol, so it loads without this -- but its symbols
         # name a library, and a project that names a library it does not hold is one
         # nobody can edit.  KiCad reports exactly that if this stops being written.
         made = artifacts()

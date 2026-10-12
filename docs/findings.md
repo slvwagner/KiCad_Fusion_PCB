@@ -599,29 +599,71 @@ A2 sheet; 197 parts; 164 nets; 658 wires; 196 labels; 197 embedded symbols.  196
 on the ring, one per ball, each wired to the ball it serves.  Deterministic: same spec
 and libraries, same bytes.
 
-**The text is illegible, and cannot be made legible.**  A land carries three strings --
-its value, its reference and its net label -- and the net names run to fifteen
-characters, about 19 mm.  At the 2.54 mm pitch the lands inherit from the part's own
-balls that is a 7x overlap; even at the 5.08 mm pitch a ring could be spread to it is
-still 3.7x.  Covering 196 named lands at a legible pitch needs roughly 4 m of ring, and
-no sheet is that size.  Legible output here means fewer strings per land, or a
-hierarchy, and both are presentation decisions this milestone has no basis for.  It is
-the "correct but unusable" risk `docs/plan.md` names, showing up exactly where it said
-it would -- outside the correctness path, and therefore not a defect in it.
+**Reading it, after reading it wrong the first time.**  The first drawing was a smear,
+and the first explanation offered for that was a guess: that 196 named lands cannot fit
+at any legible pitch on any sheet, so nothing could be done.  Both halves of that were
+wrong, and the second half was wrong in the direction that costs work -- it argued for
+stopping.
 
-**It is a named failure mode with no detector, and that is a gap worth naming.**
-Sibling doctrine states the rule plainly -- "a clean electrical geometry audit is not a
-text/graphic collision check" -- so this project knows the failure exists and has nothing
-that reports it.  `docs/plan.md` says an entry in the check registry with no runnable
-detector is a bug, and this one is prose only.  The honest fix is not to shrink text until
-it fits, which the same doctrine forbids, but to decide what a land should carry: the net
-label is load-bearing (drop it and KiCad auto-names the net, so parity fails), and the
-land's value is the same `TestPoint` on all 196 and carries nothing.  Which of the three
-strings survives is a presentation decision, and it is the same shape of decision as the
-pin typing above -- one a human makes, not one the pipeline makes quietly.
+What settled it was building the measurement instead of arguing about it.
+`verify/legibility.py` reads the **emitted sheet**, not the model that produced it, so it
+cannot drift from what KiCad is handed: it turns every drawn string into a rectangle from
+its own anchor, justification, rotation and font size, and counts how many strings lie
+across another.
 
-Two further options were considered and not taken, both because they add machinery
-without a measured need: spreading the lands along the ring at 5.08 mm (L-shaped wires
-instead of straight ones, halving the overlap from 7x to 3.7x -- still illegible, and it
-would reintroduce the bend-collision problem the straight radial layout was chosen to
-avoid), and moving 196 lands onto sheets of their own (a hierarchy, which is Phase 6).
+    string(s) drawn              first drawing      after the fix
+    label + reference + value    551 of 558         552 of 558
+    label + reference            332 of 361         333 of 361
+    label only                    88 of 164           0 of 164
+
+**Every one of the 88 was in a row, none in a column.**  A ring puts 49 lands along each
+edge at the part's own 2.54 mm pin pitch.  On the left and right the lands are spread
+*across* the direction their names run, and 1.27 mm of text height against a 2.54 mm gap
+is clear.  On the top and bottom they are spread *along* it, and 13 mm of text against
+2.54 mm is not.  The fix is the sibling doctrine's own rule -- "use 90-degree
+counterclockwise text where vertical space makes it more readable than a horizontal
+label" -- applied as one rule: **write a name along its own wire, and never past
+upright**, so a vertical wire gives 90 and a horizontal one gives 0.  Turning it the
+other way instead, to point away from the part like the land itself, reads right-to-left
+on the left-hand column.
+
+Verified by plot rather than assumed, because that same doc says to confirm the visible
+counterclockwise direction after the CAD-to-screen conversion, and it is easy to get
+backwards.  The plotted rows read bottom-to-top, in their own columns.
+
+**The widths are an estimate, and the module says so in its own report.**  Measuring
+glyphs would mean shipping KiCad's stroke font, so a string's width is a fixed advance
+per character, and the value is not ours: two sibling preview tools use 0.70 and 0.72 of
+the font size, and the larger is taken because a width that is too small under-reports
+collisions.  Where the text *is* is read rather than estimated.  One correction is worth
+recording, because the guess had been load-bearing: a fifteen-character name is about
+**13 mm**, not the 19 mm guessed above -- and the guess is what the "cannot be made
+legible" conclusion was built on.
+
+The detector is not vacuous on a tidy board either: on `boards/blink.yaml` it reports 6
+of 20 strings overlapping, and reading the boxes shows a net label lying across a
+capacitor's value text and a `#FLG` reference across its own label.  Small, real, and
+invisible to everything else in the pipeline.
+
+**What is left is the fields, and they are the open question.**  With the names clear,
+the remaining overlaps are the lands' own `Reference` and `Value` text, which the emitter
+centres below each symbol and which is still written horizontally: measured alone, 98 of
+197 references overlap -- again exactly the two rows.  The value is the same `TestPoint`
+on all 196 and carries nothing; the net label cannot be dropped, because KiCad would
+auto-name the net and parity would fail.  Which of the three survives, and whether a
+land's fields should turn with it, is a presentation decision of the same shape as the
+pin typing above -- one a human makes, not one the pipeline makes quietly.  The
+measurement now exists to price it: `legibility.measure` takes the set of kinds to draw.
+
+**It is reported and never a clause.**  `kfr synth sch` prints the line and writes
+`legibility.json`; nothing about it can change an exit code.  A crowded sheet is a sheet
+nobody can check by eye, which is a weaker complaint than a wrong design, and
+`docs/plan.md` puts readability outside the correctness path deliberately.  It is not
+silent any more, though, and that was the actual defect: a named failure mode with no
+detector at all.
+
+Two options remain untried, and are now priced rather than argued: spreading the lands
+along the ring at 5.08 mm (L-shaped wires instead of straight ones, which halves the
+field overlap and would reintroduce the bend-collision problem the straight radial
+layout was chosen to avoid), and giving 196 lands sheets of their own (a hierarchy, which
+is Phase 6).
