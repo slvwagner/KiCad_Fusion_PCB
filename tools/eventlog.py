@@ -134,16 +134,25 @@ class Store:
         return [dict(r) for r in rows]
 
 
-def initialize_database(home,host='127.0.0.1',port=3306,admin_user='root',database='wagnius_engineering_events'):
+# The database name is the caller's choice, from the environment or the argument.  One
+# compiled in here is the coupling that makes a tool work for exactly one project.
+DEFAULT_DATABASE=os.environ.get('KFR_EVENTLOG_DATABASE','engineering_events')
+
+
+def initialize_database(home,host='127.0.0.1',port=3306,admin_user='root',database=None):
+    database=database or DEFAULT_DATABASE
     home=Path(home);home.mkdir(parents=True,exist_ok=True);config_path=home/'mysql.json'
     if config_path.exists():
         with Store(config_path).connect() as c:c.execute('SELECT 1')
         return {'database':Store(config_path).config['database'],'reused':True}
-    if not database.replace('_','').isalnum() or not database.startswith('wagnius_engineering_events'):
-        raise ValueError('A dedicated wagnius_engineering_events database name is required')
+    # The name is checked for shape, not against a pattern: which database to use is the
+    # caller's decision.  What matters is that it belongs to this logger, which the
+    # eventlog_meta check below establishes before anything is written to it.
+    if not database or not database.replace('_','').isalnum():
+        raise ValueError(f'database name {database!r} must be letters, digits and underscores')
     admin=pymysql.connect(host=host,port=port,user=admin_user,password=os.environ.get('MOTION_EVENT_ADMIN_PASSWORD',''),
                           charset='utf8mb4',cursorclass=pymysql.cursors.DictCursor,connect_timeout=3)
-    user='wagnius_events_'+secrets.token_hex(3);password=secrets.token_urlsafe(32)
+    user='eventlog_'+secrets.token_hex(3);password=secrets.token_urlsafe(32)
     try:
         with admin.cursor() as c:
             c.execute('SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s',(database,));tables={r['TABLE_NAME'] for r in c.fetchall()}
@@ -431,7 +440,7 @@ def start_service(home,port):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--home',type=Path,default=DEFAULT_HOME)
     sub=p.add_subparsers(dest='action',required=True)
-    s=sub.add_parser('init-db');s.add_argument('--host',default='127.0.0.1');s.add_argument('--port',type=int,default=3306);s.add_argument('--admin-user',default='root');s.add_argument('--database',default='wagnius_engineering_events')
+    s=sub.add_parser('init-db');s.add_argument('--host',default='127.0.0.1');s.add_argument('--port',type=int,default=3306);s.add_argument('--admin-user',default='root');s.add_argument('--database',default=DEFAULT_DATABASE)
     for name in ('start','serve'):
         s=sub.add_parser(name);s.add_argument('--port',type=int,default=8768)
     sub.add_parser('status');sub.add_parser('stop')
