@@ -36,6 +36,8 @@ from .libs import resolve
 from .synth import board, design
 from .verify import erc, legibility, parity
 
+from kicad_fusion.emit.fusion import FusionWriteError, repack
+
 EXIT_OK = 0
 EXIT_FINDINGS = 5
 EXIT_NOT_VERIFIED = 6
@@ -598,7 +600,57 @@ def build_parser():
                          help='convert the schematic but not the board')
     convert.set_defaults(handler=_convert)
 
+    packing = subcommands.add_parser(
+        'fusion-pack',
+        help='write a Fusion archive back, replacing only the schematic/board '
+             '(unverified: no Fusion round trip has been run)')
+    packing.add_argument('archive', help='the source .f3z archive')
+    packing.add_argument('--board', help='EAGLE board XML to install')
+    packing.add_argument('--schematic', help='EAGLE schematic XML to install')
+    packing.add_argument('-o', '--out', help='the archive to write '
+                                             '(default: <archive>-packed.f3z)')
+    packing.set_defaults(handler=_fusion_pack)
+
     return parser
+
+
+def _fusion_pack(args):
+    """Install documents into a Fusion archive, changing nothing else.
+
+    Always exit 6. The write itself is checked -- every other member is compared
+    byte-for-byte -- but the archive has never been through a real Fusion round
+    trip, so "the bytes are right" is all this can claim. Reporting 0 here would
+    say the upload works, which nobody has established.
+    """
+    from pathlib import Path
+    import json
+
+    source = Path(args.archive)
+    out = Path(args.out) if args.out else source.with_name(source.stem + '-packed.f3z')
+    if not (args.board or args.schematic):
+        print('nothing to write: give --board, --schematic, or both')
+        return EXIT_TOOLING
+    try:
+        report = repack(
+            source, out,
+            board=Path(args.board).read_bytes() if args.board else None,
+            schematic=Path(args.schematic).read_bytes() if args.schematic else None)
+    except (FusionWriteError, OSError) as error:
+        print(f'fusion-pack failed: {error}')
+        return EXIT_TOOLING
+
+    replaced = [n for n, m in report['members'].items() if m['action'] == 'replaced']
+    preserved = [n for n, m in report['members'].items() if m['action'] == 'preserved']
+    print(f'wrote {out}')
+    for name in replaced:
+        print(f'  replaced  {name}')
+    print(f'  preserved {len(preserved)} other member(s), byte-for-byte')
+    sidecar = out.with_suffix('.pack.json')
+    sidecar.write_text(json.dumps(report, indent=2) + chr(10), encoding="utf-8")
+    print(f'  report    {sidecar}')
+    print('not_verified: no Fusion round trip has been run, so this archive is '
+          'unqualified -- see docs/plan.md')
+    return EXIT_NOT_VERIFIED
 
 
 def main(argv=None):

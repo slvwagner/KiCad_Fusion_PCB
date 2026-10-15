@@ -53,14 +53,31 @@ class FusionArchive:
         """Outer member names, in archive order."""
         return self._outer.namelist()
 
-    def _outer_member(self, suffix):
-        """The single outer member with this suffix."""
+    def outer_member(self, suffix):
+        """The single outer member with this suffix.
+
+        Public because the writer needs to name the document it replaces, and a
+        writer reaching into private state would break the moment this class is
+        reorganised -- silently, on the one path that has no test against a real
+        archive.
+        """
         found = [n for n in self.members if n.endswith(suffix)]
         if len(found) != 1:
             raise FusionError(
                 f'expected exactly one {suffix} member in {self.path.name}, found {len(found)}: '
                 f'{found[:5]}')
         return found[0]
+
+    # kept so existing callers keep working; same contract, one implementation
+    _outer_member = outer_member
+
+    def read(self, name):
+        """The bytes of one outer member."""
+        return self._outer.read(name)
+
+    def infolist(self):
+        """ZipInfo for every outer member, in archive order."""
+        return self._outer.infolist()
 
     def _document(self, suffix, inner_suffix):
         """The EAGLE XML bytes for a document, nested zip or direct.

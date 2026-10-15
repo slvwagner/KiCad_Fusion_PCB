@@ -238,9 +238,15 @@ human-only.
 
 ## Explicitly descoped / labelled
 
-- **Fusion-native `.f3z` bridge** — cannot be qualified without Fusion. Ship
-  `experimental`, gate behind exit 6. The return path is fixture-tested only and
-  never run on real files; do not describe it as working.
+- **Fusion-native `.f3z` bridge** — implemented, still unqualified. `kfr fusion-pack`
+  rewrites an archive in place, replacing only the schematic and board documents and
+  copying every other member byte-for-byte; `emit/native_layers.py` restores the native
+  extended-layer form — renumbered copper plus the `<layers>`, `<designrules>` and
+  stackup lifted from a native reference — because the analysis form is the trap: it
+  imports with copper layers missing rather than failing. The container half has now
+  been run on a real archive (one member replaced, five preserved); the remap is
+  fixture-tested against a synthetic stack. **No Fusion round trip has been run**, so it
+  exits 6 and must not be described as working.
 - **Panelization, thermal analysis, assembly DFM** — no verification signal available
   here; `not_verified` clauses only.
 - **No second DRC engine** — KiCad's DRC is the authority; Shapely is only for the

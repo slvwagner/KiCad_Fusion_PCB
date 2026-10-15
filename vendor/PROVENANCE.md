@@ -28,6 +28,8 @@ separation is worthless without a record. This is that record.
 |---|---|---|---|
 | `hardware/tools/cad_io.py` | `src/kicad_fusion/io.py` | `7554a37c29836ce8` | Logic unchanged: temp file + `replace`, no-op on identical bytes, concurrent-edit assertion, Windows `EACCES`/`EINVAL`/`EBUSY` retry. Added typing, chunked hashing neighbours, and `write_json`. |
 | `hardware/tools/native_schematic.py` | `src/kicad_fusion/synth/wire.py` | `a547d7387d3f2f5f` | `class Router` only. Costs preserved: base 1, turn 2, foreign-net 12. Grid `1.27` and the pin-launch reservation are the source's. |
+| `hardware/tools/native_fusion_exchange.py` | `src/kicad_fusion/emit/fusion.py` | `36d8743f943d8f6c` | The **contract only**: replace the schematic and board blobs inside the original containers, leave every other archive member byte-identical. Reimplemented rather than copied — this writer resolves a document by suffix and refuses an archive that holds more than one match, where the source's job was to preserve a specific stack for one design. |
+| `hardware/tools/fusion_handoff.py` | `src/kicad_fusion/emit/native_layers.py` | `ed023a780e119b6e` | The **transform only**: renumber the copper to the native extended IDs (`14→302`, `15→303`, `16→304`, via extent `16→64`) and lift `<layers>`, `<designrules>` and the stackup from a native document. The source's path resolution, git handling and publication steps are not carried over. |
 
 The source file has no coupling to any board, so it is adopted rather than
 vendored behind an adapter — an adapter for 38 lines would be ceremony.
