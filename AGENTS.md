@@ -61,6 +61,34 @@ Two habits, both about not fooling yourself:
 - A number that good is a bug, not a result. When a measurement is better than
   expected, suspect the instrument before believing the finding.
 
+## Read what is already here before you build
+
+Before writing a tool, a script, a check or a one-off, **open the ones that already
+exist** — `tools/`, the worktree's own scripts, and `docs/findings.md` — and read their
+**docstrings**, not their names. A file named for your problem usually *is* your
+problem: already solved, already rejected, or already measured.
+
+The docstrings here record rejections and the numbers behind them; a name records
+nothing. Measured example: a grid-search re-pack was rejected and its docstring says
+why, in the sentence a later agent needed — *"a placement pass that also moves retained
+parts and carries the fanout copper with each part"* — and that agent still re-derived
+it, from scratch, over a session. **Re-deriving work this repository has already done
+and written down is a defect, not diligence**, and the second version is usually the
+weaker one.
+
+Where a tree has no index, generate one before you read it:
+
+```bash
+python tools/inventory.py <directory>        # writes TOOLS.md beside the scripts
+python tools/inventory.py <directory> --check  # exit 5 when the index is stale
+```
+
+It lists every script with the first line of its docstring and a status **inferred from
+that docstring** — `reverted`, `legacy`, `experimental`, `active` — plus the sentence
+that caused a non-active status. Rejected work is the most valuable row in it, which is
+why the status is inferred rather than hand-kept: a maintained column drifts, and an
+index that is believed while wrong is worse than no index.
+
 ## Before changing code
 
 - Run the default suite: `PYTHONPATH=src python -m unittest discover -s tests`

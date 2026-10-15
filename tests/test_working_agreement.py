@@ -49,6 +49,13 @@ REQUIRED = [
         re.compile(r'human decision, not an agent'),
         'an agent granting itself a waiver is how a gate stops meaning anything',
     ),
+    (
+        'the prior-art rule',
+        re.compile(r'[Rr]ead what is already here'),
+        'an agent that never opens the existing tools re-derives work this repository '
+        'has already done, measured and rejected -- which is how one of them spent a '
+        'session rebuilding a tool whose own docstring held the answer',
+    ),
 ]
 
 
@@ -82,7 +89,8 @@ class WorkingAgreementTest(unittest.TestCase):
             missing('Do not commit or push unless asked.\n'),
             [name for name in ('the exit-code contract', 'that a rule is not relaxed to pass',
                                'that a clause is not edited to pass',
-                               'that a waiver is a human decision')])
+                               'that a waiver is a human decision',
+                               'the prior-art rule')])
 
 
 if __name__ == '__main__':
