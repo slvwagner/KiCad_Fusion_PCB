@@ -71,3 +71,17 @@ Two habits, both about not fooling yourself:
   came from where, and re-checking it is a `sha256sum` away.
 - When you take something from the predecessor repository, a provenance row is part
   of the change, not a follow-up.
+
+## Landing a change
+
+**Do not commit or push unless asked.** A request to commit covers the change it was
+about, not the next one. Push, tag and publish are each separately authorized, and a
+commit is not a push.
+
+Finishing something is not authorization to land it. When you are done, say what is
+uncommitted and stop there. Do not infer a commit from the work being complete, and do
+not stage files you were not asked to include.
+
+This rule belongs *here* rather than in a skill: `AGENTS.md` is read first and skills
+are loaded on demand, so a rule kept only in a skill is one an agent may never see. That
+is exactly how the commit rule came to be broken.
