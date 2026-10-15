@@ -29,10 +29,11 @@ from pathlib import Path
 
 from . import __version__, env, evidence, io
 from .emit import kicad_pcb, kicad_sch, legacy_sch
+from .fab import gate
 from .ir import kicad, spec
 from .ir.fusion import FusionArchive, FusionError
 from .libs import resolve
-from .synth import design
+from .synth import board, design
 from .verify import erc, legibility, parity
 
 EXIT_OK = 0
@@ -359,6 +360,127 @@ def _synth_sch(args):
     return EXIT_OK if not verdicts else EXIT_FINDINGS
 
 
+def _route(args):
+    """Synthesize a board from a spec, then let KiCad's DRC judge it.
+
+    The board half of the slice: place the resolved footprints, route every net on
+    two copper layers, and hand the result to ``pcb drc``.  Zero violations and
+    zero unconnected items is the only passing verdict; anything else is reported,
+    never papered over by relaxing a rule.
+    """
+    try:
+        loaded = spec.load_spec(args.spec)
+    except (spec.SpecError, OSError) as error:
+        print(f'kfr route: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+
+    try:
+        symbols = resolve.symbol_index_for(loaded)
+        result = resolve.resolve(loaded, symbols=symbols)
+    except (resolve.ResolutionError, env.ConfigError, OSError, ValueError) as error:
+        print(f'kfr route: resolve: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+    if not result['ok']:
+        print(f'kfr route: the spec did not resolve ({len(result["findings"])} '
+              f'finding(s)); run "kfr resolve" to see them', file=sys.stderr)
+        return EXIT_FINDINGS
+
+    outdir = Path(args.outdir) if args.outdir else Path(args.spec).with_suffix('')
+    try:
+        model = board.build_board(loaded, result)
+    except board.BoardError as error:
+        print(f'kfr route: {error}', file=sys.stderr)
+        return EXIT_FINDINGS
+    try:
+        written = kicad_pcb.write_board(model, outdir)
+    except (OSError, RuntimeError) as error:
+        print(f'kfr route: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+
+    print(f'board      {len(model["footprints"])} footprint(s), '
+          f'{len(model["nets"])} net(s), {len(model["tracks"])} track(s)')
+    print(f'wrote   -> {written["board"]}')
+
+    try:
+        cli = env.kicad_cli()
+    except env.ConfigError as error:
+        print(f'kfr route: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+
+    drc_report = outdir / 'fab' / f'{model["project"]}-drc.json'
+    drc_report.parent.mkdir(parents=True, exist_ok=True)
+    gate.run_drc(written['board'], drc_report, cli=cli)
+    if not drc_report.is_file():
+        print(f'kfr route: DRC produced no report; the board is unverified, not '
+              f'clean', file=sys.stderr)
+        return EXIT_NOT_VERIFIED
+    drc = gate.parse_drc_report(drc_report)
+    print(f'drc        {drc["count"]} violation(s), '
+          f'{drc["unconnected_count"]} unconnected item(s)')
+    if drc['ok']:
+        return EXIT_OK
+    for violation in drc['violations'][:args.limit]:
+        print(f'  {violation["severity"]}: {violation["type"]}: '
+              f'{violation["description"]}', file=sys.stderr)
+    for item in drc['unconnected_items'][:args.limit]:
+        print(f'  unconnected: {item}', file=sys.stderr)
+    return EXIT_FINDINGS
+
+
+def _gate_fab(args):
+    """Run the fabrication gate: the definition of fabrication-ready.
+
+    The gate re-runs the schematic half (netlist parity + ERC), then checks the
+    board half -- DRC, exports, outline, drill, PnP -- when a board exists, and
+    reports the estimate clauses (impedance, ampacity, thermal, DFM, mechanical
+    fit) as ``not_verified`` until a human waives them.  The exit code is the
+    contract; nothing here ever folds a finding or a ``not_verified`` into 0.
+    """
+    registry = None
+    registry_path = Path(args.registry) if args.registry else Path('checks/registry.yaml')
+    if registry_path.is_file():
+        try:
+            registry = gate.load_registry(registry_path)
+            problems = gate.validate_registry(registry)
+        except gate.GateError as error:
+            print(f'kfr gate: registry: {error}', file=sys.stderr)
+            return EXIT_TOOLING
+        if problems:
+            print('kfr gate: the failure-mode registry is not valid:', file=sys.stderr)
+            for problem in problems[:args.limit]:
+                print(f'  {problem}', file=sys.stderr)
+            return EXIT_TOOLING
+
+    try:
+        manifest, code = gate.run_gate(args.spec, outdir=args.outdir,
+                                       waivers_path=args.waivers, registry=registry)
+    except gate.GateError as error:
+        print(f'kfr gate: {error}', file=sys.stderr)
+        return EXIT_TOOLING
+
+    outdir = Path(args.outdir) if args.outdir else Path(args.spec).with_suffix('')
+    print(gate.summarize(manifest))
+    for clause in manifest['clauses']:
+        note = ''
+        if clause['status'] == 'not_verified':
+            note = ' -- ' + (clause['reason'] or 'not verified')
+        elif clause['status'] == 'waived':
+            waiver = clause['waiver'] or {}
+            note = (f' -- waived by {waiver.get("authorized_by", "?")} '
+                    f'on {waiver.get("date", "?")}')
+        print(f'  {clause["id"]:16} {clause["status"]:12}{note}')
+    if manifest['findings']:
+        print(f'findings   {len(manifest["findings"])} problem(s)')
+        for finding in manifest['findings'][:args.limit]:
+            detail = finding.get('detail')
+            print(f'  {finding["clause"]}: {finding["type"]} '
+                  f'({finding.get("count", 1)}) {detail}')
+    if manifest['not_verified']:
+        print(f'not_verified  {len(manifest["not_verified"])} clause(s) with no waiver')
+    print(f'wrote   -> {outdir / "fabrication_manifest.json"}')
+    return code
+
+
 def _board_load_problem(board_path):
     """Return None if KiCad can read the board back, else the reason it cannot.
 
@@ -438,6 +560,32 @@ def build_parser():
     synth_sch.add_argument('--limit', type=int, default=20,
                            help='how many findings to print')
     synth_sch.set_defaults(handler=_synth_sch)
+
+    routing = subcommands.add_parser(
+        'route', help='synthesize a board from a spec and run DRC on it')
+    routing.add_argument('spec', help='a board spec, e.g. boards/blink.yaml')
+    routing.add_argument('--outdir', help='where to write the board '
+                                          '(default: beside the spec)')
+    routing.add_argument('--limit', type=int, default=20,
+                         help='how many findings to print')
+    routing.set_defaults(handler=_route)
+
+    gating = subcommands.add_parser(
+        'gate', help='prove a design is fabrication-ready, or say it is not')
+    gate_kinds = gating.add_subparsers(dest='gate_kind', required=True)
+
+    gate_fab = gate_kinds.add_parser(
+        'fab', help='the fabrication gate: exports, DRC, stackup, ampacity, impedance')
+    gate_fab.add_argument('spec', help='a board spec, e.g. boards/blink.yaml')
+    gate_fab.add_argument('--outdir', help='where to write the project and manifest '
+                                           '(default: beside the spec)')
+    gate_fab.add_argument('--waivers', help='a waivers file (default: waivers.yaml '
+                                            'beside the spec)')
+    gate_fab.add_argument('--registry', help='the failure-mode registry '
+                                             '(default: checks/registry.yaml)')
+    gate_fab.add_argument('--limit', type=int, default=20,
+                          help='how many findings to print')
+    gate_fab.set_defaults(handler=_gate_fab)
 
     convert = subcommands.add_parser(
         'convert', help='read a Fusion archive and write a KiCad project')

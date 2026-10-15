@@ -18,11 +18,19 @@ import collections
 from pathlib import Path
 
 from .. import env
-from ..ir.sexpr import Node, children, parse
+from ..ir.sexpr import Node, atoms, child, children, parse
 
-__all__ = ['FootprintIndexError', 'FootprintIndex', 'FootprintDef', 'iter_footprint_dirs']
+__all__ = ['FootprintIndexError', 'FootprintIndex', 'FootprintDef', 'PadDef',
+           'iter_footprint_dirs', 'pad_geometry']
 
 FootprintDef = collections.namedtuple('FootprintDef', 'library name lib_id pads')
+
+# A pad as the board half needs it: where it is, how big, what shape, which copper
+# layers it reaches, and whether it is drilled.  ``number`` is an opaque string
+# (``1``, ``EP``, ``A``); ``layers`` spells which copper faces carry it (``F.Cu``,
+# ``*.Cu``).  ``drill`` is None for an SMD pad.
+PadDef = collections.namedtuple(
+    'PadDef', 'number type shape x y angle width height drill layers')
 
 
 class FootprintIndexError(RuntimeError):
@@ -76,6 +84,30 @@ class FootprintIndex:
         definition = self.get(lib_id)
         return definition.pads if definition else ()
 
+    def source_path(self, lib_id):
+        """The ``.kicad_mod`` file a footprint lives in, or ``None``."""
+        nick, _, name = str(lib_id).partition(':')
+        if not nick or not name or nick not in self._by_name:
+            return None
+        path = self._path(nick, name)
+        return path if path.is_file() else None
+
+    def geometry(self, lib_id):
+        """Every pad of a footprint with its geometry, as a :class:`PadDef` tuple.
+
+        Where :meth:`pads` answers "which terminals exist" -- enough to catch a pin
+        with no land -- this answers "where is each land and how big", which is what
+        placement and routing need.  A pad's position is relative to the footprint
+        origin, so a caller adds the placement to reach board coordinates.
+        """
+        path = self.source_path(lib_id)
+        if path is None:
+            return ()
+        try:
+            return tuple(pad_geometry(path))
+        except (OSError, ValueError) as error:
+            raise FootprintIndexError(f'{path}: {error}') from None
+
     def names(self, nick):
         """Every footprint name in a library, sorted."""
         if nick not in self._by_name:
@@ -104,3 +136,54 @@ class FootprintIndex:
             if name:
                 found.add(name)
         return tuple(sorted(found))
+
+
+def _number(raw, default=0.0):
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return default
+
+
+def pad_geometry(path):
+    """Parse a ``.kicad_mod`` file into its pads, as :class:`PadDef` tuples.
+
+    Reads position, size, shape, drill and layer set for each pad.  Geometry is a
+    hint for placement and routing, never evidence of connectivity -- a malformed
+    coordinate falls back to 0.0 rather than failing, because correctness is
+    asserted by KiCad's own DRC, not by these numbers.
+    """
+    tree = parse(Path(path).read_text(encoding='utf-8'))
+    if tree.tag != 'footprint':
+        raise FootprintIndexError(f'{path}: root is {tree.tag!r}, not footprint')
+
+    found = []
+    for pad in children(tree, 'pad'):
+        if len(pad) < 2 or isinstance(pad[1], Node):
+            continue
+        number = str(pad[1]).strip()
+        if not number:
+            continue
+        pad_type = str(pad[2]) if len(pad) > 2 else 'smd'
+        shape = str(pad[3]) if len(pad) > 3 else 'circle'
+        at = child(pad, 'at')
+        size = child(pad, 'size')
+        drill = child(pad, 'drill')
+        layers = child(pad, 'layers')
+
+        at_leaf = atoms(at) if at is not None else []
+        x = _number(at_leaf[0]) if at_leaf else 0.0
+        y = _number(at_leaf[1]) if len(at_leaf) > 1 else 0.0
+        angle = _number(at_leaf[2]) if len(at_leaf) > 2 else 0.0
+
+        size_leaf = atoms(size) if size is not None else []
+        width = _number(size_leaf[0], 1.0) if size_leaf else 1.0
+        height = _number(size_leaf[1], 1.0) if len(size_leaf) > 1 else width
+
+        drill_leaf = atoms(drill) if drill is not None else []
+        hole = _number(drill_leaf[0]) if drill_leaf else None
+
+        layer_names = [str(a) for a in atoms(layers)] if layers is not None else ['F.Cu']
+        found.append(PadDef(number, pad_type, shape, x, y, angle, width, height,
+                            hole, tuple(layer_names)))
+    return found

@@ -43,12 +43,33 @@ gate with named clauses, where anything we cannot actually verify is reported as
 - `evidence.py` — hash-binding with torn-read detection
 - `io.py` — atomic Windows-safe writes
 - `cli.py` — `kfr` with the exit-code contract
+- `kfr route` — **a spec goes in, a routed two-layer board comes out.** `boards/blink.yaml`
+  places six footprints and routes 33 tracks across `F.Cu` and `B.Cu`, and KiCad's own DRC
+  returns **zero violations and zero unconnected items**. A net that crosses another drops
+  to the back layer through vias, so the routing does not depend on a placement order that
+  happens to be planar. Clearance is never relaxed to make a route fit: a net that will not
+  route at the declared clearance and width fails the build rather than nudging the rule
+  down. This is the board half of the **vertical slice** only — one row of footprints at a
+  fixed pitch — and it refuses a spec beyond that instead of drawing one that is wrong.
+- `kfr gate fab` — **the fabrication gate**, the definition of done. Re-runs the schematic
+  half (netlist parity + ERC), then the board half — DRC clean, export set complete, closed
+  outline, drill PTH/NPTH, PnP rows == placed refs, fresh fills — and reports impedance,
+  ampacity, thermal, assembly DFM and mechanical fit as `not_verified` until a human waives
+  them with a reason, an `authorized_by` and a date. On `boards/blink.yaml` it is
+  **11 pass / 5 not_verified**, `fabrication_ready: false`, exit `6`; waiving the five
+  estimates flips it `true`, while a waiver on a hard clause is refused outright. It also
+  diffs the design rule set against the previous run, so a clearance, hole size or netclass
+  relaxed between runs is a finding rather than a pass.
 
-Not yet built: the board path (`.brd` → `.kicad_pcb` emitted from a spec) and the fab
-gate. Placement readability has had its first pass — cell sizing, paper wrapping and
-connectivity-ordered placement, the faults found by plotting the sheet rather than by
-reasoning it out (see "Reading the sheet, not just the netlist" in `docs/findings.md`);
-scale is still open. See the phase plan in `docs/plan.md`.
+Not yet built: board synthesis at **scale**. `synth/board.py` is the single-row, two-layer
+slice, so beyond it a spec is schematic-only — `kfr route boards/rt1062/rt1062.yaml` refuses
+the 196-land fanout (`no pads to frame an outline around`) rather than drawing a board it
+cannot route, which is why `kfr gate fab` on that spec reports no clauses at all. The board
+path (Phase 3) and the gate (Phase 4) have landed; what remains is hierarchy, plane pours,
+BGA escape and 4/6-layer stackups (Phase 6). Placement readability has had its first pass —
+cell sizing, paper wrapping and connectivity-ordered placement, the faults found by plotting
+the sheet rather than by reasoning it out (see "Reading the sheet, not just the netlist" in
+`docs/findings.md`); scale is still open. See the phase plan in `docs/plan.md`.
 
 ## Setup
 
@@ -76,6 +97,12 @@ PYTHONPATH=src python -m kicad_fusion.cli evidence <root> <manifest.json>
 
 # Fusion archive -> KiCad project, and prove every sheet's netlist
 PYTHONPATH=src python -m kicad_fusion.cli convert <archive.f3z> --outdir <dir> --parity
+
+# The board half: synthesize a two-layer board from a spec, and let DRC judge it
+PYTHONPATH=src python -m kicad_fusion.cli route boards/blink.yaml --outdir <dir>
+
+# The fabrication gate: prove a design is fabrication-ready, or say it is not
+PYTHONPATH=src python -m kicad_fusion.cli gate fab <spec.yaml> --outdir <dir>
 ```
 
 Exit codes are the interface:
@@ -108,12 +135,14 @@ src/kicad_fusion/
   synth/    partition, design, place, quantize, connect, wire
   emit/     write design objects out as KiCad files
   verify/   prove things using KiCad's own tools
+  fab/      export and gate the fabrication-ready claim
+checks/     registry.yaml -- machine-readable failure modes and their detectors
 vendor/     provenance for everything taken from the source project
 ```
 
-Not yet created: `fab/` (export and gate the fabrication-ready claim). `skills/` has
-started — `kicad-pcb/references/` carries board-independent doctrine and `kicad-design/`
-is the new review-and-presentation skill — but the full `kicad-pcb` port is still to come.
+`fab/` and `skills/` both exist now. What is still partial is `skills/`: `kicad-pcb/references/`
+carries the board-independent doctrine and `kicad-design/` is the review-and-presentation
+skill, but the full `kicad-pcb` port is still to come.
 
 Nothing in `src/` imports from `vendor/`.
 
