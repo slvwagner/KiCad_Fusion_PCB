@@ -78,6 +78,27 @@ filled-connectivity group counts — for that.
 Equal counts do not prove a faithful conversion. Compare the *multiset*: which items, of which
 types. An aggregate can hide a swap.
 
+## A finding count carries its engine
+
+A DRC count belongs to the version that produced it, so a baseline is only a baseline on the
+engine it was measured with. Measured on one unchanged board: **412 findings under one engine
+version, 450 under the next.** The 38 extra were 36 `silk_over_copper` and 2 `hole_clearance` —
+and 15 `silk_overlap` items kept their count while their message changed from "Silkscreen
+overlap" to "Silkscreen clearance", which no comparison of counts by type can see.
+
+**Re-measure the baseline on the engine you are asserting against.** A *delta* is not portable
+either: one rearrangement of one board measured **+151** on the older engine and **+217** on the
+newer, because the added findings were not confined to a class the two engines disagree on — it
+also reported 5 more `shorting_items`, which is not a cosmetic difference.
+
+So name the engine with every count, the way a hash is named with every file. And when a change
+is measured, re-baseline rather than reuse: a delta carried across versions has two errors in it.
+
+**Keep the pinned engine installed**, because a baseline outlives its engine only as a quotation.
+Measured here: the older engine was uninstalled the same day the numbers above were taken, and the
+412 baseline became underivable in a single step — checkable only against stored reports, never
+again against the tool. A number whose instrument is gone is a number nobody can check.
+
 ## Fix the design, not the rule
 
 When geometry blocks a route, the answer is a placement, fanout, or pin-assignment change.

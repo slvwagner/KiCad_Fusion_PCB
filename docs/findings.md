@@ -596,6 +596,33 @@ count both stayed exactly where they were.
 
 Re-check: perform the join and compare group counts, not the capped list length.
 
+## A DRC baseline is engine-version-specific
+
+The same unchanged board yields a different finding count under each engine version: **412 under
+KiCad 9.0.7, 450 under 10.0.6.** The 38 extra are 36 `silk_over_copper` ("Silkscreen clipped by
+solder mask") and 2 `hole_clearance`; the 15 `silk_overlap` items keep their count while their
+message changes from "Silkscreen overlap" to "Silkscreen clearance", so a comparison of counts by
+type reports no change where the text did.
+
+A *delta* is not portable either. One rearrangement of one board measured **+151** against a 9.0.7
+baseline and **+217** against a 10.0.6 one, and the disagreement was not confined to the class the
+engines differ on: 10.0.6 also reported 5 more `shorting_items` and 1 more `clearance` on that
+state.
+
+A delta measured on the same board with the same engine reproduced exactly, by contrast: a
+placement change that added 42 findings added 42 under each version, type for type. So the
+version, not the board, is what a reused baseline gets wrong.
+
+**An engine you no longer have takes its baselines with it.** The 9.0.7 figures above were taken
+from what was the last 9.0.7 installation on this machine; it has since been removed, so the 412
+baseline cannot now be re-derived at all — only quoted from stored reports. That is the argument
+for pinning one version and re-baselining onto it: a number whose instrument is gone is a number
+nobody can check.
+
+Re-check: run `kicad-cli pcb drc` on both engines over one board file and compare the
+`(type, description)` multisets rather than the totals. See
+`skills/kicad-pcb/references/verification-evidence-discipline.md`.
+
 ## A predicate that can never return true is a bug in the check
 
 A negative result is only evidence if the instrument can say yes. Measured on one board, in a
