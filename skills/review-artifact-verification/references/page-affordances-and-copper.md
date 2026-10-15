@@ -21,6 +21,10 @@ re-derive an equivalent from first principles; you will land on something subtly
 again. Locate the earlier template, port the control set, and say in your reply which file you ported
 from.
 
+The drawing rules this correction produced — copper per layer with a named legend, a face control
+derived from the board's own stack, translucent parts — are in
+`../../kicad-design/references/design-review-pages.md`. This file is the evidence for them.
+
 ## The control set that satisfied it
 
 Ported from an earlier board page plus an earlier assembly page in the same workspace:

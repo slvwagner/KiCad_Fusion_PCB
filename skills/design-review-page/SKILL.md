@@ -26,6 +26,11 @@ Proven example: a placement preview of a six-layer board — a few MB rendered f
 hundreds of parts, covering a multi-part routing trial, reviewed and annotated by the
 user.
 
+This is the **mirrored copy** of the review-page pattern. The maintained doctrine — including
+*which* instrument to hand over at all, and why a rendered image is not one — is
+`../kicad-design/SKILL.md`; this copy's own assets are `scripts/review_browser_check.mjs` and
+`templates/review_page.html`, which that doctrine points back to.
+
 ## Architecture: template + renderer + data blob
 
 Three parts; only two are code, and the template is the large one.

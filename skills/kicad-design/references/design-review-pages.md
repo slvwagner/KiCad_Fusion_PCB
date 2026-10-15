@@ -3,6 +3,10 @@
 A single self-contained HTML page that shows a design and takes located comments back. No
 server, no build step, no dependencies; it works from `file://` and survives being emailed.
 
+This file is the **review-page instrument**. `../SKILL.md` says which instrument to hand over at
+all — the live editor, a page, or nothing that is merely a picture of the board — and this one is
+right when the reviewer has to *point at* something and send a note back.
+
 Proven pattern — and the pitfalls below are the ones that actually cost time.
 
 ## Architecture: template + renderer + data blob
@@ -55,6 +59,8 @@ D = {
 
 - `checks` must come from a separate verification step, never from the renderer. The page is a
   view of evidence, never a source of it.
+- An approval reaches the page through a **separate decision file**, drawn as an approval line
+  with its date. Record it *separately from* and *without implying* completion.
 - Anything transcribed by hand (an option list, a class column) must name its source file **and
   its hash**, and be labelled as transcribed on the page itself.
 - Keep the geometry variants in one shape so a single draw function handles all of them.
@@ -155,3 +161,9 @@ Assert exact counts in a headless browser and fail on **any** page exception:
   the stream.
 - **Clean up the browsers you spawn.** A killed test can leave its headless instances behind; kill by
   matching the command line, never by process name, or the reviewer's own open browser goes with them.
+- **A regenerable page is usually better gitignored.** Commit it only when the rendered page *is* the
+  reviewable artifact of record.
+
+A working harness and a starting template live in the sibling skill
+`../../design-review-page/` (`scripts/review_browser_check.mjs`, `templates/review_page.html`).
+Copy them rather than re-deriving the CDP plumbing; the traps above are what they already encode.
