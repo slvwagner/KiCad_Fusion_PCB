@@ -357,3 +357,76 @@ for this class of reason.
 
 **Never kill for a course correction, never relaunch to deliver an instruction, and never open a fresh session
 because a run looks stuck.** Read what it has already written first — the worktree usually shows it.
+
+## §16 — Multiplying a block means multiplying its routing, or it is not the task
+
+**Task shape.** "Multiply a bank of components into the PCB" is not a placement task with a routing check
+at the end. The routing is part of the multiply.
+
+**Why the sequential decomposition cannot work.** Splitting it as *arrange, then test whether it routes*
+makes routing a pass/fail verdict on a placement. Such a loop can only accept or reject, so each iteration
+satisfies the constraint it optimised and breaks another. Measured three times on the IO16C banks:
+37 -> 3 cross-bank pairs with the via alleys broken, then 80 -> 13 with the bank routing test falling
+34 -> 31. Three criteria traded in three attempts is the signature of the wrong decomposition, not of
+insufficient iteration.
+
+**The approach that can work.** Build the bank as a routed instance: route it once, then replicate parts
+*and* copper, re-routing only what leaves the bank. Four bank routes become one route plus four fan-outs.
+That requires the bank to have a repeatable exit boundary — a decision made before routing, not
+discovered after it.
+
+**Reference frame when comparing replicas.** A rigid translation includes the connector's own offset.
+Role-to-role deltas measured directly give the raw vector; the same deltas measured as deviation *from*
+the connector vector give zero for a rigid copy. Two readings that appear to disagree by ~0.125 mm are
+usually differing in reference, not in fact. Check whether the residual equals the connector's own delta
+before calling it a discrepancy.
+
+**Cross-reading protocol.** Give an independent session the same artifact and the same question with
+prior notes excluded, and compare on named checkable points. On the IO16C banks the two readings agreed
+exactly on the largest deviations (max dx +1.26 mm, max dy +2.54 mm) and on the no-mirror verdict; the
+only apparent conflict dissolved into the reference-frame point above.
+
+**A zero is a claim about the instrument.** "0 polygons" was reported for a board carrying ~1,905 of them,
+because the search used EAGLE's `<polygon>` while Fusion writes `<polygonpour>`. Prove a detector fires on
+a known positive before trusting a zero. Same class: a context probe that labelled a clean pass CLAMPED,
+and a `<polygon\s` pattern that could never match.
+
+**The failing tool names the problem.** Fusion refused an import at `line 3846, column 54:
+invalid/missing attribute 'layer' in tag <attribute>` — one malformed tag in 10,096, inside element C174.
+The `ErrorLog.txt` carrying that exact line sat unread in an export archive while more elaborate theories
+were entertained. Read where the failing tool logged, first.
+
+**A delegated run's target limits belong in the brief and in the skill.** A session died at 527 s with
+`HTTP 400: this model does not support image input`, because the brief asked for a rendered image. The
+DeepSeek tier is text-only: ask a delegate to *produce* the file, never to *view* it.
+
+## §17 — The artifact the reviewer hands over IS the board. Never a fixture that resembles it.
+
+**Observed failure.** Told to finish a board the reviewer had reworked and handed over, the work was run
+against a worktree fixture from the *previous* revision — twice — and a snapshot was taken of it. Nothing
+suggested that fixture; it was what the existing scripts already pointed at.
+
+**Why it happens.** The working context is anchored to the worktree. The reviewer's newest export sits
+outside it, in a downloads folder. Reaching for the artifact the tools already reference *feels* like
+continuity and is actually substitution. It is the same class of error as inferring instead of reading:
+the nearest thing to hand is not the thing that was named.
+
+**Corrections, to apply without further prompting:**
+
+1. When the reviewer says *"the board"*, resolve it to the **newest file they handed over** — by mtime and
+   by hash — and never to a fixture, snapshot, or earlier revision. A worktree copy never wins.
+2. **State the target artifact in the first line of any routing or measurement job**, with its hash. A
+   wrong target then costs one line instead of an hour.
+3. *"It gives a comparable baseline"* is not a reason to run on an older board. Comparability is worth
+   nothing if the result describes a layout the reviewer has already moved past.
+4. Before a long job starts, check the artifact against the reviewer's latest statement about it — not
+   against the last thing the tooling touched.
+
+**Related trap, same class.** A tool that consumes one layer convention while rejecting another will
+accept a fixture and refuse the reviewer's file, which *looks* like the fixture being the valid one. Both
+boards carried identical copper on identical layers (`302/303/304`); only the `layerSetup` string differed
+(`62*63+64` vs `14*15+16`). Match the convention, do not conclude the artifact is wrong.
+
+**And the byte-level rule.** Normalising a reviewer artifact must be done on **bytes**, never through
+text-mode read/write: a text write silently converted every LF to CRLF, growing the file by exactly its
+line count (113,747 bytes). Invisible in XML terms, fatal to any byte-identity check downstream.
