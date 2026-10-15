@@ -47,6 +47,8 @@ HANDOVER
 Write it into the brief as: *"a run that ends without this block is not finished, even if it succeeded."* And:
 *"state what it contains and what it is missing — never imply anything that is not in the artifact."*
 
+The contract in full, and what each field is for: `references/agent-handover-contract.md`.
+
 ## 3. Verify the artifact yourself — a self-report is not evidence
 
 Run an independent check on the produced file before anyone sees it. For an archive/bundle handover the decisive

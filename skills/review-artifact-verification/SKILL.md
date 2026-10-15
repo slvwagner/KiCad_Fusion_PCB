@@ -435,3 +435,6 @@ Support files:
   satisfiable inside the fixture in hand (18 of 68 nets single-pad; no SPI net at all), closure versus
   bank-routing-completion (28 vs 24 on the same 50 nets), the rank function and why it lives at module
   level, and the stub-and-drive recipe for verifying an order change.
+- `references/read-the-artifact-with-its-own-reader.md` — a container that looks opaque almost
+  always has a reader in the repo that produced it: grepping for that reader before declaring a
+  file unreadable, and why an untested assertion about an artifact is itself the defect.
