@@ -69,6 +69,17 @@ before believing the exception. Measured here: a count reported 38 where the tru
 because it counted the file's own explanatory comments and entries sharing a detector. The
 instrument was wrong, not the number.
 
+The same applies to a **model**, not only to a counter. Measured here: one clearance checker held two
+representations of the same object — the copper already on the board, and the pads of the part being
+moved — and modelled a plated through-hole pad on *every* copper layer in the first and on *one* layer
+in the second. Every "clear" verdict it returned for a moving part was therefore silent about the
+layers it had never looked at. **When a checker accepts a position, ask what it modelled**, and compare
+its own two representations of one object against each other before believing either.
+
+State the limit honestly: on the board in hand no such collision was realised at the current
+positions, so that is a defect in the model rather than a measured failure — and it is worth recording
+anyway, because a checker that cannot see a layer will accept a position on it.
+
 Related: **a capped report is not a total.** A truncated unconnected-items list that stays
 constant while connections change is unusable as a per-net delta. Use an independent measure —
 filled-connectivity group counts — for that.

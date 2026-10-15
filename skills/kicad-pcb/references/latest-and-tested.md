@@ -429,3 +429,23 @@ boards carried identical copper on identical layers (`302/303/304`); only the `l
 **And the byte-level rule.** Normalising a reviewer artifact must be done on **bytes**, never through
 text-mode read/write: a text write silently converted every LF to CRLF, growing the file by exactly its
 line count (113,747 bytes). Invisible in XML terms, fatal to any byte-identity check downstream.
+
+## §18 — The interpreter that can load a board is also the one that ignores `PYTHONPATH`
+
+Only the Python inside the KiCad install can `import pcbnew`. A system Python, or a project venv built
+for geometry work, cannot open a board at all — so **every script that touches a board runs under that
+one interpreter**, whatever else the project has set up.
+
+That interpreter **does not read `PYTHONPATH`.** A vendored package directory pointed at that way is
+simply invisible: the import fails with a plain `ModuleNotFoundError` and nothing to suggest the
+variable was ignored. Measured here: the same directory failed via `PYTHONPATH` and imported cleanly
+via `sys.path.insert` in the same shell, with `sys.flags.ignore_environment` reporting `0` — so the
+obvious explanation is not the right one, and chasing it costs a run.
+
+    sys.path.insert(0, r'<vendored packages>')   # read by the interpreter; PYTHONPATH is not
+
+A three-line launcher keeps both facts in one place — insert the paths, `os.chdir` to the script's own
+directory, `runpy.run_path` — instead of repeating them in every script that has to load a board.
+
+Re-check: with `PYTHONPATH` set to the vendored directory, run `python.exe -c "import shapely"`, then
+run the same import after a `sys.path.insert`. The first fails and the second succeeds.
