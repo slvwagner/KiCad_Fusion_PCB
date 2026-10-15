@@ -207,8 +207,10 @@ C2 10 µ, R1 470 Ω, D1 LED; 6 nets, one sheet, two layers):
 
 ## Agent-facing design
 
-**Skills explain, the registry enforces.** Port `skills/kicad-pcb/` pruned of product
-specifics; add `skills/kicad-design/` for the new pipeline. Encode
+**Skills explain, the registry enforces.** `skills/kicad-pcb/` is the board doctrine —
+ported from the predecessor and pruned of product specifics, with `vendor/PROVENANCE.md`
+recording each file's source and hash; `skills/kicad-design/` and `skills/bga-fanout/`
+are written here for this pipeline. Encode
 every named failure mode in `checks/registry.yaml` with a **runnable detector** — an
 entry with no detector is a bug, it belongs in prose. Integrate via: exit codes and the
 gate (primary), a `PostToolUse` hook on `*.kicad_sch|*.kicad_pcb|*.kicad_sym|*.kicad_dru`

@@ -112,6 +112,63 @@ documented in `src/kicad_fusion/emit/legacy_sch.py`.
   shape the vendored code never met (it raises on unknown graphics, which is the
   right default). The extension is a wrapper, applied at import.
 
+## Doctrine ported from the source project
+
+The source's `hardware/skills/` and `hardware/docs/` hold board doctrine — the rules that
+generalise past the board they were measured on, separated from the measurements themselves.
+Eleven files were taken, genericised (board, product, part, net and checkout names removed, along
+with one design's counts and dimensions) and written under `skills/`. Every rule, caveat and
+stated **limit** was kept: the limits are the part worth having.
+
+These were re-read against a *later* revision than the commit pinned at the top of this file, so
+they carry their own pin:
+
+    commit  277c70889a1aa21bc14058b2c23b18dbbd06d975
+    date    2026-10-15T12:44:39+02:00
+
+Hashes are the sha256 of each source file at that commit, first 16 hex characters.
+
+| Source | Here | Source sha256 | Source lines |
+|---|---|---|---|
+| `hardware/skills/kicad-pcb/SKILL.md` | `skills/kicad-pcb/SKILL.md` | `181512a1de822c2e` | 268 |
+| `hardware/skills/kicad-pcb/references/via-geometry-and-masks.md` | `skills/kicad-pcb/references/via-geometry-and-masks.md` | `ef6eea7172a3edae` | 85 |
+| `hardware/docs/ground-return-strategy.md` | `skills/kicad-pcb/references/ground-return.md` | `46ffede2d2eb88fa` | 117 |
+| `hardware/docs/local-support-and-0402.md` | `skills/kicad-pcb/references/package-and-support-placement.md` | `6e72ffb5132e8a7c` | 104 |
+| `hardware/docs/via-clearance-review-2026-10-01.md` | `skills/kicad-pcb/references/clearance-rule-classes.md` | `1e423ee0514e996a` | 79 |
+| `hardware/skills/kicad-pcb/references/repeated-circuit-placement.md` | `skills/kicad-pcb/references/repeated-circuit-placement.md` | `dbac1ac7b6a56c08` | 308 |
+| `hardware/skills/kicad-pcb/references/schematic-presentation.md` | `skills/kicad-pcb/references/schematic-presentation.md` | `158ff3b1b6ebc16a` | 109 |
+| `hardware/skills/kicad-pcb/references/constrained-routing-checkpoints.md` | `skills/kicad-pcb/references/constrained-routing-checkpoints.md` | `566bf6cd29036df9` | 86 |
+| `hardware/skills/kicad-pcb/references/return-and-routing-review.md` | `skills/kicad-pcb/references/route-quality-review.md` | `fd3634a5f8030a5a` | 69 |
+| `hardware/skills/bga-fanout/SKILL.md` | `skills/bga-fanout/SKILL.md` | `9094374d1b09cf2e` | 113 |
+| `hardware/skills/bga-fanout/references/verified-escape-strategy.md` | `skills/bga-fanout/references/verified-escape-strategy.md` | `a8611ee7508dac54` | 143 |
+
+Two of these need saying out loud, because they are the rows a later reader would otherwise
+mis-trust:
+
+- **`skills/kicad-pcb/SKILL.md` here is not a copy.** The source file is 268 lines of mostly
+  KiCad API mechanics, which change with the engine version and were deliberately not carried
+  over. What was taken is its index role plus the handful of rules with no other home — the
+  counts-are-not-evidence rule, the layer/copper-weight honesty rule, and the
+  model-is-not-a-land-pattern rule. Per-version mechanics are this repository's own to maintain,
+  in `skills/kicad-pcb/references/latest-and-tested.md`.
+- **The dropped worked example in `verified-escape-strategy.md`.** The source ends with one
+  board's solved escape: ball count, package, stackup, drill and clearance values, a frozen board
+  hash. All of it went. What replaced it is the *shape* of the acceptance evidence — the per-ball
+  audit, the per-class summary, the exact-centre endpoint check, the hash-bound negative
+  regressions — so the method keeps its acceptance criteria without one board's numbers standing
+  in for them.
+
+A third judgement is worth recording: **two vendor citations lost their locator.**
+`ground-return.md` keeps the rules drawn from NXP's hardware development guide (section 7.2) and
+from TI's layout guidance for a synchronous buck converter (section 10.1), but not the documents
+themselves — the source's URLs name the processor family and the converter part, which is exactly
+what `skills/` may not carry. The citation now says *which guide, for which kind of part*, and the
+identity stays here.
+
+Every file dropped the same class: names, one-off counts, dated script names, and links into the
+other checkout. Nothing in `skills/` names a board, a product or another checkout, and
+`tests/test_doctrine_generic.py` fails the build if something does.
+
 ## To be extracted (planned, not yet copied)
 
 Listed so the intent is on record and a reader can check progress. All paths are
@@ -127,7 +184,7 @@ listed, marked, so the list keeps saying where every file came from.
 | `hardware/tools/check_native_drc.py` | `8960aa586e523419` | `verify/drc.py` | 1 |
 | `hardware/tools/native_schematic.py` | `a547d7387d3f2f5f` | *taken* — `src/kicad_fusion/synth/wire.py` | 3 |
 | `hardware/tools/pcb_cpsat_backend.py` | `8ddbb0200424d6db` | `synth/placer_cpsat.py` (optional backend) | 6 |
-| `hardware/skills/kicad-pcb/SKILL.md` | `69727c3e2b48ec90` | `skills/kicad-pcb/` | 0 |
+| `hardware/skills/kicad-pcb/SKILL.md` | `69727c3e2b48ec90` | *taken* — see "Doctrine ported from the source project" | 0 |
 
 ### Candidates from a second source project
 
@@ -153,17 +210,18 @@ corridors) that must be parameterised rather than copied.
 
 ### Skill prose and helper scripts, surveyed against the fanout
 
-Read while building `boards/rt1062/`, and **not** taken.  Each is listed with what
-it holds and why it was left, so a later reader does not have to survey it again.
+Surveyed while the concrete board still lived in this repository, and mostly **not** taken.  Each
+is listed with what it holds and why it was left, so a later reader does not have to survey it
+again; two rows are marked *taken* now that the doctrine port above reached them.
 Hashes are sha256 as of the `wagniusMotion` revision `76bb1238` (`2026-10-12`);
 the `MotionController_teensy_4.1` files were re-read at the commit pinned at the
 top of this file.
 
 | Source | sha256 | Holds | Left because |
 |---|---|---|---|
-| `wagniusMotion/hardware/skills/kicad-pcb/references/schematic-presentation.md` | `c81e98e132cad821` | User's review preferences for text rotation, anchors, flags and parallel-part banks | Every rule is about *moving an annotation to a clear space*.  At 196 lands there is no clear space to move to, so the rules do not compose.  One line is worth keeping in view anyway: "a clean electrical geometry audit is not a text/graphic collision check" -- see `docs/findings.md` |
+| `wagniusMotion/hardware/skills/kicad-pcb/references/schematic-presentation.md` | `c81e98e132cad821` | User's review preferences for text rotation, anchors, flags and parallel-part banks | **Taken** in the doctrine port above, as `skills/kicad-pcb/references/schematic-presentation.md`.  It was left the first time because every rule is about *moving an annotation to a clear space* and the board then in this repository had no clear space to move to — a property of that board, not of the rules, and the board has since gone |
 | `MotionController_teensy_4.1/.../references/mcu-exterior-fanout.md` | `b463c245d330518b` | PCB ball escape: via access, retained returns, cut tails, feeds | Board copper, not schematic drawing.  One line transferred: "route difficult ports before easier interconnects" -- measured and found *not* needed here, `docs/findings.md` |
-| `wagniusMotion/hardware/skills/bga-fanout/SKILL.md` (+ `references/verified-escape-strategy.md`) | `22a1cf9d86f8ac66` | The solved ball-grid escape, as a runnable skill | Same domain as the two `synth/route_pcb.py` candidates above, and it depends on them.  Phase 6 |
+| `wagniusMotion/hardware/skills/bga-fanout/SKILL.md` (+ `references/verified-escape-strategy.md`) | `22a1cf9d86f8ac66` | The solved ball-grid escape, as a runnable skill | **Taken** in the doctrine port above, from the `MotionController_teensy_4.1` copy of the same path.  The two `synth/route_pcb.py` candidates it depends on are still Phase 6 |
 | `wagniusMotion/.../references/routing-practice.md` | `a17d91478a790f4c` | 576 lines of routing doctrine | Mostly copper.  Re-read when `synth/route_pcb.py` is built, not before |
 | `MotionController_teensy_4.1/hardware/tools/place_mcu_spare_testpads_20261011.py` | `b98258db981c7edd` | Candidates on a Chebyshev ring around a via, nearest first, each accepted only by an exact clearance check | The pattern -- search proposes, exact checks dispose -- is already in `docs/findings.md`.  Its geometry is board vias, and the schematic form of it was measured unnecessary: the ring's order-independence result |
 | `MotionController_teensy_4.1/hardware/tools/sch_grid_quantize.py` | `e851ea6d50d52f4e` | 1051 lines of grid quantisation | Larger than `synth/quantize.py` and does the same job for one project.  Re-read if quantisation ever needs to handle more than a right angle |
@@ -171,26 +229,29 @@ top of this file.
 
 ### Board data extracted from that checkout
 
-Not code, and not vendored: a part, copied out of the sibling's symbol library so
-that `boards/rt1062/` can name it.  It is board data, it lives with the board, and
-it is recorded here because a borrowed artifact with a hash is checkable and one
-without is not.
+Not code, and not vendored: a part, copied out of the sibling's symbol library so that a concrete
+board could name it.  It is board data, it lived with the board, and it is recorded here because
+a borrowed artifact with a hash is checkable and one without is not.
 
 | Source | Here | Source sha256 |
 |---|---|---|
-| `hardware/internal/native-rt1062/linked-kicad-2026-10-08/load-repair/before/wagniusMotion.kicad_sym` | `boards/rt1062/rt1062.kicad_sym` | `9804f42e3f6c6228` |
+| `hardware/internal/native-rt1062/linked-kicad-2026-10-08/load-repair/before/wagniusMotion.kicad_sym` | `boards/rt1062/rt1062.kicad_sym` (both since removed) | `9804f42e3f6c6228` |
 
-The source blob hashes the same at the commit pinned at the top of this file and
-at the sibling's current `HEAD`, so the row is stable across both.  Copied
-**verbatim**: the symbol as it stands, eleven units and all, with its pins hidden
-where the original hides them.  What this repository changes about it, it changes
-at emission, in the sheet's embedded copy -- see `libs/redraw.py` and
-`docs/findings.md`.  The library's own pin typing is a separate question, left
-open there on purpose.
+The source blob hashes the same at the commit pinned at the top of this file and at the sibling's
+current `HEAD`, so the row is stable across both.  It was copied **verbatim**: the symbol as it
+stood, eleven units and all, with its pins hidden where the original hides them.  What this
+repository changed about it, it changed at emission, in the sheet's embedded copy -- see
+`libs/redraw.py` and `docs/findings.md`.  The library's own pin typing is a separate question,
+left open there on purpose.
 
-`boards/rt1062/rt1062.kicad_sym` hashes to `cc21530b8df8daa8`, which differs from
-the source only because the extract carries one symbol where the source library
-carries a board's worth.
+The extract hashed to `cc21530b8df8daa8`, differing from the source only because it carried one
+symbol where the source library carries a board's worth.
+
+**Both copies have since gone**, with the board they belonged to: this repository keeps an engine
+and board-independent doctrine, not one design's artifacts.  Git history holds the copy and its
+hash.  What was learned from it survives where it can be checked — that a merge must draw the
+pins it un-hides, and that a symbol's pin typing is a judgement about the part rather than an
+inference from a board — in `docs/findings.md` and in the tests that still exercise a merge.
 
 ## Deliberately not carried over
 
@@ -209,12 +270,17 @@ carries a board's worth.
 
 ## Note on the netlist fixtures
 
-`tests/fixtures/root-netlist-{9,10,resaved}.xml` are copies of real output from
-the source project at the commit above:
+Three real netlists were once carried here as `tests/fixtures/root-netlist-{9,10,resaved}.xml`:
+real output from the source project at the commit above, under
 
     hardware/KiCad/wagniusMotion_RT1062_20261010/verification/
 
-504 nets, 2071 nodes, 564 components. They are kept because the oracle needs a
-real, full-scale input to be worth anything, and because they carry evidence no
-synthetic fixture can: the same design netlisted by KiCad 9.0.7, KiCad 10.0.6,
-and a KiCad-10 resave, which our `parity` command proves identical.
+504 nets, 2071 nodes, 564 components.  The oracle needs a real, full-scale input to be worth
+anything, and those carried evidence no synthetic fixture can: the same design netlisted by
+KiCad 9.0.7, KiCad 10.0.6, and a KiCad-10 resave.
+
+**They have been removed from the tree** — netlists are evidence, not source, and this repository
+carries no board's bytes.  The three tests that used them are *kept*, and read their corpus from
+outside the tree through `KFR_PARITY_CORPUS`; unset, they skip rather than pass.  Point that
+variable at any directory holding those three filenames to run them again.  Git history has the
+originals.
