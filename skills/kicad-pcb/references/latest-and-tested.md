@@ -449,3 +449,23 @@ directory, `runpy.run_path` — instead of repeating them in every script that h
 
 Re-check: with `PYTHONPATH` set to the vendored directory, run `python.exe -c "import shapely"`, then
 run the same import after a `sys.path.insert`. The first fails and the second succeeds.
+
+## §19 — `str()` on a pcbnew `KIID` is the SWIG handle, not the GUID
+
+Matching a board's objects to a report means joining on uuid, and every DRC report item carries one.
+**`str()` does not give it** — it gives the SWIG proxy repr, which has the shape of a value and so fails
+as a join silently rather than loudly. `AsString()` is the spelling that produces the GUID the report
+uses.
+
+    item.m_Uuid.AsString()      # the GUID a report matches
+    str(item.m_Uuid)            # the proxy repr; matches nothing
+
+**The failure reads as a clean result**, which is the worst shape a wrong instrument can take: every item
+falls through the join, so whatever counts the matches reports zero in every category — and a zero is not
+alarming the way a large number is.
+
+Print one uuid from each side and require them equal before trusting a join's output. That is §16's
+positive control, applied to a join rather than to a detector.
+
+Re-check: on any board, print `str(track.m_Uuid)` against `track.m_Uuid.AsString()` for the same track.
+The first is a proxy repr; the second is a GUID.
