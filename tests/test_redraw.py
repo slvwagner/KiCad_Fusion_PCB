@@ -11,8 +11,8 @@ from kicad_fusion.ir.sexpr import children, dumps, parse, value
 from kicad_fusion.libs import redraw
 from kicad_fusion.libs.symbol_index import PinDef, SymbolDef
 
-# Two units, one pin each, and the second pin hidden -- the shape the RT1062's power
-# unit has, where a library hides the balls it expects to be wired by convention.
+# Two units, one pin each, and the second pin hidden -- the shape a part's power unit
+# has, where a library hides the pins it expects to be wired by convention.
 TWO_UNITS = '''(symbol "U"
 \t(property "Reference" "U" (at 0 0 0) (effects (font (size 1.27 1.27))))
 \t(property "Value" "U" (at 0 0 0) (effects (font (size 1.27 1.27))))

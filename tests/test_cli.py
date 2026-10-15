@@ -13,6 +13,9 @@ from unittest import mock
 from kicad_fusion import cli, evidence, io
 
 FIXTURES = Path(__file__).resolve().parent / 'fixtures'
+# A real netlist corpus is evidence, not source: keep it outside the tree and point at
+# it by environment variable, so the repository carries no board's bytes.
+CORPUS = Path(os.environ.get('KFR_PARITY_CORPUS') or FIXTURES)
 
 NETLIST = '''<?xml version="1.0" encoding="UTF-8"?>
 <export version="E">
@@ -84,10 +87,10 @@ class ParityCommandTest(unittest.TestCase):
                              cli.EXIT_TOOLING)
 
     def test_a_real_cross_engine_comparison_passes(self):
-        nine = FIXTURES / 'root-netlist-9.xml'
-        ten = FIXTURES / 'root-netlist-10.xml'
+        nine = CORPUS / 'root-netlist-9.xml'
+        ten = CORPUS / 'root-netlist-10.xml'
         if not (nine.exists() and ten.exists()):
-            self.skipTest('netlist fixtures are not present')
+            self.skipTest('set KFR_PARITY_CORPUS to a real netlist corpus to run this')
         with mock.patch('sys.stdout'):
             self.assertEqual(cli.main(['parity', str(nine), str(ten)]), cli.EXIT_OK)
 
