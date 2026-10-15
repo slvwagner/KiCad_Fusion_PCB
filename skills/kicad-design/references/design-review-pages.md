@@ -44,7 +44,7 @@ the browser, and no number is typed into the template.
 ```js
 D = {
   recipe:   {source, source_sha256, fixture, fixture_sha256, options_source, options_sha256},
-  views:    [minX, minY, width, height],     // SVG viewBox, computed from the geometry
+  views:    [minX, minY, width, height],     // SVG viewBox: frame the *content*, not the outline
   variants: {name: {lines, vias, parts}},    // geometry to draw; one shape for all variants
   opens:    [{pad, net, layer, x, y, nearest_mm, maze:{result, step, nodes}}],
   controls: {note, verdict, rows:[{instrument, sound, detail}]},
@@ -83,6 +83,24 @@ This is the part that makes it a conversation rather than a report.
 - Surface what aggregates hide. A "0 overlaps" body check can still conceal an obstruction to
   retained routing — draw it, because a visually clear region is not an empty one.
 
+## Draw the board, not just the parts
+
+A board preview is judged on its copper, so draw the copper per layer:
+
+- One toggle and one legend entry **per copper layer**, named (`Top`, `Inner 1`, … not bare `1`),
+  each redrawing exactly that layer's geometry. Assert that switching one layer off moves the count
+  by *that layer's own* count — a toggle that does nothing must not be able to pass.
+- Pours translucent and underneath, tracks and vias over them, parts on top and translucent
+  (opacity near .3). **Opaque part bodies hide the routing, which is the thing under review.**
+- A face control that maps the stack honestly. With non-consecutive layer numbers the top copper is
+  not simply layer `1`, so derive the faces from the board's own layer setup rather than assuming.
+- **Frame the content, not the board outline.** A variant whose parts are parked off-board — a tray
+  awaiting placement — must still be visible. Clamping the viewport to the outline crops exactly the
+  material the reviewer needs, which is the same failure as showing a subset.
+
+Every piece of it comes from the board file: wires, vias and pours, each with its own layer and
+width. If the page draws a track it did not read, the page is inventing.
+
 ## Test the page; do not eyeball it
 
 Assert exact counts in a headless browser and fail on **any** page exception:
@@ -95,6 +113,8 @@ Assert exact counts in a headless browser and fail on **any** page exception:
 - collect `Runtime.exceptionThrown` and fail on it — note that a syntax error can arrive with
   an *empty message*, so treat "an exception happened" as failure, not "an exception with text";
 - assert control *behaviour* too: toggle a checkbox, re-query, assert the count changed;
+- assert the drawn content's bounding box lies **inside** the viewBox, for every variant — a viewport
+  that clips the board is a one-line check here and an invisible bug anywhere else;
 - write the result to a JSON artifact so the check is auditable later.
 
 ## Pitfalls
@@ -123,3 +143,15 @@ Assert exact counts in a headless browser and fail on **any** page exception:
   misread.
 - **Don't let the page become the spec.** It renders a proposal; the source CAD file and the
   verifier remain authoritative.
+- **A geometry field is not always one shape.** A per-part field such as `pads` is a *list* of
+  polygons. Feeding the list to a single-shape renderer does not throw — it builds a malformed path
+  that draws somewhere arbitrary, which reads as a layout problem rather than a code one. Render each
+  item, and let the bounding-box assertion above catch what that misses.
+- **Chrome will not start with a relative `--user-data-dir`.** Pass an absolute path (a temp dir
+  under a resolved directory); given a relative one it never writes `DevToolsActivePort` and the test
+  waits out its timeout for no stated reason.
+- **Drain the browser's stderr.** Piping it and never reading fills the pipe and deadlocks Chrome
+  before it opens the debugging port — the same hang, a different cause. Attach a reader, or ignore
+  the stream.
+- **Clean up the browsers you spawn.** A killed test can leave its headless instances behind; kill by
+  matching the command line, never by process name, or the reviewer's own open browser goes with them.
