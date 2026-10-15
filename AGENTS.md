@@ -68,6 +68,26 @@ exist** — `tools/`, the worktree's own scripts, and `docs/findings.md` — and
 **docstrings**, not their names. A file named for your problem usually *is* your
 problem: already solved, already rejected, or already measured.
 
+The same is true of the **doctrine**, and it is the larger half. `skills/` is this
+repository's knowledge layer — 25 procedures under `kicad-pcb/references/` alone — and it
+holds the procedure you are about to invent more often than not. **Read the doctrine
+before you plan**, not after you have built something: `skills/README.md` says which
+skill is for what, and every reference there is board-independent by construction.
+
+Measured twice in one session: a repeated-circuit placement procedure was re-derived from
+scratch although `kicad-pcb/references/repeated-circuit-placement.md` already states it,
+down to the sentence that settles the question — *"Pair the placement with a scoped
+routing trial; component fit alone does not establish routing"* — and a DRC fact was
+re-derived although `docs/findings.md` already carried it. Reading the scripts but not
+the knowledge layer is the same defect at a larger scale, because the knowledge layer is
+where a *procedure* lives, not just a tool.
+
+The second half of that failure deserves naming: both re-derived items were then promoted
+into curated doctrine by the agent that had re-derived them. `learnings-recorder` forbids
+that, and gives the reason — a wrong line in a skill degrades every future session that
+loads it, silently. Recording a learning and promoting one are different acts, and
+promotion is not the recorder's.
+
 The docstrings here record rejections and the numbers behind them; a name records
 nothing. Measured example: a grid-search re-pack was rejected and its docstring says
 why, in the sentence a later agent needed — *"a placement pass that also moves retained

@@ -56,6 +56,14 @@ REQUIRED = [
         'has already done, measured and rejected -- which is how one of them spent a '
         'session rebuilding a tool whose own docstring held the answer',
     ),
+    (
+        'the doctrine-first rule',
+        re.compile(r'[Rr]ead the doctrine\s+before you plan'),
+        'the prior-art rule named scripts and docstrings and left out the knowledge '
+        'layer, which is where a procedure normally lives -- an agent following it to '
+        'the letter still re-derived two things `skills/` and `docs/findings.md` '
+        'already stated, and then promoted its own versions into curated doctrine',
+    ),
 ]
 
 
@@ -90,7 +98,8 @@ class WorkingAgreementTest(unittest.TestCase):
             [name for name in ('the exit-code contract', 'that a rule is not relaxed to pass',
                                'that a clause is not edited to pass',
                                'that a waiver is a human decision',
-                               'the prior-art rule')])
+                               'the prior-art rule',
+                               'the doctrine-first rule')])
 
 
 if __name__ == '__main__':
