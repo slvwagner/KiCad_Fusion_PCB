@@ -165,6 +165,25 @@ themselves — the source's URLs name the processor family and the converter par
 what `skills/` may not carry. The citation now says *which guide, for which kind of part*, and the
 identity stays here.
 
+### Two lessons added after that port
+
+The port above is pinned to `277c7088`. The source has since added exactly two doctrinal sections.
+Both are in files that port deliberately did **not** take — those two references are Fusion- and
+export-specific end to end — but each section generalises on its own, so each was taken alone:
+
+    commit  e78d7a3726cdfb3879717c27e96a939b1ca1fc46
+    date    2026-10-15T14:55:12+02:00
+
+| Source section | Here | Source sha256 |
+|---|---|---|
+| `hardware/skills/kicad-pcb/references/fusion-drc-parity.md`, "explicit via diameter is not always the inner land" | `skills/kicad-pcb/references/via-geometry-and-masks.md`, "An explicit diameter does not fix the inner land" | `b010721a4198ea06` |
+| `hardware/skills/kicad-pcb/references/kicad-project-export.md`, "explicit ERC intent and safe wire-tail cleanup" | `skills/kicad-pcb/references/schematic-electrical-intent.md` — a file that did not exist here before | `82305886140482e5` |
+
+Only the lesson came across, not the file around it. The first generalises from a converter that
+maximized every inner land against an explicit outer diameter; the second from deleting a wire that
+looked like a stub and split two real nets. Both cost a board to learn, which is why they are
+recorded against the revision that states them rather than folded into the port's own pin.
+
 Every file dropped the same class: names, one-off counts, dated script names, and links into the
 other checkout. Nothing in `skills/` names a board, a product or another checkout, and
 `tests/test_doctrine_generic.py` fails the build if something does.

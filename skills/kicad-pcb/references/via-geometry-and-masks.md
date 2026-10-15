@@ -25,6 +25,26 @@ anchors, and check every affected layer and connected terminal group. Allow a po
 margin where geometry permits; **do not waive tiny violations or change clearance rules to
 eliminate them from the report.**
 
+## An explicit diameter does not fix the inner land
+
+An explicit outer diameter on a via does **not** determine the land on the inner layers. Where a
+profile defines an annulus, the inner land is *calculated* from the drill and that annulus — so a
+converter that maximizes every inner land against the explicit outer diameter will disagree with
+the source it is converting, and the disagreement arrives as clearance errors that are the
+converter's defect rather than the design's.
+
+Measured on a real board: a profile whose default is an explicit outer diameter, converted by
+maximizing each inner land, produced three apparent clearance errors which were conversion
+defects. The source via's inner land was the calculated one, not the outer diameter carried inward.
+
+So compute the ring from the profile rather than copying a per-via maximum, and **let an
+unsupported diameter profile fail** until its semantics are established — a silent wrong land is
+worse than a refusal. **Never resize the actual source copper to fix a converter defect**: the fix
+belongs in the converter, and moving the copper turns a tooling bug into a design change.
+
+Per-layer values read live from the source are the stronger measurement. Inferring them from the
+source file, or from a default profile, is a weaker one, and the report has to say which was used.
+
 ## Power transitions need a current-path design
 
 A 0.5 or 1 mm trace does not imply an equal-diameter drill, and the signal-via minimum does not
