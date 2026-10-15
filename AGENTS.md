@@ -6,11 +6,19 @@ Short on purpose. This file *points*; the detail lives where it can be checked.
 
 Generating KiCad schematics and PCB layouts from a spec, with an agent doing the
 work. Read [`README.md`](README.md) for setup and [`docs/plan.md`](docs/plan.md)
-for the phase plan and the reasoning behind the architecture.
+for the roadmap and the reasoning behind the architecture.
 [`docs/findings.md`](docs/findings.md) records verified facts that cost real work
 to establish, each with the command that re-checks it — read it before
-re-deriving anything about the KiCad grammars, the pin-landing transform, or the
-BGA-escape work in the sibling projects.
+re-deriving anything about the KiCad grammars, the pin-landing transform, or how
+nets are routed and escaped.
+
+The code was extracted from an earlier checkout. Where a docstring says **the
+predecessor repository**, that is what it means; the file-by-file, hash-by-hash
+record lives in [`vendor/PROVENANCE.md`](vendor/PROVENANCE.md), the one file permitted
+to name it — naming its source is the point of a provenance record. Nothing else here
+names a board, a product or another checkout, and that is enforced by
+`tests/test_no_literals.py` for `src/` and `tests/test_doctrine_generic.py` for the
+doctrine.
 
 ## Exit codes are the contract
 
@@ -27,10 +35,10 @@ it; do not filter, waive, or re-run until it passes.
 ## Rules that are not negotiable
 
 **Do not relax a rule to make a check pass.** Not a clearance, not a hole size,
-not a board constraint, not a netclass, not DRC severity. The source project says
-it three times and it is the single behaviour that separates a correct board from
-a merely passing one. The fabrication gate diffs the rule set against the previous
-run specifically to catch this.
+not a board constraint, not a netclass, not DRC severity. It is the single
+behaviour that separates a correct board from a merely passing one, which is why
+it is said more than once. The fabrication gate diffs the rule set against the
+previous run specifically to catch this.
 
 **Do not satisfy a clause by editing the clause.** Editing the gate definition,
 the rule set, the spec's waivers, or the check registry to change an outcome is
@@ -46,7 +54,7 @@ This is the whole reason the gate exists.
 Every claim is bound to the bytes it was made about. Reports name the sha256 of
 each input; consumers re-check before trusting. Compare hashes, never timestamps.
 
-Two habits from the source project, both about not fooling yourself:
+Two habits, both about not fooling yourself:
 
 - *"Counts alone are insufficient evidence of a faithful conversion."* Compare
   multisets, not totals.
@@ -61,5 +69,5 @@ Two habits from the source project, both about not fooling yourself:
   `tests/test_no_literals.py` enforces it.
 - Nothing in `src/` imports from `vendor/`. `vendor/PROVENANCE.md` records what
   came from where, and re-checking it is a `sha256sum` away.
-- When you take something from the source project, a provenance row is part of
-  the change, not a follow-up.
+- When you take something from the predecessor repository, a provenance row is part
+  of the change, not a follow-up.

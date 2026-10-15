@@ -2,21 +2,19 @@
 
 ## Context
 
-`MotionController_teensy_4.1` (190 commits) contains ~2,900 lines of hard-won KiCad
-field manual, ~15 genuinely reusable engine modules, and a 60-file test suite.
-We want to generalize it into a system where an agent starts from a **spec** and
-produces **correct, fabrication-ready** schematics and PCB layouts.
+The goal is a system where an agent starts from a **spec** and produces **correct,
+fabrication-ready** schematics and PCB layouts, with KiCad itself doing the judging.
 
-Two findings reframe the work:
+Two facts shape the design.
 
-1. **KiCad was never the deliverable there.** Fusion/EAGLE-XML was authoritative;
-   KiCad 9.0.7 was a headless *verification engine*. The repo's own docs mark its
-   output **"not for fabrication."**
-2. **There is no netlist→schematic synthesizer.** The old project built a
-   schematic *renderer* (re-presents an existing `.sch`) and a wire *router*
-   (orthogonal A* on a 1.27 mm grid), plus complete KiCad sheet/symbol emitters —
-   but no symbol resolution and no placement. That missing upstream half is the
-   core new work.
+1. **The authoritative format matters.** When the netlist of record is a second, lossy
+   format and KiCad is only a headless checker, "verified" describes the file that got
+   checked rather than the one that ships. Here KiCad is the working format *and* the
+   verdict, so whatever writes an artifact is what later judges it.
+2. **The hard half is netlist → schematic.** A schematic *renderer* (re-present an
+   existing sheet) and a wire *router* are the tractable halves. Resolving symbols from
+   a part number, placing them, and quantizing pins onto the connection grid is the part
+   with no off-the-shelf answer, and it is the core of the work.
 
 ### Decisions locked (user)
 
@@ -27,33 +25,19 @@ Two findings reframe the work:
 | Done means | **Fabrication-ready** — gate must verify: exports+DRC, stackup, ampacity, impedance |
 | Part libraries | **KiCad stock global libraries** (223 symbol libs, 155 footprint libs installed) |
 
-## What is reusable (the answer to "what can we use")
+### Where the code came from
 
-**Copy verbatim** — `cad_io.py` (atomic Windows-safe write), `connectivity_regressions.py`
-(partition-superset check; 28 lines, best idea in the repo), `pcb_cpsat_backend.py`,
-`run_kicad_headless.py` (parameterize config paths), `escape_slot_planner.py`.
-
-**Refactor behind an interface** — `native_geometry.py` → split EAGLE reader vs
-IR-agnostic geometry; `filled_connectivity.py` → pluggable object source;
-`kicad_schematic_export.py` (1478 lines) → split three ways into `emit/kicad_sch.py`
-(the reverse-engineered sheet grammar — highest-value artifact), `ir/eagle_compat.py`,
-and `verify/parity.py` (the correctness oracle). Router cost model from
-`native_schematic.py`.
-
-**Reimplement** — `build_native_drc_copy.py`, `link_kicad_project.py` (version-locked,
-EAGLE-shaped). Carry over two good ideas: content-fingerprinted footprint cataloging,
-and the post-hoc geometry-unchanged assertion.
-
-**Do NOT port** — the ~290 `apply_*/diagnose_*/finish_*/_2026*` one-off scripts. They
-encode one board's topology and are the reason the old repo is hard to generalize.
-
-**Knowledge layer** — `hardware/skills/kicad-pcb/` (SKILL.md + 9 references) ports
-nearly verbatim; it is board-independent doctrine.
+Parts of this engine were extracted from an earlier checkout rather than written here.
+Which files, at which commit, with which hashes, and what was deliberately left behind,
+is recorded in [`vendor/PROVENANCE.md`](../vendor/PROVENANCE.md) — that is the
+provenance record, and the one place that names its source. The rule that follows from
+it is in [`AGENTS.md`](../AGENTS.md): a provenance row is part of a change that adopts
+predecessor code, not a follow-up to it.
 
 ## Architecture
 
-Library + CLI. The old repo's dominant liability is 297 module-level-constant
-`__main__` scripts that cannot be imported.
+Library + CLI, deliberately. Hundreds of standalone scripts with module-level constants
+cannot be imported, composed or tested, and that shape is what this one replaces.
 
 ```
 src/kicad_fusion/
@@ -64,17 +48,20 @@ src/kicad_fusion/
   verify/   parity.py · drc.py · erc.py · geometry.py · regressions.py
   fab/      export.py · stackup.py · derate.py · gate.py          ← NEW
   roundtrip/  snapshot.py · cli.py
-vendor/     verbatim old code + PROVENANCE.md (source commit + sha256 per file)
+vendor/     frozen predecessor code + PROVENANCE.md (source commit + sha256 per file)
 skills/     kicad-pcb/ (ported) · kicad-design/ (new)
 checks/     registry.yaml  ← machine-readable failure modes
 boards/     specs (tracked) · generated output (gitignored)
-tests/      unittest, no KiCad · tests/integration/ (needs KiCad, opt-in)
+tests/      unittest, no KiCad by default; KiCad-dependent tests opt in via env
 ```
 
-**Boundary rule:** nothing in `src/` imports from `vendor/`. Adapters only.
+**Boundary rule:** only `emit/legacy_sch.py` reaches `vendor/`; it is the sanctioned
+adapter for `kfr convert`. No other module in `src/` imports from it, and
+`tests/test_doctrine_generic.py` enforces that.
 
-**Pin one KiCad version: 10.0.6.** The old repo mixes 9.0.7 pcbnew with a KiCad 10
-CLI on the same artifacts — a latent correctness hazard. Record the version in every
+**Pin one KiCad version: 10.0.6.** Mixing two engine versions on the same artifacts,
+with no record of which produced a result, is a latent correctness hazard. Record the
+version in every
 manifest. (Verified: KiCad 10 `.kicad_sym` is `(version 20251024)` vs 9's `20241209`,
 so the symbol-library grammars genuinely differ. But every `.kicad_sch` — including
 the 19 shipped inside KiCad 10's own `template/` tree — still declares
@@ -132,17 +119,17 @@ placement, 4/6-layer stackups.
 > an undriven `power_in` pin passes netlist parity and fails ERC, so a supply net with
 > no `power_out` gets a `PWR_FLAG`.
 
-> **Scaled, 2026-10-12.** `boards/rt1062/` — 196 balls, 196 lands, 197 parts, 164 nets
-> — runs the same path: KiCad's netlister agrees on all 392 terminals and 196 of 196
-> nets route. Three things had to be learned to get there, all in `docs/findings.md`
-> under "A 196-ball fanout": a ring land's rotation is the opposite of the obvious one
-> (point its lead *back* at the part, or its own body walls off its connection point,
-> which reads exactly like congestion); `merge_units` must take the `hide` flag off the
-> pins it draws, because a hidden pin is one KiCad connects by name rather than by the
-> wire; and nets group by **pin name**, not by ball, because 196 balls are 164 nodes.
-> ERC here is deliberately not clean — the part's library types all 48 supply balls
-> `power_out`, so an honest netlist makes KiCad report `pin_to_pin` 31 times, and
-> re-typing the part to clear that would be editing the thing under test.
+> **Scaled, 2026-10-12.** The same path runs on a large multi-unit part — every ball
+> brought out to its own land on a ring around the part — with KiCad's netlister
+> agreeing on every terminal. Three lessons came out of it, all written up in
+> `docs/findings.md` under "Bringing every ball out to a ring of lands": a ring land's
+> rotation is the opposite of the obvious one (point its lead *back* at the part, or its
+> own body walls off its connection point, which reads exactly like congestion);
+> `merge_units` must take the `hide` flag off the pins it draws, because a hidden pin is
+> one KiCad connects by name rather than by the wire; and nets group by **pin name**, not
+> by ball, because many balls are one node. ERC is deliberately left unclean where a
+> part's library mis-types its supply pins — re-typing the part to clear that would be
+> editing the thing under test.
 
 **Resolver** (`libs/symbol_index.py`): index 223 global `.kicad_sym` + project libs;
 parse with `ir/sexpr.py`; **chase `extends` chains** — verified 170 of 223 libraries
@@ -220,8 +207,8 @@ C2 10 µ, R1 470 Ω, D1 LED; 6 nets, one sheet, two layers):
 
 ## Agent-facing design
 
-**Skills explain, the registry enforces.** Port `skills/kicad-pcb/` pruned of
-MotionController specifics; add `skills/kicad-design/` for the new pipeline. Encode
+**Skills explain, the registry enforces.** Port `skills/kicad-pcb/` pruned of product
+specifics; add `skills/kicad-design/` for the new pipeline. Encode
 every named failure mode in `checks/registry.yaml` with a **runnable detector** — an
 entry with no detector is a bug, it belongs in prose. Integrate via: exit codes and the
 gate (primary), a `PostToolUse` hook on `*.kicad_sch|*.kicad_pcb|*.kicad_sym|*.kicad_dru`
@@ -250,7 +237,7 @@ human-only.
 ## Explicitly descoped / labelled
 
 - **Fusion-native `.f3z` bridge** — cannot be qualified without Fusion. Ship
-  `experimental`, gate behind exit 6. The old return tool is fixture-tested only and
+  `experimental`, gate behind exit 6. The return path is fixture-tested only and
   never run on real files; do not describe it as working.
 - **Panelization, thermal analysis, assembly DFM** — no verification signal available
   here; `not_verified` clauses only.
@@ -259,17 +246,13 @@ human-only.
   termination vs edge-touch, body interference).
 - **No claim that DRC-clean implies fabrication-ready** — the gate forbids it structurally.
 
-## Critical files
+## Keeping it generic
 
-Extract from `D:\Projects\MotionController_teensy_4.1\`:
-`hardware/tools/kicad_schematic_export.py` (sheet grammar + oracle) ·
-`hardware/tools/native_geometry.py`, `filled_connectivity.py`,
-`connectivity_regressions.py` · `hardware/tools/cad_io.py`, `check_native_drc.py`,
-`run_kicad_headless.py` · `hardware/tools/native_schematic.py` (A* router) ·
-`hardware/skills/kicad-pcb/SKILL.md` (doctrine seed)
+Nothing here names a board, a product or another checkout. `src/` is held to that by
+`tests/test_no_literals.py`, and the doctrine — the skills, the findings, this file —
+by `tests/test_doctrine_generic.py`. Both exist because the rule has to fail a build,
+not merely be written down.
 
-Create first in `D:\Projects\KiCad_Fusion_routing\`:
-`src/kicad_fusion/verify/parity.py` (oracle, before anything else) ·
-`src/kicad_fusion/libs/symbol_index.py` (highest risk) ·
-`src/kicad_fusion/fab/gate.py` (definition of done) ·
-`boards/blink.yaml` + `tests/integration/test_vertical_slice.py` (acceptance)
+The one exception is `vendor/`: a frozen, hash-bound provenance vault whose whole
+purpose is to record where its code came from. See [`AGENTS.md`](../AGENTS.md).
+
