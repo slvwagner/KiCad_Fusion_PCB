@@ -21,9 +21,9 @@ newly_closed = [k for k in b if not b[k].get('closed') and s.get(k, {}).get('clo
 regressed    = [k for k in b if b[k].get('closed') and not s.get(k, {}).get('closed')]
 ```
 
-Result: baseline **28/50**, spread **32/50** — the **+4 is real** — but **8 newly closed against 4
-regressions**: `VIO_REF4`, `IO14_RX`, `IO16_EN`, `IO16_RX` went **closed → open**. The total was
-honest; the "0 regressions" clause was false, and it was the clause a reader would rely on.
+Result: the total improved — the gain is real — but **some nets newly closed while others regressed**:
+several went **closed → open**. The total was honest; the "0 regressions" clause was false, and it was
+the clause a reader would rely on.
 
 **Rule: compare the set, not the total.** A delta is exactly where a swap disappears. Publish a
 `regressions` field alongside any delta so the two cannot be separated again.

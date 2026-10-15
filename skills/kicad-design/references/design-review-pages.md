@@ -16,7 +16,7 @@ Three parts, and only two of them are code. The template is the big one.
 | `*_review.html` | grows with geometry | The generated page |
 
 ```python
-template = Path(".../io16c_review_template.html").read_text(encoding="utf-8")
+template = Path(".../<board>_review_template.html").read_text(encoding="utf-8")
 model = {...}                                   # geometry + checks + review state
 blob = json.dumps(model, separators=(",", ":")).replace("</", "<\\/")
 marker = "/*__MODEL_LINE__*/"                   # sits on its OWN LINE in the template

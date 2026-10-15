@@ -360,20 +360,20 @@ pads = {s.get("name"): len(s.findall("contactref")) for s in board.findall("sign
 single = sorted(n for n, c in pads.items() if c == 1)
 ```
 
-On the bank fixture in hand, **18 of its 68 nets have exactly one pad and they are precisely the `ENC*`
-nets** — each encoder pair terminates at the connector (J5/J6/J7) and leaves for the MCU, which sits
-outside the fixture. **A single-pad net cannot be routed.** The same fixture contained **no SPI net at
-all**; its 68 nets split 18 encoder pairs, 11 ADC/sense/reference, 34 driver signals, 5 power/other. So
+In a fixture held for one such job, **18 of its 68 nets had exactly one pad, and they were precisely the
+encoder nets** — each encoder pair terminates at a connector and leaves for the MCU, which sits outside
+the fixture. **A single-pad net cannot be routed.** The same fixture contained **no SPI net at all**. So
 the order's *first two priorities were both unsatisfiable there* — a **scope** answer to put in front of
 whoever set the priority, not a routing failure, and not a reason to invent a net. If the SPI exists in
 the schematic but not the board file, that is itself the finding.
 
 Turn the order into a **rank function** rather than a sentence in a brief — `0` encoder pairs → `1` ADC
-reads and their references (`_SENSE`, `_ILIM`, `VIO_REF*`, `VIO_SELECTED*`, `VIN24_PROTECTED`) → `2`
-everything the drivers need (`FAST_IO*`, `FIELD_IO*`, `IO*_EN/DIR/DIODE/NPN_BIAS/RX*`) → `3` power →
-`4` the rest. It classifies **18 / 11 / 34 / 3 / 2** against the board, which is how you know it is not
-quietly returning a constant, and it belongs at **module level** so the router and the test import the
-same key — two copies of a priority key drift and the comparison stops meaning anything.
+reads and their references (`_SENSE`, `_ILIM`, and the reference/select nets) → `2` everything the drivers
+need (`FAST_IO*`, `FIELD_IO*`, `IO*_EN/DIR/DIODE/NPN_BIAS/RX*`) → `3` power → `4` the rest. Classify the
+board with it and *print the distribution*: a rank function that returns a constant is indistinguishable
+from a correct one until you look at what it actually assigned. It belongs at **module level** so the
+router and the test import the same key — two copies of a priority key drift and the comparison stops
+meaning anything.
 
 Verify an order change by **driving** it, not importing it: stub the slow inner call so `main()`
 finishes in seconds, then assert the order actually handed to the router. Count **distinct** nets (the

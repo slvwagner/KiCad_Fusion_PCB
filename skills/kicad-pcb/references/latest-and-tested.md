@@ -11,11 +11,10 @@ it** — the recipient cannot see the difference, and a bundle that imports wron
   `build_fusion_import_bundle.py`, `check_eagle_consistency.py` (schematic vs board), `check_native_drc.py
   --cli`, `audit_fusion_airwires.py --source-archive … --candidate … --output …`.
 - **A check that fails for an unrelated reason still means "not verified".** A validator pinned to a retired
-  naming (`MotionController_Teensy41.*` against today's `wagniusMotion.*`) rejects every current set. That is a
-  finding about the validator — and it is still not a pass.
+  naming scheme rejects every current set. That is a finding about the validator — and it is still not a pass.
 - **Copy fidelity is not content validity.** A sha256 match proves the bytes travelled; it says nothing about
   whether the design is self-consistent.
-- **Verify what the file actually is before choosing the check.** `wagniusMotion.fsch` begins `PK\x03\x04`:
+- **Verify what the file actually is before choosing the check.** A Fusion `.fsch` begins `PK\x03\x04`:
   a ZIP in Fusion's format, not EAGLE XML. Any EAGLE-XML tool reading it fails on line 1, and the failure
   looks like a corrupt design rather than a wrong file type.
 - **Withdraw anything that fails — from every place it was placed**, including the Desktop, so the next
@@ -91,7 +90,7 @@ snapshot; what the artifact contains and what it does not; and the freshness pro
 A run that ends without it is not finished, even if it exited 0.
 
 **Verify the artifact yourself before anyone sees it.** The decisive check is that the member inside the bundle
-matches the source it claims — counted, not asserted. `D:\Projects\_routing-par\verify_handoff.py` does this for
+matches the source it claims — counted, not asserted. `verify_handoff.py` does this for
 board bundles (member counts, freshness vs every previous bundle, claimed-board match, companions, evidence,
 snapshot self-test). Exit 0 means present it; any failure means present the failed check instead of the file.
 
@@ -141,8 +140,8 @@ first and then treating my own invention as evidence.
 
 ### Worked
 
-- **`verify_handoff.py`** — caught a "previous" bundle that had already been overwritten, and confirmed the
-  DI16DO8 handoff's +821 wires / +214 vias independently of the agent's own summary.
+- **`verify_handoff.py`** — caught a "previous" bundle that had already been overwritten, and confirmed a
+  handoff's wire and via counts independently of the agent's own summary.
 - **`fusion_native_io.read_archive()`** — settled a two-hour argument with a fact: the agreed placement *was*
   inside the `.f3z` (48/48 roles), which the file had been accused of losing.
 - **The snapshot machinery** — restored `preview-model.json` after I clobbered it. The checkpoint paid for itself
@@ -250,11 +249,11 @@ Two corollaries:
 
 ### Section 4, second form: the missing runtime config
 
-A worktree carries the repository's code but not its ignored local state. On 2026-10-12,
-`D:\Projects\_routing-par\io16c-flex16\.tools\engineering-events\mysql.json` did not exist, while the main
-checkout's did — so `hardware/tools/time_process.py`, whose recorder import is wrapped in a `try`, **silently
-degraded** to its local JSONL ledger. A 536-second agent run produced **no database span at all**, and nothing said
-so. A probe run from the main checkout logged normally, which is what made the difference visible.
+A worktree carries the repository's code but not its ignored local state. A tool's config
+file existed in the main checkout and not in the worktree — so the tool, whose recorder
+import is wrapped in a `try`, **silently degraded** to its local JSONL ledger. A
+536-second agent run produced **no database span at all**, and nothing said so. A probe
+run from the main checkout logged normally, which is what made the difference visible.
 
 Same lesson as the stale artifact, one layer down: **when a tool is silent, check the inputs it reads from the
 checkout** — config, credentials, paths — not only the code it runs.
@@ -365,10 +364,10 @@ at the end. The routing is part of the multiply.
 
 **Why the sequential decomposition cannot work.** Splitting it as *arrange, then test whether it routes*
 makes routing a pass/fail verdict on a placement. Such a loop can only accept or reject, so each iteration
-satisfies the constraint it optimised and breaks another. Measured three times on the IO16C banks:
-37 -> 3 cross-bank pairs with the via alleys broken, then 80 -> 13 with the bank routing test falling
-34 -> 31. Three criteria traded in three attempts is the signature of the wrong decomposition, not of
-insufficient iteration.
+satisfies the constraint it optimised and breaks another. Measured across three successive attempts on one
+bank of components: each attempt improved the criterion it was tuned for and regressed another. Three
+criteria traded in three attempts is the signature of the wrong decomposition, not of insufficient
+iteration.
 
 **The approach that can work.** Build the bank as a routed instance: route it once, then replicate parts
 *and* copper, re-routing only what leaves the bank. Four bank routes become one route plus four fan-outs.
@@ -382,11 +381,11 @@ usually differing in reference, not in fact. Check whether the residual equals t
 before calling it a discrepancy.
 
 **Cross-reading protocol.** Give an independent session the same artifact and the same question with
-prior notes excluded, and compare on named checkable points. On the IO16C banks the two readings agreed
-exactly on the largest deviations (max dx +1.26 mm, max dy +2.54 mm) and on the no-mirror verdict; the
-only apparent conflict dissolved into the reference-frame point above.
+prior notes excluded, and compare on named checkable points. Two independent readings should agree exactly
+on the largest deviations and on the structural verdicts — and when they appear to disagree, check the
+reference frame above before calling it a conflict.
 
-**A zero is a claim about the instrument.** "0 polygons" was reported for a board carrying ~1,905 of them,
+**A zero is a claim about the instrument.** "0 polygons" was reported for a board carrying many of them,
 because the search used EAGLE's `<polygon>` while Fusion writes `<polygonpour>`. Prove a detector fires on
 a known positive before trusting a zero. Same class: a context probe that labelled a clean pass CLAMPED,
 and a `<polygon\s` pattern that could never match.

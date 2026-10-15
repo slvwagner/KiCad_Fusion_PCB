@@ -11,12 +11,12 @@ worktree per agent gives each an independent directory and branch, so their edit
 cannot collide — while still sharing repository history, which is what makes the results
 adoptable as checkpoints.
 
-Put the worktrees **outside** both repos (`D:\Projects\_par\<name>`), not in
+Put the worktrees **outside** both repos (`C:\work\_par\<name>`), not in
 `<repo>/.claude/worktrees/`. A worktree inside the repo appears in the host tree as untracked
 directories, which someone else's `git add -A` can sweep.
 
 ```
-git worktree add -b <branch> D:/Projects/_par/<name> <start-point>
+git worktree add -b <branch> C:/work/_par/<name> <start-point>
 ```
 
 Verified: three agents, three repos, three branches, every live tree left byte-identical.
@@ -84,7 +84,7 @@ tells you nothing.
   somewhere on the box, and these repos' isolation rules typically forbid network operations.
   Record the exact interpreter + `PYTHONPATH` that imports cleanly, and verify it.
 - **MSYS paths resolve wrong for native git.** `git worktree add /d/Projects/_par/x` created
-  `D:\d\Projects\_par\x` — an extra `d`. Pass a native-style path (`D:/Projects/_par/x`) and
+  `C:\d\work\_par\x` — an extra `d`. Pass a native-style path (`C:/work/_par/x`) and
   confirm with `git worktree list` before launching anything. To correct one already created:
   `git worktree remove --force <bad path>`, `git worktree prune`, then re-add on the same branch.
 - **Some launchers need a TTY unless `--model` is given**, so a bare interactive launch in a

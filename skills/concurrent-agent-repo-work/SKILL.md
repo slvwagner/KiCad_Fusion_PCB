@@ -70,7 +70,7 @@ Only after an explicit instruction from the user. Then:
    actually committable before promising anything. In this session the agents had been briefed not to
    commit, so the doctrine file they had written sat untracked in **both** worktrees — that was the
    committable artifact (explicit paths, one commit per worktree, native-form `git -C` paths: `git -C
-   "D:/Projects/…"` works where the MSYS `/d/Projects/…` form fails outright with *"cannot change to"*).
+   "C:/work/…"` works where the MSYS `/c/work/…` form fails outright with *"cannot change to"*).
    Meanwhile the workspace holding the previews, briefs and measurement scripts was **not a git
    repository at all**, so there was nothing to version there and the honest answer said so. Verify
    with `git ls-files <path>` — tracking is the claim, and a commit message is not evidence of it — and
@@ -114,7 +114,7 @@ When the task is to **run two or more agents concurrently** rather than coexist 
 each its own git worktree **outside** the repos, so no working tree is shared:
 
 ```
-git worktree add -b <branch> D:/Projects/_par/<name> <start-point>
+git worktree add -b <branch> C:/work/_par/<name> <start-point>
 ```
 
 Verified end-to-end for two agents on two repos, with both live trees left byte-identical. The

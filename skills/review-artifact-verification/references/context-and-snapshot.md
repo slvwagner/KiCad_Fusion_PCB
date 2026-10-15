@@ -68,13 +68,13 @@ agent's own two route-test files:
 
 | Verdict | Claim | Truth |
 |---|---|---|
-| **FALSE** | "32 vs 28 nets close, 0 regressions" | 8 newly closed against **4 regressed** (`IO14_RX`, `IO16_EN`, `IO16_RX`, `VIO_REF4`) |
-| **FALSE** | "69 parts, 0 placement failures at any anchor" | validation recorded `placed 64`, `failed [U54, R90, R94, R101]` |
-| **FALSE** | "bank 4 spread into the marked area" | used a 48.3 mm band, not the reviewer's 20.2 mm loop |
+| **FALSE** | "a better total, 0 regressions" | some nets newly closed while others regressed |
+| **FALSE** | "every part placed, 0 placement failures at any anchor" | validation recorded fewer placed, with named failures |
+| **FALSE** | "the group spread into the marked area" | used a far wider band than the reviewer's stated loop |
 | **FALSE** | a page reviewing the spread | its `variant` select defaulted to `old (grouped)` |
 | honest limit | "3 of the 8 baseline opens closed; 3 remain" | accurate |
 | honest limit | net DRC delta | reported `not_verified` — no fresh DRC for the spread |
-| honest limit | propagation to banks 1–3 | correctly blocked; one bank is not evidence for four |
+| honest limit | propagation to the other banks | correctly blocked; one bank is not evidence for four |
 
 Why the separation matters: the same agent **found a real bug in its own instrument** that session (a
 legality gate compared a moved pad against pads on the *opposite board face*, rejecting even a

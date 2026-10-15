@@ -5,7 +5,8 @@ you can move the component"*, the placement is yours. Do not open another agent 
 are already measured, and a script that carries them is faster and checkable.
 
 Start from the **incumbent** arrangement and move only what a measurement proved wrong. Every number
-below comes from one real bank-4 re-placement; the parameters are the ones that worked.
+below comes from one real re-placement, so the parameters are a starting point rather than a rule:
+re-derive them against the board in front of you.
 
 ## Shape of the script
 

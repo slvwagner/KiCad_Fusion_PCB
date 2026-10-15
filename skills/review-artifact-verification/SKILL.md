@@ -125,7 +125,7 @@ agents' reports*, which are claims about their own work. Transcribed unmarked, t
 indistinguishable from verified entries, and the record then propagates an error rather than catching
 one.
 
-Observed: a scheduled recorder wrote *"rt1062 exits 6 for the same reason blink does, whatever the
+Observed: a scheduled recorder wrote *"one spec exits 6 for the same reason another does, whatever the
 routing"* as a learning. Re-checked live it was **exit 5, with no clauses run at all** — that spec
 fails earlier, on findings, so the estimate clauses were never what gated it. The journal needed
 correcting, and the correction was the more valuable entry.
@@ -144,8 +144,8 @@ correcting, and the correction was the more valuable entry.
 ### 7. It shows a subset, so the reader cannot judge it
 
 An artifact can be entirely correct and still **uncheckable**, because the data behind it covers only
-the part that changed. Observed: a bank-4 page rendered from the parallel agent's own model — which
-held bank 4's **72 parts** and nothing else — so the board it drew was *empty except for one group*.
+the part that changed. Observed: a page rendered from a parallel agent's own model — which held the one
+group it was working on, and nothing else — so the board it drew was *empty except for that group*.
 The reviewer's reply is the rule to keep: *"this preview does not include the rest of the board so how
 can I check, pleas make sure I do not need to tell you that everytime."*
 
@@ -357,18 +357,18 @@ produce work on a layout that is going to change.
   the fixture. A single-pad net cannot be routed. The first two priorities were unsatisfiable there,
   which is a **scope** answer, not a routing failure, and it belongs in front of the person who set the
   priority rather than in a run that quietly starts at priority three.
-- **Closure is not completion.** On the same 50 nets the closure probe said **28/50** "reachable" and
-  the bank routing test laid copper and completed **24/50**. Different measures, different numbers, one
-  set of nets — never present them as if they were the same scale (§ "Relaying a bad verdict" on
-  denominators). A bank routing test also writes a **routed board per arrangement**, which is that
-  arrangement's own copper and retires any "context is unrouted" caveat on the page.
+- **Closure is not completion.** On one and the same set of nets the closure probe said most were
+  "reachable" and the bank routing test laid copper and completed fewer. Different measures, different
+  numbers, one set of nets — never present them as if they were the same scale (§ "Relaying a bad
+  verdict" on denominators). A bank routing test also writes a **routed board per arrangement**, which is
+  that arrangement's own copper and retires any "context is unrouted" caveat on the page.
 - **Turn "route X first" into a rank function, not a sentence in a brief.** The order that worked:
-  `0` encoder pairs → `1` ADC reads and their references (`_SENSE`, `_ILIM`, `VIO_REF*`,
-  `VIO_SELECTED*`, `VIN24_PROTECTED`) → `2` everything the drivers need (`FAST_IO*`, `FIELD_IO*`,
-  `IO*_EN/DIR/DIODE/NPN_BIAS/RX*`) → `3` power → `4` the rest. The classification is verifiable
-  against the board (it came out **18 / 11 / 34 / 3 / 2**), and the rank belongs at **module level** so
-  the test and the router import the same one — two copies of a priority key drift and the comparison
-  silently stops meaning anything.
+  `0` encoder pairs → `1` ADC reads and their references (`_SENSE`, `_ILIM`, and the reference/select
+  nets) → `2` everything the drivers need (`FAST_IO*`, `FIELD_IO*`, `IO*_EN/DIR/DIODE/NPN_BIAS/RX*`) →
+  `3` power → `4` the rest. Verify the classification against the board by *printing the distribution* —
+  a rank function that returns a constant is indistinguishable from a correct one until you look — and
+  keep the rank at **module level** so the test and the router import the same one: two copies of a
+  priority key drift and the comparison silently stops meaning anything.
 - **Editing a script that a loop re-reads splits the results across two revisions.** A three-invocation
   loop ran the baseline, then the second arrangement — and the script was edited for the new ordering
   between them. The baseline would have been measured under the old order and the rest under the new,

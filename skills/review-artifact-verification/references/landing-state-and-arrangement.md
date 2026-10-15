@@ -1,6 +1,6 @@
 # Landing state, and measuring arrangement rather than presence
 
-Measured on a wagniusMotion DI16DO8 layout review page, October 2026. Both failures were found in
+Measured on a layout review page, October 2026. Both failures were found in
 one review cycle; neither was a bug in the drawing.
 
 ## The rejected landing state

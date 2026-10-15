@@ -8,7 +8,7 @@ platforms: [linux, macos, windows]
 metadata:
   hermes:
     tags: [git, line-endings, crlf, gitattributes, hashing, provenance, windows]
-    related_skills: [motioncontroller-verification, github-repo-management]
+    related_skills: [github-repo-management]
 ---
 
 # Git repository integrity

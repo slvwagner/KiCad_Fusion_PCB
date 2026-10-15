@@ -16,9 +16,9 @@ committed, so selecting a later hunk without an earlier one still applies cleanl
 those flags means suspect the encoding problem instead.
 
 Usage:
-    stage_own_hunks.py --repo D:/Projects/thing \
+    stage_own_hunks.py --repo C:/work/thing \
         --mine "Not yet built" --mine "Not yet created" \
-        --theirs rt1062 --theirs "make_spec" -- README.md docs/plan.md
+        --theirs <marker-a> --theirs <marker-b> -- README.md docs/plan.md
 
 Exit: 0 = staged cleanly and asserted; 2 = a "theirs" marker reached the index, or apply failed.
 """

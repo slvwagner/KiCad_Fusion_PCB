@@ -58,11 +58,10 @@ pads = {s.get("name"): len(s.findall("contactref")) for s in board.findall("sign
 single_pad = sorted(n for n, c in pads.items() if c == 1)
 ```
 
-Measured on the bank-4 fixture: **18 of its 68 nets have exactly one pad, and they are precisely the
-`ENC*` nets** — each encoder pair terminates at the connector (J5/J6/J7) and leaves for the MCU, which
-sits outside the fixture's region. **A single-pad net cannot be routed.** The same fixture contains **no
-SPI net at all** — its 68 nets are 18 encoder pairs, 11 ADC/sense/reference, 34 driver signals, 5
-power/other.
+Measured on a real fixture: **18 of its 68 nets had exactly one pad, and they were precisely the encoder
+nets** — each encoder pair terminates at a connector and leaves for the MCU, which sits outside the
+fixture's region. **A single-pad net cannot be routed.** The same fixture contained **no SPI net at
+all**.
 
 So an order reading *"first route the SPI bus and all signals the drivers and encoders need"* was
 unsatisfiable in the artifact being measured — **both** of its first two priorities. That is a **scope**
@@ -98,11 +97,11 @@ A sentence in a brief is not an order; a sort key is. The one that worked:
 def net_rank(n):
     if n.startswith("ENC"):                                    # 0 the encoders' own signals
         return (0, n)
-    if n.endswith(("_SENSE", "_ILIM")) or n in ("VIO_REF4", "VIO_SELECTED4", "VIN24_PROTECTED"):
+    if n.endswith(("_SENSE", "_ILIM", "_REF", "_SELECTED")):
         return (1, n)                                          # 1 the ADC reads + references
     if n.startswith(("FAST_IO", "FIELD_IO", "IO")):            # 2 everything the drivers need
         return (2, n)
-    if n in ("+3V3_DIG", "+5V_SYS", "GND"):                    # 3 power
+    if n.startswith(("+3V3", "+5V", "VIN")) or n == "GND":     # 3 power
         return (3, n)
     return (4, n)                                              # 4 the rest
 

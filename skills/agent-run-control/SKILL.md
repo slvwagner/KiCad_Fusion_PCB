@@ -59,7 +59,7 @@ checks are:
 - **companion files present** (library, manifest), and **the agent's own evidence files present**;
 - **the snapshot self-test** (`verification.json`) reports no failures.
 
-A working script to adapt lives at `D:\Projects\_routing-par\verify_handoff.py`. Exit 0 = present it. Any FAIL =
+A working script to adapt is `verify_handoff.py` — checks 1–4 for a `.f3z` board bundle. Exit 0 = present it. Any FAIL =
 report the failed check, never the file — and never attach "unvalidated" as a caveat to a deliverable.
 
 ## 4. The worktree trap — the highest-value operational lesson
@@ -121,16 +121,16 @@ rather than reconstructed.
   `python -m tools.eventlog run --name '<what>' --timeout N -- <cmd>`, or
   `hardware/tools/time_process.py --label '<what>' --timeout N -- <cmd>`.
 - **One session per board**, with the board in the attributes so logs are attributable:
-  `begin '<task>' --actor ai --attributes '{"board_variant":"io16c-flex16","worktree":"…","repo":"…"}'`, then
+  `begin '<task>' --actor ai --attributes '{"board_variant":"<board-variant>","worktree":"…","repo":"…"}'`, then
   `emit session.board_variant --attributes '{"board_variant":"…"}'`.
 - **Do not add a table or a column for this.** The schema stores a JSON-validated `payload`, and attributes are
-  already filterable: `summary --where '{"attributes.board_variant":"io16c-flex16"}'`,
+  already filterable: `summary --where '{"attributes.board_variant":"<board-variant>"}'`,
   `--group-by name,attributes.board_variant`, and `export --format jsonl`. Change the schema only if a filter is
   needed that the JSON genuinely cannot serve.
 - **Say what was not logged.** Unrecorded time is unclassified, never zero.
 
 Verified on 2026-10-12 against the live service: `session.board_variant` written and read back straight from MySQL
-(`JSON_EXTRACT(payload,'$.attributes.board_variant')` → `io16c-flex16`), and
+(`JSON_EXTRACT(payload,'$.attributes.board_variant')` → `<board-variant>`), and
 `summary --run-id … --name session.board_variant --group-by name,attributes.board_variant` returned
 `selected_events: 1` of 7 with the session scope. **Known gap:** `--all-sessions` combined with a `--name`-filtered
 grouping returned `groups: null` — per-run filtering and grouping worked. The service is a background process, not
@@ -191,7 +191,7 @@ a guarantee — only a long session shows what the service grants.
 ### Pass native paths to native interpreters
 
 `/d/Projects/x` becomes `D:\d\Projects\x` when a native `python.exe` receives it as an argument. Pass
-**`D:/Projects/x`** to interpreter arguments, `PYTHONPATH` and `MOTION_EVENT_HOME`. This cost four runs in one night;
+**`C:/work/x`** to interpreter arguments, `PYTHONPATH` and `MOTION_EVENT_HOME`. This cost four runs in one night;
 when a path error looks impossible, check this before checking the file.
 
 ## 11. Say what a measurement's scope is

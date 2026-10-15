@@ -22,9 +22,9 @@ script, holding a comment channel back to the agent. The reviewer zooms, toggles
 layers, clicks a location, writes a note, downloads JSON. No server, no build step,
 no dependencies, renders from `file://`, survives being emailed.
 
-Proven example: `MotionController_teensy_4.1` →
-`hardware/Fusion/IO16-IO-group-placement-preview.html` (4.28 MB, 594 parts, 69-part
-routing trial, reviewed and annotated by the user).
+Proven example: a placement preview of a six-layer board — a few MB rendered from
+hundreds of parts, covering a multi-part routing trial, reviewed and annotated by the
+user.
 
 ## Architecture: template + renderer + data blob
 
@@ -173,14 +173,15 @@ See `scripts/review_browser_check.mjs` for a working harness. The rules it encod
 
 ## Working example
 
-`MotionController_teensy_4.1`:
+The shape of it, in three steps — none of them date-stamped, because a one-off script
+named for the day it was written is not a pipeline:
 
 ```bash
-python hardware/tools/verify_io_group_proposal_20261012.py      # -> checks JSON
-python hardware/tools/io_group_preview_20261012.py <trial.brd>  # -> the page
-node   hardware/tools/test_io_group_preview_20261012.mjs        # -> proves it renders
+python verify_<proposal>.py            # -> checks JSON
+python <preview>.py <trial.brd>        # -> the page
+node   test_<preview>.mjs              # -> proves it renders
 ```
 
-Its proposal README records the measured scope, the unfinished nets and the
-retained-route conflicts; the page displays those numbers rather than re-deriving
+The proposal record carries the measured scope, the unfinished nets and the
+retained-route conflicts; the page *displays* those numbers rather than re-deriving
 them.

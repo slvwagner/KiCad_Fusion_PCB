@@ -52,9 +52,9 @@ Four nets the closure test called reachable never completed. Always report the b
 Route in this order; a net laid first keeps the corridor.
 
 0. encoder differential pairs (`ENCn_A/B/Z_POS/NEG`)
-1. ADC reads and references (`_SENSE`, `_ILIM`, `VIO_REF*`, `VIO_SELECTED*`, `VIN24_PROTECTED`)
+1. ADC reads and their references (`_SENSE`, `_ILIM`, and the reference/select nets)
 2. everything the drivers need (`FAST_IO*`, `FIELD_IO*`, `IO*_EN/DIR/DIODE/NPN_BIAS/RX*`)
-3. power (`+3V3_DIG`, `+5V_SYS`, `GND`)
+3. power (the supply rails and `GND`)
 4. everything else
 
 Put the rank function at **module level** and import it from both the router and the test, or the two
@@ -62,9 +62,9 @@ orders drift and the comparison stops meaning anything.
 
 ## Fixture scope: the trap that wastes a run
 
-A single-pad net cannot be routed in a fixture that does not contain its other end. Bank-4's fixture
-holds 68 nets, **18 of which are single-pad** — precisely the `ENC*` pairs, which terminate at J5/J6/J7
-and leave for the MCU outside the region. Same for any net whose counter-end is off-fixture.
+A single-pad net cannot be routed in a fixture that does not contain its other end. One board's fixture
+held 68 nets, **18 of which were single-pad** — precisely the encoder pairs, which terminate at a
+connector and leave for the MCU outside the region. Same for any net whose counter-end is off-fixture.
 
 Before promising to route a net group "first", count its pads **in the fixture**:
 

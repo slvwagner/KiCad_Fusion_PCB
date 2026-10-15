@@ -40,6 +40,6 @@ Any FAIL → present the **failed check**, not the file. An unvalidated delivera
 
 ## Reusable script
 
-`D:\Projects\_routing-par\verify_handoff.py` implements checks 1–4 for `.f3z` board bundles (archive member wire/
+`verify_handoff.py` implements checks 1–4 for `.f3z` board bundles (archive member wire/
 via/polygon counts, freshness vs N previous bundles, claimed-board match, companion and evidence files, snapshot
 self-test). Adapt the counting function for other artifact types.
