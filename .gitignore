@@ -22,6 +22,26 @@ boards/*/out/
 boards/*/fab/
 fabrication_manifest.json
 
+# The CLI's default outdir is beside the spec (Path(spec).with_suffix('')), so a run
+# without --outdir writes into boards/<name>/ -- which the patterns above do not
+# cover, even though the rule they state says it should be.  Scope by what kfr
+# actually emits rather than by directory, so no source can be hidden by accident:
+# specs, generator scripts and project libraries under boards/ are .yaml, .py and
+# .kicad_sym.  That last one IS source, so it is matched only at the depth a generated
+# copy sits at (boards/<spec>/<name>/), never at the depth a project library sits at
+# (boards/<spec>/), which stays tracked and visible.
+boards/**/*.kicad_sch
+boards/**/*.kicad_pcb
+boards/**/*.kicad_pro
+boards/**/*.net.xml
+boards/**/*.erc.json
+boards/**/*.resolve.json
+boards/**/synth.json
+boards/**/legibility.json
+boards/**/fab-notes.md
+boards/**/sym-lib-table
+boards/*/*/*.kicad_sym
+
 # ============================================================
 # Local scratch
 # ============================================================
