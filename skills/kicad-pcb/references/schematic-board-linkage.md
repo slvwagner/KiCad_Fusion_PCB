@@ -98,6 +98,39 @@ Acceptance for a fix is the update itself: run *Update PCB from Schematic* again
 to report no changes. A board whose copy of every symbol it adds every time is not linked,
 however clean its netlist looks.
 
+## A clean update log is not a clean update
+
+The update's own summary counts footprint problems — added, deleted, not found, fields
+re-synced. **It does not count net changes, and it does not fail on them.** Measured: an update
+that reported
+
+```
+Total warnings: 0, errors: 0.
+```
+
+had just moved two pads off their schematic nets onto `unconnected-(…)`, producing two
+`net_conflict` findings and three `shorting_items` that were not there before. Read the log as
+"no footprint was added or lost" and nothing more.
+
+So the acceptance run takes **both** readings:
+
+- the update log free of warnings and errors — the board did not double itself; **and**
+- `kicad-cli pcb drc --schematic-parity` reporting no `net_conflict` — the update did not quietly
+  re-net anything.
+
+Neither substitutes for the other, and they fail independently: the doubling shows up only in
+the log, the re-netting only in parity.
+
+Two further facts from that run, both worth keeping:
+
+- **It repeats.** Running the update again from the same clean board moved the same two pads
+  again, with the same counts. A repeatable defect is not a fluke of one session's state, and it
+  cannot be dismissed by re-running.
+- **The mechanism was not established.** The pads' pin numbers, pad counts, library links and
+  footprints all checked out, and the board agreed with the schematic before the update. The
+  lesson is not the cause; it is that a green update log is not evidence that nothing changed,
+  and that the only way to know is to compare the nets afterwards.
+
 ## The fix
 
 Strip the leading root-sheet uuid from every footprint path. Nothing else about the board
