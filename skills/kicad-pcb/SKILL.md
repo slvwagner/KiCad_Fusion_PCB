@@ -22,6 +22,7 @@ Board-independent.
 | The same circuit, twenty times over | [repeated circuit placement](references/repeated-circuit-placement.md) |
 | Text, flags and passive groups on the sheet | [schematic presentation](references/schematic-presentation.md) |
 | Whether a matching sheet is actually finished | [schematic electrical intent](references/schematic-electrical-intent.md) |
+| What makes a footprint and a symbol the same object | [schematic to board linkage](references/schematic-board-linkage.md) |
 | An escaped-from search, or a review handed to someone else | [constrained routing checkpoints](references/constrained-routing-checkpoints.md) |
 | An incoming board, or a routing change to judge | [route quality review](references/route-quality-review.md) |
 | Bringing a dense package's pins out to lands and test access | [BGA fanout](../bga-fanout/SKILL.md) |
