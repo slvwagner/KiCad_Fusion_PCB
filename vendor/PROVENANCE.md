@@ -190,6 +190,81 @@ Every file dropped the same class: names, one-off counts, dated script names, an
 other checkout. Nothing in `skills/` names a board, a product or another checkout, and
 `tests/test_doctrine_generic.py` fails the build if something does.
 
+### Release doctrine, added 2026-10-17
+
+The source grew a hardware *release* process — a procedure for quotation, fabrication and
+assembly, distinct from laying a board out. Nothing here covered it, and unlike the two lessons
+above it is a whole procedure rather than a section, so it was taken as a fourth native skill.
+
+    commit  3e357810fb57471065ec2b7731ee16dd5b0cd868
+    date    2026-10-17T20:17:01+02:00
+
+| Source | Here | Source sha256 | Source lines |
+|---|---|---|---|
+| `hardware/docs/hardware-release-process.md` | `skills/hardware-release/SKILL.md`, `references/release-artifacts.md` | `e9bbcde89d528bf1` | 429 |
+| `hardware/docs/hardware-release-gates.md` | `skills/hardware-release/references/release-gates.md` | `94c4b81078d46cf1` | 118 |
+| `hardware/docs/hardware-release-build.md` | all three references | `0ea185567c27239a` | 565 |
+| `hardware/docs/hardware-release-intake.md` | `references/release-traps.md` | `d65436a96e8fcbd8` | 173 |
+| `hardware/docs/component-selection-release-review.md` | `references/release-gates.md` (G1) | `a1e051bd85d0534f` | 110 |
+| `hardware/build-release.ps1` | `references/release-gates.md`, the ledger note | `9e2a621ca640b676` | 30 |
+| `hardware/releases/README.md` | `references/release-artifacts.md` | `f2f875df03ad2ac1` | 72 |
+
+**This is a condensation, not a copy** — around 1,500 source lines became four files, and the
+rows above are many-to-many because the source splits by workflow stage while this splits by what
+a reader is asking. What went is the whole value layer: every product, board, net and rail name,
+every part number and library name, the named fabricator and its spreadsheet formats, the named
+toolchain and version, every absolute path, every count and dated incident, and every threshold
+that is one project's policy rather than a rule — layer counts, thread sizes, hole diameters,
+clearance radii, fiducial and mask dimensions, outline size. Where the source said a number this
+says *"a specified minimum"*, on the same reasoning as `clearance-rule-classes.md`: the number is
+evidence, the rule is the doctrine.
+
+**What was kept is the mechanism and every stated limit** — the seven-gate split, the frozen
+prepared version with a separate mutable pointer, the single allocated identity, the human
+protocol bound to a context hash, the reopen matrix, the negative-control requirement for a
+detector, and the standing caveats that a ledger validates records without running tools and that
+a report stopping at its limit is not a count.
+
+**Checked by an independent reader against the sources rather than trusted**, for the same reason
+as the port above: the guard catches a name, and this failure is a rule or a limit going missing.
+It read the sources first and built its own inventory of ~130 rules before opening these files,
+then swept for the vocabulary each rule needs in order to appear at all. It found twelve families
+of loss, one invention and six distortions. All were corrected:
+
+- **Lost, and the most costly to lose:** the entire orientation-mark rule set — which polarized and
+  indexed parts need a printed mark, that polarity comes from the actual symbol-to-pad mapping
+  rather than an assumed pin numbering, that the mark must survive assembly and mask clipping, and
+  that a clean copper rules run does not establish orientation coverage. The source project
+  superseded a release over exactly this.
+- **Also lost:** the fiducial and mounting-hardware rules (per-face non-collinear targets, mask
+  aperture, paste absence, optical clearance, panel acceptance; one real non-plated hole per
+  centre; rejection of overlaid holes and documentation-layer cutouts; all-layer keep-out scope and
+  live-rule enabling); the exclusion of bare features and unfitted parts from purchased quantities
+  and placement uploads, with the raw export retained beside any filtered copy; the quotation-to-
+  bytes rules; the declaration of what a *preparation* may change as against what freezing forbids
+  changing afterwards; build and regeneration hygiene; and the whole class of *"what this check
+  does not prove"* — subset scope, no stock reservation, print-and-scan validation, a source-index
+  digest not being a build digest, and a software binding not being a qualification.
+- **Invented, and removed:** a numeric-equivalence rule describing an epsilon and a nearest-grid
+  transform. The sources permit only *explained* hash equivalence; the rule as first written was
+  both unsourced and more permissive than anything the source grants.
+- **Distortions, corrected:** the fixed-width recovery preconditions had been narrowed from four to
+  one, so a recovery the source forbids read as permitted; *requires* had softened to *should*; the
+  component review had become a parallel gate rather than a precondition for the human review and
+  the export; *availability* had dropped *price*; and the mounting keep-out had lost its all-layer
+  scope.
+
+The reader also confirmed what the guard cannot: it swept for project, board, part, net, vendor,
+path and threshold tokens and found none, and noted that `test_doctrine_generic.py` would not have
+caught a threshold or a vendor name — so the genericisation here is a choice, not an enforcement.
+The file went from 430 to 600 lines as the losses were restored.
+
+The release gates are **not** wired into `checks/registry.yaml`. That registry binds each entry to
+a runnable detector in `src/kicad_fusion/fab/gate.py`, and its test refuses a detector that does not
+exist; these gates are human-verified, so a row there would mean inventing detectors to satisfy a
+schema. `SKILL.md` states the relationship instead: the fabrication gate answers *is this board fit
+to fabricate*, the release process answers *may these bytes be ordered, and can you show why*.
+
 ## To be extracted (planned, not yet copied)
 
 Listed so the intent is on record and a reader can check progress. All paths are
