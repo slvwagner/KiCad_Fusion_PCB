@@ -19,6 +19,8 @@ Board-independent.
 | Where does the return current actually go | [ground return](references/ground-return.md) |
 | Which package, and where do the support parts go | [packages and support placement](references/package-and-support-placement.md) |
 | The copper is legal electrically and still too close | [clearance rule classes](references/clearance-rule-classes.md) |
+| A layer shows a number instead of the name the source tool used | [layer names](references/layer-names-and-identity.md) |
+| A board arrives from another tool, or a layout is reworked | [transfer and rework discipline](references/transfer-and-rework-discipline.md) |
 | The same circuit, twenty times over | [repeated circuit placement](references/repeated-circuit-placement.md) |
 | Text, flags and passive groups on the sheet | [schematic presentation](references/schematic-presentation.md) |
 | Whether a matching sheet is actually finished | [schematic electrical intent](references/schematic-electrical-intent.md) |
