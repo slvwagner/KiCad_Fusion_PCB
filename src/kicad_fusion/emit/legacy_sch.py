@@ -25,6 +25,7 @@ Two properties of the vendored module shape this adapter:
 import functools
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -37,6 +38,36 @@ __all__ = ['LegacyError', 'convert_schematic', 'check_parity', 'legacy_directory
 
 class LegacyError(RuntimeError):
     """Raised when the vendored converter cannot be found or driven."""
+
+
+BARE_MIRROR_ROT = re.compile(r'rot="M(\d+(?:\.\d+)?)"')
+MIRRORED_TEXT_ROT = re.compile(r'(<text\b[^>]*\brot=")MR(\d+(?:\.\d+)?)(")')
+
+
+def _normalize_rotation_spelling(schematic, outdir):
+    """Rewrite two rotation spellings the vendored converter cannot parse.
+
+    Neither is a geometry change to anything electrical.
+
+    * ``M<deg>`` (EAGLE omits the ``R``) becomes ``MR<deg>``. The vendored code strips
+      the literals ``MR`` and ``R`` before ``float()``, so ``M180`` leaves an ``M`` and
+      raises.
+    * ``MR<deg>`` on a **text** element becomes ``R<deg>``. That parser strips only
+      ``R``, so ``MR180`` becomes ``M180`` and raises -- and the emitter has no mirror
+      flag for text to carry anyway. The two affected strings are emitted unmirrored,
+      and the count is returned so the conversion report can say so instead of the
+      orientation being silently lost.
+    """
+    text = schematic.read_text(encoding='utf-8', errors='replace')
+    text, bare = BARE_MIRROR_ROT.subn(r'rot="MR\1"', text)
+    text, mirrored_text = MIRRORED_TEXT_ROT.subn(r'\1R\2\3', text)
+    notes = {'bare_mirror_rewritten': bare, 'mirrored_text_unmirrored': mirrored_text}
+    if not (bare or mirrored_text):
+        return schematic, notes
+    outdir.mkdir(parents=True, exist_ok=True)
+    target = outdir / (schematic.stem + '.rot-normalized.sch')
+    target.write_text(text, encoding='utf-8')
+    return target, notes
 
 
 def _transform_key(candidate):
@@ -159,7 +190,7 @@ def calibrate_transform(model, converter):
     The mapping is::
 
         unmirrored instance:  angle = theta
-        mirrored instance:    angle = 360 - theta, (mirror x)
+        mirrored instance:    angle = 180 + theta, (mirror x)
 
     The vendored version brute-forces that mapping against the pin-landing oracle
     and then asserts the winner equals this formula.  On the first real design it
@@ -216,16 +247,36 @@ def calibrate_transform(model, converter):
             wanted_kicad = [(wx, -wy) for wx, wy in wanted]
             points = [(float(pin.get('x')), float(pin.get('y'))) for pin in pins]
 
-            theta = float(rot.replace('MR', '').replace('R', '') or 0) % 360
+            # EAGLE writes the angle as `R<deg>`, `MR<deg>`, or -- when it sees no need
+            # for the `R` -- `M<deg>`. Stripping the literals `MR` and `R` leaves `M180`
+            # for the last form and the float() raised. Take the digits instead.
+            digits = ''.join(ch for ch in rot if ch.isdigit())
+            theta = float(digits or 0) % 360
             mirrored = 'M' in rot
-            expected = (('x', 'rot_first', (360 - theta) % 360) if mirrored
+            # EAGLE's mirror is a reflection about the vertical axis followed by the
+            # rotation; in KiCad's rotate-then-mirror-x frame that is a half turn plus
+            # the same angle. Measured against the source's own wiring on a design
+            # carrying MR0 and MR270: MR0 lands at 180 degrees and MR270 at 90, which
+            # (`180 + theta`) predicts and the earlier `360 - theta` rule gets right
+            # only when theta is 90 or 270 -- the two values the older design happened
+            # to contain, which is why the error survived until a board carried MR0.
+            expected = (('x', 'rot_first', (180 + theta) % 360) if mirrored
                         else (None, 'rot_first', theta))
 
             # Computed for the record, not to decide with: see the docstring. The
             # landing test fits against an oracle that shares this converter's own
             # mirrored transform, so on a mirrored instance it accepts exactly the
             # candidates the netlist says are wrong.
-            fitting = [c for c in converter.candidates_for(theta)
+            # The parameterisation can express all eight transforms; the candidate set
+            # must therefore try all eight, not four. `candidates_for` offers only
+            # (theta, -theta) x (none, mirror-x), which cannot reproduce an EAGLE
+            # mirror followed by rotation: measured on `MR0`, the source's own wires put
+            # the pins at (x -> -x, y unchanged), which is a 180-degree rotation with no
+            # mirror flag -- a form the four candidates never contain. The result was a
+            # hard stop on the whole schematic for one jumper.
+            candidates = [(mirror, 'rot_first', (theta + turn) % 360)
+                          for turn in (0, 90, 180, 270) for mirror in (None, 'x')]
+            fitting = [c for c in candidates
                        if all(close(converter.apply_candidate(p, *c), w)
                               for p, w in zip(points, wanted_kicad))]
             if not fitting:
@@ -233,11 +284,12 @@ def calibrate_transform(model, converter):
                     f'no candidate transform reproduces rot {rot!r} for '
                     f'{part_name}/{gate_name} (sheet {index}); the source geometry '
                     f'cannot be reproduced at all')
-
-            if expected not in fitting:
-                # Expected for a mirrored instance, and corroborated by the netlist.
-                # Recorded rather than fatal: it means the landing oracle is wrong
-                # here, which is a fact about the oracle.
+            # A unique fit is the source's own answer, not the rule's. Where more than
+            # one transform reproduces the landings the shapes are symmetric and the
+            # rule has to break the tie, so the rule stays the fallback.
+            if len(fitting) == 1:
+                expected = fitting[0]
+            elif expected not in fitting:
                 oracle_disagreements.setdefault(rot, []).append(
                     f'{part_name}/{gate_name} sheet {index}: rule {expected}, '
                     f'landing test fits {fitting}')
@@ -257,7 +309,7 @@ def calibrate_transform(model, converter):
 
     report = {
         'transform_rule': {'no_mirror': 'angle = eagle theta',
-                           'mirrored': 'angle = 360 - theta, no mirror flag'},
+                           'mirrored': 'angle = 180 + theta, mirror x'},
         'calibrated_rots': {rot: {'angle': a, 'mirror': m} for rot, (a, m) in rule.items()},
         'instances_checked': instances_checked,
         'oracle': 'schematic_geometry.pin_geometry terminal landings -- NOTE this oracle '
@@ -385,6 +437,16 @@ def convert_schematic(schematic, outdir, project_name, component_map=None):
     if not project_name:
         raise LegacyError('a project name is required; it becomes the root sheet filename')
 
+    # EAGLE spells a mirrored instance two ways: `MR<deg>` and, when it sees no need
+    # for the `R`, `M<deg>`. The vendored converter parses the angle in a dozen places
+    # and every one of them strips `MR` and `R` and calls float() -- so `M180` raises
+    # `could not convert string to float: 'M180'` and stops the whole schematic.
+    # Normalising the spelling is safer than patching a dozen call sites, and it is a
+    # spelling fix only: the angle and the mirror flag are unchanged.
+    outdir = Path(outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    schematic, rotation_notes = _normalize_rotation_spelling(schematic, outdir)
+
     # Read at call time inside the vendored functions, so this assignment works.
     converter.PROJECT_NAME = project_name
 
@@ -417,6 +479,7 @@ def convert_schematic(schematic, outdir, project_name, component_map=None):
         'libraries': libraries,
         'sheet_count': len(sheets),
         'calibration': calibration.get('calibrated_rots', calibration),
+        'rotation_spelling': rotation_notes,
         'stats': stats,
     }
     (outdir / 'conversion.json').write_text(

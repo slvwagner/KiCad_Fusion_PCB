@@ -90,6 +90,19 @@ def import_board(brd_path, output, cli=None):
 
     placed = _place_unmapped_annotations(output)
 
+    # A count the importer reports is not a count of what it kept. The EAGLE importer
+    # dropped all 823 through vias of a real board while reporting `"vias": 0` and no
+    # warning -- a wrong number, not a missing one, which is why this compares the
+    # source's own via count against the board's. Vias are counted rather than tracks
+    # because EAGLE layer 19 (unrouted airwires) is deliberately not imported, so a
+    # track count legitimately differs.
+    source_vias = _count_board_vias(staged)
+    imported_vias = output.read_text(encoding='utf-8').count('\n\t(via\n')
+    if source_vias != imported_vias:
+        raise BoardImportError(
+            f'{source_vias} vias in the source, {imported_vias} in the imported board; '
+            f'the importer dropped copper without saying so')
+
     return {
         'source_board': str(brd_path),
         'output_board': str(output),
@@ -178,6 +191,19 @@ def apply_design_rules(project_path, eagle_board):
 
     io.write_json(project_path, project)
     return {'rules': settings['rules'], 'classes': [c['name'] for c in classes]}
+
+
+def _count_board_vias(brd_path):
+    """Vias in the source's signals, not in package definitions.
+
+    A ``<via>`` under ``<signals>`` is a board via; the libraries describe footprints
+    and do not carry them, but counting the whole document would make that assumption
+    silently, so the count is taken where the definition says it lives.
+    """
+    import xml.etree.ElementTree as ET
+
+    root = ET.parse(brd_path).getroot()
+    return len(root.findall('.//signals/signal/via'))
 
 
 def _place_unmapped_annotations(board_path):

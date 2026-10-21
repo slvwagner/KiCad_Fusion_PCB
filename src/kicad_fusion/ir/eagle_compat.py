@@ -173,6 +173,24 @@ def _normalize_stack(drawing):
     # layerSetup names the same layers by their other numbering, so it needs both.
     setup_mapping = dict(zip(stack, (table_mapping.get(old, old) for old in declared)))
     setup.set('value', _replace_numbers(setup.get('value'), setup_mapping))
+
+    # A **via's ``extent`` is written in the layerSetup numbering too**, and it is the one
+    # place the remap used to miss. A through via on the extended stack reads
+    # ``extent="1-64"`` where 64 is the bottom copper layer; after the table above moves
+    # that layer to 16, the extent still points at 64 -- a layer the board no longer has.
+    # KiCad's importer then drops the via **silently**: no error, no report entry, and a
+    # board that looks imported. Measured on a real archive: 823 of 823 through vias lost,
+    # which took the unconnected count from 1146 to 1707 without anything else changing.
+    extent_mapping = {**table_mapping, **setup_mapping}
+    for element in drawing.iter():
+        extent = element.get('extent')
+        if not extent or extent_mapping is None:
+            continue
+        ends = [_as_int(part) for part in extent.split('-')]
+        if len(ends) != 2 or None in ends:
+            continue
+        element.set('extent', '-'.join(str(extent_mapping.get(end, end)) for end in ends))
+
     changed = {**table_mapping, **setup_mapping}
     # Report only what actually moved; identity pairs are not a change.
     return {old: new for old, new in changed.items() if old != new}
