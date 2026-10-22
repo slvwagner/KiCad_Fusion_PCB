@@ -90,6 +90,13 @@ Re-check:
 
 ## Name the classes you did not check, and never call a source-check pass fabrication-ready
 
+**Rebuild connectivity before you refill.** A zone filler that runs straight after copper is
+added works from the connectivity the board had when it was loaded, fills as if the new copper
+were not there, and the pour then overlaps it. Measured: one routed board carried 168 new
+findings, every one "new track or via against a filled zone", across four zones and two classes;
+rebuilding connectivity and refilling the *same* board left 1,029 findings against the 1,043 it
+started from. A refill is not a repair step that can be trusted without that call.
+
 **Re-run zone fill and DRC after every via move.** Fresh fill on the corrected design showed zero
 disconnected ground terminals and zero via/SMD clearance violations, while the separate classes —
 incomplete thermals, marking findings — remained and were reported as remaining rather than

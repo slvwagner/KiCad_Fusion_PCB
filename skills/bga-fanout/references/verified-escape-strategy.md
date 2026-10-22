@@ -78,6 +78,16 @@ acceptance.
 - The per-ball audit follows each ball's **connected component**. Finding any
   same-net exterior via or test pad elsewhere in the file does not establish
   access. Include negative tests with disconnected same-net vias and pads.
+- Building that audit is itself a place to fool yourself. On one 196-ball package,
+  three constructions gave three wrong answers before the fourth was believable:
+  joining coincident track ends but **not the two ends of the same track** (120 of 196
+  balls read as "outside"); **ignoring filled pours**, so 20 GND balls read as lost;
+  and counting the **pour node**, which has no position, as a node outside the package,
+  which made every ball "connected". Model pours per layer, join a track's own ends,
+  and keep the pour node out of the exterior test — then require the audit to report a
+  known-good ball correctly before quoting its zeroes. A gate that returns a plausible
+  number is not evidence until its construction has been checked against a case it
+  must win.
 - Bind filled geometry and native checks to the exact source/check-board hashes,
   and test rejection of changed source files and changed fill files.
 - Distinguish signal escape, local circuit connection, exposed test access and
