@@ -27,6 +27,8 @@ Board-independent.
 | What makes a footprint and a symbol the same object | [schematic to board linkage](references/schematic-board-linkage.md) |
 | An escaped-from search, or a review handed to someone else | [constrained routing checkpoints](references/constrained-routing-checkpoints.md) |
 | An incoming board, or a routing change to judge | [route quality review](references/route-quality-review.md) |
+| Whether a push/shove is the right tool for what is left | [push, shove and open connections](references/push-shove-and-open-connections.md) |
+| Your clearance model and the engine's DRC disagree | [copper geometry predicates](references/copper-geometry-predicates.md) |
 | Bringing a dense package's pins out to lands and test access | [BGA fanout](../bga-fanout/SKILL.md) |
 | How any of it is proven, and what a waiver may touch | [verification and evidence discipline](references/verification-evidence-discipline.md) |
 | What the pinned KiCad version actually does | [latest and tested](references/latest-and-tested.md) |

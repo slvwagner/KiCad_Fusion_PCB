@@ -649,3 +649,48 @@ Handle patch data as **bytes** end to end. The corruption is invisible until the
 cost three attempts to find.
 
 Re-check: rebuild a patch containing a non-ASCII line and apply it.
+
+## A shove repairs a fault, not an open connection
+
+A bounded copper shove moves existing copper to clear a violation. Measured on the board it
+was built for, it repaired **one** clearance finding (14 → 13) and closed **no** connection
+(terminal joins 18 → 18); one of three displaced chains changed materially, in a 4 × 4 mm
+window. Measured on a second board, in search-only form, moving each foreign via within
+0.8 mm of the corridor by 0.15–0.45 mm opened **none of the eight** open pairs whose corridor
+was blocked by tracks and vias only, and removing one blocker net inside a 5 mm window and
+re-routing both nets opened none either.
+
+The useful question is what is left: two pieces of copper too close is a fault a push can
+repair; two islands with no path is a routing or placement problem a push cannot create
+copper for. See `skills/kicad-pcb/references/push-shove-and-open-connections.md`.
+
+Re-check: build the fault the tool exists for (a via 0.1 mm inside a neighbour's clearance)
+and require the violation count to fall with every other invariant equal; then run the same
+push on an open pair and require "no bounded candidate".
+
+## A rotated pad's frame rotates the point by minus its orientation
+
+Modelling a rotated pad by rotating the point through **+θ** produces the pad's mirror image.
+It agrees for symmetric pads, which is why it survives review. On a 0.4 × 0.45 roundrect at
+−69.8° the mirrored model put a via at 0.374 mm from the pad and DRC measured **0.3028 mm**;
+the mirrored model cleared it, and the board carried a 0.1028 mm clearance violation and a
+hole-clearance violation from it. Correcting the sign to `x·cos − y·sin` reproduces DRC's
+0.3028 exactly.
+
+Re-check: pick one rotated pad and one via on a board with a known violation, and require your
+distance function to reproduce the `actual` clearance in DRC's message to three decimals.
+
+Re-check (sibling rule, same reference): an SMD land has no hole, so a hole-clearance term
+must not inflate it. Applying one inflated every land of a 0.8 mm-pitch BGA to 0.3125 mm
+instead of 0.1875 mm — wider than the 0.4 mm gap the pitch leaves — and the whole ball field
+read as solid.
+
+## Two collinear segments are not intersecting
+
+The orientation product test (`o1·o2 <= 0 and o3·o4 <= 0`) reports collinear **disjoint**
+segments as crossing, because every cross product is zero. Every parallel track continuing the
+same line was rejected as a collision. Use strict sign changes and fall back to the four
+endpoint distances.
+
+Re-check: place two collinear, disjoint tracks on one line and require "not intersecting"; then
+cross them and require "intersecting".

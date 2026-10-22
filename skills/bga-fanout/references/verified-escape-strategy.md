@@ -120,3 +120,28 @@ acceptance.
 - Every number bound to the source and check-board hashes it was measured on,
   stated as historical evidence for that exact board — not evidence for a
   modified board, and not an electrical qualification.
+
+## A generated ring is not a substitute for a proven dog-bone fan-out
+
+A regular via ring is worth building when the field has space. It is not automatically
+cleaner than the fan-out that is already there, and on a fine-pitch part the two are not
+equally able to exist.
+
+Measured on a 14 × 14 BGA at **0.8 mm pitch with 0.4 mm circular lands**, six layers, 189
+connected balls: three concentric rings at 10.5 / 12.0 / 13.5 mm were generated, the 15 mm
+region cleared, and every non-spare ball routed to its own ring via. The best configuration
+escaped **62 of 189**. The same field already carried the designer's fan-out — 89 vias inside
+6 mm, 87 of them 0.4/0.2 at the diagonal midpoints between four balls.
+
+The reason is geometric, not tuning. Between four 0.4 mm circular lands at 0.8 mm pitch the
+free corridor is 0.366 mm from a land centre; a 0.4 mm via needs 0.325 mm, so the fan-out via
+*fits only* at the diagonal midpoint, and a 0.6 mm via never fits at all. A router that models
+those lands as squares, or applies a hole-clearance term to an SMD land, cannot reproduce the
+corridor and fails every interior ball. Those two modelling faults were found by building the
+ring and measuring it — which is the argument for measuring a rebuild on a copy, not for
+adopting one.
+
+**Rule.** Before replacing an existing fan-out, count what is there (vias per ball, per
+radius, per size) and try the replacement on a copy. Adopt it only if it escapes at least as
+many balls with no additional modelling assumptions. A generated ring that escapes a third of
+the balls has not cleaned up the fan-out; it has deleted two thirds of it.
