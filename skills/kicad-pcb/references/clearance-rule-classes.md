@@ -47,6 +47,47 @@ A ground net is not an exemption: a whole-board audit found same-net violations 
 net**, and the class includes **drill-to-SMD overlaps**, not only copper-to-copper gaps. Adding the
 missing same-net rule to an unchanged copy reproduced every one of them.
 
+## Enforce the rule where the search decides, not only where the check refuses
+
+A router that treats same-net copper as free does not merely omit a clearance check. Its
+obstacle model decides what copper is *proposed*, so the illegal geometry is created first and
+judged afterwards — and the cost appears as abandoned nets and silent retries rather than as a
+report.
+
+Measured on a six-layer rework board after the rule had been added to the verifier only: the
+first fresh proposal put a via at a same-net pad centre and was refused — correctly — but the
+search kept proposing that class of route, because its raster skipped every same-net item
+before marking anything. The rule had to go into the raster as well: a **same-net SMD pad
+blocks a via**, while same-net copper still does not block a track. The router and the verifier
+should disagree only when one of them is wrong, so each is given the rule independently.
+
+| Where the rule lives | What it decides | If it is missing |
+| --- | --- | --- |
+| the search's obstacle model | what copper is proposed | legal-looking routes discarded afterwards, or nets abandoned |
+| the verifier on new copper | what is accepted | illegal copper reaches the board |
+| the census over existing copper | what is already there | the board keeps a defect the router no longer creates |
+
+A router fix does not repair existing copper. On the same board, after the router was
+corrected, the census over the whole board still found **487 same-net SMD/via findings** across
+1,136 vias and 2,023 SMD pads — **423 vias involved**, **450 of the findings at zero gap** (the
+via wholly inside its own pad), 37 marginal, and **no foreign-net findings at all**. The board
+was clean everywhere the old model looked, and crowded everywhere it did not. The three
+populations are repaired differently — an in-pad via is a design decision about that pad, a
+marginal one is a spacing repair — so classify the findings before acting on them.
+
+**Via size is part of the rule.** A router free to choose a larger via than the design's own
+fan-out uses will put it into a land the fan-out fits. Take the via diameter and drill from the
+design and enforce its minimum; do not let a search grow its way around a tight pitch.
+
+Re-check:
+
+- Ask the *obstacle model*, not only the verifier, for a via at a same-net pad centre, and
+  require it to be refused.
+- Run the census on a board that has existing copper, and require every finding classified as
+  inside-the-pad, marginal or foreign.
+- Route one pair after the change and require that no via inside any pad is proposed at all. A
+  fix that only rejects afterwards has moved the cost, not removed it.
+
 ## Name the classes you did not check, and never call a source-check pass fabrication-ready
 
 **Re-run zone fill and DRC after every via move.** Fresh fill on the corrected design showed zero
