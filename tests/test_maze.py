@@ -1,0 +1,315 @@
+"""Tests for the stdlib maze router.
+
+Every fixture is an invented mini-board: nets LED_RED, TEMP_ALERT, VUSB and
+XTAL_IN on two layers, sharing nothing with any source board's names, rules
+or geometry.  Each hardening lesson the source earned gets a test that fails
+if the construction regresses -- the list lives in ``maze.py``'s docstring.
+"""
+
+import math
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from kicad_fusion.autoroute import maze
+from kicad_fusion.autoroute.maze import (
+    BoardModel, Profile, Terminal, _crosses, _dist_to_pad, _seg_point,
+    _seg_seg, connect, repair,
+)
+from kicad_fusion.ir.sexpr import dumps, parse
+
+
+DEFAULT = Profile(track_width=0.125, clearance=0.125, hole_clearance=0.125,
+                  drill_clearance=0.1, via_drill=0.4, via_diameter=0.8)
+PROFILES = {'Default': DEFAULT,
+            'HV': Profile(track_width=0.2, clearance=0.3, hole_clearance=0.3,
+                          drill_clearance=0.2, via_drill=0.6, via_diameter=1.0)}
+
+
+# pad tuple: (num, dx, dy, sx, sy, net, shape, rratio, drill)
+def _footprint(ref, x, y, pads, rot=0.0, courtyard=(-1.2, -1.2, 1.2, 1.2)):
+    lines = [f'  (footprint "Lib:P" (layer "F.Cu") (at {x} {y} {rot})',
+             f'    (property "Reference" "{ref}")',
+             f'    (fp_rect (start {courtyard[0]} {courtyard[1]}) '
+             f'(end {courtyard[2]} {courtyard[3]}) (layer "F.CrtYd") '
+             f'(width 0.05))']
+    for num, dx, dy, sx, sy, net, shape, rratio, drill in pads:
+        drill_text = f' (drill {drill})' if drill else ''
+        rr = f' (roundrect_rratio {rratio})' if rratio else ''
+        net_text = f' (net {_NETS[net]} "{net}")' if net else ''
+        lines.append(
+            f'    (pad "{num}" smd {shape} (at {dx} {dy} 0) (size {sx} {sy})'
+            f'{drill_text} (layers "F.Cu" "B.Cu"){rr}{net_text})')
+    lines.append('  )')
+    return '\n'.join(lines)
+
+
+_NETS = {}
+
+
+def _board(footprints=(), tracks=(), vias=(), zones=(), keepout=None,
+           outline=(0, 0, 40, 24)):
+    names = sorted(
+        {p[5] for fp in footprints for p in fp[3] if p[5]} |
+        {t['net'] for t in tracks} |
+        {v['net'] for v in vias} |
+        {z['net'] for z in zones})
+    _NETS.clear()
+    _NETS.update({name: index + 1 for index, name in enumerate(names)})
+    parts = ['(kicad_pcb (version 20260206) (generator "t")',
+             '  (general (thickness 1.6))',
+             '  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) '
+             '(36 "F.CrtYd" user) (44 "Edge.Cuts" user))',
+             '  (net 0 "")']
+    parts += [f'  (net {_NETS[n]} "{n}")' for n in names]
+    x0, y0, x1, y1 = outline
+    for a, b in (((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)),
+                 ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))):
+        parts.append(f'  (gr_line (start {a[0]} {a[1]}) (end {b[0]} {b[1]}) '
+                     f'(layer "Edge.Cuts") (width 0.1))')
+    parts += [_footprint(*fp) for fp in footprints]
+    for t in tracks:
+        parts.append(
+            f'  (segment (start {t["a"][0]} {t["a"][1]}) '
+            f'(end {t["b"][0]} {t["b"][1]}) (width {t["width"]}) '
+            f'(layer "{t["layer"]}") (net {_NETS[t["net"]]}))')
+    for v in vias:
+        parts.append(
+            f'  (via (at {v["x"]} {v["y"]}) (size {v["diameter"]}) '
+            f'(drill {v["drill"]}) (layers "F.Cu" "B.Cu") '
+            f'(net {_NETS[v["net"]]}))')
+    for z in zones:
+        pts = ' '.join(f'(xy {p[0]} {p[1]})' for p in z['points'])
+        parts.append(
+            f'  (zone (net {_NETS[z["net"]]}) (net_name "{z["net"]}") '
+            f'(layer "{z["layer"]}") (filled_polygon (pts {pts})))')
+    if keepout:
+        pts = ' '.join(f'(xy {p[0]} {p[1]})' for p in keepout['points'])
+        parts.append(
+            f'  (zone (net 0) (net_name "") (layer "{keepout["layer"]}") '
+            f'(keepout (tracks not_allowed) (vias not_allowed) '
+            f'(pads not_allowed) (copperpour not_allowed)) '
+            f'(polygon (pts {pts})))')
+    parts.append(')')
+    return parse('\n'.join(parts))
+
+
+TWO_PADS = (
+    ('U1', 4, 5, [('1', 0, 0, 1, 1, 'LED_RED', 'rect', 0, 0)]),
+    ('U2', 36, 19, [('1', 0, 0, 1, 1, 'LED_RED', 'rect', 0, 0),
+                    ('2', 0, -1.2, 1, 1, 'TEMP_ALERT', 'rect', 0, 0)]),
+)
+
+
+def _model(**kw):
+    return BoardModel(_board(**kw), PROFILES)
+
+
+class GeometryTest(unittest.TestCase):
+    """The frame and corner lessons, pinned by hand-computed cases."""
+
+    def _pad(self, **kw):
+        kw.setdefault('net', 'N')
+        kw.setdefault('layers', frozenset({'F.Cu', 'B.Cu'}))
+        kw.setdefault('x', 0)
+        kw.setdefault('y', 0)
+        kw.setdefault('size_x', 1.0)
+        kw.setdefault('size_y', 1.0)
+        kw.setdefault('rot', 0.0)
+        kw.setdefault('shape', 'rect')
+        kw.setdefault('rratio', 0.0)
+        kw.setdefault('drill_r', 0.0)
+        return maze.Pad(**kw)
+
+    def test_rotated_pad_uses_the_true_frame(self):
+        pad = self._pad(size_x=2.0, size_y=1.0, rot=90)
+        # rotated 90: the long side now runs along y
+        self.assertAlmostEqual(_dist_to_pad((0.05, 0.0), pad), 0.0, places=4)
+        self.assertAlmostEqual(_dist_to_pad((0.0, 1.05), pad), 0.05, places=4)
+        self.assertAlmostEqual(_dist_to_pad((1.05, 0.0), pad), 0.55, places=4)
+
+    def test_a_mirrored_frame_would_get_the_far_side_wrong(self):
+        pad = self._pad(size_x=2.0, size_y=1.0, rot=90, shape='roundrect',
+                        rratio=0.4)
+        # the mirrored frame would read this point inside the land
+        self.assertGreater(_dist_to_pad((1.3, 0.85), pad), 0.0)
+
+    def test_roundrect_corner_is_wider_than_a_box_says(self):
+        pad = self._pad(size_x=1.0, size_y=1.0, shape='roundrect', rratio=0.5)
+        corner = _dist_to_pad((0.9, 0.9), pad)
+        box = math.hypot(max(abs(0.9) - 0.5, 0), max(abs(0.9) - 0.5, 0))
+        self.assertGreater(corner, box)  # the corridor is wider at the corner
+
+    def test_collinear_neighbours_are_not_a_crossing(self):
+        self.assertFalse(_crosses((0, 0), (2, 0), (1, 0), (1, 1)))
+        self.assertFalse(_crosses((0, 0), (2, 0), (2, 0), (3, 0)))
+
+    def test_a_strict_crossing_is_caught(self):
+        self.assertTrue(_crosses((0, 0), (2, 0), (1, -1), (1, 1)))
+
+    def test_segment_distances(self):
+        self.assertAlmostEqual(_seg_point((0, 0), (4, 0), (2, 1)), 1.0)
+        self.assertAlmostEqual(_seg_seg((0, 0), (2, 0), (0, 1), (2, 1)), 1.0)
+
+
+class ModelTest(unittest.TestCase):
+
+    def test_pads_nets_and_packages_parse(self):
+        model = _model(footprints=[
+            ('U1', 5, 5, [('1', -0.9, 0, 1, 1, 'LED_RED', 'rect', 0, 0),
+                          ('2', 0.9, 0, 1, 1, 'TEMP_ALERT', 'rect', 0, 0)])])
+        self.assertEqual(len(model.pads), 2)
+        self.assertEqual(model.pads[0].label, 'U1.1')
+        self.assertEqual(model.pads[0].net, 'LED_RED')
+        self.assertIn('U1', model.packages)
+
+    def test_unknown_class_is_a_refusal_not_a_guess(self):
+        with self.assertRaises(Exception):
+            BoardModel(_board(), PROFILES, class_of={'LED_RED': 'NOPE'})
+
+    def test_same_net_via_keeps_its_smd_clearance(self):
+        model = _model()
+        self.assertEqual(model.required('LED_RED', 'LED_RED'), 0.0)
+        self.assertEqual(model.required('LED_RED', 'LED_RED', via_vs_smd=True),
+                         0.125)
+        self.assertEqual(model.required('LED_RED', 'VUSB', via_vs_smd=True),
+                         0.125)
+
+
+class ConnectTest(unittest.TestCase):
+
+    def test_corridor_route_reaches_the_real_pad_centres(self):
+        wall = {'a': (20, 8), 'b': (20, 16), 'width': 2.0, 'layer': 'F.Cu',
+                'net': 'VUSB'}
+        model = _model(footprints=TWO_PADS, tracks=[wall])
+        start = Terminal(x=4, y=5, layer='F.Cu', pad=model.pads[0])
+        goal = Terminal(x=36, y=19, layer='F.Cu', pad=model.pads[1])
+        route, diag = connect(model, 'LED_RED', [start], [goal],
+                              layers=['F.Cu', 'B.Cu'])
+        self.assertIsNotNone(route, diag)
+        first = route.paths[0][1][0]
+        last = route.paths[-1][1][-1]
+        self.assertEqual(first, (4, 5))    # anchored at the exact pad centre
+        self.assertEqual(last, (36, 19))
+
+    def test_a_full_wall_on_both_layers_is_a_refusal(self):
+        ring = []
+        for a, b in (((1, 2), (7, 2)), ((7, 2), (7, 8)), ((7, 8), (1, 8)),
+                     ((1, 8), (1, 2))):
+            for layer in ('F.Cu', 'B.Cu'):
+                ring.append({'a': a, 'b': b, 'width': 1.0, 'layer': layer,
+                             'net': 'VUSB'})
+        model = _model(footprints=TWO_PADS, tracks=ring)
+        start = Terminal(x=4, y=5, layer='F.Cu', pad=model.pads[0])
+        goal = Terminal(x=36, y=19, layer='F.Cu', pad=model.pads[1])
+        route, diag = connect(model, 'LED_RED', [start], [goal],
+                              layers=['F.Cu', 'B.Cu'])
+        self.assertIsNone(route)
+        self.assertEqual(diag['result'], 'no_grid_path')
+
+    def test_via_drill_to_drill_is_its_own_class(self):
+        model = _model(footprints=TWO_PADS,
+                       vias=[{'x': 10, 'y': 10, 'diameter': 0.8, 'drill': 0.4,
+                              'net': 'VUSB'}])
+        self.assertFalse(model.via_clear('XTAL_IN', 10.25, 10))
+        self.assertFalse(model.via_clear('XTAL_IN', 10.4, 10))
+        self.assertTrue(model.via_clear('XTAL_IN', 11.0, 10))
+
+    def test_same_net_via_is_blocked_inside_an_smd_land(self):
+        # the census rule: a shared net is not a spacing licence
+        model = _model(footprints=[
+            ('U1', 4, 5, [('1', 0, 0, 2, 1, 'LED_RED', 'rect', 0, 0)])])
+        self.assertFalse(model.via_clear('LED_RED', 4, 5))
+
+    def test_simplify_collapses_a_staircase_to_a_diagonal(self):
+        model = _model(footprints=TWO_PADS)
+        points = [(6, 8), (10, 8), (10, 12), (14, 12), (14, 16), (18, 16)]
+        simple = maze._simplify(model, 'XTAL_IN', points, 'F.Cu', 0.125)
+        self.assertEqual(simple[0], (6, 8))
+        self.assertEqual(simple[-1], (18, 16))
+        self.assertEqual(len(simple), 2)
+
+    def test_simplify_keeps_the_corner_a_wall_demands(self):
+        wall = {'a': (20, 8), 'b': (20, 16), 'width': 2.0, 'layer': 'F.Cu',
+                'net': 'VUSB'}
+        model = _model(footprints=TWO_PADS, tracks=[wall])
+        points = [(10, 6), (24, 6), (24, 18), (36, 18)]
+        simple = maze._simplify(model, 'XTAL_IN', points, 'F.Cu', 0.125)
+        # the direct chord (10, 6)-(36, 18) crosses the wall at y ~ 10.6
+        self.assertIn((24, 6), simple)
+        self.assertEqual(simple[0], (10, 6))
+        self.assertEqual(simple[-1], (36, 18))
+
+
+class RepairTest(unittest.TestCase):
+
+    def test_only_routes_the_engine_confirms_are_kept(self):
+        root = _board(footprints=TWO_PADS)
+        with tempfile.TemporaryDirectory() as tmp:
+            board_path = Path(tmp) / 'b.kicad_pcb'
+            out_path = Path(tmp) / 'out.kicad_pcb'
+            board_path.write_text(dumps(root) + '\n', encoding='utf-8')
+            answered = iter([2, 1])
+            report = repair(
+                board_path, out_path,
+                [{'a': Terminal(4, 5, 'F.Cu', BoardModel(root, PROFILES).pads[0]),
+                  'b': Terminal(36, 19, 'F.Cu', BoardModel(root, PROFILES).pads[1]),
+                  'net': 'LED_RED'}],
+                profiles=PROFILES,
+                measure=lambda path: next(answered, 1))
+            self.assertEqual(report['start'], 2)
+            self.assertEqual(report['end'], 1)
+            self.assertEqual(report['kept'], ['LED_RED'])
+            text = out_path.read_text(encoding='utf-8')
+            self.assertIn('(segment', text)
+
+    def test_a_route_that_does_not_help_is_removed_again(self):
+        ring = []
+        for a, b in (((1, 2), (7, 2)), ((7, 2), (7, 8)), ((7, 8), (1, 8)),
+                     ((1, 8), (1, 2))):
+            ring.append({'a': a, 'b': b, 'width': 1.0, 'layer': 'F.Cu',
+                         'net': 'VUSB'})
+        root = _board(footprints=TWO_PADS, tracks=ring)
+        with tempfile.TemporaryDirectory() as tmp:
+            board_path = Path(tmp) / 'b.kicad_pcb'
+            out_path = Path(tmp) / 'out.kicad_pcb'
+            board_path.write_text(dumps(root) + '\n', encoding='utf-8')
+            model = BoardModel(root, PROFILES)
+            pairs = [{'a': Terminal(4, 5, 'F.Cu', model.pads[0]),
+                      'b': Terminal(36, 19, 'F.Cu', model.pads[1]),
+                      'net': 'LED_RED'}]
+            report = repair(board_path, out_path, pairs, profiles=PROFILES,
+                            measure=lambda path: 2,
+                            layers=['F.Cu'])
+            self.assertEqual(report['kept'], [])
+            self.assertTrue(report['failed'] or report['rejected'])
+
+
+@unittest.skipUnless(os.environ.get('KFR_KICAD_ROOT'),
+                     'set KFR_KICAD_ROOT to judge with the engine')
+class IntegrationTest(unittest.TestCase):
+
+    def test_an_accepted_route_lowers_the_engine_count(self):
+        from kicad_fusion.autoroute import boards as boards_module
+        root = _board(footprints=[
+            ('U1', 6, 6, [('1', 0, 0, 1.5, 1.5, 'LED_RED', 'rect', 0, 0)]),
+            ('U2', 30, 18, [('1', 0, 0, 1.5, 1.5, 'LED_RED', 'rect', 0, 0)]),
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            board_path = Path(tmp) / 'b.kicad_pcb'
+            out_path = Path(tmp) / 'out.kicad_pcb'
+            board_path.write_text(dumps(root) + '\n', encoding='utf-8')
+            model = BoardModel(parse(board_path.read_text(encoding='utf-8')),
+                               PROFILES)
+            pairs = [{'a': Terminal(6, 6, 'F.Cu', model.pads[0]),
+                      'b': Terminal(30, 18, 'F.Cu', model.pads[1]),
+                      'net': 'LED_RED'}]
+            report = repair(board_path, out_path, pairs, profiles=PROFILES,
+                            measure=boards_module.unconnected_count)
+            self.assertEqual(report['kept'], ['LED_RED'])
+            self.assertEqual(report['end'], 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

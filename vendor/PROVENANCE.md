@@ -88,6 +88,24 @@ imports pcbnew in-process.
 | `route/clean_dangling.py` | `autoroute/boards.py` `clean_dangling_round` | `38bbc7fccead369d` | One round per call stays, with the dead-SWIG reason kept. Default DRC runs with `--refill-zones` (a stale pour makes false dangling verdicts); the finding kinds are the `kinds` parameter. |
 | `route/widen_tracks.py` | `autoroute/boards.py` `widen_below` | `34c89eb3bc248126` | **Fixed the hardcoded floor:** the default minimum is each net's own netclass width (multi-floor boards stay multi-floor), and a net with no resolvable class width is refused by name. Only ever widens upward. |
 
+### The maze router and the per-ball access gate
+
+From `D:\Projects\wagniusMotion\hardware\internal\di16do8-stub-return-2026-10-21\routing_adapter\`
+(and the trial report the lessons were measured in), hashes measured the day of
+the port.  Re-implemented, not adapted: the source couples its search to
+shapely/numpy and the EAGLE XML tree, and this package runs on the standard
+library alone, so the landings re-state the same constructions over this
+repo's sexpr model.  The directory's own `source.json` pins
+`a55757c8…`/`b190c1cc…` for these files -- stale already at port time (another
+binding the audit found first); the live hashes below are the ones checked.
+
+| Source | Here | Source sha256 | Notes |
+|---|---|---|---|
+| `routing_adapter/grid_multilayer_routes.py` | `autoroute/maze.py` | `fd51a9da63cd1997` | Behaviour re-implemented stdlib-only: true-rotation rounded-rect pads, drilled-only hole clearance, strict sign-change crossing, terminal-centre stubs, anchor lattice, density ordering, exact acceptance against full copper, engine (not raster) has the final word. The numpy/shapely raster sharding did not come over -- windowed calls are the stated limit. |
+| `routing_adapter/route_supply_fanouts.py` | `autoroute/maze.py` `BoardModel` | `8e06e284b66c7210` | The copper/clearance model: required-gap by netclass pair (same-net via->SMD keeps its clearance), keepouts, drill-to-drill as its own class. The polygon `planes()` helper and EAGLE XML mutation did not come over -- board-specific pour shapes, and boards here are written through sexpr. |
+| `place/PLACEMENT-REPORT.md` (trial `E:\Projects\component-placement-rework-trial-20261019`) | `autoroute/maze.py` + `autoroute/access.py` | `2f6f793bc84098d7` | The measured hardening list the port encodes: mid-track DRC endpoints, zone-as-non-obstacle, refill after `BuildConnectivity`, a route kept only when the engine's count falls, and the access gate's honest construction (T-joins count, a pour's outline is the witness, never the blob). |
+
+
 ## Vendored verbatim into `vendor/legacy/`
 
 The schematic converter and its two dependencies, copied byte-for-byte except

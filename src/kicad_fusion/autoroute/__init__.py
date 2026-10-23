@@ -18,4 +18,5 @@ class AutorouteError(RuntimeError):
     refused mismatched evidence.  Nothing partial is left behind."""
 
 
-__all__ = ['AutorouteError', 'text', 'dsn', 'ses', 'boards', 'measure']
+__all__ = ['AutorouteError', 'text', 'dsn', 'ses', 'boards', 'measure',
+           'maze', 'access']
