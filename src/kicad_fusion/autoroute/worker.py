@@ -74,9 +74,25 @@ def op_import(args):
             'zones': len(list(board.Zones())), 'out': out}
 
 
-def op_unconnected(args):
+def _load(path, attempts=3):
     import pcbnew
-    board = pcbnew.LoadBoard(args[0])
+    import time
+    board = None
+    for _ in range(attempts):
+        board = pcbnew.LoadBoard(path)
+        if board is not None:
+            return board
+        # Windows can hand a freshly-written file to a scanner before us;
+        # a None here is not yet proof the board is bad.
+        time.sleep(0.4)
+    # KiCad also pops an assert dialog on some init failures; report on
+    # stderr and exit 3 so the caller raises instead of tracing None.
+    raise SystemExit3(f'LoadBoard returned nothing for {path} '
+                      f'after {attempts} attempts')
+
+
+def op_unconnected(args):
+    board = _load(args[0])
     board.BuildConnectivity()
     return {'unconnected': board.GetConnectivity().GetUnconnectedCount(False)}
 

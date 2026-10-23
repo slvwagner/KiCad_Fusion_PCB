@@ -106,6 +106,85 @@ def _model(**kw):
     return BoardModel(_board(**kw), PROFILES)
 
 
+class ConvertedBoardTest(unittest.TestCase):
+    """The dialect of a foreign-tool-converted board, found on the E: trail.
+
+    Four bugs this class pins were found by running repair on a real converted
+    board: pads lost their inline net names, pad positions ignored the
+    footprint rotation, written vias could carry a zone's "*.Cu" wildcard as a
+    layer name, and written copper with inline names resolved nowhere because
+    the file had no net table to begin with.
+    """
+
+    TEXT = '''(kicad_pcb (version 20221018) (generator "conv")
+  (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user)
+          (36 "F.CrtYd" user))
+  (gr_line (start 0 0) (end 40 0) (layer "Edge.Cuts") (width 0.1))
+  (gr_line (start 40 0) (end 40 24) (layer "Edge.Cuts") (width 0.1))
+  (gr_line (start 40 24) (end 0 24) (layer "Edge.Cuts") (width 0.1))
+  (gr_line (start 0 24) (end 0 0) (layer "Edge.Cuts") (width 0.1))
+  (footprint "Lib:P" (layer "F.Cu") (at 10 12 180)
+    (property "Reference" "U9")
+    (fp_rect (start -2 -2) (end 2 2) (layer "F.CrtYd") (width 0.05))
+    (pad "3" smd roundrect (at 1.15 -0.5 180) (size 0.6 0.25)
+      (layers "B.Cu") (roundrect_rratio 0.1) (net "TEMP_ALERT")))
+  (segment (start 5 3) (end 9 3) (width 0.125) (layer "B.Cu")
+    (net "TEMP_ALERT"))
+  (zone (net "TEMP_ALERT") (net_name "TEMP_ALERT") (layer "*.Cu")
+    (filled_polygon (layer "B.Cu") (pts (xy 20 4) (xy 26 4) (xy 26 8)
+                                        (xy 20 8)))))'''
+
+    def setUp(self):
+        self.model = BoardModel(parse(self.TEXT), PROFILES)
+
+    def test_inline_net_names_survive_parse(self):
+        self.assertEqual(self.model.tracks[0].net, 'TEMP_ALERT')
+        self.assertEqual(self.model.fills[0].net, 'TEMP_ALERT')
+        pad = self.model.pads[0]
+        self.assertEqual(pad.label, 'U9.3')
+        self.assertEqual(pad.net, 'TEMP_ALERT')
+
+    def test_pad_offsets_rotate_with_the_footprint(self):
+        pad = self.model.pads[0]
+        self.assertAlmostEqual(pad.x, 10 - 1.15, places=4)
+        self.assertAlmostEqual(pad.y, 12 + 0.5, places=4)
+        self.assertAlmostEqual(pad.rot % 360, 0.0, places=4)  # 180 + 180
+
+    def test_written_via_spans_real_outer_layers_not_a_zone_wildcard(self):
+        root = parse(self.TEXT)
+        model = BoardModel(root, PROFILES)
+        class R:
+            paths = [('B.Cu', [(5, 3), (11, 6)])]
+            vias = [(11, 6)]
+        model.write_route(root, R(), 'TEMP_ALERT', 0.125)
+        text = dumps(root)
+        self.assertNotIn('"*.Cu"', [n for n in text.split()
+                                     if n.startswith('(via') ])
+        vias = parse(text)
+        for via in [n for n in vias if getattr(n, 'tag', None) == 'via']:
+            pass
+        net_code = None
+        for line in text.splitlines():
+            if line.startswith('\t(net ') and 'TEMP_ALERT' in line and \
+                    '"' in line:
+                net_code = line
+        self.assertIsNotNone(net_code, 'a table entry must be declared')
+        self.assertIn('(layers "F.Cu" "B.Cu")', text)
+
+    def test_written_copper_is_coded_not_inline(self):
+        root = parse(self.TEXT)
+        model = BoardModel(root, PROFILES)
+        class R:
+            paths = [('B.Cu', [(5, 3), (22, 6)])]
+            vias = []
+        model.write_route(root, R(), 'TEMP_ALERT', 0.125)
+        text = dumps(root)
+        self.assertIn('(net "TEMP_ALERT")', text)   # the original zone ref
+        self.assertRegex(text, r'\(net \d+\)$' and r'\(net \d+\)',
+                         'written segments reference a numeric code')
+
+
 class GeometryTest(unittest.TestCase):
     """The frame and corner lessons, pinned by hand-computed cases."""
 

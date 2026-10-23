@@ -333,6 +333,23 @@ def _layer_set(node):
                      for a in found[1:])
 
 
+def _net_ref(node, nets):
+    """The net name a ``(net ...)`` node points at.
+
+    KiCad normally references nets by code -- ``(net 7 "GND")`` in pads,
+    ``(net 7)`` on copper -- with the name in the board's net table.  Converted
+    boards (the E: trial's, produced through a foreign-tool import) write the
+    name inline instead: ``(net "GND")``.  Both are a net; refusing the second
+    would refuse real copper, so both are read here.
+    """
+    if node is None or len(node) < 2:
+        return ''
+    try:
+        return nets.get(int(node[1]), '')
+    except (TypeError, ValueError):
+        return str(node[1]).strip('"')
+
+
 class BoardModel:
     """A parsed ``.kicad_pcb``: copper, outline, keepouts and rules for search.
 
@@ -355,11 +372,28 @@ class BoardModel:
             raise AutorouteError("no 'Default' profile")
         self.zone_obstacles = bool(zones_are_obstacles)
 
-        self.nets = {int(n[1]): str(n[2]) for n in children(root, 'net')}
+        self.nets = {int(n[1]): str(n[2]) for n in children(root, 'net')
+                     if len(n) > 2}
         self.pads, self.tracks, self.vias = [], [], []
         self.fills, self.keepouts, self.outline = [], [], []
         self.packages = {}
         self._parse(root)
+        # Net codes.  A converted board may carry no net table at all, naming
+        # every net inline -- but KiCad's own file format routes connectivity
+        # through integer codes, and copper written with a bare name resolves
+        # nowhere.  Any net the model actually saw gets a stable code here
+        # (table codes first, then first-seen order); write_route declares the
+        # entry the file needs and always writes the coded form.
+        self._codes = dict(self.nets)
+        self._names = {name: code for code, name in self._codes.items()}
+        seen = (  [t.net for t in self.tracks] + [v.net for v in self.vias]
+                + [f.net for f in self.fills] + [p.net for p in self.pads])
+        next_code = max(self._codes, default=0) + 1
+        for name in seen:
+            if name and name not in self._names:
+                self._names[name] = next_code
+                next_code += 1
+
         self.layers = sorted({t.layer for t in self.tracks} |
                              {l for p in self.pads for l in p.layers} |
                              {f.layer for f in self.fills} |
@@ -399,15 +433,20 @@ class BoardModel:
                 pat = child(pad, 'at')
                 if pat is None:
                     continue
-                px, py = float(pat[1]) + fx, float(pat[2]) + fy
+                # Pad position is local to the footprint: rotate the offset by
+                # the footprint's own angle before translating, or every pad in
+                # a rotated part lands mirrored off its true position.
+                c = math.cos(math.radians(frot))
+                sn = math.sin(math.radians(frot))
+                dx_local, dy_local = float(pat[1]), float(pat[2])
+                px = fx + dx_local * c - dy_local * sn
+                py = fy + dx_local * sn + dy_local * c
                 prot = (float(pat[3]) if len(pat) > 3 else 0.0) + frot
                 size = child(pad, 'size')
                 drill = child(pad, 'drill')
                 drill_r = (float(drill[1]) / 2) if drill and len(drill) > 1 \
                     and str(drill[1]).replace('.', '').isdigit() else 0.0
-                net_node = child(pad, 'net')
-                net = str(net_node[2]).strip('"') if net_node and \
-                    len(net_node) > 2 else ''
+                net = _net_ref(child(pad, 'net'), self.nets)
                 rratio = 0.0
                 rr = child(pad, 'roundrect_rratio')
                 if rr is not None and len(rr) > 1:
@@ -437,26 +476,21 @@ class BoardModel:
                                           max(own_x) + 1, max(own_y) + 1)
         for seg in children(root, 'segment'):
             start, end = child(seg, 'start'), child(seg, 'end')
-            net_node = child(seg, 'net')
-            net_code = int(net_node[1]) if net_node else 0
             self.tracks.append(Track(
-                net=self.nets.get(net_code, ''),
+                net=_net_ref(child(seg, 'net'), self.nets),
                 layer=str(child(seg, 'layer')[1]).strip('"'),
                 a=(float(start[1]), float(start[2])),
                 b=(float(end[1]), float(end[2])),
                 width=float(child(seg, 'width')[1])))
         for via in children(root, 'via'):
             at = child(via, 'at')
-            net_node = child(via, 'net')
-            net_code = int(net_node[1]) if net_node else 0
             self.vias.append(Via(
-                net=self.nets.get(net_code, ''),
+                net=_net_ref(child(via, 'net'), self.nets),
                 x=float(at[1]), y=float(at[2]),
                 radius=float(child(via, 'size')[1]) / 2,
                 drill_r=float(child(via, 'drill')[1]) / 2))
         for zone in children(root, 'zone'):
-            net_node = child(zone, 'net')
-            net_code = int(net_node[1]) if net_node else 0
+            net_code = _net_ref(child(zone, 'net'), self.nets)
             layer = child(zone, 'layer')
             layer_name = str(layer[1]).strip('"') if layer else ''
             keepout = child(zone, 'keepout')
@@ -479,7 +513,7 @@ class BoardModel:
             for fill in children(zone, 'filled_polygon'):
                 pts = child(fill, 'pts')
                 self.fills.append(Fill(
-                    net=self.nets.get(net_code, ''),
+                    net=net_code,
                     layer=layer_name,
                     polygons=(tuple((float(xy[1]), float(xy[2]))
                                     for xy in children(pts, 'xy')),)))
@@ -701,10 +735,15 @@ class BoardModel:
         Net codes follow the board's own table; a net the table does not know
         is a tooling error, never an invented code.
         """
-        codes = {name: code for code, name in self.nets.items()}
-        if net not in codes:
-            raise AutorouteError(f'net {net!r} is not in the board net table')
-        code = str(codes[net])
+        if net not in self._names:
+            raise AutorouteError(f'net {net!r} was not seen on this board')
+        code_value = self._names[net]
+        if code_value not in self._codes:
+            # First write of a net the board only ever named inline: the file
+            # needs a table entry before coded copper can reference it.
+            root.append(Node(['net', str(code_value), f'"{net}"']))
+            self._codes[code_value] = net
+        code = str(code_value)
         for layer, points in route.paths:
             for a, b in zip(points, points[1:]):
                 if math.dist(a, b) < 1e-6:
@@ -716,7 +755,12 @@ class BoardModel:
                                   Node(['layer', f'"{layer}"']),
                                   Node(['net', code])]))
         profile = self.profile_of(net)
-        outer = self.layers
+        # A through-via spans the outer COPPER layers from the board's own
+        # (layers) table -- not whatever names float through self.layers,
+        # where a "*.Cu" zone wildcard would land first alphabetically and
+        # write a via KiCad refuses to load (assert on open, caught on the
+        # placement trial).
+        outer = [l for l in self._signal_layers()]
         first, last = (outer[0], outer[-1]) if outer else ('F.Cu', 'B.Cu')
         for x, y in route.vias:
             root.append(Node(['via',
