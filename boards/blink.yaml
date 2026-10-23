@@ -18,6 +18,9 @@
 
 project: blink
 paper: A4
+# The designer's fabrication notes: F9 exists so this stays a human's statement,
+# not something the pipeline invents for itself.
+fabnotes: blink-fab-notes.md
 seed: 0
 mpn_map: mpn-map.yaml
 

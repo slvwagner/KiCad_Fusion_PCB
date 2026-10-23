@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kicad_fusion.emit.kicad_pcb import apply_design_rules
+from kicad_fusion.emit.kicad_pcb import apply_design_rules, write_board
 from kicad_fusion.ir.kicad import board_components
 
 BOARD = '''(kicad_pcb
@@ -145,6 +145,46 @@ class DesignRulesTest(unittest.TestCase):
         self.eagle.write_text('<?xml version="1.0"?><eagle><drawing/></eagle>', encoding='utf-8')
         with self.assertRaises(Exception):
             apply_design_rules(self.project, self.eagle)
+
+
+def _model(project='t'):
+    """The smallest model ``write_board`` accepts: no copper, a closed outline."""
+    return {'project': project, 'nets': ['A'], 'footprints': [], 'tracks': [],
+            'vias': [], 'via_diameter': 0.8, 'via_drill': 0.4,
+            'outline': {'x0': 0, 'y0': 0, 'x1': 10, 'y1': 10},
+            'clearance': 0.125, 'track_width': 0.125}
+
+
+class WriteBoardFabnotesTest(unittest.TestCase):
+    """The writer may not invent the file the F9 clause judges.
+
+    ``fab-notes.md`` is designer intent: it exists only when the spec named
+    notes, verbatim, and it is *removed* otherwise, so a stale note from an
+    earlier run can never pass for a statement nobody made.  The facts the
+    emitter may state on its own go to ``board-facts.md``, which nothing gates.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+
+    def test_spec_notes_are_written_verbatim(self):
+        write_board(_model(), self.root, fabnotes='# my notes\n')
+        self.assertEqual((self.root / 'fab-notes.md').read_text(encoding='utf-8'),
+                         '# my notes\n')
+
+    def test_without_notes_a_stale_file_is_removed(self):
+        stale = self.root / 'fab-notes.md'
+        stale.write_text('left over from an earlier run', encoding='utf-8')
+        write_board(_model(), self.root)
+        self.assertFalse(stale.exists())
+
+    def test_board_facts_is_not_the_gated_file(self):
+        write_board(_model(), self.root)
+        self.assertFalse((self.root / 'fab-notes.md').exists())
+        facts = (self.root / 'board-facts.md').read_text(encoding='utf-8')
+        self.assertIn('Decisions a human must make', facts)
 
 
 if __name__ == '__main__':

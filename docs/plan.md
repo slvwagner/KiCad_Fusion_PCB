@@ -167,7 +167,7 @@ stub for any net it refuses, so the oracle has to agree either way.
 `kfr gate fab` → `fabrication_manifest.json`. **Hard clauses** (all must pass):
 netlist parity · ERC clean · DRC clean (`violations == 0`, `unconnected_items == 0`) ·
 fresh fills · export set complete + sha256'd · closed outline · drill table classified
-PTH/NPTH · PnP rows == placed refs · fab-notes.md present · geometry audits recorded
+PTH/NPTH · PnP rows == placed refs · the designer's fab-notes.md travels with the set · geometry audits recorded
 with checked-item counts. **`not_verified` clauses** (each needs an explicit human
 waiver or `fabrication_ready` stays `false`): impedance, ampacity, thermal, assembly DFM,
 mechanical fit.

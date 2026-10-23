@@ -394,7 +394,8 @@ def _route(args):
         print(f'kfr route: {error}', file=sys.stderr)
         return EXIT_FINDINGS
     try:
-        written = kicad_pcb.write_board(model, outdir)
+        written = kicad_pcb.write_board(model, outdir,
+                                        fabnotes=loaded.get('fabnotes_text'))
     except (OSError, RuntimeError) as error:
         print(f'kfr route: {error}', file=sys.stderr)
         return EXIT_TOOLING

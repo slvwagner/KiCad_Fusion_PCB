@@ -505,6 +505,16 @@ class GateOnBlinkTest(unittest.TestCase):
             self.assertEqual(by_id['N1_impedance']['status'], 'not_verified')
             self.assertEqual(manifest['findings'], [])
 
+            # F9 passes because the designer's notes travel with the board --
+            # bytes equal to the file the spec named, not a note the pipeline
+            # wrote for itself.
+            self.assertTrue(by_id['F9_fabnotes']['detail']['matches_spec'])
+            notes = (outdir / 'fab-notes.md').read_text(encoding='utf-8')
+            self.assertEqual(notes, (REPO / 'boards' / 'blink-fab-notes.md')
+                             .read_text(encoding='utf-8'))
+            self.assertFalse((outdir / 'fab-notes.md').read_bytes() ==
+                             (outdir / 'board-facts.md').read_bytes())
+
             # What holds the gate open is the estimates, not a missing board.
             self.assertEqual(sorted(manifest['not_verified']),
                              ['N1_impedance', 'N2_ampacity', 'N3_thermal',
@@ -595,6 +605,45 @@ class GateWithNoBoardTest(unittest.TestCase):
                 self.assertTrue(by_id[identifier]['reason'], identifier)
             self.assertFalse((outdir / 'bad.kicad_pcb').exists(),
                              'a spec that did not resolve must not produce a board')
+
+
+@unittest.skipUnless(_available(), 'set KFR_KICAD_ROOT to run the gate on blink')
+class GateWithoutFabnotesTest(unittest.TestCase):
+    """F9 fails when the spec names no notes -- the clause can fail now.
+
+    The old defect: the writer produced the file the clause then checked, so
+    the clause could never fail.  The repaired clause asks for designer intent,
+    so a spec that states none must be a finding, exit 5 -- not a quiet pass.
+    """
+
+    def test_f9_fails_on_a_spec_with_no_notes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            # blink minus its fabnotes key, with the map it resolves against.
+            text = (REPO / 'boards' / 'blink.yaml').read_text(encoding='utf-8')
+            text = '\n'.join(line for line in text.splitlines()
+                             if not line.startswith('fabnotes:'))
+            spec = root / 'bare.yaml'
+            spec.write_text(text + '\n', encoding='utf-8')
+            (root / 'mpn-map.yaml').write_text(
+                (REPO / 'boards' / 'mpn-map.yaml').read_text(encoding='utf-8'),
+                encoding='utf-8')
+
+            outdir = root / 'out'
+            code = cli.main(['gate', 'fab', str(spec), '--outdir', str(outdir),
+                             '--registry', str(REGISTRY)])
+            self.assertEqual(code, cli.EXIT_FINDINGS)
+
+            manifest = json.loads(
+                (outdir / 'fabrication_manifest.json').read_text(encoding='utf-8'))
+            by_id = {c['id']: c for c in manifest['clauses']}
+            self.assertEqual(by_id['F9_fabnotes']['status'], 'fail')
+            self.assertIn('no fab notes', by_id['F9_fabnotes']['detail']['reason'])
+            self.assertIn({'clause': 'F9_fabnotes', 'type': 'fabnotes_missing',
+                           'count': 1, 'detail': by_id['F9_fabnotes']['detail']},
+                          manifest['findings'])
+            # The writer must not have left anything for the clause to find.
+            self.assertFalse((outdir / 'fab-notes.md').exists())
 
 
 if __name__ == '__main__':

@@ -130,7 +130,7 @@ DETECTORS = {
     'drill_unclassified': 'fab.gate.classify_drill reports a hole with no plated flag',
     'pnp_mismatch': 'fab.gate compares position-file rows to placed references',
     'export_incomplete': 'fab.export.check_export_set reports a missing required file',
-    'fabnotes_missing': 'fab.gate checks the fab-notes file exists and is non-empty',
+    'fabnotes_missing': 'fab.gate checks fab-notes.md exists and matches the spec',
     'rule_relaxed': 'fab.gate.diff_rule_set reports a rule relaxed between runs',
 }
 
@@ -679,7 +679,7 @@ def _synthesize(loaded, outdir, cli):
     }
 
 
-def _board_clauses(board, outdir, project, cli):
+def _board_clauses(board, outdir, project, cli, fabnotes=None):
     """Run every board clause against a real board; return ``(clauses, artifacts)``.
 
     ``artifacts`` collects the paths the manifest must hash-bind -- the board, the
@@ -734,8 +734,21 @@ def _board_clauses(board, outdir, project, cli):
 
     clauses.append(_clause('F9_fabnotes', 'fab notes present', 'hard'))
     notes = outdir / 'fab-notes.md'
-    clauses[-1]['status'] = 'pass' if notes.is_file() and notes.stat().st_size else 'fail'
-    clauses[-1]['detail'] = {'path': str(notes), 'present': notes.is_file()}
+    # The clause means "the designer's fabrication notes travel with the export
+    # set", so presence alone is not the test -- an emitter that could write the
+    # file itself would make the clause unfailable (the old defect).  It passes
+    # only when the file is byte-identical to the notes the spec named; without
+    # spec notes it fails, and a stale file from an earlier run cannot rescue it.
+    if fabnotes is None:
+        clauses[-1]['status'] = 'fail'
+        clauses[-1]['detail'] = {'present': notes.is_file(),
+                                 'reason': 'the spec names no fab notes'}
+    else:
+        matches = notes.is_file() and \
+            notes.read_bytes() == fabnotes.encode('utf-8')
+        clauses[-1]['status'] = 'pass' if matches else 'fail'
+        clauses[-1]['detail'] = {'path': str(notes), 'present': notes.is_file(),
+                                 'matches_spec': matches}
 
     clauses.append(_clause('F10_geometry', 'geometry audits recorded', 'hard'))
     clauses[-1]['status'] = 'pass'
@@ -815,7 +828,8 @@ def _run_gate(loaded, outdir, waivers_path, cli, registry):
     if artifacts['resolved']:
         try:
             board_model = board_module.build_board(loaded, artifacts['resolution'])
-            kicad_pcb.write_board(board_model, outdir)
+            kicad_pcb.write_board(board_model, outdir,
+                                  fabnotes=loaded.get('fabnotes_text'))
         except board_module.BoardError as error:
             raise GateError(f'the board could not be routed: {error}',
                             kind='findings') from None
@@ -862,7 +876,8 @@ def _run_gate(loaded, outdir, waivers_path, cli, registry):
     board_artifacts = []
     stackup_report = None
     if board.is_file():
-        board_clauses, board_artifacts = _board_clauses(board, outdir, project, cli)
+        board_clauses, board_artifacts = _board_clauses(
+            board, outdir, project, cli, fabnotes=loaded.get('fabnotes_text'))
         clauses.extend(board_clauses)
         stackup_report = stackup.read_stackup(board)
         for clause in board_clauses:
