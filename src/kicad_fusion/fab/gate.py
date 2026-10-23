@@ -89,6 +89,18 @@ _ESTIMATE_CLAUSES = frozenset(('N1_impedance', 'N2_ampacity', 'N3_thermal',
 # down this list makes a check easier to pass, which is a relaxation.
 _SEVERITY_RANK = {'error': 3, 'warning': 2, 'exclusion': 1, 'ignored': 0}
 
+# KiCad truncates its DRC JSON: each violation type stops at 199 violation
+# *objects* (each object can carry several items, so the flattened item count
+# does not show the cap -- and ``--all-track-errors`` does not lift it), and the
+# ``unconnected_items`` list stops at 499 whatever the options.  A list sitting at exactly its cap is a lower bound, not
+# a count -- pass/fail survives (an empty list cannot be capped), but a number
+# quoted from a capped list cannot be told from the truth, and a delta between
+# two capped lists is noise because the cap reshuffles.  Recorded in
+# docs/findings.md; measured on real boards, where three types all reported
+# exactly 199 objects while the flattened item count was far higher.
+_VIOLATION_TYPE_CAP = 199
+_UNCONNECTED_ITEMS_CAP = 499
+
 _NO_BOARD_REASON = ('no board to check: the spec did not resolve, so no board '
                     'was built')
 
@@ -177,19 +189,29 @@ def _clause(identifier, title, kind):
     }
 
 
-def run_drc(board, outfile, cli=None):
+def run_drc(board, outfile, cli=None, refill_zones=False):
     """Run ``kicad-cli pcb drc``, writing a JSON report.  Returns ``(code, out, err)``.
 
     ``--severity-all`` and ``--exit-code-violations`` are passed so the report
     covers every severity and a dirty board exits non-zero; the caller reads the
     report rather than trusting the code, because a code of 5 also covers "the
-    report could not be written".
+    report could not be written".  ``--all-track-errors`` asks for every error
+    per track; the JSON still caps each violation type's object list at 199 and
+    ``unconnected_items`` at 499 (measured with the flag present), and
+    :func:`parse_drc_report` flags a list that sits at its cap.
+
+    ``refill_zones`` passes ``--refill-zones``: findings measured against a pour
+    that predates the last copper change are measured against a stale cache, and
+    a dangling verdict drawn from one can remove live copper.
     """
     command = [
         str(cli or env.kicad_cli()), 'pcb', 'drc',
         '--output', str(outfile), '--format', 'json', '--units', 'mm',
-        '--severity-all', '--exit-code-violations', str(board),
+        '--severity-all', '--exit-code-violations', '--all-track-errors',
     ]
+    if refill_zones:
+        command.append('--refill-zones')
+    command.append(str(board))
     result = subprocess.run(command, capture_output=True, text=True, timeout=900)
     return result.returncode, result.stdout, result.stderr
 
@@ -201,15 +223,21 @@ def parse_drc_report(source):
     the same object are two entries rather than one -- the same flattening
     ``verify/erc.py`` uses, for the same reason: the position is what a reader
     needs in order to go and look.
+
+    Counts carry their own honesty flag: ``types_at_cap`` and
+    ``unconnected_at_cap`` name the lists sitting at KiCad's truncation caps,
+    and ``counts_reliable`` is false the moment any of them does.
     """
     document = _load_json(source)
     if not isinstance(document, dict):
         raise GateError('a DRC report must be a JSON object')
 
     violations = []
+    objects_by_type = collections.Counter()
     for violation in document.get('violations') or ():
         if not isinstance(violation, dict):
             continue
+        objects_by_type[violation.get('type')] += 1
         for index, item in enumerate(violation.get('items') or [{}]):
             if not isinstance(item, dict):
                 item = {}
@@ -222,6 +250,17 @@ def parse_drc_report(source):
                 'item_ordinal': index,
             })
     unconnected = document.get('unconnected_items') or []
+
+    # A count at exactly the known truncation cap is a lower bound, not a count.
+    # It does not change the verdict (a capped non-empty list is still non-empty),
+    # it changes how much trust the number earns: report it, don't smooth it over.
+    # The cap counts violation objects, so it must be measured on objects -- a
+    # type with 199 objects of two items each flattens to 398 and a count of the
+    # flat list would sail past the trap (measured on a real board: three types
+    # at exactly 199 objects, 598 flattened items).
+    types_at_cap = sorted(kind for kind, count in objects_by_type.items()
+                          if count == _VIOLATION_TYPE_CAP)
+    unconnected_at_cap = len(unconnected) == _UNCONNECTED_ITEMS_CAP
     return {
         'kicad_version': document.get('kicad_version'),
         'source': document.get('source'),
@@ -230,6 +269,9 @@ def parse_drc_report(source):
         'unconnected_items': unconnected,
         'count': len(violations),
         'unconnected_count': len(unconnected),
+        'types_at_cap': types_at_cap,
+        'unconnected_at_cap': unconnected_at_cap,
+        'counts_reliable': not types_at_cap and not unconnected_at_cap,
         'ok': not violations and not unconnected,
     }
 
@@ -656,7 +698,10 @@ def _board_clauses(board, outdir, project, cli):
     clauses.append(_clause('F3_drc', 'DRC clean', 'hard'))
     clauses[-1]['status'] = 'pass' if drc['ok'] else 'fail'
     clauses[-1]['detail'] = {'violations': drc['count'],
-                             'unconnected_items': drc['unconnected_count']}
+                             'unconnected_items': drc['unconnected_count'],
+                             'counts_reliable': drc['counts_reliable'],
+                             'types_at_cap': drc['types_at_cap'],
+                             'unconnected_at_cap': drc['unconnected_at_cap']}
 
     clauses.append(_clause('F4_fills', 'fresh fills', 'hard'))
     fill_state = zone_fill_state(board)
@@ -695,7 +740,9 @@ def _board_clauses(board, outdir, project, cli):
     clauses.append(_clause('F10_geometry', 'geometry audits recorded', 'hard'))
     clauses[-1]['status'] = 'pass'
     clauses[-1]['detail'] = {
+        # A sum built from capped lists is a lower bound; say so beside it.
         'drc_checked_items': drc['count'] + drc['unconnected_count'],
+        'drc_checked_items_is_lower_bound': not drc['counts_reliable'],
         'pads': stats_doc.get('pads'),
         'vias': stats_doc.get('vias'),
         'components': stats_doc.get('components'),

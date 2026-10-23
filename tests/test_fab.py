@@ -200,6 +200,97 @@ class ExportSetTest(unittest.TestCase):
         self.assertTrue(any('drill' in item for item in checked['missing']))
 
 
+def _drc_doc(by_type=(), unconnected=0):
+    """A DRC JSON document, in the shape kicad-cli writes: one violation OBJECT
+    per finding (``count`` objects of a type), each carrying its item list."""
+    return json.dumps({
+        'kicad_version': '10.0.6',
+        'source': 't.kicad_pcb',
+        'violations': [{'severity': 'error', 'type': kind, 'description': 'd',
+                        'items': [{'description': 'item 0',
+                                   'pos': {'x': 0, 'y': 0}}]}
+                       for kind, count in by_type for _ in range(count)],
+        'unconnected_items': [{'description': f'u{index}'}
+                              for index in range(unconnected)],
+    })
+
+
+class DrcReportCapsTest(unittest.TestCase):
+    """A list at exactly KiCad's truncation cap is a lower bound, not a count.
+
+    The cap is measured behaviour (docs/findings.md): five violation types on one
+    real board all reported exactly 199 items while the board held 396 offending
+    segments, and unconnected lists sat at exactly 499 across different boards.
+    Pass/fail must not move -- a capped non-empty list is still non-empty -- but
+    the number must carry its unreliability.
+    """
+
+    def test_a_clean_report_is_reliable(self):
+        drc = gate.parse_drc_report(_drc_doc())
+        self.assertTrue(drc['ok'])
+        self.assertTrue(drc['counts_reliable'])
+        self.assertEqual(drc['types_at_cap'], [])
+        self.assertFalse(drc['unconnected_at_cap'])
+
+    def test_199_items_of_one_type_is_the_cap(self):
+        drc = gate.parse_drc_report(_drc_doc(by_type=[('track_width', 199)]))
+        self.assertFalse(drc['ok'])
+        self.assertEqual(drc['count'], 199)
+        self.assertEqual(drc['types_at_cap'], ['track_width'])
+        self.assertFalse(drc['counts_reliable'])
+
+    def test_198_and_200_items_are_not_the_cap(self):
+        for count in (198, 200):
+            drc = gate.parse_drc_report(_drc_doc(by_type=[('track_width', count)]))
+            self.assertTrue(drc['counts_reliable'], count)
+            self.assertEqual(drc['count'], count)
+
+    def test_only_the_capped_type_is_named(self):
+        drc = gate.parse_drc_report(_drc_doc(by_type=[('track_width', 199),
+                                                      ('clearance', 12)]))
+        self.assertEqual(drc['types_at_cap'], ['track_width'])
+
+    def test_the_cap_counts_objects_not_items(self):
+        """199 objects of two items each flatten to 398 -- and are still the cap.
+
+        Measured on a real board: three types reported exactly 199 violation
+        objects while the flattened list held 598 items.  Counting items sails
+        past the trap.
+        """
+        doc = json.loads(_drc_doc(by_type=[('solder_mask_bridge', 199)]))
+        for violation in doc['violations']:
+            violation['items'] = violation['items'] + [
+                dict(item) for item in violation['items']]
+        drc = gate.parse_drc_report(json.dumps(doc))
+        self.assertEqual(drc['count'], 398)
+        self.assertEqual(drc['types_at_cap'], ['solder_mask_bridge'])
+        self.assertFalse(drc['counts_reliable'])
+
+    def test_499_unconnected_is_the_cap_and_still_fails(self):
+        drc = gate.parse_drc_report(_drc_doc(unconnected=499))
+        self.assertFalse(drc['ok'])
+        self.assertTrue(drc['unconnected_at_cap'])
+        self.assertFalse(drc['counts_reliable'])
+
+    def test_498_unconnected_is_not_the_cap(self):
+        drc = gate.parse_drc_report(_drc_doc(unconnected=498))
+        self.assertFalse(drc['ok'])
+        self.assertFalse(drc['unconnected_at_cap'])
+        self.assertTrue(drc['counts_reliable'])
+
+    def test_run_drc_asks_for_every_track_error(self):
+        """Without --all-track-errors each type's list stops at 199 items."""
+        completed = mock.Mock(returncode=0, stdout='', stderr='')
+        with mock.patch.object(gate.env, 'kicad_cli', return_value='kicad-cli'), \
+                mock.patch.object(gate.subprocess, 'run',
+                                  return_value=completed) as run:
+            gate.run_drc('b.kicad_pcb', 'out.json')
+        command = run.call_args[0][0]
+        self.assertIn('--all-track-errors', command)
+        self.assertIn('--severity-all', command)
+        self.assertEqual(command[-1], 'b.kicad_pcb')
+
+
 class RuleSetTest(unittest.TestCase):
     """The doctrine clause: a relaxation is caught, a tightening is not."""
 

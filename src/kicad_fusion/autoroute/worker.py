@@ -1,0 +1,218 @@
+"""Worker for the board side of the autorouter bridge.
+
+Runs under KiCad's bundled python (``env.kicad_python()``), spawned by
+``boards.py`` -- the host interpreter never imports pcbnew, matching how the
+rest of the package reaches the engine through subprocesses.
+
+Usage: ``worker.py <op> [--result PATH] args...``; the result JSON goes to PATH
+(a file, not stdout: pcbnew prints SWIG teardown noise at interpreter exit, and
+anything on stdout interleaves with it).  Failures write the message to stderr
+and exit 3, so the caller can raise it rather than read a partial result.
+"""
+
+import collections
+import json
+import sys
+from pathlib import Path
+
+
+def _census(board):
+    count = collections.Counter(t.GetClass() for t in board.GetTracks())
+    return {'tracks': count.get('PCB_TRACK', 0), 'vias': count.get('PCB_VIA', 0)}
+
+
+def op_stats(args):
+    """Board census: what the export would hand the router."""
+    import pcbnew
+    board = pcbnew.LoadBoard(args[0])
+    board.BuildConnectivity()
+    return {
+        'footprints': len(list(board.GetFootprints())),
+        'pads': sum(len(list(fp.Pads())) for fp in board.GetFootprints()),
+        'zones': len(list(board.Zones())),
+        **_census(board),
+        'unconnected': board.GetConnectivity().GetUnconnectedCount(False),
+        'netted_pads': sum(1 for fp in board.GetFootprints() for pad in fp.Pads()
+                           if pad.GetNetCode() > 0),
+        'copper_mm_by_layer': _copper_by_layer(board),
+    }
+
+
+def _copper_by_layer(board):
+    length = collections.Counter()
+    for track in board.GetTracks():
+        if track.GetClass() == 'PCB_TRACK':
+            length[track.GetLayerName()] += track.GetLength() / 1e6
+    return dict(length)
+
+
+def op_export(args):
+    import pcbnew
+    board = pcbnew.LoadBoard(args[0])
+    if not pcbnew.ExportSpecctraDSN(board, args[1]):
+        raise SystemExit3(f'ExportSpecctraDSN refused {args[0]}')
+    return {'wrote': args[1]}
+
+
+def op_import(args):
+    """Import a session, refill, save -- or fail before anything is written."""
+    import pcbnew
+    board_path, ses_path, out = args
+    board = pcbnew.LoadBoard(board_path)
+    before = _census(board)
+    if not pcbnew.ImportSpecctraSES(board, ses_path):
+        raise SystemExit3(
+            f'ImportSpecctraSES refused {ses_path}; the board was not saved '
+            f'and the previous stage stays the input')
+    after = _census(board)
+    board.BuildConnectivity()
+    if not pcbnew.ZONE_FILLER(board).Fill(board.Zones()):
+        raise SystemExit3('zone refill failed after import; the board was not '
+                          'saved')
+    board.Save(out)
+    return {'before': before, 'after': after,
+            'zones': len(list(board.Zones())), 'out': out}
+
+
+def op_unconnected(args):
+    import pcbnew
+    board = pcbnew.LoadBoard(args[0])
+    board.BuildConnectivity()
+    return {'unconnected': board.GetConnectivity().GetUnconnectedCount(False)}
+
+
+def op_clusters(args):
+    import pcbnew
+    board = pcbnew.LoadBoard(args[0])
+    board.BuildConnectivity()
+    conn = board.GetConnectivity()
+
+    pads_by_net = collections.defaultdict(list)
+    for fp in board.GetFootprints():
+        for pad in fp.Pads():
+            if pad.GetNetCode() > 0:
+                pads_by_net[str(pad.GetNetname())].append(pad)
+
+    out = {}
+    for net, pads in pads_by_net.items():
+        if len(pads) < 2:
+            out[net] = 1 if pads else 0
+            continue
+        seen, count = set(), 0
+        for pad in pads:
+            key = pad.m_Uuid.AsString()
+            if key in seen:
+                continue
+            count += 1
+            stack = [pad]
+            seen.add(key)
+            while stack:
+                item = stack.pop()
+                neighbours = list(conn.GetConnectedItems(item))
+                try:
+                    neighbours += list(conn.GetConnectedPads(item))
+                except TypeError:
+                    pass
+                for other in neighbours:
+                    other_key = other.m_Uuid.AsString()
+                    if other_key not in seen:
+                        seen.add(other_key)
+                        stack.append(other)
+        out[net] = count
+    return {'clusters': out}
+
+
+def op_clean_dangling(args):
+    """Remove the named uuids' tracks/vias and save; one round by design."""
+    import pcbnew
+    board_path, out, uuids_path = args
+    uuids = set(json.loads(Path(uuids_path).read_text(encoding='utf-8')))
+    board = pcbnew.LoadBoard(board_path)
+    doomed = [t for t in board.GetTracks() if t.m_Uuid.AsString() in uuids]
+    vias = sum(1 for t in doomed if t.GetClass() == 'PCB_VIA')
+    for item in doomed:
+        board.Remove(item)
+    board.Save(out)
+    return {'removed': len(doomed), 'removed_vias': vias, 'out': out}
+
+
+def op_widen(args):
+    """Widen tracks below their floor.  floors_by_net / floor_nm precomputed
+    on the host (it owns the refusal policy); the worker only widens UP."""
+    import pcbnew
+    board_path, out, plan_path = args
+    plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
+    floor_nm = plan.get('floor_nm')
+    floors = {name: int(width) for name, width in
+              (plan.get('floor_by_net') or {}).items()}
+    board = pcbnew.LoadBoard(board_path)
+    changed, length_mm = 0, 0.0
+    widths_found = set()
+    for track in board.GetTracks():
+        if track.GetClass() != 'PCB_TRACK':
+            continue
+        floor = floor_nm if floor_nm is not None else \
+            floors.get(str(track.GetNetname()), 0)
+        if track.GetWidth() < floor:
+            widths_found.add(track.GetWidth() / 1e6)
+            length_mm += track.GetLength() / 1e6
+            track.SetWidth(int(floor))
+            changed += 1
+    board.Save(out)
+    return {'widened': changed, 'length_mm': length_mm,
+            'widths_found': sorted(widths_found), 'out': out}
+
+
+def op_netclass_widths(args):
+    """net name -> netclass track width (nm), from the board's own classes."""
+    import pcbnew
+    board = pcbnew.LoadBoard(args[0])
+    widths = {}
+    missing = []
+    for netinfo in board.GetNetInfo():
+        name = str(netinfo.GetNetname())
+        if not name:
+            continue
+        netclass = netinfo.GetNetClass()
+        width = int(netclass.GetTrackWidth()) if netclass is not None else 0
+        if width:
+            widths[name] = width
+        else:
+            missing.append(name)
+    return {'floor_by_net': widths, 'missing': sorted(set(missing))}
+
+
+class SystemExit3(Exception):
+    """Message-carrying failure; translated to exit 3 in main."""
+
+
+OPS = {
+    'stats': op_stats, 'export': op_export, 'import': op_import,
+    'unconnected': op_unconnected, 'clusters': op_clusters,
+    'clean-dangling': op_clean_dangling, 'widen': op_widen,
+    'netclass-widths': op_netclass_widths,
+}
+
+
+def main(argv):
+    result_path = None
+    args = list(argv)
+    if '--result' in args:
+        at = args.index('--result')
+        result_path = args[at + 1]
+        del args[at:at + 2]
+    op = OPS[args[0]]
+    try:
+        result = op(args[1:])
+    except SystemExit3 as error:
+        print(str(error), file=sys.stderr)
+        return 3
+    if result_path:
+        Path(result_path).write_text(json.dumps(result), encoding='utf-8')
+    else:
+        print(json.dumps(result))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main(sys.argv[1:]))

@@ -62,6 +62,32 @@ last two are this package's requirements.
 Not taken: everything around the class — `configure_symbols`, `redraw`,
 `compact_two_pin`, and the rest of that file's single-board hardcoding.
 
+## Adopted into `src/` — from a trial checkout, not the source project
+
+2026-10-23.  These come from the freerouting staged-routing pipeline in
+`E:\Projects\di16do8-io24-trial-20261015\worktree\hardware\internal\di16do8-routing-2026-10-12\work\preview\route\` —
+a git-less trial folder, so the hashes below were measured on the live files the
+day of the port (`sha256sum`, first 16 hex).  The land here is
+`src/kicad_fusion/autoroute/`, generalised: every board-specific value the
+sources baked in (the rank table, the class names, the minimum width, the CLI
+path) is a parameter now, and the measured defects the port fixed are named in
+the Notes.  The pcbnew-side operations run through a worker spawned under
+KiCad's bundled python (`autoroute/worker.py`), because this package never
+imports pcbnew in-process.
+
+| Source | Here | Source sha256 | Notes |
+|---|---|---|---|
+| `route/export_dsn.py` | `autoroute/boards.py` `export_dsn` | `f3ecaba22a550203` | Verification strengthened: pin counts checked against netted pads, per-layer copper length compared (wires merge polylines, so length, not count); refuses a truncated export instead of printing it. |
+| `route/import_ses.py` | `autoroute/boards.py` `import_ses` | `42f5192fe877c789` | **Fixed a fail-open defect:** the source printed the import's `False`, saved the partial board and exited 0. Here a refused import raises before any write; a failed refill likewise. Refill stays after `BuildConnectivity` (the stale-fill trap is the same). |
+| `route/split_dsn_classes.py` | `autoroute/dsn.py` `split_classes` | `6ee57b4fdc75766c` | Rank is a callable parameter; the source's per-board rank table did not come over. The degenerate-rank refusal (a constant key looks like it ran) is ported; two source classes with different rules now refuse to flatten. |
+| `route/rank.py` | not ported | `e7cc90d74b195da7` | The table is one board's net names; what transferred is the *shape* (one callable, degenerate check) and its doctrine, both in `dsn.split_classes`. |
+| `route/dsn_stage.py` | `autoroute/dsn.py` `stage_by_pins` | `175bdac8b99625d7` | Stage decision is the `keep` predicate parameter. The `-inc`/fanout and session-append traps are kept in the docstring next to the code that defends against them. |
+| `route/ses_nets.py` | `autoroute/ses.py` | `2ed834fd56619146` | **Fixed the parser:** names read quoted or bare (the source read bare nets as the first quoted via padstack), vias counted with or without `(type ...)`. Comparison reports loss symmetrically. |
+| `route/connectivity_report.py` | `autoroute/boards.py` `net_clusters`/`clusters_differ` | `7755c061bf860aff` | **Fixed an asymmetric default** (`before.get(n,0)` vs `after.get(n,1)`) that could report a phantom loss; one-side-only nets are named. |
+| `route/measure_route.py` | `autoroute/measure.py` `measure_route` | `76a6ea4e060db6cd` | **Fixed stale-evidence acceptance:** the report's `source` must name the board passed, or it is refused. Cap caution comes for free via `fab.gate.parse_drc_report`; the hardcoded CLI path is `env.kicad_cli()`. |
+| `route/clean_dangling.py` | `autoroute/boards.py` `clean_dangling_round` | `38bbc7fccead369d` | One round per call stays, with the dead-SWIG reason kept. Default DRC runs with `--refill-zones` (a stale pour makes false dangling verdicts); the finding kinds are the `kinds` parameter. |
+| `route/widen_tracks.py` | `autoroute/boards.py` `widen_below` | `34c89eb3bc248126` | **Fixed the hardcoded floor:** the default minimum is each net's own netclass width (multi-floor boards stay multi-floor), and a net with no resolvable class width is refused by name. Only ever widens upward. |
+
 ## Vendored verbatim into `vendor/legacy/`
 
 The schematic converter and its two dependencies, copied byte-for-byte except

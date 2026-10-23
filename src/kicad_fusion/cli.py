@@ -419,6 +419,12 @@ def _route(args):
     drc = gate.parse_drc_report(drc_report)
     print(f'drc        {drc["count"]} violation(s), '
           f'{drc["unconnected_count"]} unconnected item(s)')
+    if not drc['counts_reliable']:
+        capped = [f'{kind} at 199' for kind in drc['types_at_cap']]
+        if drc['unconnected_at_cap']:
+            capped.append('unconnected at 499')
+        print(f'drc        count(s) are lower bounds: {", ".join(capped)}',
+              file=sys.stderr)
     if drc['ok']:
         return EXIT_OK
     for violation in drc['violations'][:args.limit]:

@@ -129,6 +129,7 @@ src/kicad_fusion/
   synth/    partition, design, place, quantize, connect, wire
   emit/     write design objects out as KiCad files
   verify/   prove things using KiCad's own tools
+  autoroute/ the external-autorouter bridge: DSN/SES surgery and measurement
   fab/      export and gate the fabrication-ready claim
 checks/     registry.yaml -- machine-readable failure modes and their detectors
 skills/     board-independent doctrine, kept in the repo so it travels with it

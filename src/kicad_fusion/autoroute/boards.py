@@ -1,0 +1,247 @@
+"""Board-side operations for the autorouter bridge, run through the engine.
+
+The host interpreter never imports pcbnew: each operation is spawned as
+``worker.py`` under KiCad's bundled python (``env.kicad_python()``), the same
+way the rest of the package reaches the engine through subprocesses, and its
+result comes back as a JSON file -- stdout is unusable for this because pcbnew
+prints SWIG teardown noise at interpreter exit.  A worker failure (exit 3 with
+its message on stderr) is raised as :class:`AutorouteError` with the message
+attached; nothing half-done is presented as done.
+
+Nothing here hardcodes a board: pin counts, layer identities, net widths and
+netclasses are all read from the board actually in hand.  Where the source
+scripts baked in one installation's ``kicad-cli`` path, this port resolves the
+CLI through :mod:`kicad_fusion.env` (or takes it as ``cli``).
+
+Adapted from a measured pipeline; see vendor/PROVENANCE.md.
+"""
+
+import collections
+import json
+import math
+import subprocess
+import tempfile
+from pathlib import Path
+
+from .. import env
+from ..fab import gate as gate_module
+from . import AutorouteError
+from . import dsn as dsn_module
+from .ses import PATH as SES_PATH
+from .text import matching_paren
+
+WORKER = Path(__file__).with_name('worker.py')
+
+
+def _run_worker(op, *args, timeout=900):
+    """Run the worker under KiCad's python; return its JSON result.
+
+    The result travels by file, not stdout, because the engine's interpreter
+    ends by printing teardown warnings that would corrupt a streamed answer.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        result_path = Path(tmp) / 'result.json'
+        command = [str(env.kicad_python()), '-I', '-X', 'utf8', str(WORKER), op,
+                   '--result', str(result_path)] + [str(arg) for arg in args]
+        run = subprocess.run(command, capture_output=True, text=True,
+                             timeout=timeout)
+        if run.returncode != 0:
+            raise AutorouteError(
+                f'autoroute worker {op} failed: {run.stderr.strip()}')
+        if not result_path.is_file():
+            raise AutorouteError(f'autoroute worker {op} wrote no result')
+        return json.loads(result_path.read_text(encoding='utf-8'))
+
+
+def unconnected_count(board_path):
+    """The engine's uncapped unconnected count -- the number that moves.
+
+    Not the DRC report's ``unconnected_items`` list: that list is capped and
+    reshuffles (see ``fab.gate``'s cap flags), so a count read from it can sit
+    unchanged across a real reconnection.
+    """
+    return _run_worker('unconnected', board_path)['unconnected']
+
+
+def export_dsn(board_path, out, tolerance_mm=0.01):
+    """Export a board to Specctra DSN, then prove what the router was given.
+
+    The DSN is the router's whole world: a truncated export routes a different,
+    smaller problem and reports success over it.  So the export is verified
+    against the board in hand -- pin counts, and per-layer copper length (the
+    board's *own* layer names supply the mapping; nothing is assumed).  Wires
+    in a DSN merge collinear tracks into polylines, so the comparison is
+    length, not count.
+
+    Raises :class:`AutorouteError` when the export is refused, when a board
+    with netted pads exports zero nets/pins, or when any layer's copper length
+    moves more than ``tolerance_mm``.  Returns the measured stats.
+    """
+    stats = _run_worker('stats', board_path)
+    _run_worker('export', board_path, out)
+    text = Path(out).read_text(encoding='utf-8')
+
+    net_blocks = list(dsn_module.NET_WITH_PINS.finditer(text))
+    pins = 0
+    for match in net_blocks:
+        block = match.group(0)
+        block = block[block.index('(pins') + len('(pins'):-2]
+        pins += len(block.split())
+    stats['dsn_nets'] = len(net_blocks)
+    stats['dsn_pins'] = pins
+    if stats['netted_pads'] > 0 and (not net_blocks or not pins):
+        raise AutorouteError(
+            f'board has {stats["netted_pads"]} netted pads but the DSN holds '
+            f'{len(net_blocks)} nets / {pins} pins -- the export is truncated, '
+            f'not clean')
+
+    # Per-layer copper: only the (wiring ...) section counts -- the outline and
+    # keepouts are (path ...) shapes too, on non-copper layer tokens.  DSN
+    # lengths are in micrometres.
+    dsn_length = collections.Counter()
+    wiring_at = text.find('(wiring')
+    if wiring_at >= 0:
+        wiring = text[wiring_at:matching_paren(text, wiring_at)]
+        for match in SES_PATH.finditer(wiring):
+            layer = match.group(1) if match.group(1) is not None else \
+                match.group(2)
+            nums = [float(v) for v in match.group(4).split()]
+            pts = list(zip(nums[0::2], nums[1::2]))
+            dsn_length[layer] += sum(
+                math.hypot(b[0] - a[0], b[1] - a[1])
+                for a, b in zip(pts, pts[1:])) / 1000.0
+    drift = {}
+    board_length = stats['copper_mm_by_layer']
+    for layer in set(board_length) | set(dsn_length):
+        delta = abs(board_length.get(layer, 0.0) - dsn_length.get(layer, 0.0))
+        if delta > tolerance_mm:
+            drift[layer] = {'board_mm': board_length.get(layer, 0.0),
+                            'dsn_mm': dsn_length.get(layer, 0.0)}
+    if drift:
+        raise AutorouteError(f'DSN copper does not match the board: {drift}')
+    return stats
+
+
+def import_ses(board_path, ses_path, out):
+    """Bring a session's routing back into the board -- or fail, never half-save.
+
+    The source script printed ``ImportSpecctraSES: False``, saved the partially
+    imported board as the next stage's input, and exited 0.  Here a refused
+    import raises before anything is written: a stage that did not import is a
+    stage that did not happen, and the previous board stays the input.
+
+    Zones are refilled *after* ``BuildConnectivity()``: the filler works from
+    the connectivity it is given, and filling from what the board held at load
+    pours the old layout over the new copper (measured: 168 false "new copper
+    against filled zone" findings from one such fill).
+
+    Returns before/after track and via counts -- measured numbers, so the
+    caller compares copper instead of trusting the log.
+    """
+    return _run_worker('import', board_path, ses_path, out)
+
+
+def net_clusters(board_path):
+    """net name -> number of separate copper clusters the engine sees.
+
+    A net with one cluster is connected; a net with three needs two more joins.
+    Walking the engine's own connectivity groups tracks T-junctions and pads
+    inside a zone the same way KiCad does -- a coordinate comparison cannot.
+    """
+    return _run_worker('clusters', board_path)['clusters']
+
+
+def clusters_differ(before, after):
+    """Compare two :func:`net_clusters` maps, symmetrically.
+
+    The source computed one direction with ``before.get(n, 0)`` and the other
+    with ``after.get(n, 1)``: a net present in only one map was reported as a
+    loss of zero on one side and a gain of one on the other.  Here nets present
+    on one side only are named outright, and the deltas use one convention.
+    """
+    keys = set(before) | set(after)
+    closed = {n: before[n] - after[n] for n in keys
+              if n in before and n in after and after[n] < before[n]}
+    opened = {n: after[n] - before[n] for n in keys
+              if n in before and n in after and after[n] > before[n]}
+    return {
+        'closed': closed,
+        'opened': opened,
+        'only_before': sorted(set(before) - set(after)),
+        'only_after': sorted(set(after) - set(before)),
+        'joins_needed_before': sum(c - 1 for c in before.values()),
+        'joins_needed_after': sum(c - 1 for c in after.values()),
+    }
+
+
+def clean_dangling_round(board_path, out, kinds=('track_dangling', 'via_dangling'),
+                         refill_zones=True, cli=None):
+    """Delete copper that reaches nothing -- exactly one round.
+
+    One round per call: the engine cannot load a board twice in one process
+    after a save (the second handle is dead), so the fixpoint loop belongs to
+    the caller, which re-reads the returned count.  Removing a dangling via
+    exposes the track that ended on it, so several rounds are expected; drive
+    until ``findings`` is 0.
+
+    The finding source is KiCad's own DRC (``fab.gate.run_drc``), by default
+    with zone refills on: a dangling verdict measured against a stale pour is a
+    false positive, and ``kinds`` names which finding types count as cleanup
+    (the parameter that carries what the source hardcoded).  Zones themselves
+    are never touched -- ``isolated_copper`` points at a fill, and reshaping a
+    pour is a design change, not cleanup.
+    """
+    board_path, out = str(board_path), str(out)
+    with tempfile.TemporaryDirectory() as tmp:
+        report_path = Path(tmp) / 'drc.json'
+        gate_module.run_drc(board_path, report_path, cli=cli,
+                            refill_zones=refill_zones)
+        if not report_path.is_file():
+            raise AutorouteError('DRC produced no report; nothing can be '
+                                 'called dangling')
+        report = json.loads(report_path.read_text(encoding='utf-8'))
+
+    found = {}
+    for violation in report.get('violations') or []:
+        if violation.get('type') in kinds:
+            for item in violation.get('items') or []:
+                key = (item.get('uuid') or '').strip('{}').lower()
+                if key:
+                    found[key] = violation['type']
+
+    with tempfile.TemporaryDirectory() as tmp:
+        uuids_path = Path(tmp) / 'uuids.json'
+        uuids_path.write_text(json.dumps(sorted(found)), encoding='utf-8')
+        result = _run_worker('clean-dangling', board_path, out, uuids_path)
+    return {'findings': len(found), **result}
+
+
+def widen_below(board_path, out, min_width_mm=None):
+    """Bring any track narrower than its net's minimum width up to it.
+
+    ``min_width_mm`` is the floor for every track when given.  When omitted the
+    floor comes from the board's own netclasses -- each track is judged against
+    the class *its net* belongs to, so a two-class board keeps two floors; the
+    class widths live in the project beside the board, which the engine loads
+    with it.  A net without a resolvable class width raises (naming the nets)
+    rather than guessing: the source hardcoded one board's minimum, which
+    silently under-widens any board with a finer class.
+
+    Widening is only ever upward -- a track already wider than its floor is
+    left alone.  And widening is mechanical, not checked: a widened trace can
+    now violate clearance to a neighbour, so the check is a DRC after the
+    change, never the absence of an exception from this function.
+    """
+    if min_width_mm is not None:
+        plan = {'floor_nm': int(round(min_width_mm * 1e6))}
+    else:
+        resolved = _run_worker('netclass-widths', board_path)
+        if resolved['missing']:
+            raise AutorouteError(
+                f'no netclass track width for {resolved["missing"][:10]} '
+                f'-- pass min_width_mm explicitly')
+        plan = {'floor_by_net': resolved['floor_by_net']}
+    with tempfile.TemporaryDirectory() as tmp:
+        plan_path = Path(tmp) / 'plan.json'
+        plan_path.write_text(json.dumps(plan), encoding='utf-8')
+        return _run_worker('widen', board_path, out, plan_path)
