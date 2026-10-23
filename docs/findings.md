@@ -590,6 +590,14 @@ The native DRC `unconnected_items` list is **capped**, and it reorders when any 
 changes. A count that sits at exactly 499 before and after a real reconnection is the cap
 showing, not an unchanged design, so it is unusable as a per-net delta.
 
+The caps are pin-in-source, not just measured: `pcbnew/drc/drc_engine.cpp` (tag 10.0.6)
+defines `ERROR_LIMIT 199` / `EXTENDED_ERROR_LIMIT 499`, gives the extended limit only to
+`DRCE_CLEARANCE` and `DRCE_UNCONNECTED_ITEMS`, and drops markers past their type's limit
+(the comment says the cap exists for wxListBox performance -- and it leaks into the CLI
+JSON). `--all-track-errors` does not move them. So every per-type count is a lower bound:
+199 for all types except clearance (499), unconnected (499). The gate flags exactly these
+in `parse_drc_report` (`types_at_cap`, `unconnected_at_cap`).
+
 Use an independent measure for per-net progress: filled-connectivity group counts. Joining
 one such net took its group count down while the capped native count and the DRC violation
 count both stayed exactly where they were.

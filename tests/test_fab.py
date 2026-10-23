@@ -245,6 +245,14 @@ class DrcReportCapsTest(unittest.TestCase):
             self.assertTrue(drc['counts_reliable'], count)
             self.assertEqual(drc['count'], count)
 
+    def test_clearance_has_the_extended_cap(self):
+        """Source-pinned: only DRCE_CLEARANCE and unconnected get 499, not 199."""
+        drc = gate.parse_drc_report(_drc_doc(by_type=[('clearance', 199)]))
+        self.assertTrue(drc['counts_reliable'])
+        drc = gate.parse_drc_report(_drc_doc(by_type=[('clearance', 499)]))
+        self.assertEqual(drc['types_at_cap'], ['clearance'])
+        self.assertFalse(drc['counts_reliable'])
+
     def test_only_the_capped_type_is_named(self):
         drc = gate.parse_drc_report(_drc_doc(by_type=[('track_width', 199),
                                                       ('clearance', 12)]))

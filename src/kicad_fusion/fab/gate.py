@@ -90,17 +90,25 @@ _ESTIMATE_CLAUSES = frozenset(('N1_impedance', 'N2_ampacity', 'N3_thermal',
 # down this list makes a check easier to pass, which is a relaxation.
 _SEVERITY_RANK = {'error': 3, 'warning': 2, 'exclusion': 1, 'ignored': 0}
 
-# KiCad truncates its DRC JSON: each violation type stops at 199 violation
-# *objects* (each object can carry several items, so the flattened item count
-# does not show the cap -- and ``--all-track-errors`` does not lift it), and the
-# ``unconnected_items`` list stops at 499 whatever the options.  A list sitting at exactly its cap is a lower bound, not
-# a count -- pass/fail survives (an empty list cannot be capped), but a number
-# quoted from a capped list cannot be told from the truth, and a delta between
-# two capped lists is noise because the cap reshuffles.  Recorded in
-# docs/findings.md; measured on real boards, where three types all reported
-# exactly 199 objects while the flattened item count was far higher.
+# KiCad truncates its DRC markers AT THE SOURCE, and the limits are pinned in
+# the engine, not folklore we measured: ``pcbnew/drc/drc_engine.cpp`` (tag
+# 10.0.6) defines ``ERROR_LIMIT 199`` and ``EXTENDED_ERROR_LIMIT 499``, assigns
+# the extended limit only to ``DRCE_CLEARANCE`` and ``DRCE_UNCONNECTED_ITEMS``,
+# and drops every marker past its type's limit -- the comment says the cap
+# exists for wxListBox performance, and it leaks into the CLI JSON.  So a JSON
+# list sitting at exactly its type's cap is a lower bound, not a count:
+# pass/fail survives (an empty list cannot be capped), but the number and any
+# delta between two capped lists are noise.  ``--all-track-errors`` is stored
+# on the engine but does not move these limits (measured, then confirmed in
+# source).
 _VIOLATION_TYPE_CAP = 199
-_UNCONNECTED_ITEMS_CAP = 499
+_EXTENDED_CAP = 499  # clearance violations and unconnected_items share this
+_UNCONNECTED_ITEMS_CAP = _EXTENDED_CAP
+
+
+def _cap_for_type(kind):
+    """The per-type marker limit from the DRC engine, by JSON ``type`` name."""
+    return _EXTENDED_CAP if kind == 'clearance' else _VIOLATION_TYPE_CAP
 
 _NO_BOARD_REASON = ('no board to check: the spec did not resolve, so no board '
                     'was built')
@@ -260,7 +268,7 @@ def parse_drc_report(source):
     # flat list would sail past the trap (measured on a real board: three types
     # at exactly 199 objects, 598 flattened items).
     types_at_cap = sorted(kind for kind, count in objects_by_type.items()
-                          if count == _VIOLATION_TYPE_CAP)
+                          if count == _cap_for_type(kind))
     unconnected_at_cap = len(unconnected) == _UNCONNECTED_ITEMS_CAP
     return {
         'kicad_version': document.get('kicad_version'),
