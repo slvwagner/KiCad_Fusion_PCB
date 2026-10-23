@@ -35,7 +35,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from .. import env, evidence, io
+from .. import audit, env, evidence, io
 from ..emit import kicad_pcb
 from ..ir import spec as spec_module
 from ..ir.kicad import board_components
@@ -49,6 +49,7 @@ from . import export as export_module, stackup
 __all__ = [
     'GateError', 'EXIT_OK', 'EXIT_FINDINGS', 'EXIT_NOT_VERIFIED', 'EXIT_TOOLING',
     'DETECTORS', 'load_registry', 'validate_registry',
+    'load_evidence_registry', 'validate_evidence_registry',
     'run_gate', 'run_drc', 'parse_drc_report', 'outline_closure', 'zone_fill_state',
     'classify_drill', 'pos_row_count', 'extract_rule_set', 'diff_rule_set',
     'load_waivers', 'apply_waivers', 'summarize',
@@ -562,6 +563,55 @@ def load_registry(path):
     if not isinstance(entries, list):
         raise GateError(f'{path}: "failure_modes" must be a list')
     return entries
+
+
+def load_evidence_registry(path):
+    """Read the ``evidence_failure_modes`` section of ``checks/registry.yaml``.
+
+    A separate section on purpose: these rows judge *claims about work*, not
+    the board, so they carry no gate clause and never move an exit code.
+    """
+    path = Path(path)
+    try:
+        document = spec_module.parse_document(path.read_text(encoding='utf-8'),
+                                              source=str(path))
+    except (spec_module.SpecError, OSError) as error:
+        raise GateError(f'{path}: {error}') from None
+    entries = document.get('evidence_failure_modes')
+    if entries is None:
+        return []
+    if not isinstance(entries, list):
+        raise GateError(f'{path}: "evidence_failure_modes" must be a list')
+    return entries
+
+
+def validate_evidence_registry(entries):
+    """Integrity for the evidence rows: every one names a runnable check.
+
+    The detectors live in ``src/kicad_fusion/audit.py``, not here -- they
+    judge scripts and reports, not boards.  A row with no clause is fine;
+    a row with no detector is a bug, exactly as above.
+    """
+    problems = []
+    seen = set()
+    for entry in entries:
+        identifier = entry.get('id') if isinstance(entry, dict) else None
+        if not isinstance(entry, dict):
+            problems.append({'entry': entry, 'problem': 'not a mapping'})
+            continue
+        for field in ('id', 'description', 'detector', 'match'):
+            value = entry.get(field)
+            if not isinstance(value, str) or not value.strip():
+                problems.append({'entry': identifier, 'problem': f'missing {field!r}'})
+        if identifier is not None:
+            if identifier in seen:
+                problems.append({'entry': identifier, 'problem': 'duplicate id'})
+            seen.add(identifier)
+        detector = entry.get('detector')
+        if detector and detector not in audit.DETECTORS:
+            problems.append({'entry': identifier,
+                             'problem': f'unknown detector {detector!r}'})
+    return problems
 
 
 def validate_registry(entries):

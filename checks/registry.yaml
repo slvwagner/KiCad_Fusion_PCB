@@ -198,3 +198,41 @@ failure_modes:
     detector: rule_relaxed
     match: rule_relaxed
     clause: R0_rule_set
+
+# ---- Evidence quality --------------------------------------------------------
+#
+# The rows above judge a board.  These judge the claims made *about* work --
+# the ways a tool can report a check it never ran.  Each was found by
+# re-deriving a sibling toolchain's claims by hand (2026-10-23).  The detectors
+# are the static checks in ``src/kicad_fusion/audit.py``, not the design ones
+# in ``fab.gate``, and there is no gate clause: a finding of this kind fails
+# evidence, not the board, so it belongs to a review, not an exit code.
+#
+# Recorded without rows, because no honest machine detector exists yet -- a
+# heuristic would cry wolf: the wrong-state screen (a pre-filter testing the
+# original while the mutator tests the copy), the synthetic-anchor fallback
+# (a "connected" route ending on a constructed point), and a decision record
+# not bound to the evidence at decision time.  The gap stays visible here
+# instead of silent.
+
+evidence_failure_modes:
+
+  - id: copied_assertion
+    description: A verification re-prints digests or a passed-count from another record instead of hashing bytes itself.
+    detector: copied_assertion
+    match: digest-or-verdict quoted with no hashing in the file
+
+  - id: unasserted_string_surgery
+    description: A generator edits source by chained str.replace without asserting each replacement matched.
+    detector: unasserted_string_surgery
+    match: a replace sequence with no count assertion
+
+  - id: sort_without_threshold
+    description: Candidates are ranked and the first taken as accepted, with no floor on the criterion.
+    detector: sort_without_threshold
+    match: best-of-rank accepted with no threshold
+
+  - id: report_artifact_drift
+    description: A report quotes a hash bytes no longer match, or vouches for a file newer than itself.
+    detector: report_artifact_drift
+    match: unverifiable, mismatched or stale hash binding
