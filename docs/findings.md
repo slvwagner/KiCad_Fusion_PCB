@@ -602,7 +602,33 @@ Use an independent measure for per-net progress: filled-connectivity group count
 one such net took its group count down while the capped native count and the DRC violation
 count both stayed exactly where they were.
 
+## Accepting a route is two truths, and stale fills fake both
+
+Adopting a candidate route only because the engine's unconnected count fell is not enough,
+and measuring that count against **stale pours** lies in both directions: fills computed
+from pre-route connectivity call joined copper open, and pours cleared around new copper
+call open copper joined. Measured on a real batch: stale-fill acceptance claimed
+194 → 187 where the refilled truth was worse than the start.
+
+The full adoption check, matching what the trial's own passes did:
+
+1. refill pours *after* rebuilding connectivity, then measure -- `ZONE_FILLER` fed stale
+   connectivity fabricates violations *and* fake joins;
+2. the DRC object count must not rise past baseline -- a route that connects by crossing
+   a foreign pad must be rejected, not kept (we kept exactly one before this rule);
+3. **footprint-local keepout zones are obstacles too** -- a model that reads only
+   board-level zones will place a via straight through a footprint's private keepout;
+4. **the `.kicad_pro` travels with the output board** -- a board DRC'd without its
+   project is judged by default constraints, which is a different design (we saw a
+   swarm of phantom `via_diameter`/`drill_out_of_range` items appear purely because the
+   renamed output had no project beside it).
+
+In-editor DRC via `WriteDRCReport` pops the headless assert dialog; the engine-side step
+is refill+count via `pcbnew`, the DRC count via `kicad-cli pcb drc`, composed in
+`autoroute.boards.verify`.
+
 ## Converted boards: inline net names, coded writes, and what is a layer
+
 
 A board that came through a foreign-tool import can carry **no net table at all**: every
 copper item and pad references its net inline, `(net "NAME")`. Three traps then, each
