@@ -394,10 +394,23 @@ class BoardModel:
                 self._names[name] = next_code
                 next_code += 1
 
-        self.layers = sorted({t.layer for t in self.tracks} |
-                             {l for p in self.pads for l in p.layers} |
-                             {f.layer for f in self.fills} |
-                             {l for l in self._signal_layers()})
+        # Routable layers are COPPER layers only.  Deriving them from the
+        # union of every element's layers admits pad side-layers (B.Paste,
+        # B.Mask) and zone wildcards ("*.Cu") -- and a segment written on one
+        # of those is a file KiCad asserts on when loading (the intermittent
+        # crash the full-batch run kept hitting).  The (layers) table's
+        # signal/power entries are the source of truth; the element union is
+        # only the fallback for a board with no table at all.
+        declared = [l for l in self._signal_layers()]
+        if declared:
+            self.layers = declared
+        else:
+            self.layers = sorted(
+                {t.layer for t in self.tracks} |
+                {l for p in self.pads for l in p.layers} |
+                {f.layer for f in self.fills})
+            self.layers = [l for l in self.layers
+                           if l.endswith('Cu') and not l.startswith('*')]
         self._bucket_size = 4.0
         self._index = self._build_index()
 
@@ -740,8 +753,17 @@ class BoardModel:
         code_value = self._names[net]
         if code_value not in self._codes:
             # First write of a net the board only ever named inline: the file
-            # needs a table entry before coded copper can reference it.
-            root.append(Node(['net', str(code_value), f'"{net}"']))
+            # needs a table entry before coded copper can reference it -- and
+            # "before" is literal: a declaration appended after the segments
+            # that use it is not found by KiCad's loader (it asserts on open).
+            # Insert beside the existing declarations, or right after the
+            # (layers) table on a board that has none.
+            where = next((i for i in range(len(root) - 1, -1, -1)
+                          if getattr(root[i], 'tag', None) == 'net'), None)
+            if where is None:
+                where = next((i for i, n in enumerate(root)
+                              if getattr(n, 'tag', None) == 'layers'), 0)
+            root.insert(where + 1, Node(['net', str(code_value), f'"{net}"']))
             self._codes[code_value] = net
         code = str(code_value)
         for layer, points in route.paths:

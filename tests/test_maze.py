@@ -184,6 +184,29 @@ class ConvertedBoardTest(unittest.TestCase):
         self.assertRegex(text, r'\(net \d+\)$' and r'\(net \d+\)',
                          'written segments reference a numeric code')
 
+    def test_the_declaration_precedes_its_first_use(self):
+        """A net entry appended after the copper that references it is a file
+        KiCad refuses to load -- the assert the trial ran into."""
+        root = parse(self.TEXT)
+        model = BoardModel(root, PROFILES)
+        class R:
+            paths = [('B.Cu', [(5, 3), (22, 6)])]
+            vias = [(22, 6)]
+        model.write_route(root, R(), 'TEMP_ALERT', 0.125)
+        text = dumps(root)
+        declared = text.index('\t(net 1 "TEMP_ALERT")')
+        first_segment = text.index('\t(segment')
+        self.assertLess(declared, first_segment)
+
+    def test_the_layer_universe_is_declared_copper_only(self):
+        """Pad side-layers and zone wildcards are not layers."""
+        self.assertNotIn('*.Cu', self.model.layers)
+        self.assertNotIn('F.Paste', self.model.layers)
+        self.assertNotIn('B.Mask', self.model.layers)
+        # but every layer a fill actually covers stays routable
+        self.assertIn('B.Cu', self.model.layers)
+        self.assertIn('F.Cu', self.model.layers)
+
 
 class GeometryTest(unittest.TestCase):
     """The frame and corner lessons, pinned by hand-computed cases."""

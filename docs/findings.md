@@ -602,6 +602,26 @@ Use an independent measure for per-net progress: filled-connectivity group count
 one such net took its group count down while the capped native count and the DRC violation
 count both stayed exactly where they were.
 
+## Converted boards: inline net names, coded writes, and what is a layer
+
+A board that came through a foreign-tool import can carry **no net table at all**: every
+copper item and pad references its net inline, `(net "NAME")`. Three traps then, each
+found by loading our own output with KiCad and having it refuse:
+
+- written copper must use *codes*, and a code needs a table entry **before** the segment
+  or via that references it. Appending the declaration after the referencing copper makes
+  the board unloadable (the loader asserts) even though the names match everywhere.
+- **Routable layers are declared copper only** -- the `(layers)` table's signal/power
+  entries. Pad side-layers (`*.Paste`, `*.Mask`) and a zone's `*.Cu` wildcard scope are
+  not layers; a segment written on one is a file KiCad will not open.
+- A **pour is copper for connectivity**, and that cuts both ways: a route ending inside a
+  pour joins it, but stitching two islands that hold no pads moves the unconnected-pad
+  count not at all -- plane stitching is plane repair, not routing, and no pathfinder
+  can make it count. Pad positions are given in the footprint frame: rotate the pad's
+  local offset by the footprint's own angle, or rotated parts land mirrored off-target
+  (measured: 2.3 mm off on a 180-degree part).
+
+
 Re-check: perform the join and compare group counts, not the capped list length.
 
 ## A DRC baseline is engine-version-specific
