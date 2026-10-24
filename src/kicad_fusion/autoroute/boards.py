@@ -63,6 +63,26 @@ def unconnected_count(board_path):
     return _run_worker('unconnected', board_path)['unconnected']
 
 
+def verify(board_path):
+    """Refill and re-measure a candidate in place, with its DRC.
+
+    Two steps, one truth: the worker refills pours against rebuilt
+    connectivity and saves the board (a fill computed from stale
+    connectivity lies about joins), then kicad-cli's own DRC counts the
+    violations on the refilled file.  Returns
+    {'unconnected': int, 'drc_objects': int}.
+    """
+    import tempfile
+    verdict = _run_worker('verify', board_path)
+    from ..fab import gate
+    with tempfile.TemporaryDirectory() as tmp:
+        report_path = Path(tmp) / 'drc.json'
+        gate.run_drc(board_path, report_path)
+        doc = json.loads(report_path.read_text(encoding='utf-8'))             if report_path.is_file() else {}
+    verdict['drc_objects'] = len(doc.get('violations') or [])
+    return verdict
+
+
 def export_dsn(board_path, out, tolerance_mm=0.01):
     """Export a board to Specctra DSN, then prove what the router was given.
 

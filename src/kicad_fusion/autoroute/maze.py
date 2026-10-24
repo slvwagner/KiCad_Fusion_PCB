@@ -35,6 +35,7 @@ one.
 import heapq
 import json
 import math
+import shutil
 import tempfile
 from dataclasses import dataclass, field
 from itertools import combinations
@@ -502,26 +503,50 @@ class BoardModel:
                 x=float(at[1]), y=float(at[2]),
                 radius=float(child(via, 'size')[1]) / 2,
                 drill_r=float(child(via, 'drill')[1]) / 2))
+        def add_keepout(zone, offset=(0.0, 0.0), rot=0.0):
+            keepout = child(zone, 'keepout')
+            layer = child(zone, 'layer')
+            layer_name = str(layer[1]).strip('"') if layer else ''
+            polygons = []
+            c = math.cos(math.radians(rot)) if rot else 1.0
+            sn = math.sin(math.radians(rot)) if rot else 0.0
+            for poly in children(zone, 'polygon'):
+                pts = child(poly, 'pts')
+                ring = []
+                for xy in children(pts, 'xy'):
+                    dx, dy = float(xy[1]), float(xy[2])
+                    ring.append((offset[0] + dx * c - dy * sn,
+                                 offset[1] + dx * sn + dy * c))
+                polygons.append(tuple(ring))
+            no_tracks = any('not_allowed' in str(v) for v in
+                            (child(keepout, 'tracks') or []))
+            no_vias = any('not_allowed' in str(v) for v in
+                          (child(keepout, 'vias') or []))
+            self.keepouts.append(Keepout(
+                layers=frozenset({layer_name}) if layer_name
+                else frozenset(),
+                polygons=tuple(polygons),
+                no_tracks=no_tracks, no_vias=no_vias))
+
+        # Keepout zones live at board level AND inside footprints -- a
+        # footprint's private keepout is geometry a via must not enter, and a
+        # model that sees only board zones will place one right through it
+        # (the trial's items_not_allowed finding was exactly that).
+        for footprint in children(root, 'footprint'):
+            at = child(footprint, 'at')
+            fs = [float(at[1]), float(at[2])]
+            fa = float(at[3]) if at and len(at) > 3 else 0.0
+            for zone in children(footprint, 'zone'):
+                if child(zone, 'keepout') is not None:
+                    add_keepout(zone, offset=(fs[0], fs[1]), rot=fa)
+
         for zone in children(root, 'zone'):
             net_code = _net_ref(child(zone, 'net'), self.nets)
             layer = child(zone, 'layer')
             layer_name = str(layer[1]).strip('"') if layer else ''
             keepout = child(zone, 'keepout')
             if keepout is not None:
-                polygons = []
-                for poly in children(zone, 'polygon'):
-                    pts = child(poly, 'pts')
-                    polygons.append(tuple((float(xy[1]), float(xy[2]))
-                                          for xy in children(pts, 'xy')))
-                no_tracks = any('not_allowed' in str(v) for v in
-                                (child(keepout, 'tracks') or []))
-                no_vias = any('not_allowed' in str(v) for v in
-                              (child(keepout, 'vias') or []))
-                self.keepouts.append(Keepout(
-                    layers=frozenset({layer_name}) if layer_name
-                    else frozenset(),
-                    polygons=tuple(polygons),
-                    no_tracks=no_tracks, no_vias=no_vias))
+                add_keepout(zone)
                 continue
             for fill in children(zone, 'filled_polygon'):
                 pts = child(fill, 'pts')
@@ -1123,25 +1148,34 @@ def density_order(model, pairs, radius=6.0):
 
 
 def repair(board_path, out_path, pairs, *, profiles, class_of=None,
-           measure=None, max_seconds_per_pair=30.0, layers=None):
+           measure=None, max_seconds_per_pair=30.0, layers=None,
+           drc_budget=None):
     """Route open pairs with engine-verified acceptance.
 
-    Each candidate is applied, the engine is asked for its *uncapped*
-    unconnected count, and anything that does not lower it is removed again
-    -- a drawn route that connects nothing is decoration, not progress (the
-    source's model once counted islands KiCad never joined).  ``measure`` is
-    injectable so the loop is testable without KiCad; in production it is
-    :func:`autoroute.boards.unconnected_count`.
+    Acceptance has two halves, because either one alone lies.  The engine
+    (refilled, connectivity rebuilt) must see the unconnected count fall --
+    fills computed from stale connectivity call joined copper open, and pours
+    cleared around new copper call open copper joined.  And the DRC object
+    count must not rise past its baseline: a route that *connects* by crossing
+    a foreign pad or entering a keepout is not progress, it is a violation.
+    ``measure(path) -> {'unconnected': int, 'drc_objects': int}`` is
+    injectable for tests; in production it is :func:`autoroute.boards.verify`.
     """
     from . import boards as boards_module
-    measure = measure or boards_module.unconnected_count
+    measure = measure or boards_module.verify
     root = parse(Path(board_path).read_text(encoding='utf-8'))
     model = BoardModel(root, profiles, class_of)
     ordered = density_order(model, pairs)
     out_path = Path(out_path)
     out_path.write_text(dumps(root) + '\n', encoding='utf-8')
-    current = measure(out_path)
-    report = {'start': current, 'kept': [], 'failed': [], 'rejected': []}
+    base = measure(out_path)
+    current = base['unconnected'] if isinstance(base, dict) else base
+    if drc_budget is None:
+        drc_budget = base.get('drc_objects', -1) if isinstance(base, dict) else -1
+    if drc_budget is not None and drc_budget < 0:
+        drc_budget = None
+    report = {'start': current, 'kept': [], 'failed': [], 'rejected': [],
+              'drc_baseline': drc_budget}
     for pair in ordered:
         net = pair['a'].pad.net if pair['a'].pad is not None else None
         net = net or pair.get('net')
@@ -1159,16 +1193,27 @@ def repair(board_path, out_path, pairs, *, profiles, class_of=None,
             trial = BoardModel(trial_root, profiles, class_of)
             trial.write_route(trial_root, route, net, profile.track_width)
             trial_path = Path(tmp) / 'trial.kicad_pcb'
+            # the .kicad_pro beside the board carries its rules; a board
+            # measured without its project is judged by defaults, not by
+            # its design (the trial's via-diameter swarm was exactly that)
+            for sibling in out_path.parent.glob('*.kicad_pro'):
+                shutil.copyfile(sibling,
+                                trial_path.with_suffix('.kicad_pro'))
             trial_path.write_text(dumps(trial_root) + '\n', encoding='utf-8')
-            count = measure(trial_path)
+            verdict = measure(trial_path)
             trial_text = trial_path.read_text(encoding='utf-8')
-        if count < current:
+        count = verdict['unconnected'] if isinstance(verdict, dict) else verdict
+        drc = verdict.get('drc_objects', -1) if isinstance(verdict, dict) else -1
+        if count < current and (drc < 0 or drc <= drc_budget):
             out_path.write_text(trial_text, encoding='utf-8')
             root = parse(out_path.read_text(encoding='utf-8'))
             model = BoardModel(root, profiles, class_of)
             report['kept'].append(net)
             current = count
+            drc_budget = max(drc_budget, drc) if drc >= 0 else drc_budget
         else:
-            report['rejected'].append(net)
+            report['rejected'].append(
+                (net, {'unconnected': count, 'drc_objects': drc})
+                if isinstance(verdict, dict) else net)
     report['end'] = current
     return report

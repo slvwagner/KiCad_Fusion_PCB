@@ -208,6 +208,31 @@ class ConvertedBoardTest(unittest.TestCase):
         self.assertIn('F.Cu', self.model.layers)
 
 
+def test_footprint_keepouts_are_obstacles_with_rotation():
+    """A footprint's private keepout zone blocks vias, in board coordinates
+    -- the trail's items_not_allowed finding was exactly that blind spot."""
+    text = '''(kicad_pcb (version 20221018) (generator "t")
+  (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (gr_line (start 0 0) (end 40 0) (layer "Edge.Cuts") (width 0.1))
+  (gr_line (start 40 0) (end 40 24) (layer "Edge.Cuts") (width 0.1))
+  (gr_line (start 40 24) (end 0 24) (layer "Edge.Cuts") (width 0.1))
+  (gr_line (start 0 24) (end 0 0) (layer "Edge.Cuts") (width 0.1))
+  (footprint "Lib:P" (layer "F.Cu") (at 10 12 90)
+    (property "Reference" "U9")))
+'''.replace('(property "Reference" "U9")',
+'''(property "Reference" "U9")
+    (zone (net 0) (net_name "") (layer "F.Cu")
+      (keepout (tracks not_allowed) (vias not_allowed))
+      (polygon (pts (xy -1 -1) (xy 1 -1) (xy 1 1) (xy -1 1)))))''')
+    model = BoardModel(parse(text), PROFILES)
+    assert len(model.keepouts) == 1
+    xs = [p[0] for ring in model.keepouts[0].polygons for p in ring]
+    ys = [p[1] for ring in model.keepouts[0].polygons for p in ring]
+    assert 9.9 < min(xs) and max(xs) < 12.1 and 9.9 < min(ys) and max(ys) < 12.1
+    assert not model.via_clear('LED_RED', 10, 12)
+
+
 class GeometryTest(unittest.TestCase):
     """The frame and corner lessons, pinned by hand-computed cases."""
 
@@ -386,6 +411,28 @@ class RepairTest(unittest.TestCase):
                             layers=['F.Cu'])
             self.assertEqual(report['kept'], [])
             self.assertTrue(report['failed'] or report['rejected'])
+
+    def test_a_violating_route_is_rejected_even_when_it_connects(self):
+        """Acceptance is two halves: the count must fall AND the DRC must not
+        rise.  Count-only acceptance kept the trail's shorting and keepout
+        violations once -- this is the guard that refuses then."""
+        root = _board(footprints=TWO_PADS)
+        with tempfile.TemporaryDirectory() as tmp:
+            board_path = Path(tmp) / 'b.kicad_pcb'
+            out_path = Path(tmp) / 'out.kicad_pcb'
+            board_path.write_text(dumps(root) + '\n', encoding='utf-8')
+            model = BoardModel(root, PROFILES)
+            pairs = [{'a': Terminal(4, 5, 'F.Cu', model.pads[0]),
+                      'b': Terminal(36, 19, 'F.Cu', model.pads[1]),
+                      'net': 'LED_RED'}]
+            verdicts = iter([{'unconnected': 2, 'drc_objects': 10},
+                             {'unconnected': 1, 'drc_objects': 11}])
+            report = repair(board_path, out_path, pairs, profiles=PROFILES,
+                            measure=lambda path: next(verdicts))
+            self.assertEqual(report['kept'], [])
+            self.assertEqual(report['rejected'][0][1],
+                             {'unconnected': 1, 'drc_objects': 11})
+            self.assertNotIn('(segment', out_path.read_text(encoding='utf-8'))
 
 
 @unittest.skipUnless(os.environ.get('KFR_KICAD_ROOT'),

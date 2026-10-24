@@ -97,6 +97,30 @@ def op_unconnected(args):
     return {'unconnected': board.GetConnectivity().GetUnconnectedCount(False)}
 
 
+def op_verify(args):
+    """Refill, rebuild, measure, and DRC one candidate -- in place.
+
+    The honest acceptance probe: pours are refilled *after* connectivity is
+    rebuilt (a fill computed from stale connectivity lies about joins, and a
+    "kept" route measured against it is decoration).  The board is saved
+    refilled so the next candidate builds on truth, and the DRC count comes
+    from the engine itself, not the raster that drew the copper.
+    """
+    import pcbnew
+    import tempfile, os
+    board_path = args[0]
+    board = _load(board_path)
+    board.BuildConnectivity()
+    if not pcbnew.ZONE_FILLER(board).Fill(board.Zones()):
+        raise SystemExit3(f'refill failed for {board_path}')
+    board.Save(board_path)
+    count = board.GetConnectivity().GetUnconnectedCount(False)
+    # No WriteDRCReport here: DRC in the editor's scripting process pops an
+    # assert dialog headless -- the board is judged by kicad-cli (gate.run_drc)
+    # on the refilled file instead.
+    return {'unconnected': count, 'refilled': True}
+
+
 def op_clusters(args):
     import pcbnew
     board = pcbnew.LoadBoard(args[0])
@@ -204,7 +228,7 @@ class SystemExit3(Exception):
 
 OPS = {
     'stats': op_stats, 'export': op_export, 'import': op_import,
-    'unconnected': op_unconnected, 'clusters': op_clusters,
+    'unconnected': op_unconnected, 'verify': op_verify, 'clusters': op_clusters,
     'clean-dangling': op_clean_dangling, 'widen': op_widen,
     'netclass-widths': op_netclass_widths,
 }
