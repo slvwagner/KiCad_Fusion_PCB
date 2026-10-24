@@ -1168,6 +1168,14 @@ def repair(board_path, out_path, pairs, *, profiles, class_of=None,
     ordered = density_order(model, pairs)
     out_path = Path(out_path)
     out_path.write_text(dumps(root) + '\n', encoding='utf-8')
+    # The project travels with the board: DRC judges by the design's own
+    # rules, and a sibling board without its .kicad_pro is judged by
+    # defaults (the "via_diameter swarm" the trail produced until the
+    # project was copied beside it).
+    board_pro = Path(board_path).with_suffix('.kicad_pro')
+    out_pro = out_path.with_suffix('.kicad_pro')
+    if board_pro.is_file() and not out_pro.is_file():
+        shutil.copyfile(board_pro, out_pro)
     base = measure(out_path)
     current = base['unconnected'] if isinstance(base, dict) else base
     if drc_budget is None:
