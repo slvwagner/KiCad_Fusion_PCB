@@ -105,6 +105,31 @@ placement, 4/6-layer stackups.
 
 **Phase 7 — Fab qualification.** Ampacity, impedance, thermal into named clauses.
 
+**Phase 8 — Release review (ported mechanism).** `review/` package: a hash-bound
+review *delivery* plus *preparation* built from a project-owned source contract,
+a combined review page (gates, checks, findings, hash-checked downloads), a
+loopback server with the revision-bound task queue, and successor publication
+that carries reviewer choices. Gates and check values are policy data from the
+project's `review-policy.json`; the mechanism is ported from the predecessor
+repository's review tooling (see `vendor/PROVENANCE.md`). The fab gate remains
+the definition of done: a preparation review never issues a release.
+→ provenance: predecessor
+
+**Phase 8b — Findings display (ported mechanism).** The combined page gains the
+interactive board+findings view: `review/boarddata.py` produces the page's
+geometry blob from the bound `.kicad_pcb` (board-origin mm, true rotated-pad
+corners, the exact distance substrate shared with `autoroute/maze.py`), and the
+page template hosts the ported display assets (board viewer, findings listbox
+with select/zoom overlays, number badges and leader lines, layer/pour display
+controls). Findings `bounds` are authored in board coordinates and normalized in
+`prepare.py`; findings without pre-rendered overlay geometry render as
+location markers, never as fabricated measurements; findings without a single
+face (multi-layer opens) badge on both faces and label "Both faces".
+Findings *generators* (net
+names, routing detours, connection contacts) are the next phase; they become
+policy-declared `generate_findings` roles once ported.
+→ provenance: predecessor
+
 ## The killer gap: spec → schematic
 
 > **Built, 2026-10-11.** `kfr synth sch boards/blink.yaml` runs the whole path and

@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Release review</title>
+<style>
+:root{color-scheme:dark;font:15px/1.5 system-ui,Segoe UI,sans-serif;background:#0f151c;color:#e3ecf5}
+*{box-sizing:border-box}body{margin:0}
+header{padding:20px 28px 16px;border-bottom:1px solid #2c3a49;background:#151f29}
+h1{font-size:24px;margin:4px 0 6px}p{margin:6px 0;color:#a9bac8;max-width:110ch}
+.eyebrow{letter-spacing:.16em;font-size:11px;color:#6adecf;text-transform:uppercase}
+.badges{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.badge{padding:3px 10px;background:#22303d;border:1px solid #3b5063;border-radius:14px;font-size:12px}
+.amber{color:#ffd28e;border-color:#7a623c}.red{color:#ff9f9f;border-color:#7a3c3c}.green{color:#9fe6b8;border-color:#3c7a4d}
+main{padding:16px 28px 40px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin-top:18px}
+@media(max-width:960px){.cols{grid-template-columns:1fr}}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.1em;color:#8fa3b5;margin:0 0 8px}
+h3{font-size:14px;margin:14px 0 4px;color:#c3d2de}
+table{border-collapse:collapse;width:100%;font-size:13px;margin-top:6px}
+th,td{text-align:left;padding:5px 10px;border-bottom:1px solid #24313d;vertical-align:top}
+th{color:#8fa3b5;font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.08em}
+ul{margin:6px 0;padding-left:20px;color:#c3d2de;font-size:13px}
+code{background:#1a2531;padding:1px 5px;border-radius:4px;font-size:12px;word-break:break-all}
+.pill{display:inline-block;min-width:64px;text-align:center;padding:1px 8px;border-radius:10px;font-size:11px;border:1px solid #3b5063;background:#22303d}
+.passed{color:#9fe6b8;border-color:#3c7a4d}.failed,.blocked{color:#ff9f9f;border-color:#7a3c3c}
+.pending,.partial{color:#ffd28e;border-color:#7a623c}.not_verified{color:#8fa3b5}
+button{background:#1d2a36;color:#e3ecf5;border:1px solid #3b5063;border-radius:6px;padding:3px 10px;font:inherit;font-size:12px;cursor:pointer}
+button:hover{background:#26374a}
+.gate{margin:14px 0;padding:12px 14px;background:#121b24;border:1px solid #24313d;border-radius:8px}
+aside#review-download-status{position:sticky;top:0;z-index:5;padding:8px 14px;background:#33240f;border-bottom:1px solid #7a623c;color:#ffd28e;font-size:13px}
+aside#review-download-status[data-state=online]{background:#12331a;border-color:#3c7a4d;color:#9fe6b8}
+input[type=text]{background:#1a2531;color:#e3ecf5;border:1px solid #3b5063;border-radius:6px;padding:4px 8px;font:inherit;font-size:12px;width:70%}
+:root{--line:#24313d;--surface:#16212d;--control:#1d2a36;--muted:#8fa3b5}
+/*__BOARD_CSS_LINE__*/
+footer{margin-top:26px;padding-top:14px;border-top:1px solid #2c3a49;font-size:11px;color:#7f93a5;word-break:break-all}
+.muted{color:#7f93a5}.dialog{background:#16212d;border:1px solid #3b5063;border-radius:8px;padding:10px;margin:6px 0}
+</style>
+<body>
+<header>
+  <div class="eyebrow" id="eyebrow"></div>
+  <h1 id="title"></h1>
+  <p id="scope"></p>
+  <div class="badges" id="badges"></div>
+</header>
+<main>
+  <section id="board-view" class="board-view" hidden>
+    <h2>Board and findings</h2>
+    <p class="note">Board view of the bound design. X-ray shows the opposite face through the board.
+       Trace overlays are drawn from saved copper; this viewer does not refill copper or run DRC. Orange
+       outlines and finding overlays are review aids and are not printed.</p>
+    <div class="toolbar">
+      <button id="top" aria-pressed="true">Top</button><button id="bottom" aria-pressed="false">Bottom</button>
+      <label><input id="xray" type="checkbox">X-ray</label>
+      <label>Opposite face <input id="opacity" type="range" min="10" max="80" value="30" aria-label="Opposite face opacity"></label>
+      <button id="reset">Fit board</button>
+      <button id="zoom-in" aria-label="Zoom in">+</button><button id="zoom-out" aria-label="Zoom out">−</button>
+    </div>
+    <fieldset id="layers"><legend>Layers</legend></fieldset>
+    <fieldset id="pour-panel"><legend>Copper pours — select nets</legend><div class="toolbar"><button id="pours-all">All pours</button><button id="pours-none">No pours</button><label>Pour layer <select id="pour-layer" aria-label="Filter copper pours by physical layer"><option value="all">All copper layers</option></select></label><label>Pour opacity <input id="pour-opacity" type="range" min="10" max="90" value="40" aria-label="Copper pour opacity"></label></div><div id="pour-nets"></div><p id="pour-status" aria-live="polite"></p></fieldset>
+    <div id="board-main" class="board-grid">
+      <section class="board-view">
+        <div class="stage"><svg id="board" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 95 95" role="img" aria-label="Interactive board view" tabindex="0"><g id="projection"></g></svg><svg id="overview" viewBox="0 0 95 95" aria-label="Click to move the visible area"><g id="miniature"></g><rect id="viewport"/></svg></div>
+        <p class="muted">Wheel: zoom at pointer · Drag: pan · Double-click or Home: fit · Arrow keys: pan · +/−: zoom.</p>
+      </section>
+      <section class="review-sidebar">
+        <div id="finding-panel">
+          <h2>Findings</h2>
+          <div id="finding-source" class="finding-help"></div>
+          <div id="finding-summary" class="finding-help"></div>
+          <input id="finding-search" type="search" placeholder="Find a finding" aria-label="Search findings">
+          <div class="finding-filters">
+            <select id="finding-filter" aria-label="Filter by finding kind">
+              <option value="all">All current findings</option><option value="overlaps">Overlaps</option>
+              <option value="body_land_overlap">Body / solder land</option><option value="body_proximity">Tight gaps</option>
+              <option value="body_model_review">Model / outline reviews</option><option value="crowding">Crowding suggestions</option>
+              <option value="circuit_crowding">Circuit placement reviews</option><option value="routing_detour">Routing detours</option>
+              <option value="wire_stub">Loose track ends</option><option value="junction_contact">Implicit junctions</option>
+              <option value="missed_pad">Possible missed pads</option><option value="pad_anchor">Pad-centre contacts</option>
+              <option value="generic_net_name">Generic net names</option><option value="silk_body_outline">Orientation silkscreen</option>
+              <option value="resolved">Corrected history</option>
+            </select>
+            <select id="finding-side" aria-label="Filter by side"><option value="all">Both sides</option><option value="top">Top</option><option value="bottom">Bottom</option></select>
+            <select id="finding-state" aria-label="Filter by review state"><option value="active">Open</option><option value="ignored">Ignored</option><option value="all">All states</option></select>
+            <select id="finding-owner" aria-label="Filter by owner"><option value="all">All owners</option><option value="user">Mine</option><option value="ai">AI</option><option value="unassigned">Unassigned</option></select>
+          </div>
+          <div class="finding-list-status"><span id="finding-count"></span><button id="finding-reset-filters" type="button">Reset filters</button></div>
+          <div id="finding-list" role="listbox" tabindex="0" aria-label="Findings list"></div>
+          <div class="finding-actions">
+            <button id="finding-select-all" type="button">Select all</button>
+            <button id="finding-clear" type="button">Clear selection</button>
+            <span id="selection-count"></span>
+          </div>
+          <div class="finding-copy finding-actions">
+            <button id="copy-selected-findings" type="button">Copy selected</button>
+            <button id="copy-visible-findings" type="button">Copy visible</button>
+            <span id="finding-copy-status"></span>
+          </div>
+          <div id="assignment-panel">
+            <p id="assignment-state"></p>
+            <div class="finding-actions">
+              <button id="assign-user" type="button">Assign to me</button>
+              <button id="assign-ai" type="button">Assign to AI</button>
+              <button id="assign-clear" type="button">Unassign</button>
+              <button id="ignore-findings" type="button">Ignore selected</button>
+              <button id="restore-findings" type="button">Restore selected</button>
+              <button id="edit-ignore-message" type="button">Edit ignore message</button>
+              <button id="export-tasks" type="button">Download task queue</button>
+            </div>
+          </div>
+          <div id="finding-detail">Select a finding to see measurements.</div>
+          <div class="finding-actions"><button id="finding-zoom" type="button" disabled>Zoom to finding</button>
+          <label id="previous-label" hidden><input type="checkbox" id="finding-previous"> Show historical placement</label></div>
+          <div id="hover-copy-panel">
+            <p id="hover-copy-context">Hover a component, then copy its details.</p>
+            <button id="copy-hover-details" type="button" disabled>Copy hover details</button>
+            <p id="hover-copy-status"></p>
+          </div>
+        </div>
+      </section>
+      <section>
+        <div id="info" aria-live="polite">Hover over or select a component for identifier, type and value.</div>
+        <input id="search" type="search" placeholder="Find reference, type, value, package or side" aria-label="Search all PCB references">
+        <div id="count"></div>
+        <div id="list"><table><thead><tr><th>Reference</th><th>Side</th><th>Value / type</th></tr></thead><tbody id="components"></tbody></table></div>
+      </section>
+    </div>
+  </section>
+  <div id="tooltip" hidden></div>
+  <dialog id="ignore-dialog"><form id="ignore-form" method="dialog">
+    <h2 id="ignore-title"></h2>
+    <p id="ignore-warning" hidden></p>
+    <ul id="ignore-items"></ul>
+    <label for="ignore-message">Ignore message (recorded with the decision)</label>
+    <textarea id="ignore-message" rows="4" required maxlength="2000"></textarea>
+    <p id="ignore-message-hint"></p><p id="ignore-error"></p>
+    <div class="finding-actions"><button id="ignore-cancel" type="button">Cancel</button><button id="ignore-confirm" type="submit">Ignore</button></div>
+  </form></dialog>
+
+  <section>
+    <h2>Workflow</h2>
+    <table id="workflow"></table>
+  </section>
+  <section id="gates"></section>
+  <div class="cols">
+    <section>
+      <h2>Open findings</h2><div id="findings"></div>
+    </section>
+    <section>
+      <h2>Downloads (hash-checked)</h2><ul id="downloads">/*__DOWNLOADS_LINE__*/</ul>
+      <h2 style="margin-top:18px">Still required</h2><ul id="missing"></ul>
+      <h2 style="margin-top:18px">Reviewer choices carried across publications</h2><div id="history" class="muted"></div>
+    </section>
+  </div>
+  <footer id="footer"></footer>
+</main>
+<script>/*__GUARD_LINE__*/</script>
+<script>
+/*__BOARD_BLOBS_LINE__*/
+</script>
+<script>
+let D={title:'',badges_fallback:'',workflow:{gates:[]},checks:[],findings:[],downloads:[],missing_inputs:[],source:{},service:'review-server'};
+/*__MODEL_LINE__*/
+if(D.service)window.REVIEW_SERVICE=D.service;
+(()=>{
+D.board=(typeof DATA!=='undefined'&&DATA&&DATA.schema_version===1)?true:false;
+document.getElementById('board-view').hidden=!D.board;
+const $=i=>document.getElementById(i);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const STORE_KEY='release-review-checklists-'+(D.source.fingerprint||'unbound');
+let checks_done={};try{checks_done=JSON.parse(localStorage.getItem(STORE_KEY)||'{}')}catch(e){checks_done={}}
+function save_checks(){try{localStorage.setItem(STORE_KEY,JSON.stringify(checks_done))}catch(e){}}
+
+function badge(cls,text){return `<span class="badge ${cls}">${text}</span>`}
+function pill(s){return `<span class="pill ${esc(s)}">${esc(s.replace('_',' '))}</span>`}
+
+function build(){
+  $('eyebrow').textContent=D.eyebrow||('release review · '+D.source.kind+' · '+D.source.review_id);
+  $('title').textContent=D.title;
+  $('scope').textContent=D.scope||'';
+  const open=D.checks.filter(c=>c.status!=='passed').length;
+  $('badges').innerHTML=[
+    badge('amber','preparation only · issues no release'),
+    open?badge('red',open+' checks not passed'):badge('green','all checks passed'),
+    badge('',esc((D.workflow.next_gate?'next gate '+D.workflow.next_gate:'workflow complete'))),
+    badge('','review '+esc((D.source.fingerprint||'').slice(0,12))),
+  ].join('');
+  $('workflow').innerHTML='<tr><th>gate</th><th>title</th><th>status</th><th>checks</th><th>open</th></tr>'
+    +D.workflow.gates.map(g=>`<tr><td>${esc(g.id)}</td><td>${esc(g.title)}</td><td>${pill(g.status)}</td><td>${g.checks}</td><td>${g.open_checks.length}</td></tr>`).join('');
+  const by_gate={};for(const g of D.workflow.gates)by_gate[g.id]=[];
+  for(const c of D.checks)by_gate[c.gate]=(by_gate[c.gate]||[]).concat(c);
+  $('gates').innerHTML=D.workflow.gates.map(g=>{
+    const rows=(by_gate[g.id]||[]).map(c=>`<tr><td><label><input type="checkbox" data-check="${esc(c.id)}" ${checks_done[c.id]?'checked':''}> ${esc(c.id)}</label></td><td>${pill(c.status)}</td><td>${esc(c.finding||'')}</td></tr>`).join('');
+    return `<div class="gate"><h3>${esc(g.id)} — ${esc(g.title)} ${pill(g.status)}</h3><table>${rows}</table></div>`;
+  }).join('')||'<p class="muted">This policy declares no gates.</p>';
+  for(const box of document.querySelectorAll('input[data-check]'))box.onchange=()=>{checks_done[box.dataset.check]=box.checked;save_checks();};
+  $('findings').innerHTML=D.findings.length?D.findings.map((r,i)=>findings_table(r,i)).join(''):'<p class="muted">No findings report is bound to this review; checks above carry the evidence.</p>';
+  $('downloads').hidden=!D.downloads.length;
+  $('missing').innerHTML=D.missing_inputs.map(m=>`<li>${esc(m)}</li>`).join('')||'<li class="muted">nothing declared missing</li>';
+  $('history').innerHTML=D.previous_choices?esc(JSON.stringify(D.previous_choices.tasks||[]).slice(0,600)):"none";
+  const hashes=D.downloads.map(d=>`${esc(d.role)} <code>${esc(d.path)}</code> sha256 <code>${esc(d.sha256)}</code>`).join('<br>');
+  $('footer').innerHTML=
+    `review <code>${esc(D.source.review_id)}</code> (${esc(D.source.kind)}) fingerprint <code>${esc(D.source.fingerprint)}</code><br>`
+    +(hashes?hashes+'<br>':'')
+    +'scope: preparation review only — checkbox completion does not close gates, issue a release or approve manufacturing. Downloads are served only byte-identical to the hashes above.';
+}
+
+function findings_table(r,i){
+  const rows=r.findings.map(f=>`<tr><td><code>${esc(f.id)}</code></td><td>${esc(f.title||'')}</td><td>${pill(f.status||'open')}</td>
+    <td data-review="${esc(r.review_id)}" data-finding="${esc(f.id)}"><button class="assign-ai">assign AI</button> <button class="assign-user">assign me</button> <button class="ignore">ignore…</button></td></tr>`).join('');
+  return `<h3><code>${esc(r.review_id.slice(0,12))}</code> · ${r.findings.length} findings</h3><table><tr><th>id</th><th>finding</th><th>status</th><th>reviewer</th></tr>${rows}</table>`;
+}
+
+async function task(review_id,finding_id,owner,expected_revision){
+  const meta=await (await fetch('/api/tasks?review='+review_id)).json();
+  const response=await fetch('/api/tasks/assign',{method:'POST',headers:{'Content-Type':'application/json','X-Review-Token':meta.csrf_token},
+    body:JSON.stringify({review_id,finding_id,owner,expected_revision:expected_revision??0})});
+  if(!response.ok)throw Error(await response.text());
+}
+async function ask_review(review_id){return (await fetch('/api/tasks?review='+review_id)).json();}
+async function refresh_states(){
+  for(const td of document.querySelectorAll('td[data-review]')){
+    try{const data=await ask_review(td.dataset.review);
+      const t=data.tasks.find(t=>t.id===td.dataset.finding);
+      td.querySelectorAll('button').forEach(b=>b.disabled=false);
+      if(t&&t.owner!=='unassigned')td.innerHTML=esc(t.owner)+(t.disposition==='ignored'?' · ignored':'');
+      else if(t&&t.disposition==='ignored')td.innerHTML='ignored';
+    }catch(e){/* page may be served as file:// without the task API; controls just stay inert */}
+  }
+}
+for(const cls of ['assign-ai','assign-user'])document.addEventListener('click',async e=>{
+  if(!e.target.classList.contains(cls))return;const td=e.target.closest('td');
+  try{await task(td.dataset.review,td.dataset.finding,cls==='assign-ai'?'ai':'user');refresh_states();}catch(err){alert('Assignment failed: '+err.message);}
+},false);
+document.addEventListener('click',async e=>{
+  if(!e.target.classList.contains('ignore'))return;const td=e.target.closest('td');
+  const reason=prompt('Ignore reason (recorded with the decision):');if(!reason)return;
+  try{const meta=await ask_review(td.dataset.review);
+    await fetch('/api/tasks/disposition',{method:'POST',headers:{'Content-Type':'application/json','X-Review-Token':meta.csrf_token},
+      body:JSON.stringify({review_id:td.dataset.review,items:[{finding_id:td.dataset.finding,expected_revision:0}],disposition:'ignored',message:reason})});
+    refresh_states();
+  }catch(err){alert('Ignore failed: '+err.message);}
+},false);
+
+build();refresh_states();
+})();
+</script>
+<script>/*__BOARD_ASSETS_LINE__*/</script>
+</body></html>

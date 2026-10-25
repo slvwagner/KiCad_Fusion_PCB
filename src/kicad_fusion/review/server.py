@@ -1,0 +1,319 @@
+"""Serve a frozen review page and its linked files on loopback, with real downloads.
+
+Only explicitly linked local resources are exposed. No directory listing and no
+modification of frozen pages: every served byte is re-hashed against the bound
+sha256 before it leaves, a changed or missing resource answers 409, and a saved
+older review page answers 410 with a recovery link rather than a redirect that
+could silently show a different design.  Task assignments use the store from
+``tasks.py`` behind a CSRF token pinned to loopback.
+
+Ported from the predecessor repository's review server (``vendor/PROVENANCE.md``).
+Generalized: the service name, alias allow-list and stale-page prefixes are
+parameters, and the follow-pointer mode takes an explicit pointer path plus a
+verify callback instead of importing a project's delivery module.
+"""
+import hashlib
+from html.parser import HTMLParser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+from pathlib import Path
+import re
+import secrets
+import threading
+from urllib.parse import quote, unquote, urlsplit, parse_qs
+
+from .tasks import TaskStore, Conflict
+
+TASK_API_VERSION = 3
+DOWNLOAD_CONTRACT_VERSION = 1
+
+
+class Links(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        for key in ('href', 'src'):
+            if key in attrs:
+                self.links.append((attrs[key], tag == 'a' and 'download' in attrs))
+
+
+class ReviewFiles:
+    """The closed world of one frozen review: page, linked files, reviews, aliases.
+
+    ``stale_prefixes`` lists the root-relative folders whose *saved* review
+    pages get the explicit 410 "superseded" answer instead of a bare 404.
+    """
+
+    def __init__(self, root, page, service='review-server', stale_prefixes=('releases/preparations/',)):
+        self.root = Path(root).resolve()
+        self.stale_prefixes = tuple(stale_prefixes)
+        self.page = Path(page).resolve()
+        self.page.relative_to(self.root)
+        if self.page.suffix.lower() != '.html':
+            raise ValueError('The review entry must be HTML')
+        self.files = {}
+        self.downloads = set()
+        self.reviews = {}
+        self.aliases = {}
+        self.parent_review = None
+        pending = [self.page]
+        while pending:
+            path = pending.pop()
+            if not (self.root / path.relative_to(self.root)).resolve() == path:
+                raise ValueError('Resource escapes the review root: ' + str(path))
+            key = path.relative_to(self.root).as_posix()
+            if key in self.files:
+                continue
+            data = path.read_bytes()
+            self.files[key] = {'path': path, 'sha256': hashlib.sha256(data).hexdigest()}
+            if path.suffix.lower() not in ('.html', '.htm'):
+                continue
+            text = data.decode('utf-8')
+            for match in re.finditer(r'<script>const FINDING_REVIEW=(.*?);</script>', text, re.S):
+                report = json.loads(match.group(1))
+                if report.get('review_id'):
+                    self.reviews[report['review_id']] = report
+            parser = Links()
+            parser.feed(text)
+            for href, download in parser.links:
+                url = urlsplit(href)
+                if url.scheme or url.netloc or not url.path:
+                    continue
+                if url.path.startswith('/') or '\\' in url.path:
+                    raise ValueError('Expected portable relative resource: ' + href)
+                target = (path.parent / unquote(url.path)).resolve()
+                target_key = target.relative_to(self.root).as_posix()
+                if download:
+                    self.downloads.add(target_key)
+                pending.append(target)
+        self.page_key = self.page.relative_to(self.root).as_posix()
+        self.health = {'service': service, 'page': self.page_key,
+                       'page_sha256': self.files[self.page_key]['sha256'],
+                       'downloads': len(self.downloads), 'resources': len(self.files),
+                       'task_api_version': TASK_API_VERSION,
+                       'download_contract_version': DOWNLOAD_CONTRACT_VERSION,
+                       'download_hashes': {key: self.files[key]['sha256'] for key in sorted(self.downloads)},
+                       'review_pages': sorted(key for key, record in self.files.items()
+                                              if record['path'].suffix.lower() in ('.html', '.htm'))}
+
+
+class FollowPointerFiles:
+    """Resolve the frozen review from an atomically published pointer record.
+
+    ``pointer`` is the path of the pointer JSON (read on every snapshot and
+    re-verified on change); ``verify(root, pointer_dict)`` must raise if the
+    pointer's bound hashes no longer match the files -- the server then refuses
+    to serve anything (503), never a stale or substituted page.
+    """
+
+    def __init__(self, root, pointer, verify, mode='review', service='review-server',
+                 stale_prefixes=('releases/preparations/',), alias_names=('review.html', 'board-review.html')):
+        if mode not in ('board', 'review'):
+            raise ValueError('Unknown review mode')
+        self.root = Path(root).resolve()
+        self.pointer = Path(pointer)
+        self.verify = verify
+        self.mode = mode
+        self.service = service
+        self.stale_prefixes = tuple(stale_prefixes)
+        self.alias_names = tuple(alias_names)
+        self.lock = threading.Lock()
+        self.pinned = None
+        self.cached = None
+        self.snapshot()
+
+    def _resolve(self, value):
+        path = (self.root / value).resolve()
+        path.relative_to(self.root)
+        return path
+
+    def snapshot(self):
+        with self.lock:
+            raw = self.pointer.read_bytes()
+            if raw != self.pinned:
+                pointer = json.loads(raw)
+                if pointer.get('delivery_contract_version') != 1:
+                    raise ValueError('Current pointer was not published by the authoritative delivery workflow')
+                self.verify(self.root, pointer)
+                key = 'board_review_page' if self.mode == 'board' else 'review_page'
+                candidate = ReviewFiles(self.root, self._resolve(pointer[key]),
+                                        service=self.service, stale_prefixes=self.stale_prefixes)
+                if pointer.get('review_parent'):
+                    parent = pointer['review_parent']
+                    parent_path = self._resolve(parent['path'])
+                    if hashlib.sha256(parent_path.read_bytes()).hexdigest() != parent['sha256']:
+                        raise ValueError('Review parent changed')
+                    candidate.parent_review = json.loads(parent_path.read_bytes())
+                for alias in pointer.get('review_aliases', []):
+                    alias_path = self._resolve(alias)
+                    if alias_path.name not in self.alias_names or '..' in Path(alias).parts \
+                            or not any(alias.startswith(p) for p in self.stale_prefixes):
+                        raise ValueError('Invalid review alias')
+                    candidate.aliases[alias] = candidate.page_key
+                candidate.health['review_aliases'] = dict(candidate.aliases)
+                candidate.health.update(
+                    follow_current=self.mode,
+                    source_id=pointer.get('source_id'),
+                    delivery_manifest_sha256=pointer.get('delivery_manifest_sha256'))
+                self.cached = candidate
+                self.pinned = raw
+            return self.cached
+
+    @property
+    def health(self):
+        return self.snapshot().health
+
+    @property
+    def page(self):
+        return self.snapshot().page
+
+
+def make_server(files, port=8770, task_store=None):
+    if task_store is None:
+        raise ValueError('An explicit TaskStore path is required; a shared queue is never implicit')
+    store = task_store
+    provider = files
+    initial = provider.snapshot() if hasattr(provider, 'snapshot') else provider
+    for report in initial.reviews.values():
+        store.register(report)
+        if initial.parent_review:
+            store.publish_successor(initial.parent_review, report)
+    registered = set(initial.reviews)
+    registration_lock = threading.Lock()
+    token = secrets.token_urlsafe(32)
+
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self, code, data, content_type='text/plain; charset=utf-8', **headers):
+            self.send_response(code)
+            self.send_header('Content-Type', content_type)
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            for key, value in headers.items():
+                self.send_header(key.replace('_', '-'), value)
+            self.end_headers()
+            if self.command != 'HEAD':
+                try:
+                    self.wfile.write(data)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+        def current(self):
+            current = provider.snapshot() if hasattr(provider, 'snapshot') else provider
+            with registration_lock:
+                for key, report in current.reviews.items():
+                    if key not in registered:
+                        store.register(report)
+                        if current.parent_review:
+                            store.publish_successor(current.parent_review, report)
+                        registered.add(key)
+            return current
+
+        def do_HEAD(self):
+            self.do_GET()
+
+        def do_GET(self):
+            allowed_hosts = {f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}'}
+            if self.headers.get('Host') not in allowed_hosts:
+                return self.reply(403, b'Local host required')
+            origin = self.headers.get('Origin')
+            if origin and origin not in {'http://' + host for host in allowed_hosts}:
+                return self.reply(403, b'Local origin required')
+            try:
+                files = self.current()
+            except (OSError, ValueError, KeyError):
+                return self.reply(503, b'Current delivery failed verification; no replacement files served')
+            request = urlsplit(self.path)
+            if request.scheme or request.netloc:
+                return self.reply(400, b'Invalid request')
+            key = unquote(request.path).lstrip('/')
+            if not key:
+                return self.reply(302, b'', Location='/' + quote(files.page_key, safe='/'))
+            if key == 'health':
+                return self.reply(200, json.dumps(files.health).encode(), 'application/json')
+            if key == 'api/tasks':
+                review = parse_qs(request.query).get('review', [''])[0]
+                if review not in files.reviews:
+                    return self.reply(404, b'Unknown review')
+                payload = store.list(review)
+                payload['csrf_token'] = token
+                return self.reply(200, json.dumps(payload).encode(), 'application/json')
+            if key in files.aliases:
+                return self.reply(302, b'', Location='/' + quote(files.aliases[key], safe='/'))
+            record = files.files.get(key)
+            if not record:
+                name = key.rsplit('/', 1)[-1]
+                if name in ('board-review.html', 'review.html') and \
+                        any(key.startswith(p) for p in files.stale_prefixes):
+                    page = ('<!doctype html><meta charset="utf-8"><title>Review replaced</title>'
+                            '<body style="background:#101920;color:#e6eef2;font:18px/1.6 system-ui;padding:32px">'
+                            '<h1>A newer review is available</h1>'
+                            '<p>This saved review link is no longer the active hosted version.</p>'
+                            '<p><a style="color:#8fd8ef" href="/">Open the current review and its matching downloads</a></p>'
+                            '<p>Older design files are never silently replaced with newer files.</p></body>')
+                    return self.reply(410, page.encode(), 'text/html; charset=utf-8')
+                return self.reply(404, b'Not a linked resource in the current review; open / for the current files')
+            try:
+                data = record['path'].read_bytes()
+            except OSError:
+                return self.reply(409, b'Review resource unavailable; verify access and restart the review server')
+            if hashlib.sha256(data).hexdigest() != record['sha256']:
+                return self.reply(409, b'Review resource changed; verify the new review before restarting')
+            headers = {}
+            if key in files.downloads:
+                headers['X_Content_SHA256'] = record['sha256']
+                headers['Content_Disposition'] = "attachment; filename*=UTF-8''" + quote(record['path'].name, safe='')
+                mime = 'application/octet-stream'
+            else:
+                mime = mimetypes.guess_type(record['path'].name)[0] or 'application/octet-stream'
+                if mime.startswith('text/'):
+                    mime += '; charset=utf-8'
+            return self.reply(200, data, mime, **headers)
+
+        def do_POST(self):
+            host = self.headers.get('Host')
+            hosts = {f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}'}
+            if host not in hosts or self.headers.get('Origin') != 'http://' + host:
+                return self.reply(403, b'Local origin required')
+            if self.headers.get('X-Review-Token') != token:
+                return self.reply(403, b'Review token required')
+            operation = urlsplit(self.path).path
+            if operation not in ('/api/tasks/assign', '/api/tasks/disposition'):
+                return self.reply(404, b'Unknown operation')
+            if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
+                return self.reply(415, b'JSON required')
+            try:
+                files = self.current()
+                size = int(self.headers.get('Content-Length', '0'))
+                if not 0 < size <= 65536:
+                    raise ValueError('Invalid request size')
+                data = json.loads(self.rfile.read(size))
+                if not isinstance(data, dict) or not isinstance(data.get('review_id'), str) \
+                        or data['review_id'] not in files.reviews:
+                    raise ValueError('Unknown current review')
+                if operation == '/api/tasks/disposition':
+                    if set(data) not in ({'review_id', 'items', 'disposition'},
+                                         {'review_id', 'items', 'disposition', 'message'}):
+                        raise ValueError('Invalid fields')
+                    result = {'dispositions': store.set_dispositions(data['review_id'], data['items'],
+                                                                     data['disposition'], data.get('message'))}
+                    return self.reply(200, json.dumps(result).encode(), 'application/json')
+                if not isinstance(data.get('owner'), str):
+                    raise ValueError('Invalid owner')
+                if set(data) == {'review_id', 'finding_id', 'owner', 'expected_revision'}:
+                    result = store.assign(data['review_id'], data['finding_id'], data['owner'], data['expected_revision'])
+                elif set(data) == {'review_id', 'assignments', 'owner'}:
+                    result = {'assignments': store.assign_many(data['review_id'], data['assignments'], data['owner'])}
+                else:
+                    raise ValueError('Invalid fields')
+                return self.reply(200, json.dumps(result).encode(), 'application/json')
+            except Conflict as error:
+                return self.reply(409, json.dumps({'error': str(error), 'current': error.current}).encode(), 'application/json')
+            except (ValueError, TypeError, KeyError) as error:
+                return self.reply(400, json.dumps({'error': str(error)}).encode(), 'application/json')
+
+    return ThreadingHTTPServer(('127.0.0.1', port), Handler)

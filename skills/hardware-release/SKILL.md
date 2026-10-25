@@ -49,6 +49,7 @@ identity.
 | What are the gates, and what does each one demand | [release gates](references/release-gates.md) |
 | What is frozen, what moves, how a release is identified | [release artifacts and identity](references/release-artifacts.md) |
 | A gate looks green — what could still be wrong | [release failure modes](references/release-traps.md) |
+| The mechanism this doctrine describes, as code | the `review` package (`src/kicad_fusion/review/`, CLI `kfr review`) |
 
 Each release also has its own record set on disk. Two files are the entry points and both are
 machine-read: the *prepared candidate* record, which is the authoritative statement of what was

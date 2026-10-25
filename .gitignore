@@ -110,3 +110,4 @@ desktop.ini
 *.swp
 .idea/
 .vscode/
+.tools/

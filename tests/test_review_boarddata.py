@@ -1,0 +1,88 @@
+"""Contract tests for the board-view geometry producer (``review/boarddata.py``).
+
+The DATA blob is what the findings display assets consume; the contract is:
+board-origin millimetres (outline min corner at (0,0)), y-up, components carry
+bounds/corners in true rotated-pad geometry, and every referenced SVG string
+is built from the same shifted coordinates.
+"""
+import unittest
+
+from kicad_fusion.ir import sexpr
+from kicad_fusion.review import boarddata
+
+BOARD = '''(kicad_pcb (version 20241229) (generator test)
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+  (net 0 "") (net 1 "SIG_A") (net 2 "GND")
+  (gr_line (start 10 20) (end 90 20) (layer "Edge.Cuts") (stroke (width 0.15) (type solid)))
+  (gr_line (start 90 20) (end 90 70) (layer "Edge.Cuts") (stroke (width 0.15) (type solid)))
+  (gr_line (start 90 70) (end 10 70) (layer "Edge.Cuts") (stroke (width 0.15) (type solid)))
+  (gr_line (start 10 70) (end 10 20) (layer "Edge.Cuts") (stroke (width 0.15) (type solid)))
+  (footprint "lib:SOIC-8" (layer "F.Cu") (at 30 40 90)
+    (property "Reference" "U9" (at 0 0) (layer "F.SilkS"))
+    (property "Value" "DRV" (at 0 0) (layer "F.Fab"))
+    (fp_text user "*" (at 0 0) (layer "F.SilkS"))
+    (pad "1" smd rect (at 0 1.27 0) (size 0.6 1.5) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "SIG_A"))
+    (pad "2" smd rect (at 0 -1.27 0) (size 0.6 1.5) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "SIG_A"))
+    (pad "3" thru_hole circle (at 0 3.0 0) (size 1.0 1.0) (drill 0.5) (layers "*.Cu") (net 2 "GND")))
+  (footprint "lib:C_0603" (layer "B.Cu") (at 60 50 0)
+    (property "Reference" "C4" (at 0 0) (layer "B.SilkS"))
+    (property "Value" "100nF" (at 0 0) (layer "B.Fab"))
+    (pad "1" smd rect (at -0.8 0 0) (size 1.0 1.0) (layers "B.Cu" "B.Paste" "B.Mask") (net 2 "GND"))
+    (pad "2" smd rect (at 0.8 0 0) (size 1.0 1.0) (layers "B.Cu" "B.Paste" "B.Mask") (net 2 "GND")))
+  (segment (start 30 45.3) (end 60 49.2) (width 0.2) (layer "F.Cu") (net 1))
+  (via (at 70 60) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 2))
+  (zone (net 2) (net_name "GND") (layer "F.Cu")
+    (polygon (pts (xy 12 22) (xy 88 22) (xy 88 68) (xy 12 68)))))'''
+
+
+class BoardDataTests(unittest.TestCase):
+    def setUp(self):
+        self.data = boarddata.board_view_blob(sexpr.parse(BOARD))
+
+    def test_dimensions_are_board_origin(self):
+        self.assertEqual(self.data['width'], 80)
+        self.assertEqual(self.data['height'], 50)
+        self.assertEqual(self.data['fit_view'], [-3, -3, 86, 56])
+        self.assertIn('M0.000 0.000L80.000 0.000', self.data['outline'])
+
+    def test_components_shifted_and_rotated_pads(self):
+        u9 = next(c for c in self.data['components'] if c['reference'] == 'U9')
+        self.assertEqual(u9['side'], 'top')
+        self.assertEqual(u9['package'], 'SOIC-8')
+        # rotated 90 deg: pad 3 (thru_hole, 1.0 wide) extends furthest -x:
+        # board x = 30 - 3.0 - 0.5 = 26.5 -> shifted by outline x0=10 -> 16.5
+        xs = [c[0] for c in u9['corners']]
+        self.assertAlmostEqual(min(xs), 16.5, places=3)
+        c4 = next(c for c in self.data['components'] if c['reference'] == 'C4')
+        self.assertEqual(c4['side'], 'bottom')
+        self.assertEqual(c4['bounds'][1], 50 - 0.5 - 20)
+
+    def test_holes_face_grouped(self):
+        self.assertIn('data-layer="holes"', self.data['faces']['top'])
+        self.assertNotIn('r="0.250"', self.data['faces']['bottom'])
+
+    def test_routes_grouped_by_layer_and_width(self):
+        f = next(r for r in self.data['routes'] if r['layer'] == 'F.Cu')
+        self.assertIn('stroke-width="0.200"', f['svg'])
+        self.assertIn('M20.000 25.300L50.000 29.200', f['svg'])
+        self.assertIn('r="0.300"', f['svg'])  # the B.Cu/F.Cu via appears on F.Cu
+
+    def test_pour_polygon_shifted_and_colored(self):
+        self.assertEqual(len(self.data['pours']), 1)
+        pour = self.data['pours'][0]
+        self.assertEqual(pour['net'], 'GND')
+        self.assertEqual(pour['layer'], 'F.Cu')
+        self.assertIn('M2.000 2.000L78.000 2.000L78.000 48.000L2.000 48.000Z', pour['svg'])
+        self.assertEqual(pour['color'], '#2f6f4f')
+
+    def test_empty_board_refused(self):
+        with self.assertRaisesRegex(ValueError, 'neither'):
+            boarddata.board_view_blob(sexpr.parse('(kicad_pcb (version 20241229))'))
+
+    def test_hits_carry_references_for_overlays(self):
+        self.assertIn('data-ref="U9"', self.data['faces']['top'])
+        self.assertIn('data-ref="C4"', self.data['faces']['bottom'])
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

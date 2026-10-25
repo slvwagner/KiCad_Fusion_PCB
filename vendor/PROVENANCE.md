@@ -424,3 +424,64 @@ carries no board's bytes.  The three tests that used them are *kept*, and read t
 outside the tree through `KFR_PARITY_CORPUS`; unset, they skip rather than pass.  Point that
 variable at any directory holding those three filenames to run them again.  Git history has the
 originals.
+
+## Review tooling (second source project)
+
+The `src/kicad_fusion/review/` package ports the release-review mechanics of
+`D:\Projects\wagniusMotion` (the review tooling's home checkout; the source
+project's own files are untouched). Recorded against:
+
+    commit  ddb58acea21db21e4cb59e1578b9304694b221f6
+    date    2026-10-24 (working-tree bytes as listed; re-check before trusting a row)
+    base    hardware/tools/ of that checkout
+
+    sha256sum hardware/tools/<file> | cut -c1-16
+
+| Source | Here | Source sha256 | Notes |
+|---|---|---|---|
+| `review_tasks.py` | `src/kicad_fusion/review/tasks.py` | 65acd44cb1808432 | DB path now a required constructor argument; HTTP entry points moved to `server.py` |
+| `review_choice_transfer.py` | `src/kicad_fusion/review/transfer.py` | 5a4ab2fba56d8d25 | `stable_key` identity + report-declared `equivalence_rules` generalize the hardcoded kind rules (fallbacks kept) |
+| `release_review_state.py` | `src/kicad_fusion/review/state.py` | c15d81ca0a678ba5 | Gates are policy data, not a hardcoded dict; `wording()` prose rewrites dropped |
+| `serve_di16do8_preparation.py` | `src/kicad_fusion/review/server.py` | 10f9e087c08fad6d | Follow-pointer mode takes an explicit pointer + verify callback; service name/prefixes/aliases are parameters |
+| `build_di16do8_delivery.py` | `src/kicad_fusion/review/build.py` | 2320638a2469e2d7 | Skeleton only: lock/staging/manifest/verify/publish. Dropped: F3Z/FLBR payload rebuild, QR identity, artwork verification, silkscreen/geometry audits (project-side evidence inputs instead) |
+| `combined_review.py` | `src/kicad_fusion/review/page.py` | ae9c09888f23c449 | Re-based on a template this repo owns (whole-line marker per `skills/design-review-page`); the source's surgical JS rewriting is not carried |
+| `review_build_checks.py` | `src/kicad_fusion/review/preflight.py` | fec236614c2e0343 | Record schema + `require_completed`; geometry verify stages unported (browser stages recorded `not_executed`, never faked) |
+| `di16do8_release_review.html` | `src/kicad_fusion/review/assets/release_review.html` | f152bd107ed3faf7 | Rewritten generic and data-driven; gates/checks/findings all render from the policy payload |
+| `review_download_guard.js` | `src/kicad_fusion/review/assets/download_guard.js` | 957e800be22adb9d | Verbatim except the service name, which the page injects |
+| `release_review.py` | `src/kicad_fusion/cli.py` (`review` subcommand) | 914bf0022a7dc003 | refresh/status/verify/serve split across the existing CLI; fixed port/pointer constants became policy values |
+
+Not ported (each is variant-specific machinery or non-stdlib geometry, expressible as
+policy-declared evidence): `review_identity.py` (QR stamp/decode), `build_payload`
+internals (Fusion pair reassembly, upload contract), `orientation_preview` and the
+artwork viewer JS chain, `board_crowding.py`/`board_land_clearance.py`/
+`component_model_review.py`/`oriented_body_silkscreen.py` (shapely), the XLSX
+preparation artifacts, and intake normalization against a second checkout.
+
+## Findings display assets and board viewer (review/ package, board section)
+
+The interactive findings display (board viewer + findings panel + labels +
+display controls) ports the sibling reviews' client machinery verbatim where it
+is geometry-agnostic; the two blobs it consumes (`DATA`, `FINDING_REVIEW`) are
+produced by this repo from the bound `.kicad_pcb` (`review/boarddata.py`) and
+from merged policy-declared findings (`review/page.py::merged_findings`).
+Recorded against the same working trees: `D:\Projects\wagniusMotion` at
+`ddb58acea21db21e4cb59e1578b9304694b221f6` (review tooling) and the source
+project at `7eec3d56` (viewer). First-16 sha256 of each source file:
+re-check with `sha256sum <path>`.
+
+| Source | Here | Source sha256 | Notes |
+|---|---|---|---|
+| `hardware/tools/board_findings.js` (wagniusMotion) | `src/kicad_fusion/review/assets/findings_display.js` | a8652dfb0a78efd6 | Counts/source summary fall back when a report has no counts block; overlay loops tolerate findings without pre-rendered `bodies`; measurement cells show "Location only" instead of NaN; a finding with no `side` (multi-layer routing opens) renders on both faces and labels "Both faces" |
+| `hardware/tools/board_findings.css` (wagniusMotion) | `src/kicad_fusion/review/assets/findings_display.css` | ef30a6675a6029d4 | `main` selectors scoped to `.board-grid` to avoid styling the page root |
+| `hardware/tools/board_finding_labels.js` (wagniusMotion) | `src/kicad_fusion/review/assets/findings_labels.js` | 3dac3468ac83f61e4 | Verbatim except header note |
+| `hardware/tools/board_display_controls.js` (wagniusMotion) | `src/kicad_fusion/review/assets/display_controls.js` | 10d1c77699a9d33fc | The board-workspace selector targets `#board-main` (the page's `<main>` is the document root) |
+| `hardware/tools/board_display_controls.css` (wagniusMotion) | `src/kicad_fusion/review/assets/display_controls.css` | 1513eed25da579101 | `main.board-review-layout` selectors extended with `#board-main` equivalents |
+| (source project) `hardware/tools/artwork_viewer.js` | `src/kicad_fusion/review/assets/board_viewer.js` | 309e1d7ee94572097 | Contract port: same ~20 DOM ids and the globals the findings modules wrap; layer labels say "Copper lands"; no EAGLE rendering logic |
+| (source project) `hardware/tools/artwork_viewer.html` | `src/kicad_fusion/review/assets/release_review.html` (DOM contract) | 7d8a5636bc25bc0b4 | Stage/overview/tooltip/pour-panel components-list structure embedded in the combined page; no template placeholders carried |
+
+Not carried from `board_findings.py`'s page path: `decorate()` string surgery
+(our combined template owns its DOM directly), the artwork download cards
+(the combined page's existing downloads block is the single download set), and
+the EAGLE-side `orientation_preview.render` producer (replaced by
+`review/boarddata.py`, a stdlib `.kicad_pcb` geometry producer with true
+rotated-pad corners and board-origin y-up coordinates).

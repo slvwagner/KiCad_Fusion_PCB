@@ -111,6 +111,12 @@ against an offer that no longer describes it.
 | Package | A manifest and checksums over every member; the archive must be byte-reproducible, with normalised timestamps and no temporary path leaking into a member or a label. |
 | After the build | The archive's own hash recorded in an acceptance record kept **outside** the frozen package — deliberately, so that checksumming the package cannot depend on a file inside it. |
 
+The packaged mechanism (`kfr review`) realizes this table as: per-review immutable
+`deliveries/<id>-<fingerprint>/` and `preparations/<id>-PREP-<fingerprint>/` folders with
+`manifest.json` over every member, `review-context.json` and `gate-status.json` as the
+preparation record, `release-workflow.json` as the protocol, and the policy-named pointer
+as the single mutable selector, replaced only byte-for-byte at the publish boundary.
+
 **A digest over a source index is not the digest of the build.** They are computed over different
 things at different moments, and substituting one for the other is a mistake that reads as a
 verification.

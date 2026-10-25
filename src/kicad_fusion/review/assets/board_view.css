@@ -1,0 +1,36 @@
+/* Board-view stage styles for the review page (dark theme of the combined page). */
+.board-view .toolbar{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+.board-view .toolbar label{display:flex;gap:.3rem;align-items:center;font-size:12px}
+.stage{position:relative;background:#060b09;border-radius:6px;overflow:hidden}
+#board{display:block;width:100%;height:min(70vh,760px);touch-action:none;cursor:grab}
+#board.dragging{cursor:grabbing}
+#board .hit{pointer-events:all;fill:transparent;stroke:none}
+#board .hit:hover{stroke:#ffb52e;stroke-width:.12}
+#board .reference{pointer-events:none;font-size:.65px;fill:#fff8d0;text-anchor:middle;font-family:monospace}
+#board .bodies rect{fill:#59b98a2e;stroke:#59b98a;stroke-width:.12}
+#board .bodies polygon{fill:none;stroke:#59b98a;stroke-width:.1;stroke-opacity:.5}
+#board .mask polygon{fill:#c8a24a66;stroke:#c8a24a;stroke-width:.08}
+#board .holes circle{fill:#000;stroke:#c8a24a;stroke-width:.1}
+#overview{position:absolute;right:8px;bottom:8px;width:95px;height:95px;background:#000;border:1px solid #8bb6a1;cursor:crosshair}
+#viewport{fill:#ffb52e22;stroke:#ffb52e;stroke-width:1;pointer-events:none}
+#tooltip{position:fixed;z-index:5;pointer-events:none;background:#102b23ee;color:white;padding:.6rem;border:1px solid #b9a56a;border-radius:6px;max-width:min(360px,90vw);white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+#tooltip[hidden]{display:none}
+#layers{display:flex;flex-wrap:wrap;gap:.3rem .8rem;border:1px solid #2c3a49;padding:.6rem;margin:.6rem 0}
+#layers label{white-space:nowrap;font-size:12px}
+#info{background:#16212d;padding:.65rem;min-height:5rem;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+#search{width:100%;padding:.5rem;margin:.6rem 0}
+#list{max-height:52vh;overflow:auto}
+#list table{border-collapse:collapse;width:100%;font-size:12px}
+#list td,#list th{padding:.35rem;text-align:left;border-bottom:1px solid #24313d;overflow-wrap:anywhere}
+#list th{position:sticky;top:0;background:#16212d}
+#list td button{font-size:12px}
+#count{font-size:12px}
+#pour-panel{border:1px solid #2c3a49;padding:.6rem;margin:.6rem 0;min-width:0}
+#pour-nets{display:flex;flex-wrap:wrap;gap:.4rem 1rem;margin:.5rem 0}
+#pour-nets label{white-space:nowrap;font-size:12px}
+.swatch{display:inline-block;width:.75rem;height:.75rem;margin-right:.25rem;border:1px solid #777}
+#pour-status{margin:.4rem 0 0;font-size:12px;overflow-wrap:anywhere}
+#board-face-controls label{display:flex;align-items:center;gap:5px;font-size:12px;color:#e7f5ef;white-space:nowrap}
+#board-face-controls input[type=range]{width:90px;min-width:60px}
+body>.note,#artwork-notes .note{background:#22303d;border:1px solid #3b5063;color:#c3d2de;padding:.7rem;border-radius:6px;font-size:13px}
+@media(max-width:820px){#board{height:65vh}#list{max-height:45vh}#overview{width:70px;height:70px}}

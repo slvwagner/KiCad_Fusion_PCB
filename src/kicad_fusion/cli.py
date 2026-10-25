@@ -607,6 +607,25 @@ def build_parser():
                          help='convert the schematic but not the board')
     convert.set_defaults(handler=_convert)
 
+    reviewing = subcommands.add_parser(
+        'review', help='build, verify and serve a hash-bound release review')
+    review_kinds = reviewing.add_subparsers(dest='review_kind', required=True)
+    for name, help_text in (('refresh', 'build the immutable delivery and publish the pointer'),
+                            ('status', 'report the current gate workflow'),
+                            ('verify', 're-check every pinned hash of the current review'),
+                            ('serve', 'serve the current review on loopback with the task queue')):
+        sub = review_kinds.add_parser(name, help=help_text)
+        sub.add_argument('--root', required=True, help='the review project root')
+        sub.add_argument('--source', default='review-source.json',
+                         help='the review source contract (default: review-source.json)')
+        if name == 'refresh':
+            sub.add_argument('--prepare-only', action='store_true',
+                             help='build and verify without publishing the pointer')
+        if name == 'serve':
+            sub.add_argument('--port', type=int, default=8770)
+            sub.add_argument('--mode', choices=('board', 'review'), default='review')
+        sub.set_defaults(handler=_review)
+
     packing = subcommands.add_parser(
         'fusion-pack',
         help='write a Fusion archive back, replacing only the schematic/board '
@@ -619,6 +638,106 @@ def build_parser():
     packing.set_defaults(handler=_fusion_pack)
 
     return parser
+
+
+def _review(args):
+    from .review import build as review_build
+    from .review import prepare as review_prepare
+    from .review import server as review_server
+    from .review import state as review_state
+    from .review.tasks import TaskStore
+
+    root = Path(args.root).resolve()
+    source = root / args.source
+    try:
+        cfg = review_build.load_source(root, source)
+        policy = review_build.load_policy(root, cfg)
+    except (OSError, ValueError, json.JSONDecodeError) as error:
+        print(json.dumps({'error': str(error)}), file=sys.stderr)
+        return 2
+    pointer_path = review_build.local(root, policy['pointer'])
+
+    if args.review_kind == 'refresh':
+        def runner(inputs, check):
+            mode = check.get('mode', 'manual')
+            board = Path(inputs['board']['path'])
+            if mode == 'fresh_drc':
+                import tempfile
+                with tempfile.TemporaryDirectory() as tmp:
+                    report = Path(tmp) / 'drc.json'
+                    code, out, err = gate.run_drc(board, report, refill_zones=True)
+                    if not report.is_file():
+                        raise ValueError('DRC report could not be written: ' + err.strip())
+                    counts = gate.parse_drc_report(report)
+                verdict = {'status': 'passed', 'finding': ''}
+                if counts['objects'] or counts['unconnected']:
+                    verdict = {'status': 'failed',
+                               'finding': f"{counts['unconnected']} unconnected, {counts['objects']} violation objects"}
+                return verdict
+            if mode == 'fresh_gate':
+                spec_rec = inputs.get('spec')
+                if spec_rec is None:
+                    raise ValueError('fresh_gate checks need a declared spec input role')
+                manifest, code = gate.run_gate(Path(spec_rec['path']))
+                status = 'passed' if code == 0 else ('not_verified' if code == 6 else 'failed')
+                return {'status': status, 'finding': '' if status == 'passed' else f'gate exit {code}'}
+            raise ValueError('No runner for check mode: ' + str(mode))
+        try:
+            result = review_build.build(root, args.source, publish=not args.prepare_only,
+                                        prepare=lambda r, c, p, pl, publish=False: review_prepare.build_preparation(
+                                            r, c, p, pl, publish=publish, runner=runner))
+        except (OSError, ValueError) as error:
+            print(json.dumps({'error': str(error)}), file=sys.stderr)
+            return 2
+        print(json.dumps(result, indent=2))
+        return 0
+
+    if not pointer_path.exists():
+        print(json.dumps({'error': 'no current review pointer; run kfr review refresh first'}),
+              file=sys.stderr)
+        return 2
+    pointer = json.loads(pointer_path.read_bytes())
+
+    if args.review_kind in ('status', 'verify'):
+        try:
+            review_build.verify_delivery(root, pointer)
+        except (OSError, ValueError) as error:
+            print(json.dumps({'error': str(error)}), file=sys.stderr)
+            return 2
+        prep = review_build.local(root, pointer['preparation'])
+        checks = json.loads((prep / 'gate-status.json').read_bytes())
+        workflow = review_state.describe(json.loads((prep / 'review-context.json').read_bytes()),
+                                         checks, policy.get('gates'))
+        if args.review_kind == 'status':
+            states = {c['status'] for c in checks}
+            code = 5 if states & {'failed', 'blocked'} else (6 if states & {'pending', 'not_verified'} else 0)
+            print(json.dumps(workflow, indent=2))
+            return code
+        report_file = prep / 'release-workflow.json'
+        if report_file.exists() and json.loads(report_file.read_bytes()) != workflow:
+            print(json.dumps({'error': 'release workflow differs from the current gate evidence'}),
+                  file=sys.stderr)
+            return 5
+        print(json.dumps({'passed': True, 'source_id': pointer.get('source_id'),
+                          'review_page': pointer['review_page']}, indent=2))
+        return 0
+
+    if args.review_kind == 'serve':
+        try:
+            files = review_server.FollowPointerFiles(
+                root, pointer_path, review_build.verify_delivery,
+                mode=args.mode, stale_prefixes=tuple(policy.get('stale_prefixes', ('releases/preparations/',))),
+                alias_names=tuple(policy.get('alias_names', ('review.html', 'board-review.html'))))
+        except (OSError, ValueError) as error:
+            print(json.dumps({'error': str(error)}), file=sys.stderr)
+            return 2
+        store = TaskStore(root / '.tools/review/tasks.sqlite3')
+        with review_server.make_server(files, args.port, store) as server:
+            print(json.dumps({'url': f'http://127.0.0.1:{server.server_port}/', **files.health}),
+                  flush=True)
+            server.serve_forever()
+        return 0
+    return 2
 
 
 def _fusion_pack(args):
