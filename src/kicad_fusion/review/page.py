@@ -14,11 +14,18 @@ ASSETS = Path(__file__).resolve().parent / 'assets'
 MODEL_MARKER = '/*__MODEL_LINE__*/'
 GUARD_MARKER = '/*__GUARD_LINE__*/'
 DOWNLOADS_MARKER = '/*__DOWNLOADS_LINE__*/'
+VIEWS3D_MARKER = '/*__VIEWS3D_LINE__*/'
 BOARD_CSS_MARKER = '/*__BOARD_CSS_LINE__*/'
 BOARD_BLOBS_MARKER = '/*__BOARD_BLOBS_LINE__*/'
 BOARD_ASSETS_MARKER = '/*__BOARD_ASSETS_LINE__*/'
 BOARD_ASSET_FILES = ('board_viewer.js', 'findings_display.js', 'findings_labels.js', 'display_controls.js')
 BOARD_CSS_FILES = ('board_view.css', 'findings_display.css', 'display_controls.css')
+# Vendored three.js runtime for the interactive GLB view; sources, hashes and
+# the reason for pinning r147 (last UMD release) live in viewer3d/SOURCES.json.
+# Order matters: the loader and controls attach to the global THREE.
+VIEWER3D_ASSET_FILES = ('viewer3d/three.min.js', 'viewer3d/GLTFLoader.js',
+                        'viewer3d/BufferGeometryUtils.js', 'viewer3d/OrbitControls.js',
+                        'viewer3d/viewer3d.js')
 
 
 def _load(name):
@@ -75,8 +82,58 @@ def downloads_with_href(root, prep, downloads):
     return rows
 
 
+def _views3d_html(views3d):
+    """Literal links/images for engine 3D evidence, plus the live model viewer.
+
+    Like downloads, every view file must appear as a literal ``src``/``href``
+    so the serving guard's link crawl hash-binds it; the switcher toggles the
+    ``hidden`` attribute of already-present tags rather than fetching.  The
+    GLB model gets a literal ``<a download>`` for the same reason -- that link
+    is also the URL the viewer fetches, so the crawled byte and the rendered
+    model can never diverge.
+    """
+    views3d = views3d or {}
+    views = views3d.get('views') or []
+    model = views3d.get('model')
+    if not views and not model:
+        return ''
+    out = []
+    if model:
+        out.append(
+            '<div id="views3d-live" data-model="%s">'
+            '<p id="views3d-live-buttons"><button type="button" data-v3dlive="iso-top">Isometric, top</button> '
+            '<button type="button" data-v3dlive="top">Top</button> '
+            '<button type="button" data-v3dlive="iso-bottom">Isometric, bottom</button> '
+            '<button type="button" data-v3dlive="bottom">Bottom</button></p>'
+            '<div id="views3d-canvas"></div>'
+            '<p class="muted">Drag to rotate, wheel to zoom, right-drag to pan. '
+            'Interactive model: <a download href="%s" data-sha256="%s">%s</a> '
+            '(GLB exported by the engine from the model-injected derived board, hash-checked like downloads). '
+            'The live view loads through the review server; from file:// download the GLB and open it '
+            'in any glTF viewer. %s</p></div>'
+            % (_esc(model['href']), _esc(model['href']), _esc(model['sha256']),
+               _esc(model['name']), _esc(model['note'])))
+        for name in VIEWER3D_ASSET_FILES:
+            out.append('<script>' + _load(name) + '</script>')
+    if views:
+        note = ('<p class="muted">Engine-rendered views of the bound board, hash-checked like downloads. '
+                'Component bodies appear only where the bound footprints carry 3D models.</p>')
+        buttons = '<p id="views3d-buttons">' + ''.join(
+            '<button type="button" data-v3d="%s">%s</button> ' % (_esc(v['id']), _esc(v['label']))
+            for v in views) + '</p>'
+        imgs = ''.join(
+            '<img data-v3d="%s" src="%s" alt="Rendered board view: %s"%s data-sha256="%s" loading="lazy">'
+            % (_esc(v['id']), _esc(v['href']), _esc(v['label']),
+               '' if i == 0 else ' hidden', _esc(v['sha256']))
+            for i, v in enumerate(views))
+        out.append(note + buttons + '<div id="views3d-frame">' + imgs + '</div>')
+    return ''.join(out)
+
+
 def payload(root, prep, source, workflow, checks, findings, missing_inputs, downloads,
-            board=None, findings_review=None):
+            board=None, findings_review=None, views3d=None):
+    if isinstance(views3d, (list, tuple)):
+        views3d = {'views': list(views3d), 'model': None}
     return {
         'schema_version': 1,
         'title': source.get('title') or ('Release review — ' + source['review_id']),
@@ -88,6 +145,7 @@ def payload(root, prep, source, workflow, checks, findings, missing_inputs, down
         'findings': findings,
         'previous_choices': None,
         'downloads': downloads_with_href(root, prep, downloads),
+        'views3d': views3d or {'views': [], 'model': None},
         'source': {'review_id': source['review_id'], 'kind': source['kind'],
                    'fingerprint': source.get('fingerprint', '')},
         'service': source.get('service', 'review-server'),
@@ -98,7 +156,7 @@ def payload(root, prep, source, workflow, checks, findings, missing_inputs, down
 
 def write(root, prep, data, alias_names=()):
     template = _load('release_review.html')
-    for marker in (MODEL_MARKER, GUARD_MARKER, DOWNLOADS_MARKER,
+    for marker in (MODEL_MARKER, GUARD_MARKER, DOWNLOADS_MARKER, VIEWS3D_MARKER,
                    BOARD_CSS_MARKER, BOARD_BLOBS_MARKER, BOARD_ASSETS_MARKER):
         if template.count(marker) != 1:
             raise ValueError('Review template lost or duplicated a whole-line marker: ' + marker)
@@ -119,9 +177,10 @@ def write(root, prep, data, alias_names=()):
             .replace(BOARD_CSS_MARKER, css_lines)
             .replace(BOARD_BLOBS_MARKER, blobs_lines)
             .replace(BOARD_ASSETS_MARKER, assets_lines)
-            .replace(DOWNLOADS_MARKER, _downloads_html(data['downloads'])))
+            .replace(DOWNLOADS_MARKER, _downloads_html(data['downloads']))
+            .replace(VIEWS3D_MARKER, _views3d_html(data.get('views3d') or {})))
     for marker in (MODEL_MARKER, BOARD_CSS_MARKER, BOARD_BLOBS_MARKER,
-                   BOARD_ASSETS_MARKER, DOWNLOADS_MARKER):
+                   BOARD_ASSETS_MARKER, DOWNLOADS_MARKER, VIEWS3D_MARKER):
         if page.count(marker):
             raise ValueError('A template marker survived substitution: ' + marker)
     guard = _load('download_guard.js')

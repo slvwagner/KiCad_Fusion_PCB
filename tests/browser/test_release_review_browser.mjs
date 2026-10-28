@@ -18,7 +18,7 @@ const opt = (flag, dflt = null) => {
 };
 const url = process.argv[2];
 assert.ok(url && url.startsWith('http://127.0.0.1:'), 'expected a loopback review URL');
-const expect = {gates: opt('--gates'), checks: opt('--checks'), downloads: opt('--downloads')};
+const expect = {gates: opt('--gates'), checks: opt('--checks'), downloads: opt('--downloads'), viewer: opt('--viewer')};
 
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const folder = path.resolve('.tools/release-review-browser');
@@ -67,16 +67,26 @@ try {
     if (r.result.value > 0) break;
     await sleep(100);
   }
+  if (expect.viewer != null) {
+    // The viewer boots only after the GLB round-trip; wait on content, never a timer.
+    for (let i = 0; i < 300; i++) {
+      const r = await send('Runtime.evaluate', {returnByValue: true,
+        expression: "document.querySelectorAll('#views3d-canvas canvas').length && !document.querySelector('#views3d-canvas .muted')"});
+      if (r.result.value) break;
+      await sleep(100);
+    }
+  }
   const probe = await send('Runtime.evaluate', {returnByValue: true, expression: `JSON.stringify({
     gates: document.querySelectorAll('.gate').length,
     checks: document.querySelectorAll('input[data-check]').length,
     downloads: document.querySelectorAll('a[download]').length,
+    viewer: document.querySelectorAll('#views3d-canvas canvas').length,
     health: document.querySelector('#badges') ? document.querySelector('#badges').children.length : 0,
     iframes: document.querySelectorAll('iframe').length,
   })`});
   const drawn = JSON.parse(probe.result.value);
   assert.equal(errors.length, 0, 'page threw: ' + errors.join('; '));
-  for (const k of ['gates', 'checks', 'downloads']) {
+  for (const k of ['gates', 'checks', 'downloads', 'viewer']) {
     if (expect[k] != null) assert.equal(drawn[k], expect[k], k + ' count');
   }
   assert.equal(drawn.iframes, 0, 'the page must never embed another page');

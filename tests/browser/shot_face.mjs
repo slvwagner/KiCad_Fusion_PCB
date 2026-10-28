@@ -31,7 +31,7 @@ try {
   await send('Page.navigate', {url});
   for (let i = 0; i < 100; i++) { if (await eval_("typeof DATA!=='undefined'&&!!DATA&&!!document.getElementById('bottom')")) break; await sleep(100); }
   for (let i = 0; i < 50; i++) { if (await eval_("typeof selectAllFindings==='function'||document.querySelectorAll('.finding-row').length")) break; await sleep(100); }
-  await eval_(face ? `document.getElementById('${face}').click()` : '1');
+  await eval_(face ? (face === 'scroll-views3d' ? "document.getElementById('views3d-view').scrollIntoView()" : face.startsWith('v3d-') ? `document.querySelector('button[data-v3d="${face.slice(4)}"]').click(),document.getElementById('views3d-view').scrollIntoView()` : `document.getElementById('${face}').click()`) : '1');
   await sleep(300);
   const probe = await eval_(`JSON.stringify({markers: document.querySelectorAll('[data-finding-marker]').length, leaders: document.querySelectorAll('[data-finding-leader]').length, side: side, sel: selectedFindings.size, rows: (typeof matchingFindings==='function'?matchingFindings().length:-1), f0: JSON.stringify((FINDING_REVIEW.findings[0]||{}).bounds), onFace: (typeof onFindingFace==='function'?onFindingFace(FINDING_REVIEW.findings[0],side):'n/a'), ctm: JSON.stringify(projection.getScreenCTM())})`);
   const shot = await send('Page.captureScreenshot', {format: 'png'});

@@ -84,6 +84,49 @@ def _findings_reports(root, prep, context_inputs, policy, board_sha256):
     return names
 
 
+def _views3d_files(root, prep, context_inputs, policy, board_sha256):
+    """Engine 3D evidence, a policy-declared input: rendered views plus the GLB model.
+
+    Views are rendered once by the engine (``pcb render`` output is not byte
+    deterministic) and then bound by hash, exactly like findings: the role's
+    JSON lists each view with its root-relative path and sha256, and this
+    re-checks every byte before the page may link it.  An optional ``model``
+    entry carries the engine's GLB export for the interactive viewer and is
+    re-checked the same way: a moved byte cancels the build, never the page.
+    Returns ``{'views': [...], 'model': {...} | None}``.
+    """
+    role = policy.get('page', {}).get('views3d_role')
+    if not role:
+        return {'views': [], 'model': None}
+    rec = context_inputs.get(role)
+    if rec is None:
+        raise ValueError('views3d role not among the declared inputs: ' + role)
+    doc = json.loads(Path(rec['path']).read_bytes())
+    if doc.get('schema_version') != 1:
+        raise ValueError('views3d input declares no schema_version 1: ' + rec['path'])
+    if doc.get('board_sha256') != board_sha256:
+        raise ValueError('views3d views belong to another board: ' + rec['path'])
+    depth = len(prep.relative_to(root).parts)
+    views = []
+    for v in doc.get('views', []):
+        path = (root / v['path']).resolve()
+        path.relative_to(root)
+        if hashlib.sha256(path.read_bytes()).hexdigest() != v.get('sha256'):
+            raise ValueError('views3d file hash moved: ' + v['path'])
+        views.append({'id': v['id'], 'label': v.get('label', v['id']),
+                      'sha256': v['sha256'], 'href': ('../' * depth) + v['path']})
+    model = None
+    m = doc.get('model')
+    if m is not None:
+        path = (root / m['path']).resolve()
+        path.relative_to(root)
+        if hashlib.sha256(path.read_bytes()).hexdigest() != m.get('sha256'):
+            raise ValueError('views3d model hash moved: ' + m['path'])
+        model = {'sha256': m['sha256'], 'href': ('../' * depth) + m['path'],
+                 'name': Path(m['path']).name, 'note': m.get('note', '')}
+    return {'views': views, 'model': model}
+
+
 def build_preparation(root, context_path, policy, payload, publish=False, runner=None):
     root = Path(root).resolve()
     context = json.loads(Path(context_path).read_bytes())
@@ -114,6 +157,7 @@ def build_preparation(root, context_path, policy, payload, publish=False, runner
         from . import boarddata
         board_blob = boarddata.board_view_blob(Path(board_path))
     findings_review = page_mod.merged_findings(findings, board_sha)
+    views3d = _views3d_files(root, prep, context_inputs, policy, board_sha)
     if board_blob is not None and findings_review is not None:
         ox, oy = board_blob['origin']
         for f in findings_review['findings']:
@@ -135,7 +179,8 @@ def build_preparation(root, context_path, policy, payload, publish=False, runner
         remaining_integration=context.get('remaining_integration', []))
     data = page_mod.payload(root, prep, source, workflow, checks, findings,
                             context.get('missing_inputs', []), downloads,
-                            board=board_blob, findings_review=findings_review)
+                            board=board_blob, findings_review=findings_review,
+                            views3d=views3d)
     page_mod.write(root, prep, data, alias_names=alias_names)
     layout = policy.get('page', {}).get('layout', 'combined')
     if layout != 'combined' and 'board-review.html' not in alias_names:

@@ -125,6 +125,16 @@ controls). Findings `bounds` are authored in board coordinates and normalized in
 `prepare.py`; findings without pre-rendered overlay geometry render as
 location markers, never as fabricated measurements; findings without a single
 face (multi-layer opens) badge on both faces and label "Both faces".
+The page also embeds engine-rendered 3D views as a `views3d` evidence input
+(`pcb render` bytes are not deterministic, so the generator hash-pins them
+like findings; the preparation re-checks every byte it links). Component 3D
+bodies appear only where bound footprints carry models. The same evidence
+input may carry a `model` entry: the engine's GLB export, hash-pinned like
+the renders and shown in an interactive viewer (vendored three.js r147 UMD,
+pinned in `assets/viewer3d/SOURCES.json`) beside the static renders. Model
+scope is board body, components, mask, silk and pads: the writer emits one
+node per copper polygon, so a full-copper export measured 91–152 MB and is
+unusable in a browser; copper is covered by the 2D board view and renders.
 Findings *generators* (net
 names, routing detours, connection contacts) are the next phase; they become
 policy-declared `generate_findings` roles once ported.

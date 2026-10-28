@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "note": "Vendored third-party assets for the interactive 3D view. Bytes are pinned here so a changed upstream file can never ride silently into a review page; re-fetch only deliberately and update every hash.",
+  "license": "MIT (see LICENSE)",
+  "upstream": "https://github.com/mrdoob/three.js",
+  "tag": "r147",
+  "reason_pinned": "r147 is the last release shipping UMD builds (build/three.min.js and examples/js/*); later releases are ES-module only, and a module graph cannot be inlined into a self-contained page reliably from file://.",
+  "files": {
+    "three.min.js": {
+      "source": "https://cdn.jsdelivr.net/gh/mrdoob/three.js@r147/build/three.min.js",
+      "sha256": "f34446bf875b5fb0dcd93819ffe1d9e182d46634ee855f5d904c6c4ac7cdbc95"
+    },
+    "GLTFLoader.js": {
+      "source": "https://cdn.jsdelivr.net/gh/mrdoob/three.js@r147/examples/js/loaders/GLTFLoader.js",
+      "sha256": "b2edda923572c73e6b30b139756d182c87e2c34d022845c6e067a9a0a9544e01"
+    },
+    "OrbitControls.js": {
+      "source": "https://cdn.jsdelivr.net/gh/mrdoob/three.js@r147/examples/js/controls/OrbitControls.js",
+      "sha256": "b4c6e53f98538535b11fd6655627d47fb5877b3ad972568bff0a7026c4b6d5c4"
+    },
+    "BufferGeometryUtils.js": {
+      "source": "https://cdn.jsdelivr.net/gh/mrdoob/three.js@r147/examples/js/utils/BufferGeometryUtils.js",
+      "sha256": "4067811f8e298eab9c49c981f3f3b7db322df21ad523b6b2c26488158cc0cb24"
+    },
+    "LICENSE": {
+      "source": "https://cdn.jsdelivr.net/gh/mrdoob/three.js@r147/LICENSE",
+      "sha256": "fbf3943930dacbf56aabb8dc5d816440bd16aa6f4cc78ddbdf12106ee1807832"
+    }
+  }
+}
