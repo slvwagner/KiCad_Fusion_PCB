@@ -748,3 +748,30 @@ endpoint distances.
 
 Re-check: place two collinear, disjoint tracks on one line and require "not intersecting"; then
 cross them and require "intersecting".
+
+## 3D model placement: rotation is clockwise-positive, offset y is negated
+
+Calibrating a manufacturer STEP onto a converted footprint needed exact laws,
+not the conventions one assumes.  Measured on 10.0.6 by building probe boards
+(one footprint, known transform), exporting GLB and composing the glTF node
+transforms back against the STEP's native bounding boxes:
+
+- The footprint `(at x y THETA)` rotation applies **clockwise** in board
+  coordinates: file 90 maps local (x,y) to (y,-x) at the anchor, file 270 and
+  file -90 are the same transform.  Math-positive (CCW) reasoning mirrors the
+  result along the anchor axis; it is invisible on rotation-symmetric bodies,
+  so it survives until a long edge connector goes on sideways.
+- Inside `(model ...)`, `(rotate xyz)` applies about the model's own origin
+  first, then `(offset xyz)` shifts in the footprint frame.  Offset x and z
+  apply as written; **offset y is negated** (write -9.9 to move +9.9).
+- Board axes in engine glTF exports: glb-x = board x, glb-z = board y,
+  glb-y is up; units are metres; the top surface of a 1.6 mm board sits at
+  +1.595 mm; mesh coordinates are native (metres) under identity child nodes
+  while references carry the placement in their TRS.
+
+With those laws a calibrated transform is verifiable to 0.01 mm against the
+footprint's silk/fab body box through an actual export, no eyeballing.
+
+Re-check: build a one-footprint probe board with a markedly asymmetric model
+at rotations 0/90/180/270, `kicad-cli pcb export glb` it, and require the
+composed node-chain bounding boxes to land where the clockwise law predicts.
