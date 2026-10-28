@@ -49,13 +49,73 @@
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0b1117);
-  scene.add(new THREE.AmbientLight(0xffffff, 0.6));
-  const key = new THREE.DirectionalLight(0xffffff, 0.9);
-  key.position.set(1, 2, 3);
-  scene.add(key);
-  const fill = new THREE.DirectionalLight(0xffffff, 0.45);
-  fill.position.set(-2, -1, -3);
-  scene.add(fill);
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+
+  /* Even top/bottom illumination: the board reads identically from both
+   * faces.  Sources: a hemisphere pair with matched sky/ground, one
+   * directional from straight above and a mirrored one from straight below
+   * (positions re-anchored to the model bounds after load), plus an
+   * image-based environment built procedurally -- a neutral room with two
+   * large matched emitter panels overhead and underneath -- so the solder
+   * mask, pads and connector shells get soft PBR response instead of bare
+   * diffuse.  No extra vendored asset: PMREMGenerator is core three.js. */
+  const hemi = new THREE.HemisphereLight(0xd6dde4, 0xd6dde4, 0.5);
+  scene.add(hemi);
+  const key = new THREE.DirectionalLight(0xffffff, 0.85);
+  scene.add(key, key.target = new THREE.Object3D());
+  const lamp = new THREE.DirectionalLight(0xffffff, 0.85);
+  scene.add(lamp, lamp.target = new THREE.Object3D());
+  const CARD_R = new THREE.DirectionalLight(0xf2f6ff, 0.22);
+  CARD_R.position.set(6, 3, -4);
+  scene.add(CARD_R);
+  const CARD_L = new THREE.DirectionalLight(0xfff2e2, 0.22);
+  CARD_L.position.set(-6, 3, 4);
+  scene.add(CARD_L);
+
+  const buildEnv = () => {
+    const env = new THREE.Scene();
+    env.add(new THREE.Mesh(new THREE.BoxGeometry(40, 40, 40),
+      new THREE.MeshBasicMaterial({ color: 0x2a313b, side: THREE.BackSide })));
+    const panel = (w, h, color, intensity, px, py, pz) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({
+        color: new THREE.Color(color).multiplyScalar(intensity), side: THREE.DoubleSide,
+      }));
+      m.position.set(px, py, pz);
+      m.lookAt(0, 0, 0);
+      env.add(m);
+    };
+    panel(18, 18, 0xffffff, 2.6, 0, 10, 0);    // overhead dome
+    panel(18, 18, 0xffffff, 2.6, 0, -10, 0);   // mirrored underlight
+    panel(9, 5, 0xf2f6ff, 1.0, 9, 4, -6);      // soft side cards for shape
+    panel(9, 5, 0xfff2e2, 1.0, -9, 4, 6);
+    return env;
+  };
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(buildEnv(), 0.04).texture;
+
+  const LIGHTS = {
+    studio: { exposure: 0.95, hemi: 0.4, key: 0.7, lamp: 0.7, env: 1.0 },
+    bright: { exposure: 1.25, hemi: 0.65, key: 0.9, lamp: 0.9, env: 1.15 },
+    dusk: { exposure: 0.7, hemi: 0.12, hemiSky: 0x2c3a52, key: 0.3, keyColor: 0xffd9a8,
+            lamp: 0.5, lampColor: 0x9fb8ff, env: 0.45 },
+  };
+  const applyLight = (name) => {
+    const p = LIGHTS[name] || LIGHTS.studio;
+    renderer.toneMappingExposure = p.exposure;
+    hemi.intensity = p.hemi;
+    hemi.color.set(p.hemiSky || 0xd6dde4);
+    hemi.groundColor.set(p.hemiSky || 0xd6dde4);
+    key.intensity = p.key;
+    key.color.set(p.keyColor || 0xffffff);
+    lamp.intensity = p.lamp;
+    lamp.color.set(p.lampColor || 0xffffff);
+    scene.traverse((o) => {
+      if (o.isMesh && o.material && 'envMapIntensity' in o.material) {
+        o.material.envMapIntensity = p.env;
+      }
+    });
+  };
   const camera = new THREE.PerspectiveCamera(40, 2, 0.1, 5000);
   const controls = new THREE.OrbitControls(camera, renderer.domElement);
 
@@ -79,8 +139,12 @@
   if (buttons) {
     buttons.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-v3dlive]');
-      if (!b || !presets[b.dataset.v3dlive]) return;
-      place(presets[b.dataset.v3dlive][0], presets[b.dataset.v3dlive][1]);
+      if (b && presets[b.dataset.v3dlive]) {
+        place(presets[b.dataset.v3dlive][0], presets[b.dataset.v3dlive][1]);
+        return;
+      }
+      const l = e.target.closest('button[data-v3dlight]');
+      if (l && LIGHTS[l.dataset.v3dlight]) applyLight(l.dataset.v3dlight);
     });
   }
 
@@ -88,6 +152,42 @@
    * that is tens of thousands of draw calls.  The geometry is static, so
    * flatten world transforms into the vertices and merge per material +
    * attribute signature.  Any merge failure keeps the unmerged scene. */
+  /* The engine's GLB tags the FR4 core (and other neutral grays) as
+   * metalness 1.0 -- under an environment map that turns the board into a
+   * chrome slab and the blended green mask over it washes out white.
+   * Near-neutral colours cannot be metal here (gold/copper pads ARE
+   * metallic and stay), so reset them to dielectric for display only; the
+   * bound GLB bytes are untouched. */
+  const dielectrize = () => {
+    scene.traverse((o) => {
+      if (!o.isMesh || !o.material || !('metalness' in o.material)) return;
+      const c = o.material.color;
+      const chroma = Math.max(Math.abs(c.r - c.g), Math.abs(c.g - c.b), Math.abs(c.r - c.b));
+      if (chroma < 0.12 && o.material.metalness > 0.5) {
+        o.material.metalness = 0.05;
+        o.material.roughness = Math.max(o.material.roughness, 0.8);
+      }
+    });
+  };
+
+  /* The exported GLB carries TWO translucent mask sheet materials on each
+   * face: one green, one olive-khaki (the source design's appearance
+   * heritage), khaki nearly opaque at 0.98 and winning the blend — the
+   * engine renders the same stackup green, so the page's 3D evidences
+   * disagreed.  For display, retint every large-area translucent, non-white
+   * sheet material to the stackup green; silk ink stays white. */
+  const tintMask = () => {
+    scene.traverse((o) => {
+      if (!o.isMesh || !o.material || !o.material.transparent) return;
+      const c = o.material.color;
+      if (c.r > 0.8 && c.g > 0.8 && c.b > 0.8) return;  // silkscreen ink
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      const bb = o.geometry.boundingBox;
+      const area = (bb.max.x - bb.min.x) * (bb.max.z - bb.min.z);
+      if (area > 0.003) o.material.color.setRGB(0.033, 0.165, 0.085);  // >~55x55mm sheet
+    });
+  };
+
   const mergeStatic = (root) => {
     if (!THREE.BufferGeometryUtils || !THREE.BufferGeometryUtils.mergeGeometries) return null;
     try {
@@ -120,13 +220,21 @@
     loading.remove();
     scene.add(gltf.scene);
     const shown = mergeStatic(gltf.scene) || gltf.scene;
+    dielectrize();
+    tintMask();
+    window.views3d = { scene, camera, shown, renderer };  // probe handle for tests
     const box = new THREE.Box3().setFromObject(shown);
     const size = box.getSize(new THREE.Vector3());
     center = box.getCenter(new THREE.Vector3());
     radius = Math.max(size.x, size.y, size.z, 0.001);
+    key.position.set(center.x + radius * 0.2, center.y + radius * 2.4, center.z);
+    key.target.position.copy(center);
+    lamp.position.set(center.x - radius * 0.2, center.y - radius * 2.4, center.z);
+    lamp.target.position.copy(center);
     camera.near = radius / 500;
     camera.far = radius * 20;
     camera.updateProjectionMatrix();
+    applyLight('studio');
     place(presets['iso-top'][0], presets['iso-top'][1]);
   }, undefined, (err) => {
     loading.textContent = '';
