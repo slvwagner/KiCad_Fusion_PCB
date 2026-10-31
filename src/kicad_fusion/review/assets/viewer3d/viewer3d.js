@@ -188,8 +188,39 @@
     });
   };
 
+  /* Pin the transparent draw order.  The engine's silkscreen items sit
+   * above the mask sheets, but three.js sorts transparent meshes per object
+   * by view depth, and the full-face mask sheet's sorting origin can sit
+   * nearer the camera than a silk item's, so the 0.83-coverage mask composites
+   * over the silk and nearly erases it (measured 2026-10-30: the silk layer
+   * renders complete when isolated, and is covered in the full scene --
+   * tests/browser/probe_silk_iso.mjs).  Display-only: any flat translucent
+   * white sheet is silk ink, any large translucent coloured sheet is mask;
+   * mask renders before silk.  The bound GLB bytes are untouched. */
+  const orderLayers = () => {
+    scene.traverse((o) => {
+      if (!o.isMesh || !o.material || !o.material.transparent) return;
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      const bb = o.geometry.boundingBox;
+      if (bb.max.y - bb.min.y > 0.0002) return;  // not a flat sheet
+      const c = o.material.color;
+      if (c.r > 0.9 && c.g > 0.9 && c.b > 0.9) {
+        o.renderOrder = 2;                                    // silk ink
+      } else if ((bb.max.x - bb.min.x) * (bb.max.z - bb.min.z) > 0.003) {
+        o.renderOrder = 1;                                    // mask sheet
+      }
+    });
+  };
+
   const mergeStatic = (root) => {
-    if (!THREE.BufferGeometryUtils || !THREE.BufferGeometryUtils.mergeGeometries) return null;
+    /* r147 (the pinned runtime) exposes mergeBufferGeometries; the
+     * mergeGeometries name is an r151+ rename -- measured 2026-10-30: the
+     * r147 call was missing, so the merge silently bailed and the viewer
+     * rendered ~50k draw calls unmerged. Accept both names. */
+    const mergeFn = THREE.BufferGeometryUtils
+      && (THREE.BufferGeometryUtils.mergeGeometries
+          || THREE.BufferGeometryUtils.mergeBufferGeometries);
+    if (!mergeFn) return null;
     try {
       root.updateMatrixWorld(true);
       scene.remove(root);
@@ -205,7 +236,7 @@
       const merged = new THREE.Group();
       buckets.forEach((b) => {
         const g = b.geoms.length === 1 ? b.geoms[0]
-          : THREE.BufferGeometryUtils.mergeGeometries(b.geoms, false);
+          : mergeFn(b.geoms, false);
         if (g) merged.add(new THREE.Mesh(g, b.material));
       });
       scene.add(merged);
@@ -222,7 +253,8 @@
     const shown = mergeStatic(gltf.scene) || gltf.scene;
     dielectrize();
     tintMask();
-    window.views3d = { scene, camera, shown, renderer };  // probe handle for tests
+    orderLayers();
+    window.views3d = { scene, camera, shown, renderer, controls };  // probe handle for tests
     const box = new THREE.Box3().setFromObject(shown);
     const size = box.getSize(new THREE.Vector3());
     center = box.getCenter(new THREE.Vector3());

@@ -5,7 +5,17 @@
 (()=>{
  if(!/^https?:$/.test(location.protocol))return;
  const notice=document.createElement('aside');notice.id='review-download-status';notice.hidden=true;notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
- const message=document.createElement('span'),latest=document.createElement('a');latest.id='open-current-review';latest.href='/';latest.textContent='Open current review';latest.target='_top';notice.append(message,document.createTextNode(' '),latest);document.body.prepend(notice);
+ const message=document.createElement('span'),latest=document.createElement('a');latest.id='open-current-review';latest.href='/';latest.textContent='Open current review';latest.target='_top';
+ /* The recovery link must not reuse a cached answer for '/' itself: one stale
+    entry (e.g. left by a plain file server that once served a 200 at '/')
+    turns the recovery into a loop -- the click resolves locally, the guard
+    re-evaluates the same address, claims superseded again.  A fresh query
+    string is a distinct URL, so the navigation always reaches the server,
+    and the server's 302 carries the browser to the published current review.
+    Measured 2026-10-31 (probe_superseded.mjs). */
+ const openCurrent=()=>{location.href='/?open='+(Date.now()&0x7fffffff);};
+ latest.addEventListener('click',event=>{if(!event.defaultPrevented){event.preventDefault();openCurrent();}});
+ notice.append(message,document.createTextNode(' '),latest);document.body.prepend(notice);
  let busy=false,allow=null;
  function show(text,state){notice.hidden=false;message.textContent=text;notice.dataset.state=state;}
  async function current(){

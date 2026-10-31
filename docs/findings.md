@@ -775,3 +775,123 @@ footprint's silk/fab body box through an actual export, no eyeballing.
 Re-check: build a one-footprint probe board with a markedly asymmetric model
 at rotations 0/90/180/270, `kicad-cli pcb export glb` it, and require the
 composed node-chain bounding boxes to land where the clockwise law predicts.
+
+## An OCCT STEP assembly keeps colour only on its component reference labels
+
+Writing a colour-carrying STEP out of XCAF has four traps, each found by a
+two-box repro (two solids, red/blue, written and `grep`-ed for `COLOUR_RGB`)
+before touching real models (2026-10-31, cutting Fusion-exported component
+bodies into the placement trial):
+
+- **Colours must sit on the component *reference* labels** (via
+  `GetComponents` on the assembly root). The same colours set on the referred
+  shape labels are dropped **silently** by `STEPCAFControl_Writer`: a
+  multi-component assembly writes with zero `COLOUR_RGB` entities and no
+  error. A one-component assembly degenerates to the plain-shape path and
+  keeps them -- which is how a single-solid file can look fine while every
+  multi-solid one loses colour.
+- `ShapeTool.NewShape()` labels are **not registered free shapes**: an
+  assembly built only on one writes a valid but **empty** file (a few dozen
+  entities, no geometry). Build the compound with `BRep_Builder` first and
+  take the root from `AddShape(comp, True)`.
+- `AddShape(comp, True)` **already creates one component per compound
+  sub-shape**; calling `AddComponent` on top doubles them (26 vs 13
+  measured). Components follow compound sub-shape order but match them to
+  parts by `IsSame` rather than trusting order.
+- `Quantity_Color(..., TOC_sRGB)` darkens on the store round trip (sRGB
+  `35654d` read back as `092113`); `TOC_RGB` stores the raw channels, so the
+  hex written into any accompanying record is what the file carries.
+
+The same measure answered a rendering question: the source Fusion export
+carries **no colour at all** on 7 of 8 extracted component products (probed
+at product, solid and face level), so `kicad-cli pcb export glb` renders
+those bodies white. Colours must be *assigned* at extraction time; a sensible
+default is two-tone (largest-volume solid = dark body, everything else =
+metal) plus a lid rule (a solid covering ≥80% of the body footprint within
+0.15 of the family top is a lid, not a lead -- measured on a BGA whose
+full-area top plate had the highest volume share that still read white).
+Under the review page's studio lighting (irradiance ~2.3× an unlit PBR
+scene) an 0.2-albedo body renders near-white (`sRGB ~200`), so body values
+need calibrating against *rendered pixels*, not hex intent.
+
+Re-check:
+
+```bash
+python <trial>/review/import_fusion_step.py extract <fusion-board-3d.step>
+grep -c COLOUR_RGB <trial>/review/models3d/fusion/*.step   # 7 or 8 files, >=4 each
+python <trial>/review/import_fusion_step.py recolor <any-uncoloured.step> x <out.step>
+```
+
+and, for the repro itself: write the two-box assembly with colours on
+referred vs reference labels and count `COLOUR_RGB` in the bytes (0 vs 4).
+
+## three.js r147 calls it `mergeBufferGeometries`, not `mergeGeometries`
+
+The vendored runtime is pinned at **r147 (last UMD)**, where the merge
+function is `mergeBufferGeometries`; the `mergeGeometries` name is an r151+
+rename. A merge guard written for the modern name therefore fails its
+precondition, returns, and the viewer **silently renders ~50k unmerged draw
+calls** -- the page still works, just slower, so nothing appears wrong. A
+merge utility that *accepts either name* stays correct across a runtime
+bump; a merge failure must never be silent in both directions at once.
+
+Re-check:
+
+```bash
+grep -o 'mergeBufferGeometries\|mergeGeometries' \
+  src/kicad_fusion/review/assets/viewer3d/BufferGeometryUtils.js | sort -u
+```
+
+## The glTF mask paints silkscreen out unless transparents are pinned to draw orders
+
+The engine's GLB carries silkscreen as 1,650 **isolated-white translucent**
+meshes that render complete when isolated, and are **erased in the full
+scene**: three.js sorts transparent meshes per object by view depth, and a
+full-face mask sheet's sorting origin often sits nearer the camera than a
+silk item's, so the ~0.83-coverage mask composites **over** the ink. No data
+is missing; no z-fight occurs; the fix is display-only -- pin any flat
+translucent white sheet (the ink) above any large translucent coloured sheet
+(the mask) by `renderOrder` in the viewer, then verify by isolating the
+layer in the live scene and reading it rendered.
+
+Re-check:
+
+```bash
+node tests/browser/probe_silk_iso.mjs http://127.0.0.1:8793/
+```
+
+Silk isolated (1,650 meshes visible, legends readable) versus silk in the
+full scene is the before/after pair this was measured with.
+
+## A hash-bound review page must be served by the review server, never a static stand-in
+
+The page's download guard answers its status from `/health`
+(`download_contract_version`, `review_pages`, `download_hashes`), and all
+"download" links are `HEAD`-verified against `X-Content-SHA256` before
+serving a byte -- a plain file server has none of this, and shows the
+offline banner. The *sharp* failure is worse: a static server answers `/`
+with a **200 and no cache control**, which Chrome treats as freshly cached
+for ~10% of the page age (hours). The guard then runs *on the cached page*,
+which never reaches the real server again: its recovery link points back at
+the still-cached `/`, so "Open current review" re-loads the same stale page
+and the superseded banner repeats -- a recovery loop that no further click
+can escape. Reproduced deliberately: poison a throwaway profile from a
+stand-in server, then swap in the real review server; three clicks, three
+banners, the URL never leaves `/`.
+
+The review server (`review serve`) is the only correct host: `no-store` on
+every reply, `/` = 302 to the published pointer's page, saved-older
+preparation paths answer 302 (via aliases) or 410 with a recovery link, and
+every served byte is re-hashed. The guard's recovery click additionally
+navigates a fresh `?open=<nonce>` URL, so even a poisoned `/` entry cannot
+be reused.
+
+Re-check:
+
+```bash
+curl -s http://127.0.0.1:8793/health | python -c "import json,sys; h=json.load(sys.stdin); \
+  assert h['download_contract_version']==1 and h['review_pages'], h"
+# the loop, on a poisoned profile (PROFILE persists the cache between runs):
+PROFILE=<dir> node tests/browser/probe_superseded.mjs http://127.0.0.1:8795/   # banner loops (repro)
+PROFILE=<same> node tests/browser/probe_superseded.mjs "http://127.0.0.1:8795/?open=1"  # lands quiet
+```

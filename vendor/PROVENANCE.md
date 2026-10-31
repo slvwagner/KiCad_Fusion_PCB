@@ -447,7 +447,7 @@ project's own files are untouched). Recorded against:
 | `combined_review.py` | `src/kicad_fusion/review/page.py` | ae9c09888f23c449 | Re-based on a template this repo owns (whole-line marker per `skills/design-review-page`); the source's surgical JS rewriting is not carried |
 | `review_build_checks.py` | `src/kicad_fusion/review/preflight.py` | fec236614c2e0343 | Record schema + `require_completed`; geometry verify stages unported (browser stages recorded `not_executed`, never faked) |
 | `di16do8_release_review.html` | `src/kicad_fusion/review/assets/release_review.html` | f152bd107ed3faf7 | Rewritten generic and data-driven; gates/checks/findings all render from the policy payload |
-| `review_download_guard.js` | `src/kicad_fusion/review/assets/download_guard.js` | 957e800be22adb9d | Verbatim except the service name, which the page injects |
+| `review_download_guard.js` | `src/kicad_fusion/review/assets/download_guard.js` | 957e800be22adb9d | Verbatim except the service name (page-injected) and one measured addition 2026-10-31: the recovery click navigates a cache-fresh `?open=<nonce>` URL — a browser-poisoned `/` (a plain server's cached 200) otherwise turns the recovery link into a replay loop; see findings, "A hash-bound review page must be served by the review server" |
 | `release_review.py` | `src/kicad_fusion/cli.py` (`review` subcommand) | 914bf0022a7dc003 | refresh/status/verify/serve split across the existing CLI; fixed port/pointer constants became policy values |
 
 Not ported (each is variant-specific machinery or non-stdlib geometry, expressible as
