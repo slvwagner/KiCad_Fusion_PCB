@@ -312,6 +312,42 @@ See `scripts/review_browser_check.mjs` for a working harness. The rules it encod
   defect was always the render, and proving that FIRST kept a board defect
   from being invented into the board file).
 
+- **Extracted 3D models must be written in the engine's compose law, measured
+  by probe.** The 3D engine composes a model file as: top — file x identity
+  into board x, file y *negated* into board-y, file z identity into up, model
+  origin parked at the F.Cu face (up 1.595 on a thickness-1.6 stack); bottom —
+  node rotation Rx(pi), file z *negated* into up, file y kept, origin at the
+  B.Cu underside (−0.085). So `top def = (x_s−ax, y_s+ay, z_s−1.595)` (pure
+  translation) and `bottom def = (x_s−ax, −y_s−ay, −z_s−0.085)` (Rx(pi) then
+  translate). Measure it with a three-box probe STEP on one top and one bottom
+  footprint (distinct coordinate ranges per axis), never derive it: three OCCT
+  traps await — `Multiplied` composes `this ∘ T` (argument applies first),
+  `SetMirror(gp_Ax1)` is a pi-rotation about the axis line (planes need
+  `gp_Ax2`), and a wrong-axis mirror negates x while z looks perfect — which
+  reads as "off-board, mirrored, contact tests still green". Model-origin up
+  values and the board thickness they track are stack observables (a 1.6 vs
+  1.5 mm mismatch was compensated by measurement and disclosed, not silently
+  patched into the board).
+- **A placement law verified only against your own placements proves nothing.
+ ** Law and model producer written against each other can cancel each other's
+  error and pass pins-in-holes with everything misplaced. The independent
+  surface is the engine-rendered BOARD: the GLB's pad prims carry the engine's
+  own footprint convention. Compare candidate laws against those prims (per
+  asymmetric feature — a mounting tab, a pin-1 marker — symmetric pad sets
+  cannot vote on mirror signs), and where the sign is unmeasured say so and
+  refuse to guess rotations.
+- **The Fusion STEP decides what a model can claim; classify before you
+  cluster.** np_thru pads have no metal anywhere in the export (the holes live
+  in the slab) — exclude them by name with the reason recorded, or mounting
+  holes read as missing pins. Flat solids (dz ≤ 0.05 mm) at either slab face
+  are the board's own copper/mask/silk films (one 26.6 × 6.3 × 0.035 island
+  masqueraded as a component body spanning two connector sites) — never claim
+  them into a family. And bodies sit far from their pads (measured: 11.4 mm
+  centre offset on terminal blocks) — a pads-window-only claim silently
+  yields pin-only families; claim in two stages (tight window, then real
+  solids dz > 0.5 and ≥ 2 mm across by nearest origin within a measured-and-
+  reported cap), and print absorptions in the run log so a steal is visible.
+
 ## Working example
 
 The shape of it, in three steps — none of them date-stamped, because a one-off script

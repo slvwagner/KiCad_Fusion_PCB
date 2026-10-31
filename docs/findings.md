@@ -1286,3 +1286,102 @@ curl -s http://127.0.0.1:8793/health | python -c "import json,sys; h=json.load(s
 PROFILE=<dir> node tests/browser/probe_superseded.mjs http://127.0.0.1:8795/   # banner loops (repro)
 PROFILE=<same> node tests/browser/probe_superseded.mjs "http://127.0.0.1:8795/?open=1"  # lands quiet
 ```
+## Extracted 3D models compose by a measured engine law -- probe it, never derive it
+
+A family model extracted from a Fusion STEP must be written in the def frame the
+3D engine expects, and the engine's compose law is not the obvious one. A
+controlled probe (three boxes with mutually distinct coordinate ranges, each
+mounted on one top and one bottom footprint in a minimal board with no slab,
+exported and read back -- `review/probe_compose.py` in the 20261031 trail)
+measures it exactly, per axis:
+
+* **top** (model node rotation none, origin parked at up = the F.Cu face,
+  1.595 on a thickness-1.6 stack): `composed = (t_x + mx, t_y + mz, t_z − my)`
+  -- file x is identity into board x, file z is identity into the up axis, and
+  file y negates into board y;
+* **bottom** (model node rotation Rx(pi), origin parked at up = −0.085, the
+  B.Cu underside): `composed = (t_x + mx, t_y − mz, t_z + my)` -- file x still
+  identity, file z negates, file y keeps sign.
+
+The consequence for a source solid sitting at world `(x_s, −y_s, z_s)` with the
+footprint anchor `(ax, ay)`:
+
+```
+top:    def = (x_s − ax,  y_s + ay,  z_s − 1.595)     # pure translation
+bottom: def = (x_s − ax, −y_s − ay, −z_s − 0.085)      # Rx(pi), then translate
+```
+
+Three OCCT traps sit on the path (each cost a full re-extract/rebuild cycle):
+`gp_Trsf.Multiplied(T)` composes **this ∘ T** -- T applies FIRST, so the order
+`translation.Multiplied(rotation)` is the one that rotates then translates;
+`SetMirror(gp_Ax1(...))` is a pi-**rotation about the axis line**, not a plane
+mirror (a plane mirror needs `gp_Ax2`); and rotating about the wrong axis
+negates x when z was wanted -- the model lands mirrored, 230 mm off-board, with
+the up axis looking perfect, the asymmetry invisible to any contact test that
+only inspects one prim band. The composed GLB's pins-in-holes check referees
+the result (10/10 after the fix, from 0/10).
+
+The model-origin up values (1.595 / −0.085) and the board thickness they hang
+off are **stack observables**: the converted board carries the engine-default
+1.6 mm while the STEP slab is 1.5 mm. Compensate by measurement (read the node
+translations from the exported GLB), disclose the thickness mismatch to the
+consumer; do not silently correct the board file mid-trial.
+
+Re-check (trail-side):
+
+```bash
+python -I <trial>/review/probe_compose.py          # prints both compose maps
+python -I <trial>/review/extract_step_models.py    # writes the def frames
+python -I <trial>/review/check_views3d.py board    # pins-in-holes must be all OK
+python -I <trial>/review/check_views3d.py audit    # misposed bodies must be 0
+```
+
+## Verify a placement law against the engine's own render, or your chain can be self-consistently wrong
+
+The older trail's bottom-side placement law (local y negated for B.Cu
+footprints) was "verified" by a pads-vs-model-contacts test -- but the models
+it was verified against had been placed by our own script whose conventions it
+partially mirrored: a law and a producer written against each other can cancel
+each other's error, pass, and still misplace. The independent surface is the
+**engine-rendered board**: the GLB's pad prims are placed by the engine's own
+footprint convention, and comparing those against any hypothesis closes the
+circularity. On the 20261031 cartridge trail the B-side rot-0 truth is
+`world = anchor + local` unchanged on both axes (tab pad fp-local (−5.4, 2.5)
+renders at (77.10, −32.50); the old trail's mirror-across-x is that board's
+business). Corollary: where a pad set is x-symmetric the mirror sign is
+untestable on pads -- find an asymmetric feature (a tab, a marker) or write
+down that the sign is unmeasured and refuse rotations.
+
+Re-check:
+
+```bash
+python - <<'P'
+import sys; sys.path.insert(0, '<trial>/review')
+import check_views3d as cv
+doc = cv.load_glb(cv.GLB)
+# small flat prims near a B-side footprint's x-band, sorted by y centre;
+# each must equal anchor + local under the law the checker carries
+P
+```
+
+## The Fusion STEP decides what a model can claim -- classify before you cluster
+
+An export of the synced 3D design carries component bodies, pin metal, pad
+plates and flat films together, and three facts about it shape any extractor.
+(1) **np_thru pads have no metal**: the 5499786-1/SACC shield legs' holes live
+in the board slab only -- the export has nothing at the leg positions and the
+original package has exactly its electrical pads; coverage checks must exclude
+np_thru pads by name (`np_thru_hole`) with the reason recorded, or every
+mounting hole reads as a missing pin. (2) **Flat films are board art**: solids
+with dz <= 0.05 mm at either slab face are copper, mask or silk layers of the
+BOARD (one 26.6 x 6.3 x 0.035 island spanned two connector sites and looked
+exactly like a component body until its thickness gave it away) -- never claim
+them into a family, leave them behind with a count. (3) **Component bodies sit
+far from their pads**: the terminal blocks' body centres measure 11.4 mm from
+their anchors and the M8 flange bodies 8.0 mm -- a pads +-1 mm claim window
+silently loses every body (families kept 48 pins and lost the body). A
+two-stage claim fixes it: window-claim pads/silk first (tight, unambiguous),
+then claim leftovers that are real solids (dz > 0.5, at least 2 mm across) by
+nearest footprint origin within a generous cap (15 mm; measured worst legit
+11.4 mm) -- and report absorbed bodies and their distances in the run log so a
+steal is visible.
