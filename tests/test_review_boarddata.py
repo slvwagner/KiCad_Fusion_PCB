@@ -23,6 +23,7 @@ BOARD = '''(kicad_pcb (version 20241229) (generator test)
     (attr smd)
     (fp_text user "*" (at 0 0) (layer "F.SilkS"))
     (fp_line (start 2 0) (end 4 0) (layer "F.SilkS") (stroke (width 0.15) (type solid)))
+    (fp_poly (pts (xy -2 -1) (xy 2 -1) (xy 2 1) (xy -2 1)) (layer "F.Fab") (stroke (width 0.05) (type solid)))
     (pad "1" smd rect (at 0 1.27 0) (size 0.6 1.5) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "SIG_A"))
     (pad "2" smd rect (at 0 -1.27 0) (size 0.6 1.5) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "SIG_A"))
     (pad "3" thru_hole circle (at 0 3.0 0) (size 1.0 1.0) (drill 0.5) (layers "*.Cu" "*.Mask") (net 2 "GND")))
@@ -31,6 +32,24 @@ BOARD = '''(kicad_pcb (version 20241229) (generator test)
     (property "Value" "100nF" (at 0 0) (layer "B.Fab"))
     (pad "1" smd rect (at -0.8 0 0) (size 1.0 1.0) (layers "B.Cu" "B.Paste" "B.Mask") (net 2 "GND"))
     (pad "2" smd rect (at 0.8 0 0) (size 1.0 1.0) (layers "B.Cu" "B.Paste" "B.Mask") (net 2 "GND")))
+  (footprint "lib:SOD123" (layer "F.Cu") (at 70 40 0)
+    (property "Reference" "D5" (at 0 2) (layer "F.SilkS"))
+    (attr smd)
+    (fp_line (start -1.4 -0.6) (end 1.4 -0.6) (layer "F.SilkS") (stroke (width 0.1) (type solid)))
+    (fp_line (start 1.4 -0.6) (end 1.4 0.6) (layer "F.SilkS") (stroke (width 0.1) (type solid)))
+    (fp_line (start 1.4 0.6) (end -1.4 0.6) (layer "F.SilkS") (stroke (width 0.1) (type solid)))
+    (fp_line (start -1.4 0.6) (end -1.4 -0.6) (layer "F.SilkS") (stroke (width 0.1) (type solid)))
+    (fp_line (start 2 2) (end 4 2) (layer "F.SilkS") (stroke (width 0.1) (type solid)))
+    (pad "1" smd rect (at -0.9 0 0) (size 0.8 1.0) (layers "F.Cu" "F.Mask") (net 1 "SIG_A"))
+    (pad "2" smd rect (at 0.9 0 0) (size 0.8 1.0) (layers "F.Cu" "F.Mask") (net 1 "SIG_A")))
+  (footprint "lib:CAPPRD508W65D800H1100B" (layer "F.Cu") (at 75 55 0)
+    (property "Reference" "C84" (at 0 0) (layer "F.SilkS"))
+    (attr tht)
+    (fp_circle (center 0 0) (end 4 0) (layer "F.Fab") (stroke (width 0.1) (type solid)))
+    (fp_circle (center 2 1) (end 2.3 1) (layer "F.Fab") (stroke (width 0.05) (type solid)))
+    (fp_line (start -4.2 0) (end -3.8 0) (layer "F.SilkS") (stroke (width 0.1) (type solid)))
+    (pad "1" thru_hole circle (at -3.25 0 0) (size 1.3 1.3) (drill 0.8) (layers "*.Cu" "*.Mask") (net 2 "GND"))
+    (pad "2" thru_hole circle (at 3.25 0 0) (size 1.3 1.3) (drill 0.8) (layers "*.Cu" "*.Mask") (net 1 "SIG_A")))
   (footprint "lib:R_0603" (layer "F.Cu") (at 50 60 0)
     (property "Reference" "R7" (at 0 2) (layer "F.SilkS"))
     (property "MPN" "RC0603FR-0747RL" (at 0 0) (layer "F.Fab"))
@@ -138,6 +157,31 @@ class BoardDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'does not close'):
             boarddata.board_view_blob(sexpr.parse(open_board))
 
+    def test_bodies_from_fab_proxies_and_pin_marker_rule(self):
+        """Sibling-parity bodies: closed Fab outlines (poly, chained line
+        loops, circles >= 0.785 mm2) are bodies; a silk proxy only for the
+        reviewed fallback packages; pin markers under the area bound never
+        read as bodies; CrtYd is an assembly zone, never a body."""
+        d = self.data
+        u9 = next(c for c in d['components'] if c['reference'] == 'U9')
+        # U9 at (30,40) rot 90: fab poly local y-> -x under the KiCad law ->
+        # board (29,42),(29,38),(31,38),(31,42), shifted by (10,20)
+        self.assertEqual([[tuple(round(v, 3) for v in p) for p in poly]
+                          for poly in u9['body']],
+                         [[(19.0, 22.0), (19.0, 18.0), (21.0, 18.0), (21.0, 22.0), (19.0, 22.0)]])
+        d5 = next(c for c in d['components'] if c['reference'] == 'D5')
+        self.assertEqual(len(d5['body']), 1)          # silk proxy: closed loop only
+        self.assertAlmostEqual(min(p[0] for p in d5['body'][0]), 58.6)
+        c84 = next(c for c in d['components'] if c['reference'] == 'C84')
+        self.assertEqual(len(c84['body']), 1)         # marker circle r=0.3 excluded
+        n = len(c84['body'][0]) - 1                   # circle chain length
+        self.assertTrue(n >= 16)
+        import re
+        for ref in ('C84', 'D5'):
+            top = d['faces']['top']
+            hit = top.split('data-ref="%s"' % ref)[1].split('</g>')[0]
+            self.assertIn('<polygon', hit)            # body-shaped hits, no bbox rect
+
     def test_blob_declares_schema_version(self):
         """release_review.html unhides #board-view only when
         DATA.schema_version === 1 -- its absence silently hides the 2D board."""
@@ -165,7 +209,7 @@ class BoardDataTests(unittest.TestCase):
     def test_verification_record_discloses_sources(self):
         v = self.data['verification']
         self.assertEqual(v['substrate']['loops'], 1)
-        self.assertEqual(v['counts']['pads'], 7)
+        self.assertEqual(v['counts']['pads'], 11)
         self.assertEqual(v['counts']['via_holes'], 1)
         self.assertEqual(v['counts']['slot_holes'], 1)
         self.assertIn('monospace', v['silk']['source'])

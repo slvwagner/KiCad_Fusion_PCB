@@ -319,6 +319,80 @@ def _stroke_width(node, default=0.15):
     return w if w else default
 
 
+# Reviewed footprint packages whose body the board's documentation layer
+# (F.Fab/B.Fab, the import's mapping of the original Fusion tDocu layer 51
+# drawings) does not carry: their closed SILK loop / closed document drawing
+# is the reviewed body size, never arbitrary silkscreen (sibling doctrine:
+# do not interpret arbitrary silkscreen or pin markers as an undocumented
+# body size).  Measured on this board's 77 packages: 73 carry Fab bodies;
+# these four fall back (TI_DBZ0003A_BRAKE's body drawing sits on the
+# document layer, the sibling's Eagle source had it on layer 48).
+_BODY_SILK_PROXY = ('SOD123', 'DO214AA_SMB', 'CETUS_J1B1211CCD', 'VO617A_OPTION8')
+_BODY_DOC_FALLBACK = ('TI_DBZ0003A_BRAKE',)
+_BODY_MIN_CIRCLE_AREA = 0.785    # mm^2 (pi*r^2, r >= 0.5): smaller circles are pin markers
+
+
+def _closed_body_shapes(fp, want):
+    """Body candidates from the footprint's own graphics on layer ``want``.
+
+    fp_line pieces are chained and closed (a managed body may repeat an
+    edge after review; duplicates must not dissolve the polygon), fp_rect /
+    fp_poly outlines join as-is, and fab circles big enough to be a body
+    become circle-chained polygons -- smaller ones are pin markers, not
+    protrusions.  Returns (polygons, disclosed_open_loops)."""
+    segs = []
+    for n in children(fp, 'fp_line'):
+        if _on_layer(n, want):
+            segs.append([(_xy(_child(n, 'start'))), (_xy(_child(n, 'end')))])
+    closed, open_loops = [], 0
+    if segs:
+        loops, _ = _close_loops([[s[0], s[1]] for s in segs], tol=1e-3)
+        for loop in loops:
+            if math.hypot(loop[0][0] - loop[-1][0], loop[0][1] - loop[-1][1]) <= 1e-3:
+                if len(loop) > 3:
+                    closed.append(loop)
+            else:
+                open_loops += 1
+    for n in children(fp, 'fp_rect'):
+        if _on_layer(n, want):
+            (x1, y1), (x2, y2) = _xy(_child(n, 'start')), _xy(_child(n, 'end'))
+            closed.append([(x1, y1), (x2, y1), (x2, y2), (x1, y2), (x1, y1)])
+    for n in children(fp, 'fp_poly'):
+        if _on_layer(n, want):
+            vs = [_xy(v) for v in children(_child(n, 'pts') or [], 'xy')]
+            if len(vs) > 2:
+                closed.append(vs + [vs[0]])
+    for n in children(fp, 'fp_circle'):
+        if _on_layer(n, want):
+            c, e = _xy(_child(n, 'center')), _xy(_child(n, 'end'))
+            r = math.hypot(e[0] - c[0], e[1] - c[1])
+            if r and math.pi * r * r >= _BODY_MIN_CIRCLE_AREA:
+                pts = _circle_pts(c[0], c[1], r, step=.25)
+                closed.append(pts + [pts[0]])
+    return closed, open_loops
+
+
+def _fp_body(fp, fx, fy, frot, face, pkg):
+    """Component body polygons in board coordinates, from the footprint's
+    own Fab graphics; the reviewed silk/document proxies only for the named
+    packages.  Returns (body_loops, open_loops_disclosed)."""
+    fab = 'F.Fab' if face == 'top' else 'B.Fab'
+    short = pkg.split(':', 1)[-1] if ':' in pkg else pkg
+    wants = [fab]
+    if short in _BODY_SILK_PROXY:
+        wants.append('F.SilkS' if face == 'top' else 'B.SilkS')
+    if short in _BODY_DOC_FALLBACK:
+        wants.append('Dwgs.User')
+    opened_total = 0
+    for want in wants:
+        loops, opened = _closed_body_shapes(fp, want)
+        opened_total += opened
+        placed = [[_board_pt(fx, fy, frot, *p) for p in loop] for loop in loops]
+        if placed:
+            return placed, 0
+    return [], opened_total
+
+
 def _fp_silk(fp, fx, fy, frot, face):
     """Footprint silkscreen graphics + visible text, in board coordinates.
 
@@ -423,6 +497,7 @@ def board_view_blob(board):
     loops = [loop for loop in loops if len(loop) > 3]
     parts = []
     pad_count = via_holes = slot_count = approximation_notes = 0
+    body_open_count = 0
 
     for fp in children(root, 'footprint'):
         layer = _child(fp, 'layer')
@@ -493,23 +568,8 @@ def board_view_blob(board):
                     if r:
                         for f in ('top', 'bottom'):
                             holes.append((pxy[0], pxy[1], r, f))
-        for poly in children(fp, 'fp_poly'):
-            if _on_layer(poly, ('F.Fab' if face == 'top' else 'B.Fab')):
-                vs = [_board_pt(fx, fy, frot, *_xy(v)) for v in children(_child(poly, 'pts') or [], 'xy')]
-                if len(vs) > 2:
-                    body.append(vs + [vs[0]])
-        if not body:
-            for poly in children(fp, 'fp_poly') + children(fp, 'fp_rect'):
-                if _on_layer(poly, ('F.CrtYd' if face == 'top' else 'B.CrtYd')):
-                    if poly[0] == 'fp_rect':
-                        (x1, y1), (x2, y2) = _xy(_child(poly, 'start')), _xy(_child(poly, 'end'))
-                        vs = [_board_pt(fx, fy, frot, x1, y1), _board_pt(fx, fy, frot, x2, y1),
-                              _board_pt(fx, fy, frot, x2, y2), _board_pt(fx, fy, frot, x1, y2)]
-                    else:
-                        vs = [_board_pt(fx, fy, frot, *_xy(v))
-                              for v in children(_child(poly, 'pts') or [], 'xy')]
-                    if len(vs) > 2:
-                        body.append(vs + [vs[0]])
+        body, body_open = _fp_body(fp, fx, fy, frot, face, pkg)
+        body_open_count += body_open
         if not corners:
             corners = [(fx - .5, fy - .5), (fx + .5, fy - .5), (fx + .5, fy + .5), (fx - .5, fy + .5)]
         xs, ys = [c[0] for c in corners], [c[1] for c in corners]
@@ -655,8 +715,17 @@ def board_view_blob(board):
             bb = c['bounds']
             refs.append('<text class="reference" data-x="%.3f" data-y="%.3f" x="0" y="0">%s</text>'
                         % ((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2, _esc(c['reference'])))
-            hits.append('<g class="hit" data-ref="%s"><rect x="%.3f" y="%.3f" width="%.3f" height="%.3f"/></g>'
-                        % (_esc(c['reference']), bb[0], bb[1], max(bb[2] - bb[0], .4), max(bb[3] - bb[1], .4)))
+            if c['body']:
+                # sibling parity: the part is selected by its BODY shape,
+                # not a bounding rect that covers its own pads
+                hits.append('<g class="hit" data-ref="%s">%s</g>'
+                            % (_esc(c['reference']),
+                               ''.join('<polygon points="%s"/>'
+                                       % ' '.join('%.3f,%.3f' % p for p in poly)
+                                       for poly in c['body'])))
+            else:
+                hits.append('<g class="hit" data-ref="%s"><rect x="%.3f" y="%.3f" width="%.3f" height="%.3f"/></g>'
+                            % (_esc(c['reference']), bb[0], bb[1], max(bb[2] - bb[0], .4), max(bb[3] - bb[1], .4)))
         # Gold via annuli: the mask opening shows the copper ring; the black
         # drill on top of it completes the annulus, as the fabricated board reads.
         for x, y, _drill_r, annulus_r, faces in vias_drill:
@@ -707,10 +776,14 @@ def board_view_blob(board):
             ],
             'counts': {'pads': pad_count, 'via_holes': via_holes, 'slot_holes': slot_count,
                        'components': len(parts), 'approximated_pads': approximation_notes,
-                       'body_graphics': sum(1 for c in parts if c['body'])},
-            'body_coverage': 'bodies render only where the board carries Fab/Courtyard '
-                             'graphics (%d of %d); the rest show silk + apertures, their real '
-                             'bodies live in the 3D view'
+                       'body_graphics': sum(1 for c in parts if c['body']),
+                       'open_body_loops': body_open_count},
+            'body_coverage': 'bodies are the closed Fab outlines (the import\'s mapping of '
+                             'the original Fusion tDocu documentation drawings), or the '
+                             'reviewed silk/document proxies for named packages; pin-marker '
+                             'circles under 0.785 mm2 are not bodies; the rest show silk + '
+                             'apertures, their real bodies live in the 3D view (%d of %d '
+                             'covered)'
                             % (sum(1 for c in parts if c['body']), len(parts)),
         },
     }

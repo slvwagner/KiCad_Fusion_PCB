@@ -1209,6 +1209,31 @@ ExternalEagleDocument inside the fbrd -- the fprj carries no outlines),
 compares name-paired pads and returns the repo's exit 5 on any real
 mismatch.
 
+**Component bodies in 2D: the sibling's `body_records` doctrine, carried
+over with measured sources.** The sibling renderer's nice body look is not
+extra data: it polygonizes each element's CLOSED outline on the Eagle
+documentation layer 51 (tDocu), with a five-name reviewed proxy list
+(closed silk outlines for packages that lack a 51 drawing) and a
+pin-marker rule (circles under 0.785 mm^2 are not bodies), then renders
+one filled union per side and uses the body shape as the part's hit
+region. Ours measures the mirror of it on the live trial: **73 of 77
+packages carry tDocu-closed body drawings**, and the import mapped them to
+F.Fab/B.Fab as *closed fp_line loops* (1091 top / 1364 bottom lines) --
+the earlier round counted only `fp_poly` nodes and concluded "only 2 of
+272 parts carry Fab graphics", which hid this: **a closed loop of lines
+IS the body drawing**; the two bodies that existed were CrtYd stands-in,
+now demoted (a courtyard is an assembly clearance zone, not a body, per
+the same doctrine). boarddata now chains each footprint's Fab lines into
+closed loops (duplicate-edge tolerant), takes Fab rects/polys and
+circles >= 0.785 mm^2, applies silk/doc proxies only for the four named
+packages measured without Fab drawings (SOD123, DO214AA_SMB,
+CETUS_J1B1211CCD, VO617A_OPTION8 -- the sibling's own fallback list) and
+hits become the body polygon where a body exists. Served census:
+body_graphics 2 -> 609 (267 of 272 top parts covered), open body loops 0.
+Lesson: when a surveyor reports absence, check what the surveyor could
+see -- the missing bodies were never missing, the counter just did not
+look at line loops.
+
 ## A symmetric-lead package hides a 180-deg orientation flip from pins-in-holes
 
 The placement checks cannot see a rotational defect of the **body** when the

@@ -260,6 +260,16 @@ See `scripts/review_browser_check.mjs` for a working harness. The rules it encod
   the engine source AND one real landmark diffed against the design's
   original bytes (an Eagle-chain check of a rotated part's silk landed the
   verdict in one measurement).
+- **Component bodies are closed outlines, never courtyards.** The body layer
+  is the footprint's Fab (the import's mapping of the source tool's
+  documentation drawings — 73/77 of the live board's packages carry them, as
+  closed `fp_line` LOOPS, not polys: a surveyor that counts only `fp_poly`
+  reports "no bodies" — a counter that cannot see the shape reports absence
+  wrongly). Polygonize closed line loops; circles below 0.785 mm² are pin
+  markers, not bodies; use closed silk loops as body only for named, reviewed
+  fallback packages; a CrtYd rectangle is an assembly clearance zone and must
+  never fill as a body. Render filled bodies under the silk, and make the
+  part's hit region the body shape (a bbox hit covers the part's own pads).
 - **Zoom/pan must not fight the comment click.** Gate the drag handler on comment
   mode being off, or marking a location starts a pan instead.
 - **Do not let the page become the spec.** It renders a proposal; the source CAD file
