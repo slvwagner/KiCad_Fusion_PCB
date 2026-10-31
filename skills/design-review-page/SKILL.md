@@ -248,6 +248,18 @@ See `scripts/review_browser_check.mjs` for a working harness. The rules it encod
   a reviewer to ferry files); the durable edit lands in the pipeline's
   input record and the rebuild proves it. A viewer-only edit is labelled
   preview, and the page never implies otherwise.
+- **A renderer's rotation law must be KiCad's, not mathematics'.** File-frame
+  point rotation follows `RotatePoint` (`libs/kimath/src/trigo.cpp`, blob
+  b63e304 @10.0.6): `x' = x*cos + y*sin ; y' = -x*sin + y*cos` — positive
+  angle reads counter-clockwise on the y-down board. The textbook CCW matrix
+  is its inverse and draws every 90/270-degree footprint mirrored — on the
+  live board this surfaced as "the connectors' silk is rotated" because
+  terminal blocks sit at −90 along the edge; 0/180-degree parts look fine, so
+  a fixture whose expectation you derived from your own helper never catches
+  it (reviewer-caught 2026-10-31). Adjudicate any coordinate convention twice:
+  the engine source AND one real landmark diffed against the design's
+  original bytes (an Eagle-chain check of a rotated part's silk landed the
+  verdict in one measurement).
 - **Zoom/pan must not fight the comment click.** Gate the drag handler on comment
   mode being off, or marking a location starts a pan instead.
 - **Do not let the page become the spec.** It renders a proposal; the source CAD file

@@ -75,13 +75,19 @@ def _on_layer(node, name):
 
 
 def _rot_pt(pt, deg):
+    """KiCad rotation of a file-frame point (trigo.cpp @10.0.6, RotatePoint):
+    x' = x*cos + y*sin ; y' = -x*sin + y*cos -- positive angle reads
+    counter-clockwise on the y-down board.  The mathematical CCW matrix
+    (x*cos - y*sin, x*sin + y*cos) is the INVERSE and mirrored 90/270-degree
+    footprints: measured as 'connectors' silk rotated' on the live board."""
     r = math.radians(deg)
-    return (pt[0] * math.cos(r) - pt[1] * math.sin(r),
-            pt[0] * math.sin(r) + pt[1] * math.cos(r))
+    return (pt[0] * math.cos(r) + pt[1] * math.sin(r),
+            -pt[0] * math.sin(r) + pt[1] * math.cos(r))
 
 
 def _board_pt(fx, fy, frot, lx, ly):
-    """Footprint-frame point -> board coordinates (+theta file rotation)."""
+    """Footprint-frame point -> board coordinates (+theta file rotation,
+    KiCad rotation law -- see _rot_pt)."""
     x, y = _rot_pt((lx, ly), frot)
     return (fx + x, fy + y)
 
@@ -196,13 +202,13 @@ def _shift_form(form, x0, y0):
 
 
 def _pad_corners(fx, fy, fr, px, py, pr, w, h):
-    fr_r, pr_r = math.radians(fr), math.radians(pr)
+    """Pad bounding corners in board coordinates: pad-local offset rotated by
+    the pad angle, then by the footprint angle -- the KiCad rotation law via
+    _rot_pt in both stages."""
     corners = []
     for ox, oy in ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2)):
-        lx = px + ox * math.cos(pr_r) - oy * math.sin(pr_r)
-        ly = py + ox * math.sin(pr_r) + oy * math.cos(pr_r)
-        corners.append((fx + lx * math.cos(fr_r) - ly * math.sin(fr_r),
-                        fy + lx * math.sin(fr_r) + ly * math.cos(fr_r)))
+        lx, ly = _rot_pt((ox, oy), pr)
+        corners.append(_board_pt(fx, fy, fr, px + lx, py + ly))
     return corners
 
 

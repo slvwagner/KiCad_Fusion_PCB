@@ -1162,6 +1162,30 @@ test reports exactly the defect it masks. The fix was only *verified* by
 `tests/browser/probe_2d_visibility.mjs`, which loads a fresh URL and
 asserts the unhidden state without touching anything.
 
+**The 2D rotation law was the engine's inverse -- the user saw it as
+"connectors' silkscreen rotated".** Every rotated-footprint point in the 2D
+blob (pad centres, pad corners, silk graphics, bodies) went through one
+helper that rotated with the mathematical CCW matrix
+(`x' = x*cos - y*sin ; y' = x*sin + y*cos`), while the engine rotates
+file-frame points with `x' = x*cos + y*sin ; y' = -x*sin + y*cos`
+(`libs/kimath/src/trigo.cpp::RotatePoint`, blob b63e304 at tag 10.0.6:
+y-down coordinates, positive angle reads counter-clockwise on the board).
+The two differ everywhere except 0 and 180 degrees -- 90/270-degree
+footprints drew with the complementary orientation, and the terminal-block
+connectors sitting at -90 along the board edge were the visible symptom.
+Why nothing earlier caught it: the contract test's rotated-pad expectation
+was derived from the same helper (self-consistent, not engine-consistent),
+and the engine-verified trials never re-checked the *renderer's* point
+math against the engine. Adjudicated two ways, both required: the source
+formula above, AND a geometry diff against the original Fusion .brd --
+J2's silk rectangle lands at board (52.522, 115.03) under the Eagle-chain
+(compose Eagle's y-up R270 with the measured board transform
+`x+53.9224, y -> 139.805 - y`), exactly where the fixed pipeline puts it,
+while the old matrix put it 180 degrees off. Lesson: for any coordinate
+convention, cite the engine source AND diff one real landmark against the
+design's original bytes before trusting a renderer -- 0- and 180-degree
+symmetry hides a wrong sign from every eyeball but the rotated parts.
+
 ## A symmetric-lead package hides a 180-deg orientation flip from pins-in-holes
 
 The placement checks cannot see a rotational defect of the **body** when the

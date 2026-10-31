@@ -22,6 +22,7 @@ BOARD = '''(kicad_pcb (version 20241229) (generator test)
   (property "Value" "DRV" (at 0 0) (layer "F.Fab"))
     (attr smd)
     (fp_text user "*" (at 0 0) (layer "F.SilkS"))
+    (fp_line (start 2 0) (end 4 0) (layer "F.SilkS") (stroke (width 0.15) (type solid)))
     (pad "1" smd rect (at 0 1.27 0) (size 0.6 1.5) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "SIG_A"))
     (pad "2" smd rect (at 0 -1.27 0) (size 0.6 1.5) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "SIG_A"))
     (pad "3" thru_hole circle (at 0 3.0 0) (size 1.0 1.0) (drill 0.5) (layers "*.Cu" "*.Mask") (net 2 "GND")))
@@ -57,10 +58,12 @@ class BoardDataTests(unittest.TestCase):
         u9 = next(c for c in self.data['components'] if c['reference'] == 'U9')
         self.assertEqual(u9['side'], 'top')
         self.assertEqual(u9['package'], 'SOIC-8')
-        # rotated 90 deg: pad 3 (thru_hole, 1.0 wide) extends furthest -x:
-        # board x = 30 - 3.0 - 0.5 = 26.5 -> shifted by outline x0=10 -> 16.5
+        # KiCad rotation law (trigo.cpp @10.0.6): local (0, d) under a 90-deg
+        # footprint lands at board (30+d, 40).  Pad 2 (0, -1.27, size 0.6x1.5,
+        # so rotated its x-extent is 1.5) extends furthest -x:
+        # board x = 30 - 1.27 - 0.75 = 27.98 -> shifted by outline x0=10 -> 17.98
         xs = [c[0] for c in u9['corners']]
-        self.assertAlmostEqual(min(xs), 16.5, places=3)
+        self.assertAlmostEqual(min(xs), 17.98, places=3)
         c4 = next(c for c in self.data['components'] if c['reference'] == 'C4')
         self.assertEqual(c4['side'], 'bottom')
         self.assertEqual(c4['bounds'][1], 50 - 0.5 - 20)
@@ -98,6 +101,9 @@ class BoardDataTests(unittest.TestCase):
         self.assertIn('silktext', top)
         self.assertIn('>U9</text>', top)
         self.assertIn('M39.000 39.400L41.000 39.400', top)  # R7's fp_line, shifted
+        # U9 is rotated 90 deg: its silk line (2,0)-(4,0) follows the KiCad
+        # rotation law -> board (30,38)-(30,36), shifted (-10,-20):
+        self.assertIn('M20.000 18.000L20.000 16.000', top)
 
     def test_component_metadata_enriched(self):
         r7 = next(c for c in self.data['components'] if c['reference'] == 'R7')

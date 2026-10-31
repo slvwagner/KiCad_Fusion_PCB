@@ -39,14 +39,16 @@ try {
     const clear = [...document.querySelectorAll('button')]
       .find(b => b.textContent.trim() === 'Clear selection');
     if (clear) clear.click();
-    // choose() centers its view on the component; pick the pad-densest part.
-    const ref = window.DATA ? null : null;
+    // choose() centers its view on the component; ref from argv[3] if given,
+    // else the pad-densest part.
+    const wanted = process.argv[3] || null;
     const comps = (typeof DATA !== 'undefined' && DATA.components) ? DATA.components
       : (window.DATA && window.DATA.components);
-    const dense = comps.slice().sort((a, b) =>
-      ((b.bounds[2]-b.bounds[0]) * (b.bounds[3]-b.bounds[1])) -
-      ((a.bounds[2]-a.bounds[0]) * (a.bounds[3]-a.bounds[1])))[0];
-    const btn = document.querySelector('#components tr[data-ref] td button'); // placeholder
+    const dense = wanted && comps.some(c => c.reference === wanted)
+      ? comps.find(c => c.reference === wanted)
+      : comps.slice().sort((a, b) =>
+          ((b.bounds[2]-b.bounds[0]) * (b.bounds[3]-b.bounds[1])) -
+          ((a.bounds[2]-a.bounds[0]) * (a.bounds[3]-a.bounds[1])))[0];
     const row = [...document.querySelectorAll('#components tr')]
       .find(r => r.dataset.ref === dense.reference);
     row.querySelector('button').click();
