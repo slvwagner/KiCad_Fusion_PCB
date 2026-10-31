@@ -136,15 +136,37 @@
     'bottom': [-Math.PI / 2 + 0.001, 0],
   };
   const buttons = document.getElementById('views3d-live-buttons');
+  const markActive = (sel, btn) => {
+    buttons.querySelectorAll(sel).forEach((c) => c.classList.toggle('active', c === btn));
+  };
+  let bodiesOn = true;
+  let shownGroup = null;                 // the merged (or raw) scene tree
+  const setBodies = (on) => {
+    bodiesOn = on;
+    const g = shownGroup && shownGroup.getObjectByName('bodies');
+    if (g) g.visible = on;
+    const t = buttons && buttons.querySelector('button[data-v3dshow="bodies"]');
+    if (t) {
+      t.setAttribute('aria-pressed', String(on));
+      t.classList.toggle('active', on);
+    }
+  };
   if (buttons) {
     buttons.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-v3dlive]');
       if (b && presets[b.dataset.v3dlive]) {
         place(presets[b.dataset.v3dlive][0], presets[b.dataset.v3dlive][1]);
+        markActive('[data-v3dlive]', b);
         return;
       }
       const l = e.target.closest('button[data-v3dlight]');
-      if (l && LIGHTS[l.dataset.v3dlight]) applyLight(l.dataset.v3dlight);
+      if (l && LIGHTS[l.dataset.v3dlight]) {
+        applyLight(l.dataset.v3dlight);
+        markActive('[data-v3dlight]', l);
+        return;
+      }
+      const t = e.target.closest('button[data-v3dshow="bodies"]');
+      if (t) setBodies(!bodiesOn);
     });
   }
 
@@ -223,32 +245,73 @@
     });
   };
 
+  /* Split component bodies from board layers, merged per group + material.
+   * The board's layer sheets (mask, silk, pads, edge) are the only top-level
+   * nodes reaching across the board: measured over the exported GLB, the six
+   * layer nodes span >=80% of the board extent while the biggest component
+   * tops out at 34% (a 32.5 mm connector on the 95 mm board) -- so the
+   * >=80% test separates them with a wide margin.  Keeping the two groups
+   * apart in the merged scene is what makes the components toggle one
+   * `visible` flag; bucketing per group also prevents a shared material from
+   * mixing a component body into the board's geometry. */
+  const splitScene = (root) => {
+    /* the glTF scene holds one root node whose children are the top-level
+     * nodes (each placement instance, plus the board's layer sheets). */
+    const root0 = root.children[0];
+    if (!root0 || !root0.children) return null;
+    let boardX = 0, boardZ = 0;
+    root0.children.forEach((n) => {
+      const bb = new THREE.Box3().setFromObject(n);
+      boardX = Math.max(boardX, (bb.max.x - bb.min.x) * 1000);
+      boardZ = Math.max(boardZ, (bb.max.z - bb.min.z) * 1000);
+    });
+    const isBoard = (n) => {
+      const bb = new THREE.Box3().setFromObject(n);
+      return (bb.max.x - bb.min.x) * 1000 >= 0.8 * boardX
+          || (bb.max.z - bb.min.z) * 1000 >= 0.8 * boardZ;
+    };
+    return {rootNode: root0, isBoard};
+  };
+
   const mergeStatic = (root) => {
     /* r147 (the pinned runtime) exposes mergeBufferGeometries; the
      * mergeGeometries name is an r151+ rename -- measured 2026-10-30: the
      * r147 call was missing, so the merge silently bailed and the viewer
-     * rendered ~50k draw calls unmerged. Accept both names. */
+     * rendered ~50k unmerged draw calls. Accept both names.  The merge is
+     * split-aware: nodes bucket per (body|board) group + material, landing
+     * in two sub-groups so the components toggle stays one flag. */
     const mergeFn = THREE.BufferGeometryUtils
       && (THREE.BufferGeometryUtils.mergeGeometries
           || THREE.BufferGeometryUtils.mergeBufferGeometries);
     if (!mergeFn) return null;
     try {
       root.updateMatrixWorld(true);
+      const split = splitScene(root);
       scene.remove(root);
       const buckets = new Map();
       root.traverse((o) => {
         if (!o.isMesh || !o.geometry) return;
         const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
         g.applyMatrix4(o.matrixWorld);
-        const key = o.material.uuid + '|' + Object.keys(g.attributes).sort().join(',');
-        if (!buckets.has(key)) buckets.set(key, { material: o.material, geoms: [] });
+        let top = o, group = 'body';
+        if (split) {
+          while (top.parent && top.parent !== split.rootNode) top = top.parent;
+          group = split.isBoard(top) ? 'board' : 'body';
+        }
+        const key = group + '|' + o.material.uuid + '|'
+          + Object.keys(g.attributes).sort().join(',');
+        if (!buckets.has(key)) buckets.set(key, {material: o.material, group, geoms: []});
         buckets.get(key).geoms.push(g);
       });
       const merged = new THREE.Group();
+      const bodies = new THREE.Group(), board = new THREE.Group();
+      bodies.name = 'bodies';
+      board.name = 'board';
+      merged.add(bodies, board);
       buckets.forEach((b) => {
         const g = b.geoms.length === 1 ? b.geoms[0]
           : mergeFn(b.geoms, false);
-        if (g) merged.add(new THREE.Mesh(g, b.material));
+        if (g) (b.group === 'body' ? bodies : board).add(new THREE.Mesh(g, b.material));
       });
       scene.add(merged);
       return merged;
@@ -261,12 +324,12 @@
   new THREE.GLTFLoader().load(host.dataset.model, (gltf) => {
     loading.remove();
     scene.add(gltf.scene);
-    const shown = mergeStatic(gltf.scene) || gltf.scene;
+    shownGroup = mergeStatic(gltf.scene) || gltf.scene;
     dielectrize();
     tintMask();
     orderLayers();
-    window.views3d = { scene, camera, shown, renderer, controls };  // probe handle for tests
-    const box = new THREE.Box3().setFromObject(shown);
+    window.views3d = { scene, camera, shown: shownGroup, renderer, controls };  // probe handle for tests
+    const box = new THREE.Box3().setFromObject(shownGroup);
     const size = box.getSize(new THREE.Vector3());
     center = box.getCenter(new THREE.Vector3());
     radius = Math.max(size.x, size.y, size.z, 0.001);
@@ -277,7 +340,11 @@
     camera.near = radius / 500;
     camera.far = radius * 20;
     camera.updateProjectionMatrix();
-    applyLight('studio');
+    /* Dusk is the standing light (measured preference, 2026-10-31); studio
+     * and bright stay available on the buttons. */
+    applyLight('dusk');
+    if (buttons) markActive('[data-v3dlight]',
+      buttons.querySelector('button[data-v3dlight="dusk"]'));
     place(presets['iso-top'][0], presets['iso-top'][1]);
   }, undefined, (err) => {
     loading.textContent = '';

@@ -54,6 +54,10 @@ class Views3dTests(BuildTests):
         # The viewer runtime is inlined (three.js UMD + loader + controls + mount).
         self.assertIn('THREE.GLTFLoader', page)
         self.assertIn('THREE.OrbitControls', page)
+        # The bodies toggle rides the live button row; dusk is the standing light.
+        self.assertIn('data-v3dshow="bodies"', page)
+        self.assertIn("applyLight('dusk')", page)
+        self.assertIn("mergeStatic(gltf.scene)", page)
         build_mod.verify_delivery(self.root, json.loads(self.pointer_path().read_bytes()))
 
     def test_moved_model_bytes_cancel_the_build(self):

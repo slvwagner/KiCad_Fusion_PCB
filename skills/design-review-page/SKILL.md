@@ -182,6 +182,10 @@ See `scripts/review_browser_check.mjs` for a working harness. The rules it encod
   reorder in the viewer; the bound GLB bytes stay untouched — the served model
   and the hash-checked link must never diverge. Full mechanisms and re-check
   commands: `docs/findings.md` ("The glTF mask paints silkscreen out…").
+  Body/layer *controls* ride the same merge: bucket per (component|board)
+  group — the >=80%-of-board-extent test separates them (measured gap:
+  biggest component 34%) — so a toggle is one `visible` flag; anything that
+  must address a single instance runs against the unmerged tree.
 - **Serve a hash-bound page only from the review server.** The page's download
   guard fetches `/health` and refuses downloads from a host that cannot answer
   it — but a plain file server does worse than an offline banner: its 200 at

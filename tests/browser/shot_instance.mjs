@@ -1,5 +1,7 @@
 // Point the live camera straight down at a named instance and sample pixels.
-// Decides, by pixel colour with/without silk, what the light square over U3 is.
+// Pre-merge-era tool: the split-aware merge replaces instance node names with
+// material buckets, so this only aims reliably on a page whose merge failed
+// (probe_u3mat.mjs is the same trade). Kept for unmerged-scene forensics.
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';

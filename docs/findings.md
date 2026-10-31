@@ -876,6 +876,34 @@ Silk isolated (1,650 meshes, legends readable) versus silk in the full
 scene, and the attribution pair (hide bottom ink: mirrored legends vanish
 from the top face) are the before/after pairs this was measured with.
 
+## Component bodies separate from board layers at 34% vs 80% of the board extent
+
+The interactive GLB's top-level nodes mix placement instances with the
+board's layer sheets, and they must not bucket together: a materials-shared
+merge would weld a component body into the board's geometry, and a bodies
+toggle needs the two groups separable. Measured over the exported GLB
+(2026-10-31, 582 top nodes): exactly **6 nodes reach >=80% of the board
+extent** (pads, both silks, both masks, edge) while the **biggest component
+tops out at 34%** (a 32.5 mm connector on the 95 mm board) -- so "a
+top-level node spanning >=80% of the node set's max extent is a board
+layer" separates them with a 2.4x margin. The viewer merges per
+(group, material): component models keep a per-instance identity only
+pre-merge, so anything that needs to address one instance must run against
+the unmerged tree (the merge replaces node names with buckets).
+
+The standing light on the live viewer is **dusk** (measured preference,
+2026-10-31: dark bodies read best there; studio/bright remain on the
+buttons, exposure measured 0.7/0.95/1.25), and a Components button toggles
+the merged `bodies` group's single `visible` flag.
+
+Re-check:
+
+```bash
+node tests/browser/probe_v3d_controls.mjs http://127.0.0.1:8793/
+# boot: exposure 0.7, dusk marked active, bodies/board groups 30/6 meshes;
+# toggle off: bodies.visible false; toggle on: true.
+```
+
 ## A hash-bound review page must be served by the review server, never a static stand-in
 
 The page's download guard answers its status from `/health`
