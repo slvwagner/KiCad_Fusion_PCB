@@ -1081,6 +1081,87 @@ node tests/browser/probe_v3d_controls.mjs http://127.0.0.1:8793/
 # toggle off: bodies.visible false; toggle on: true.
 ```
 
+## The 2D board view draws the real artwork -- and its outline gate caught a real board defect
+
+The review page's 2D view used simplified stand-in geometry (empty silkscreen
+group, bounding-rect substrate, pad-lands standing in for the mask, rect
+bodies, rect pads, pad drills only). The upgrade draws what the board is:
+native silk graphics + visible text (291 texts / 1088 paths on this board's
+top face), true mask apertures under their declared solder-mask margins,
+closed Edge.Cuts substrate with even-odd cutouts, real pad shapes
+(circle/oval/roundrect/trapezoid/custom), the full drill set (1156 via holes
+plus their copper annuli restored into the route groups -- a first pass of
+this upgrade dropped them and the contract test caught it), THT drills on
+both faces, oval slots as capsule paths, and a fidelity `verification` record
+in the DATA (sources + disclosed approximations + counts), sibling-style.
+
+**The outline hard gate refused to build on the live trial board**: its
+right-edge Edge.Cuts line ran 139.71 -> 44.71 while all three neighbouring
+corners sit at *.805 -- a 0.095 mm corner gap on BOTH right corners,
+introduced somewhere along the board's rework passes (the user confirmed the
+outline used to close). The pre-upgrade view silently papered over it with a
+bounding rectangle; the sibling renderer's doctrine -- refuse rather than
+invent a rectangle -- is adopted and earned its keep on the first real run.
+The user confirmed the damage was ours to repair; the two coordinate values
+were corrected on the one edge line. Re-running the engine DRC on the
+corrected board: **1030 -> 1028 violations** (the two outline-related hits
+disappear with the closed corners), 188 unconnected unchanged. Lesson twice
+over: a rendering gate that refuses to invent geometry is a *board* checker,
+not a display detail; and a renderer that silently substitutes bounds for
+profile hides exactly the defects a review exists to catch.
+
+**Instrument note (repeated failure mode this session):** three times in
+this round the first written version of new code contained nonsense
+placeholders or wrong test arithmetic (garbled capsule/roundrect branches,
+an undefined helper, duplicated declarations, wrong shifted coordinates in
+test expectations). All were caught before or by the tests -- the discipline
+that worked: write small, re-read what you wrote, and let the contract
+tests arbitrate rather than the confident prose around them.
+
+**Visual-parity pass (sibling artwork look), final state of this round.**
+The palette was *measured*, not guessed: a pixel census of the sibling's
+top-level render gives substrate green `#153b2d` (55.9 % of pixels), body
+grey-green `#374d44` (20.3 %), aperture gold `#b9a56a` (5.7 %), outline
+`#8bb6a1`; the layer label is 'Pad / mask openings' and x-ray defaults OFF.
+Three defects the first parity run exposed, each instructive:
+
+- *The gold was hidden by the viewer's own CSS, not by the data*: the upgrade
+  emitted apertures as `<rect>`/`<circle>` while the mask stylesheet rule
+  still only matched `polygon` — the sibling look existed in the DATA but
+  died at the selector. Generalization: **a stylesheet must enumerate every
+  shape a producer may emit**, or the new shape renders unstyled/silently
+  hidden.
+- *Fallback bodies are false evidence*: 612 of 612 top-face "bodies" were
+  bounding-rect stand-ins spanning each part's OWN pads (only 2 of 272 parts
+  carry real Fab/Courtyard graphics) — they hid the gold and invented body
+  outlines for parts that have none. Bounding boxes are now never drawn as
+  bodies; `verification.body_coverage` states the rule openly.
+- *Round objects stay round by construction*: pads emit as native SVG
+  primitives (circle; stadium as `<rect rx=min(w,h)/2>`; roundrect with its
+  true `rx` from `roundrect_rratio`), so a round pad is a `<circle>` at any
+  zoom, not a segmented rect. The parse trap that motivated this: the pad
+  SHAPE token is index 3 (`pad NUMBER smd rect ...`), index 2 is the pad
+  type — reading index 2 silently rendered every pad as an `rx=0` rect.
+  Browser census on the served page after the parity pass: mask rects 1105,
+  mask circles 1198, fallback body rects 0, real body polygons 2
+  (probe `tests/browser/probe_2d_upgrade.mjs`).
+
+**The board blob carries its own display gate -- and a probe that mutates
+the DOM hid the failure.** The review page's shell unhides `#board-view`
+only when `DATA.schema_version === 1`; while untangling the broken return
+dict of this round (unclosed brace + a stray duplicate key), the duplicate
+was deleted -- but it was the *only* top-level `schema_version`, so the
+shell read `undefined !== 1` and left the whole 2D section `hidden` while
+every count and test above stayed green. It reached the user first. Two
+lessons, both worth the words: (1) a data blob's schema key is load-bearing
+presentation state -- its absence is a contract break, so
+`test_blob_declares_schema_version` now pins it; (2) my close-up capture
+probe "worked" all along because it **force-unhid `#board` and its
+ancestors before measuring** -- an instrument that changes the page under
+test reports exactly the defect it masks. The fix was only *verified* by
+`tests/browser/probe_2d_visibility.mjs`, which loads a fresh URL and
+asserts the unhidden state without touching anything.
+
 ## A symmetric-lead package hides a 180-deg orientation flip from pins-in-holes
 
 The placement checks cannot see a rotational defect of the **body** when the

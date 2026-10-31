@@ -1,10 +1,14 @@
 """Board-view data: .kicad_pcb -> the geometry blob the review page draws.
 
 The interactive findings page consumes one JSON blob (``DATA``) describing the
-board: outline, per-face display groups, components with bounds, per-layer
-copper routes, saved pours, and the surface rectangle.  It is produced from the
-bound board bytes alone -- the viewer never opens CAD, and the page re-hashes
-every byte before serving it.
+board: closed outline polygons (the real substrate, not a bounding rect), per-
+face display groups -- true mask apertures, punched drills (vias, THT holes,
+NPTH, oval slots), component bodies from their graphics, native silkscreen
+graphics and text, references and click targets -- per-layer copper routes,
+saved zone pours, and a fidelity record the page shows.
+
+It is produced from the bound board bytes alone: the viewer never opens CAD,
+and the page re-hashes every byte before serving it.
 
 Geometry conventions match the viewer contract the review assets follow
 (copied by contract, not by code, from the sibling viewer; see
@@ -12,6 +16,14 @@ Geometry conventions match the viewer contract the review assets follow
 reads correctly once the projection flips y; the viewer mirrors x for the
 bottom face.  Pad-corner math honours true footprint+pad rotation the same
 way ``autoroute/maze.py`` does (verified there against KiCad DRC).
+
+Fidelity stance, asserted in the ``verification`` record: nothing is
+synthesized.  The substrate is the closed Edge.Cuts loop -- an open outline
+fails the build loudly rather than becoming an invented rectangle.  Silk is
+the native graphics plus native text positions (a browser monospace face is
+the disclosed substitute for the engine's stroke glyphs).  Mask apertures are
+pad shapes under their declared solder-mask margins.  Pours are exactly the
+saved zone fills, never refilled.
 """
 import math
 from pathlib import Path
@@ -28,6 +40,16 @@ COPPER = ('F.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'B.Cu')
 LAYER_COLORS = {'F.Cu': '#e8503a', 'In1.Cu': '#e0b13c', 'In2.Cu': '#6adecf',
                 'In3.Cu': '#7fb5ff', 'In4.Cu': '#c084fc', 'B.Cu': '#57c96b'}
 POUR_PALETTE = ['#4c8df6', '#e8563a', '#3fbf7f', '#d4a02a', '#8a63d9', '#3ab5b5', '#e866a8']
+SILK = '#e8eef2'
+# The artwork palette, measured from the sibling release's rendered top face
+# (2026-10-31, pixel census: #153b2d 55.9%, #374d44 20.3%, #000 11.5%,
+# #b9a56a 5.7%): the substrate IS the green masked board, exposed copper
+# (pads, via annuli, mask openings) is gold, bodies are the dark gray-green,
+# drills are black.  The pre-upgrade view drew a near-black substrate with
+# amber overlay polys and read as an x-ray schematic instead of a board.
+SUBSTRATE_GREEN = '#153b2d'
+APERTURE_GOLD = '#b9a56a'
+BODY_FILLCOLOR = '#374d44'
 
 
 def _num(node, i, default=0.0):
@@ -38,6 +60,8 @@ def _num(node, i, default=0.0):
 
 
 def _xy(node):
+    if node is None:
+        return (0.0, 0.0)
     return (_num(node, 1), _num(node, 2))
 
 
@@ -45,31 +69,130 @@ def _esc(s):
     return str(s).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;')
 
 
-def _outline_segments(root):
-    segs = []
-    for n in children(root, 'gr_line') + children(root, 'gr_arc') + children(root, 'gr_rect'):
-        layer = _child(n, 'layer')
-        if not layer or 'Edge.Cuts' not in layer[1]:
-            continue
-        if n[0] == 'gr_line':
-            st, en = _xy(_child(n, 'start')), _xy(_child(n, 'end'))
-            segs.append([st[0], st[1], en[0], en[1]])
-        elif n[0] == 'gr_arc':
-            pts = [p for p in (_child(n, 'start'), _child(n, 'mid'), _child(n, 'end')) if p]
-            for a, b in zip(pts, pts[1:]):
-                segs.append([_xy(a)[0], _xy(a)[1], _xy(b)[0], _xy(b)[1]])
-        else:
-            (x1, y1), (x2, y2) = _xy(_child(n, 'start')), _xy(_child(n, 'end'))
-            segs += [[x1, y1, x2, y1], [x2, y1, x2, y2], [x2, y2, x1, y2], [x1, y2, x1, y1]]
-    for n in children(root, 'gr_poly'):
-        layer = _child(n, 'layer')
-        if not layer or 'Edge.Cuts' not in layer[1]:
-            continue
-        verts = children(_child(n, 'pts') or [], 'xy')
-        verts = [_xy(v) for v in verts]
-        for a, b in zip(verts, verts[1:] + verts[:1]):
-            segs.append([a[0], a[1], b[0], b[1]])
-    return segs
+def _on_layer(node, name):
+    layer = _child(node, 'layer')
+    return bool(layer) and name in str(layer[1])
+
+
+def _rot_pt(pt, deg):
+    r = math.radians(deg)
+    return (pt[0] * math.cos(r) - pt[1] * math.sin(r),
+            pt[0] * math.sin(r) + pt[1] * math.cos(r))
+
+
+def _board_pt(fx, fy, frot, lx, ly):
+    """Footprint-frame point -> board coordinates (+theta file rotation)."""
+    x, y = _rot_pt((lx, ly), frot)
+    return (fx + x, fy + y)
+
+
+def _circle_pts(x, y, r, step=0.25):
+    n = max(16, int(2 * math.pi * max(r, 1e-6) / step))
+    return [(x + r * math.cos(2 * math.pi * i / n), y + r * math.sin(2 * math.pi * i / n))
+            for i in range(n)]
+
+
+def _pad_shapes(pad, w, h):
+    """Pad aperture FORMS in pad-local coordinates (centre at origin).
+
+    Round shapes stay round at any zoom -- they are emitted as SVG
+    primitives, not point polygons: ('circle', r), ('stadium', w, h, rx)
+    (an oval pad or drill IS a stadium -- a rect with rx = min-dim/2 has
+    perfect rounded ends), ('rect', w, h, rx).  Trapezoid follows the
+    engine's corner rule (delta tapers the extents parallel to the longer
+    dimension); custom pads render their declared primitives.  Anything
+    unrecognized falls back to ('rect', ...) and is counted for
+    disclosure.  The shape token is the pad node's FORTH item: the format is
+    (pad NUMBER TYPE SHAPE ...) -- measured on the fixture when every pad
+    rendered as rx=0 rect because the shape read picked up 'smd'."""
+    shape = pad[3] if len(pad) > 3 else 'rect'
+    if shape == 'circle':
+        return [('circle', w / 2)]
+    if shape == 'oval':
+        # (w, h) order preserved: the stadium emit places width w / height h
+        # with rx = min(w,h)/2, so a tall oval stays tall.
+        return [('stadium', w, h)]
+    if shape == 'roundrect':
+        ratio = _num(_child(pad, 'roundrect_rratio', [None, 0.25]), 1, 0.25)
+        r = min(w, h) / 2 * max(0.0, min(0.5, ratio))
+        return [('rect', w, h, r)]
+    if shape == 'trapezoid':
+        delta = _num(_child(pad, 'trapezoid') or [None, 0.0], 1)
+        if h >= w:
+            return [('poly', [(-w / 2 - delta / 2, -h / 2), (w / 2 + delta / 2, -h / 2),
+                              (w / 2 - delta / 2, h / 2), (-w / 2 + delta / 2, h / 2)])]
+        return [('poly', [(-w / 2, -h / 2 - delta / 2), (w / 2, -h / 2 + delta / 2),
+                          (w / 2, h / 2 - delta / 2), (-w / 2, h / 2 + delta / 2)])]
+    if shape == 'custom':
+        polys = []
+        for prim in children(_child(pad, 'primitives') or [], 'gr_poly'):
+            vs = [_xy(v) for v in children(_child(prim, 'pts') or [], 'xy')]
+            if len(vs) > 2:
+                polys.append(('poly', vs))
+        for prim in children(_child(pad, 'primitives') or [], 'gr_rect'):
+            (x1, y1), (x2, y2) = _xy(_child(prim, 'start')), _xy(_child(prim, 'end'))
+            polys.append(('poly', [(x1, y1), (x2, y1), (x2, y2), (x1, y2), (x1, y1)]))
+        for prim in children(_child(pad, 'primitives') or [], 'gr_circle'):
+            c, e = _xy(_child(prim, 'center')), _xy(_child(prim, 'end'))
+            polys.append(('circle', math.hypot(e[0] - c[0], e[1] - c[1]), c[0], c[1]))
+        if polys:
+            return polys
+    return [('rect', w, h, 0.0)]
+
+
+def _offset_poly(pts, m):
+    """Grow a convex polygon by m along edge normals (vertex at bisectors).
+    Exact for rects/circles-as-polygons-in-limit; a disclosed approximation
+    for the rare concave custom shape."""
+    if not m or len(pts) < 3:
+        return pts
+    n = len(pts)
+    out = []
+    for i in range(n):
+        p0, p1, p2 = pts[i - 1], pts[i], pts[(i + 1) % n]
+        def unit(a, b):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            l = math.hypot(dx, dy) or 1.0
+            return (dy / l, -dx / l)  # outward normal for kicad's point order
+        n0, n1 = unit(p0, p1), unit(p1, p2)
+        bx, by = n0[0] + n1[0], n0[1] + n1[1]
+        bl = math.hypot(bx, by) or 1.0
+        out.append((p1[0] + m * bx / bl, p1[1] + m * by / bl))
+    return out
+
+
+def _place_form(form, pxy, ptheta, margin=0.0):
+    """Take an unplaced pad-local form and place it at the pad's board centre,
+    grown by margin (mask aperture growth; the mask offset of a rounded shape
+    keeps its corner radius).  Returns a placed form; polys land as final
+    board points via the test-verified +theta point math."""
+    kind = form[0]
+    if kind == 'circle':
+        if len(form) > 3:                     # custom primitive with own centre
+            r, ox, oy = form[1], form[2], form[3]
+            dx, dy = _rot_pt((ox, oy), ptheta)
+            return ('circle', pxy[0] + dx, pxy[1] + dy, r + margin)
+        return ('circle', pxy[0], pxy[1], form[1] + margin)
+    if kind == 'stadium':
+        return ('stadium', pxy[0], pxy[1], form[1] + 2 * margin, form[2] + 2 * margin, ptheta)
+    if kind == 'rect':
+        return ('rect', pxy[0], pxy[1], form[1] + 2 * margin, form[2] + 2 * margin,
+                form[3], ptheta)
+    # poly: the mask margin offsets the local polygon first (round shapes
+    # grow by radius; polys offset along their edge normals), then the
+    # test-verified +theta placement math.
+    pts = _offset_poly(form[1], margin) if margin else form[1]
+    return ('poly', [_board_pt(pxy[0], pxy[1], ptheta, px, py) for px, py in pts])
+
+
+def _shift_form(form, x0, y0):
+    """Shift a placed form into board-origin coordinates (positions move;
+    widths and radii do not)."""
+    if form[0] == 'circle':
+        return ('circle', form[1] - x0, form[2] - y0, form[3])
+    if form[0] in ('rect', 'stadium'):
+        return (form[0], form[1] - x0, form[2] - y0) + form[3:]
+    return ('poly', [(p[0] - x0, p[1] - y0) for p in form[1]])
 
 
 def _pad_corners(fx, fy, fr, px, py, pr, w, h):
@@ -83,55 +206,306 @@ def _pad_corners(fx, fy, fr, px, py, pr, w, h):
     return corners
 
 
-def _pad_centre(fx, fy, fr, px, py):
-    fr_r = math.radians(fr)
-    return (fx + px * math.cos(fr_r) - py * math.sin(fr_r),
-            fy + px * math.sin(fr_r) + py * math.cos(fr_r))
+def _arc_chords(a, m, b):
+    """3-point arc -> chords of the exact circle through the points."""
+    ax, ay = a
+    mx, my = m
+    bx, by = b
+    d = 2 * (ax * (my - by) + mx * (by - ay) + bx * (ay - my))
+    if abs(d) < 1e-9:
+        return [m]
+    ux = ((ax * ax + ay * ay) * (my - by) + (mx * mx + my * my) * (by - ay)
+          + (bx * bx + by * by) * (ay - my)) / d
+    uy = ((ax * ax + ay * ay) * (bx - mx) + (mx * mx + my * my) * (ax - bx)
+          + (bx * bx + by * by) * (mx - ax)) / d
+    r = math.hypot(ax - ux, ay - uy)
+    a0 = math.atan2(ay - uy, ax - ux)
+    a1 = math.atan2(by - uy, bx - ux)
+    da = (a1 - a0) % (2 * math.pi)
+    if da <= 1e-9:
+        da += 2 * math.pi
+    n = max(2, int(da / math.radians(8)))
+    return [(ux + r * math.cos(a0 + da * i / n), uy + r * math.sin(a0 + da * i / n))
+            for i in range(1, n + 1)]
+
+
+def _edge_primitives(root):
+    """Edge.Cuts geometry as ordered point chains (arcs flattened to
+    ~8-degree chords)."""
+    chains = []
+    for n in (children(root, 'gr_line') + children(root, 'fp_line')
+              + children(root, 'gr_arc') + children(root, 'fp_arc')
+              + children(root, 'gr_circle') + children(root, 'fp_circle')
+              + children(root, 'gr_rect') + children(root, 'fp_rect')
+              + children(root, 'gr_poly') + children(root, 'fp_poly')):
+        if not _on_layer(n, 'Edge.Cuts'):
+            continue
+        kind = n[0]
+        if kind in ('gr_line', 'fp_line'):
+            chains.append([_xy(_child(n, 'start')), _xy(_child(n, 'end'))])
+        elif kind in ('gr_arc', 'fp_arc'):
+            pts = [_xy(p) for p in (_child(n, 'start'), _child(n, 'mid'), _child(n, 'end')) if p is not None]
+            if len(pts) == 3:
+                chains.append([pts[0]] + _arc_chords(*pts))
+            else:
+                chains.append([pts[0], pts[-1]])
+        elif kind in ('gr_circle', 'fp_circle'):
+            c, e = _xy(_child(n, 'center')), _xy(_child(n, 'end'))
+            r = math.hypot(e[0] - c[0], e[1] - c[1])
+            chains.append(_circle_pts(c[0], c[1], r, step=0.5) + [_circle_pts(c[0], c[1], r, step=0.5)[0]])
+        elif kind in ('gr_rect', 'fp_rect'):
+            (x1, y1), (x2, y2) = _xy(_child(n, 'start')), _xy(_child(n, 'end'))
+            chains.append([(x1, y1), (x2, y1), (x2, y2), (x1, y2), (x1, y1)])
+        else:
+            vs = [_xy(v) for v in children(_child(n, 'pts') or [], 'xy')]
+            if len(vs) > 2:
+                chains.append(vs + [vs[0]])
+    return chains
+
+
+def _chain_into(loop, chain, tol):
+    if math.hypot(chain[0][0] - loop[-1][0], chain[0][1] - loop[-1][1]) <= tol:
+        return loop + chain[1:]
+    if math.hypot(chain[-1][0] - loop[-1][0], chain[-1][1] - loop[-1][1]) <= tol:
+        return loop + list(reversed(chain))[1:]
+    return None
+
+
+def _close_loops(chains, tol=1e-3):
+    """Chain pieces into closed loops.  Open chains are returned separately:
+    the caller refuses the build -- the substrate is the real profile or
+    nothing (a rectangle invented from bounds hid cutouts, measured 2026-10-
+    31 against the sibling renderer's disclosure)."""
+    loops, pending = [], list(chains)
+    while pending:
+        loop = pending.pop(0)
+        grew = True
+        while grew:
+            grew = False
+            for chain in list(pending):
+                joined = _chain_into(loop, chain, tol)
+                if joined is not None:
+                    loop = joined
+                    pending.remove(chain)
+                    grew = True
+        if math.hypot(loop[0][0] - loop[-1][0], loop[0][1] - loop[-1][1]) <= tol:
+            loops.append(loop)
+        else:
+            loops.append(loop)  # still reported: caller checks closure below
+    open_count = sum(1 for loop in loops
+                     if math.hypot(loop[0][0] - loop[-1][0], loop[0][1] - loop[-1][1]) > tol)
+    return loops, open_count
+
+
+def _stroke_width(node, default=0.15):
+    st = _child(node, 'stroke')
+    w = _num(_child(st, 'width') or [None, default], 1, default)
+    return w if w else default
+
+
+def _fp_silk(fp, fx, fy, frot, face):
+    """Footprint silkscreen graphics + visible text, in board coordinates.
+
+    Returns draw items: {'kind': 'line'|'poly'|'circle'|'rect'|'text', 'pts':
+    [board points], 'width', 'text', 'pos', 'size', 'rot'}."""
+    items = []
+    want = 'F.SilkS' if face == 'top' else 'B.SilkS'
+    for n in (children(fp, 'fp_line') + children(fp, 'fp_arc') + children(fp, 'fp_circle')
+              + children(fp, 'fp_rect') + children(fp, 'fp_poly')):
+        layer = _child(n, 'layer')
+        if not layer or str(layer[1]) != want:
+            continue
+        kind = n[0][3:]  # line/arc/circle/rect/poly
+        w = _stroke_width(n)
+        if kind == 'line':
+            pts = [_board_pt(fx, fy, frot, *_xy(p)) for p in (_child(n, 'start'), _child(n, 'end'))]
+            items.append({'kind': 'line', 'pts': pts, 'width': w, 'text': None,
+                          'pos': pts[0], 'size': 0, 'rot': 0})
+        elif kind == 'arc':
+            pts = [_xy(p) for p in (_child(n, 'start'), _child(n, 'mid'), _child(n, 'end')) if p is not None]
+            board = [_board_pt(fx, fy, frot, *p) for p in pts]
+            chain = [board[0]] + _arc_chords(*board) if len(board) == 3 else board
+            items.append({'kind': 'line', 'pts': chain, 'width': w, 'text': None,
+                          'pos': chain[0], 'size': 0, 'rot': 0})
+        elif kind == 'circle':
+            c, e = _xy(_child(n, 'center')), _xy(_child(n, 'end'))
+            r = math.hypot(e[0] - c[0], e[1] - c[1])
+            cb = _board_pt(fx, fy, frot, *c)
+            items.append({'kind': 'circle', 'pts': [], 'width': w, 'text': None,
+                          'pos': cb, 'size': r, 'rot': 0})
+        elif kind == 'rect':
+            (x1, y1), (x2, y2) = _xy(_child(n, 'start')), _xy(_child(n, 'end'))
+            pts = [_board_pt(fx, fy, frot, x1, y1), _board_pt(fx, fy, frot, x2, y1),
+                   _board_pt(fx, fy, frot, x2, y2), _board_pt(fx, fy, frot, x1, y2)]
+            items.append({'kind': 'poly', 'pts': pts, 'width': w, 'text': None,
+                          'pos': pts[0], 'size': 0, 'rot': 0})
+        else:
+            vs = [_board_pt(fx, fy, frot, *_xy(v)) for v in children(_child(n, 'pts') or [], 'xy')]
+            if len(vs) > 2:
+                items.append({'kind': 'poly', 'pts': vs, 'width': w, 'text': None,
+                              'pos': vs[0], 'size': 0, 'rot': 0})
+    for t in children(fp, 'fp_text') + children(fp, 'property'):
+        if len(t) < 3 or t[2] in (None, ''):
+            continue
+        layer = _child(t, 'layer')
+        if not layer:
+            continue
+        if not str(layer[1]).endswith('F.SilkS' if face == 'top' else 'B.SilkS'):
+            continue
+        if _child(t, 'hide') is not None:
+            continue
+        tat = _child(t, 'at', [None, 0, 0, 0])
+        pos = _board_pt(fx, fy, frot, _num(tat, 1), _num(tat, 2))
+        size = _child(t, 'size') or _child(_child(t, 'effects') or [], 'size') or [None, 1.0]
+        items.append({'kind': 'text', 'pts': [], 'width': 0.1, 'text': str(t[2]),
+                      'pos': pos, 'size': _num(size, 1, 1.0) or 1.0, 'rot': _num(tat, 3)})
+    return items
+
+
+def _shape_svg(form, cls='', style=''):
+    """A placed pad form -> SVG element.  Circle/stadium/rect shapes carry a
+    position + width/height + rx and (when rotated) a transform -- true
+    primitives, so round pads stay round at any zoom.  Polygons carry final
+    board points.  Rotation sign: the projection group flips y, so a y-up
+    file rotation of +deg must read rotate(-deg) inside the flipped space --
+    verified against the test-verified point-math convention."""
+    kind = form[0]
+    a = ((' class="%s"' % cls) if cls else '') + (style or '')
+    if kind == 'circle':
+        return '<circle%s cx="%.3f" cy="%.3f" r="%.3f"/>' % (a, form[1], form[2], form[3])
+    if kind == 'rect':
+        cx, cy, w, h, rx, deg = form[1:]
+        rot = ' transform="rotate(%.2f %.3f %.3f)"' % (-deg, cx, cy) if deg else ''
+        return '<rect%s x="%.3f" y="%.3f" width="%.3f" height="%.3f" rx="%.3f"%s/>' \
+            % (a, cx - w / 2, cy - h / 2, w, h, rx, rot)
+    if kind == 'stadium':
+        cx, cy, w, h, deg = form[1:]
+        rx = min(w, h) / 2
+        if rx >= max(w, h) / 2 - 1e-9:      # the stadium degenerates to a circle
+            return '<circle%s cx="%.3f" cy="%.3f" r="%.3f"/>' % (a, cx, cy, max(w, h) / 2)
+        rot = ' transform="rotate(%.2f %.3f %.3f)"' % (-deg, cx, cy) if deg else ''
+        return '<rect%s x="%.3f" y="%.3f" width="%.3f" height="%.3f" rx="%.3f"%s/>' \
+            % (a, cx - w / 2, cy - h / 2, w, h, rx, rot)
+    return '<polygon%s points="%s"/>' % (a, ' '.join('%.3f,%.3f' % shift(p) for p in form[1]))
 
 
 def board_view_blob(board):
     """Parsed board tree (or path to .kicad_pcb) -> ready-to-embed DATA dict."""
     root = sexpr_parse(Path(board).read_text(encoding='utf-8')) \
         if isinstance(board, (str, Path)) else board
+    chains = _edge_primitives(root)
+    loops, open_count = _close_loops(chains)
+    if open_count:
+        raise ValueError('Edge.Cuts outline does not close (%d open chain(s)); '
+                         'the 2D view refuses to invent a rectangle' % open_count)
+    loops = [loop for loop in loops if len(loop) > 3]
     parts = []
+    pad_count = via_holes = slot_count = approximation_notes = 0
+
     for fp in children(root, 'footprint'):
         layer = _child(fp, 'layer')
         face = 'bottom' if layer and 'B.Cu' in layer[1] else 'top'
         at = _child(fp, 'at')
         fx, fy, frot = _num(at, 1), _num(at, 2), _num(at, 3)
-        ref, val = '?', ''
-        for t in children(fp, 'fp_text') + children(fp, 'property'):
-            if len(t) > 2 and t[1] in ('reference', 'Reference'):
-                ref = t[2]
-            elif len(t) > 2 and t[1] in ('value', 'Value'):
-                val = t[2]
+        ref, val, mpn, kind = '?', '', '', ''
+        for prop in children(fp, 'property'):
+            if len(prop) < 3 or prop[2] in (None, ''):
+                continue
+            key, v = str(prop[1]), str(prop[2])
+            if key in ('reference', 'Reference'):
+                ref = v
+            elif key in ('value', 'Value'):
+                val = v
+            elif key in ('MPN', 'mpn', 'Manufacturer Part Number'):
+                mpn = v
+        attr = _child(fp, 'attr')
+        dnp = False
+        if attr is not None:
+            kinds = [str(a) for a in attr[1:] if isinstance(a, str)]
+            kind = 'THT' if any('th' in k for k in kinds) else 'SMD'
+            dnp = _child(attr, 'dnp') is not None and \
+                str(_child(attr, 'dnp')[1]) != 'no'
         pkg = str(fp[1]).split(':', 1)[1] if len(fp) > 1 and ':' in str(fp[1]) else str(fp[1]) if len(fp) > 1 else ''
-        corners, holes, land = [], [], []
+
+        corners, holes, slots, land, masks, body = [], [], [], [], [], []
+        silk = _fp_silk(fp, fx, fy, frot, face)
         for pad in children(fp, 'pad'):
             pat = _child(pad, 'at', [None, 0, 0, 0])
             size = _child(pad, 'size', [None, .6, .6])
             w = _num(size, 1, .6) or .6
             h = _num(size, 2, .6) or .6
-            cs = _pad_corners(fx, fy, frot, _num(pat, 1), _num(pat, 2), _num(pat, 3), w, h)
-            corners += cs
-            land.append(cs)
+            protp = _num(pat, 3)
+            pl = [str(x) for x in (_child(pad, 'layers') or [None])[1:]]
+            faces = tuple(f for f, want in (('top', 'F.Cu'), ('bottom', 'B.Cu'))
+                          if want in pl or '*.Cu' in pl)
+            mask_faces = tuple(f for f, want in (('top', 'F.Mask'), ('bottom', 'B.Mask'))
+                               if want in pl or '*.Mask' in pl)
+            pad_count += 1
+            shape = pad[3] if len(pad) > 3 else 'rect'
+            if shape not in ('rect', 'roundrect', 'circle', 'oval'):
+                approximation_notes += 1
+            margin = _num(_child(pad, 'solder_mask_margin'), 1)
+            pxy = _board_pt(fx, fy, frot, _num(pat, 1), _num(pat, 2))
+            ptheta = protp + frot
+            for form in _pad_shapes(pad, w, h):
+                placed = _place_form(form, pxy, ptheta)
+                apertured = _place_form(form, pxy, ptheta,
+                                        margin) if margin else placed
+                for f in faces:
+                    land.append((placed, f))
+                for f in mask_faces:
+                    masks.append((apertured, f))
+                corners += _pad_corners(fx, fy, frot, _num(pat, 1), _num(pat, 2), protp, w, h)
             drill = _child(pad, 'drill')
-            if drill and _num(drill, 1):
-                cx, cy = _pad_centre(fx, fy, frot, _num(pat, 1), _num(pat, 2))
-                holes.append((cx, cy, _num(drill, 1), face))
+            if drill is not None:
+                if str(drill[1]) == 'oval':
+                    dw = _num(drill, 2, 0.0)
+                    dh = _num(drill, 3) if _num(drill, 3) else _num(drill, 2)
+                    if dw and dh:
+                        slot_count += 1
+                        slot_form = ('stadium', pxy[0], pxy[1], dw, dh, ptheta)
+                        for f in ('top', 'bottom'):
+                            slots.append((slot_form, f))
+                else:
+                    r = _num(drill, 1) / 2
+                    if r:
+                        for f in ('top', 'bottom'):
+                            holes.append((pxy[0], pxy[1], r, f))
+        for poly in children(fp, 'fp_poly'):
+            if _on_layer(poly, ('F.Fab' if face == 'top' else 'B.Fab')):
+                vs = [_board_pt(fx, fy, frot, *_xy(v)) for v in children(_child(poly, 'pts') or [], 'xy')]
+                if len(vs) > 2:
+                    body.append(vs + [vs[0]])
+        if not body:
+            for poly in children(fp, 'fp_poly') + children(fp, 'fp_rect'):
+                if _on_layer(poly, ('F.CrtYd' if face == 'top' else 'B.CrtYd')):
+                    if poly[0] == 'fp_rect':
+                        (x1, y1), (x2, y2) = _xy(_child(poly, 'start')), _xy(_child(poly, 'end'))
+                        vs = [_board_pt(fx, fy, frot, x1, y1), _board_pt(fx, fy, frot, x2, y1),
+                              _board_pt(fx, fy, frot, x2, y2), _board_pt(fx, fy, frot, x1, y2)]
+                    else:
+                        vs = [_board_pt(fx, fy, frot, *_xy(v))
+                              for v in children(_child(poly, 'pts') or [], 'xy')]
+                    if len(vs) > 2:
+                        body.append(vs + [vs[0]])
         if not corners:
             corners = [(fx - .5, fy - .5), (fx + .5, fy - .5), (fx + .5, fy + .5), (fx - .5, fy + .5)]
         xs, ys = [c[0] for c in corners], [c[1] for c in corners]
         parts.append({'reference': ref, 'side': face, 'value': val, 'package': pkg,
+                      'type': kind or None, 'mpn': mpn or None,
+                      'population': 'DNP' if dnp else 'Yes',
                       'bounds': [min(xs), min(ys), max(xs), max(ys)],
-                      'markers': [], 'corners': corners, 'holes': holes, 'lands': land})
-    segs = _outline_segments(root)
-    if not segs and not parts:
+                      'markers': [], 'corners': corners, 'holes': holes, 'slots': slots,
+                      'lands': land, 'masks': masks, 'body': body, 'silk': silk})
+
+    if not loops and not parts:
         raise ValueError('Board has neither an outline nor components to display')
-    x0 = min([s[0] for s in segs] + [p['bounds'][0] for p in parts]) if segs or parts else 0
-    y0 = min([s[1] for s in segs] + [p['bounds'][1] for p in parts]) if segs or parts else 0
-    x1 = max([s[2] for s in segs] + [p['bounds'][2] for p in parts])
-    y1 = max([s[3] for s in segs] + [p['bounds'][3] for p in parts])
+    all_pts = ([p for loop in loops for p in loop]
+               or [(p['bounds'][0], p['bounds'][1]) for p in parts])
+    x0 = min([p[0] for p in all_pts] + [p['bounds'][0] for p in parts])
+    y0 = min([p[1] for p in all_pts] + [p['bounds'][1] for p in parts])
+    x1 = max([p[0] for p in all_pts] + [p['bounds'][2] for p in parts])
+    y1 = max([p[1] for p in all_pts] + [p['bounds'][3] for p in parts])
     width, height = x1 - x0, y1 - y0
 
     def sh(p):
@@ -142,7 +516,12 @@ def board_view_blob(board):
                        c['bounds'][2] - x0, c['bounds'][3] - y0]
         c['corners'] = [sh(p) for p in c['corners']]
         c['holes'] = [(x - x0, y - y0, r, f) for (x, y, r, f) in c['holes']]
-        c['lands'] = [[sh(p) for p in land] for land in c['lands']]
+        c['slots'] = [(_shift_form(form, x0, y0), f) for form, f in c['slots']]
+        c['lands'] = [(_shift_form(form, x0, y0), f) for form, f in c['lands']]
+        c['masks'] = [(_shift_form(form, x0, y0), f) for form, f in c['masks']]
+        c['body'] = [[sh(p) for p in poly] for poly in c['body']]
+        c['silk'] = [dict(it, pts=[sh(p) for p in it['pts']], pos=sh(it['pos']))
+                     for it in c['silk']]
 
     by_layer = {}
     for seg in children(root, 'segment'):
@@ -151,23 +530,36 @@ def board_view_blob(board):
         w = _num(_child(seg, 'width', [None, .15]), 1)
         a, b = sh(_xy(_child(seg, 'start'))), sh(_xy(_child(seg, 'end')))
         by_layer.setdefault(layer, {}).setdefault(round(w, 3), []).append((a, b))
-    vias = []
+
+    # Via copper pads stay visible inside their copper layer's route group
+    # (the pre-upgrade behaviour); the drill hole is punched separately in
+    # each face's holes group.
+    vias_by_layer = {}
+    vias_drill = []
     for via in children(root, 'via'):
         x, y = sh(_xy(_child(via, 'at')))
-        r = _num(_child(via, 'size', [None, .5]), 1, .5) / 2
-        vias.append((x, y, r, _child(via, 'layers', [None])[1:]))
-
+        size = _num(_child(via, 'size', [None, .5]), 1, .5)
+        vl = [str(v) for v in (_child(via, 'layers', [None]) or [None])[1:]]
+        dr = _num(_child(via, 'drill'), 1) or size * 0.6
+        if not dr:
+            continue
+        via_holes += 1
+        for want in ('F.Cu', 'B.Cu'):
+            if want in vl or '*.Cu' in ' '.join(vl):
+                vias_by_layer.setdefault(want, []).append((x, y, size / 2))
+        vias_drill.append((x, y, dr / 2, size / 2,
+                           tuple(f for f, want in (('top', 'F.Cu'), ('bottom', 'B.Cu'))
+                                 if want in vl or '*.Cu' in ' '.join(vl))))
     routes = []
-    for layer in [l for l in COPPER if l in by_layer or any(l in v[3] for v in vias)]:
+    for layer in [l for l in COPPER if l in by_layer or l in vias_by_layer]:
         color = LAYER_COLORS.get(layer, '#9aaaba')
         chunks = []
         for w, segs_w in sorted(by_layer.get(layer, {}).items()):
             d = ' '.join('M%.3f %.3fL%.3f %.3f' % (a[0], a[1], b[0], b[1]) for a, b in segs_w)
             chunks.append('<path d="%s" fill="none" stroke="%s" stroke-width="%.3f" stroke-linecap="round"/>'
                           % (d, color, w))
-        for x, y, r, layers in vias:
-            if layer in layers:
-                chunks.append('<circle cx="%.3f" cy="%.3f" r="%.3f" fill="%s"/>' % (x, y, r, color))
+        for x, y, r in vias_by_layer.get(layer, []):
+            chunks.append('<circle cx="%.3f" cy="%.3f" r="%.3f" fill="%s"/>' % (x, y, r, color))
         routes.append({'id': 'copper-' + layer, 'layer': layer, 'label': layer,
                        'svg': ''.join(chunks)})
 
@@ -182,8 +574,7 @@ def board_view_blob(board):
         for poly in children(zone, 'filled_polygon') or [p for p in [_child(zone, 'polygon')] if p]:
             if _child(poly, 'layer') and _child(poly, 'layer')[1] != layer:
                 continue
-            pts = children(_child(poly, 'pts') or [], 'xy')
-            verts = [sh(_xy(v)) for v in pts]
+            verts = [sh(_xy(v)) for v in children(_child(poly, 'pts') or [], 'xy')]
             if len(verts) < 3:
                 continue
             d += 'M' + 'L'.join('%.3f %.3f' % v for v in verts) + 'Z'
@@ -197,41 +588,107 @@ def board_view_blob(board):
                       'shapes': n_polys})
 
     def face_svg(face):
-        bodies, refs, hits, hole_bits, lands_bits = [], [], [], [], []
+        """The face's display groups: gold mask apertures (pads + via annuli)
+        on the green substrate -- the pad/mask-openings look -- black drills
+        (round holes and stadium slots), body graphics, silk, references."""
+        bodies, refs, hits, hole_bits, mask_bits, silk_bits = [], [], [], [], [], []
         for c in parts:
-            if c['side'] != face:
-                continue
-            b = c['bounds']
-            bodies.append('<rect x="%.3f" y="%.3f" width="%.3f" height="%.3f"/>'
-                          % (b[0], b[1], max(b[2] - b[0], .3), max(b[3] - b[1], .3)))
-            for land in c['lands']:
-                bits = ' '.join('%.3f,%.3f' % p for p in land)
-                bodies.append('<polygon points="%s"/>' % bits)
-                lands_bits.append('<polygon points="%s"/>' % bits)
-            b = c['bounds']
+            for form, f in c['masks']:
+                if f == face:
+                    mask_bits.append(_shape_svg(form, cls='ap'))
+            for x, y, r, f in c['holes']:
+                if f == face:
+                    hole_bits.append('<circle cx="%.3f" cy="%.3f" r="%.3f"/>' % (x, y, r))
+            for form, f in c.get('slots', []):
+                if f == face:
+                    hole_bits.append(_shape_svg(form, style=' style="fill:#000;stroke:none"'))
+            b = c['body']
+            for poly in b:
+                bodies.append('<polygon class="body" points="%s"/>'
+                              % ' '.join('%.3f,%.3f' % p for p in poly))
+            # No body graphics -> no body: the board's footprints carry no
+            # Fab/Courtyard shapes (Fusion-imported libraries rarely do), and
+            # the old rect fallback drew a "body" across each part's OWN PADS
+            # -- measured 2026-10-31: with the fallback removed, the gold
+            # aperture carpet shows through.  Silk carries the outline; the
+            # 3D view shows the real bodies; inventing extents is exactly
+            # what this view refuses to do.
+            for it in c['silk']:
+                if it['kind'] == 'text':
+                    # the projection group flips y and only .reference elements
+                    # are counter-flipped by the viewer; silk text rides the
+                    # same mechanism (class + data attrs the viewer sets up)
+                    silk_bits.append('<text class="silktext" data-x="%.3f" data-y="%.3f" '
+                                     'data-r="%.1f" font-size="%.3f" fill="%s" x="0" y="0"'
+                                     '>%s</text>'
+                                     % (it['pos'][0], it['pos'][1], it['rot'], it['size'], SILK,
+                                        _esc(it['text'])))
+                elif it['kind'] == 'circle':
+                    silk_bits.append('<circle cx="%.3f" cy="%.3f" r="%.3f" fill="none" stroke="%s" '
+                                     'stroke-width="%.3f"/>' % (it['pos'][0], it['pos'][1], it['size'],
+                                                                SILK, it['width']))
+                else:
+                    silk_bits.append('<path d="%s" fill="none" stroke="%s" stroke-width="%.3f"/>'
+                                     % ('M' + 'L'.join('%.3f %.3f' % p for p in it['pts']), SILK, it['width']))
+            bb = c['bounds']
             refs.append('<text class="reference" data-x="%.3f" data-y="%.3f" x="0" y="0">%s</text>'
-                        % ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, _esc(c['reference'])))
+                        % ((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2, _esc(c['reference'])))
             hits.append('<g class="hit" data-ref="%s"><rect x="%.3f" y="%.3f" width="%.3f" height="%.3f"/></g>'
-                        % (_esc(c['reference']), b[0], b[1], max(b[2] - b[0], .4), max(b[3] - b[1], .4)))
-            for x, y, r, _f in c['holes']:
-                hole_bits.append('<circle cx="%.3f" cy="%.3f" r="%.3f"/>' % (x, y, r / 2))
+                        % (_esc(c['reference']), bb[0], bb[1], max(bb[2] - bb[0], .4), max(bb[3] - bb[1], .4)))
+        # Gold via annuli: the mask opening shows the copper ring; the black
+        # drill on top of it completes the annulus, as the fabricated board reads.
+        for x, y, _drill_r, annulus_r, faces in vias_drill:
+            if face in faces:
+                mask_bits.append('<circle cx="%.3f" cy="%.3f" r="%.3f"/>' % (x, y, annulus_r))
+                hole_bits.append('<circle cx="%.3f" cy="%.3f" r="%.3f"/>' % (x, y, _drill_r))
         return ('<g data-face="%s">' % face
-                + '<g data-layer="mask" class="mask">%s</g>' % ''.join(lands_bits)
+                + '<g data-layer="mask" class="mask">%s</g>' % ''.join(mask_bits)
                 + '<g data-layer="holes" class="holes">%s</g>' % ''.join(hole_bits)
                 + '<g data-layer="bodies" class="bodies">%s</g>' % ''.join(bodies)
-                + '<g data-layer="silk" class="silk"></g>'
+                + '<g data-layer="silk" class="silk">%s</g>' % ''.join(silk_bits)
                 + '<g data-layer="references">%s</g>' % ''.join(refs)
                 + '<g class="hits" pointer-events="all">%s</g>' % ''.join(hits)
                 + '</g>')
 
-    outline_d = ''.join('M%.3f %.3fL%.3f %.3f'
-                        % (s[0] - x0, s[1] - y0, s[2] - x0, s[3] - y0) for s in segs)
+    substrate_d = ''.join('M' + 'L'.join('%.3f %.3f' % sh(p) for p in loop) + 'Z' for loop in loops)
+    if substrate_d:
+        substrate = '<path d="%s" fill="%s" fill-rule="evenodd"/>' % (substrate_d, SUBSTRATE_GREEN)
+        outline = '<path d="%s" fill="none" stroke="#8bb6a1" stroke-width=".25"/>' % substrate_d
+    else:
+        substrate = '<rect x="-3" y="-3" width="%.3f" height="%.3f" fill="%s"/>' % (width + 6, height + 6, SUBSTRATE_GREEN)
+        outline = ''
     return {
+        'schema_version': 1,
         'width': width, 'height': height, 'fit_view': [-3, -3, width + 6, height + 6],
         'components': parts, 'routes': routes, 'pours': pours,
         'faces': {'top': face_svg('top'), 'bottom': face_svg('bottom')},
-        'substrate': '<rect x="-3" y="-3" width="%.3f" height="%.3f" fill="#0d1411"/>' % (width + 6, height + 6),
-        'outline': '<path d="%s" fill="none" stroke="#ffffff" stroke-width=".2"/>' % outline_d,
+        'substrate': substrate,
+        'outline': outline,
         'origin': [x0, y0],
-        'schema_version': 1,
+        'verification': {
+            'schema_version': 1,
+            'substrate': {'source': 'Edge.Cuts closed loops; the build refuses an open outline '
+                                    'instead of inventing a rectangle', 'loops': len(loops)},
+            'silk': {'source': 'native silkscreen graphics and text positions; text is a '
+                               'browser monospace substitute for the engine stroke glyphs'},
+            'mask': {'source': 'pad apertures grown by the declared solder_mask_margin '
+                               '(mask-face inclusion), plus gold via annuli; no refill',
+                     'via_tenting': 'the engine stores per-via tenting outside the board file; '
+                                    'annuli are shown for every via per the artwork convention '
+                                    '(sibling parity), tented vias not discriminated'},
+            'pours': {'source': 'saved zone fills (filled_polygon) exactly as stored'},
+            'disclosed_approximations': [
+                'custom/trapezoid pads render their declared primitives; unsupported '
+                'shapes fall back to rect; such pads: %d' % approximation_notes,
+                'bottom-face text shows in top-view coordinates, as placed',
+                'text glyph strokes use a browser monospace face, not the engine font',
+            ],
+            'counts': {'pads': pad_count, 'via_holes': via_holes, 'slot_holes': slot_count,
+                       'components': len(parts), 'approximated_pads': approximation_notes,
+                       'body_graphics': sum(1 for c in parts if c['body'])},
+            'body_coverage': 'bodies render only where the board carries Fab/Courtyard '
+                             'graphics (%d of %d); the rest show silk + apertures, their real '
+                             'bodies live in the 3D view'
+                            % (sum(1 for c in parts if c['body']), len(parts)),
+        },
     }

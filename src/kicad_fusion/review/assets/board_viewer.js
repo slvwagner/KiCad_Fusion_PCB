@@ -11,7 +11,7 @@ let side = 'top', view = [...DATA.fit_view], drag = null, selected = null;
 $('overview').setAttribute('viewBox', DATA.fit_view.join(' '));
 const visible = new Map([['outline', true], ['mask', true], ['bodies', true], ['silk', true], ['holes', true], ['references', false], ...DATA.routes.map(r => [r.id, false])]);
 const names = {
-    outline: 'Board outline', mask: 'Copper lands', bodies: 'Component bodies', silk: 'Silkscreen',
+    outline: 'Board outline', mask: 'Pad / mask openings', bodies: 'Component bodies', silk: 'Silkscreen',
     holes: 'Drilled holes', references: 'Reference labels',
     ...Object.fromEntries(DATA.routes.map(r => [r.id, r.label + ' traces']))
 };
@@ -78,6 +78,12 @@ function show(s, keepView = false) {
     $('top').setAttribute('aria-pressed', String(side === 'top')); $('bottom').setAttribute('aria-pressed', String(side === 'bottom'));
     // Reference overlays read normally from the currently selected assembly side.
     projection.querySelectorAll('.reference').forEach(t => t.setAttribute('transform', `translate(${t.dataset.x} ${t.dataset.y}) scale(${side === 'bottom' ? -1 : 1} -1)`));
+    // Native silkscreen text rides the same counter-flip (glyphs must stay
+    // upright inside the flipped projection), plus its native text rotation.
+    projection.querySelectorAll('.silktext').forEach(t => {
+      const fx = side === 'bottom' ? (DATA.width - t.dataset.x) : t.dataset.x;
+      t.setAttribute('transform', `translate(${fx} ${t.dataset.y}) scale(${side === 'bottom' ? -1 : 1} -1) rotate(${-t.dataset.r})`);
+    });
     updateLayers(); highlight(); updateView();
 }
 function highlight() {

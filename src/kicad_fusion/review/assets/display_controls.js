@@ -3,7 +3,10 @@
    unchanged except the header note. */
 (()=>{
  // Initial review defaults only; later user changes remain in control.
- $('xray').checked=true;$('opacity').value='30';updateLayers();
+ // X-ray defaults off (measured against the sibling artwork viewer, 2026-10-31:
+ // a clean single face is the standing look; the reviewer re-arms it when a
+ // placement question needs the other face).
+ $('xray').checked=false;$('opacity').value='30';updateLayers();
  const main=document.getElementById('board-main'),column=main.querySelector(':scope > section'),faces=$('board-face-controls');
  main.classList.add('board-review-layout');column.id='board-column';
  const sidebar=document.createElement('aside');sidebar.id='display-sidebar';sidebar.setAttribute('aria-label','Layers and copper pours');

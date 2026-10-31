@@ -19,16 +19,24 @@ BOARD = '''(kicad_pcb (version 20241229) (generator test)
   (gr_line (start 10 70) (end 10 20) (layer "Edge.Cuts") (stroke (width 0.15) (type solid)))
   (footprint "lib:SOIC-8" (layer "F.Cu") (at 30 40 90)
     (property "Reference" "U9" (at 0 0) (layer "F.SilkS"))
-    (property "Value" "DRV" (at 0 0) (layer "F.Fab"))
+  (property "Value" "DRV" (at 0 0) (layer "F.Fab"))
+    (attr smd)
     (fp_text user "*" (at 0 0) (layer "F.SilkS"))
     (pad "1" smd rect (at 0 1.27 0) (size 0.6 1.5) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "SIG_A"))
     (pad "2" smd rect (at 0 -1.27 0) (size 0.6 1.5) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "SIG_A"))
-    (pad "3" thru_hole circle (at 0 3.0 0) (size 1.0 1.0) (drill 0.5) (layers "*.Cu") (net 2 "GND")))
+    (pad "3" thru_hole circle (at 0 3.0 0) (size 1.0 1.0) (drill 0.5) (layers "*.Cu" "*.Mask") (net 2 "GND")))
   (footprint "lib:C_0603" (layer "B.Cu") (at 60 50 0)
     (property "Reference" "C4" (at 0 0) (layer "B.SilkS"))
     (property "Value" "100nF" (at 0 0) (layer "B.Fab"))
     (pad "1" smd rect (at -0.8 0 0) (size 1.0 1.0) (layers "B.Cu" "B.Paste" "B.Mask") (net 2 "GND"))
     (pad "2" smd rect (at 0.8 0 0) (size 1.0 1.0) (layers "B.Cu" "B.Paste" "B.Mask") (net 2 "GND")))
+  (footprint "lib:R_0603" (layer "F.Cu") (at 50 60 0)
+    (property "Reference" "R7" (at 0 2) (layer "F.SilkS"))
+    (property "MPN" "RC0603FR-0747RL" (at 0 0) (layer "F.Fab"))
+    (attr smd (dnp yes))
+    (fp_line (start -1 -0.6) (end 1 -0.6) (layer "F.SilkS") (stroke (width 0.15) (type solid)))
+    (pad "1" smd roundrect (at -0.75 0 0) (size 0.9 0.9) (roundrect_rratio 0.25) (layers "F.Cu" "F.Mask") (net 1 "SIG_A"))
+    (pad "2" thru_hole oval (at 0.75 0 30) (size 2 1.4) (drill oval 1.2 0.8) (layers "*.Cu" "*.Mask") (net 2 "GND")))
   (segment (start 30 45.3) (end 60 49.2) (width 0.2) (layer "F.Cu") (net 1))
   (via (at 70 60) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 2))
   (zone (net 2) (net_name "GND") (layer "F.Cu")
@@ -58,8 +66,12 @@ class BoardDataTests(unittest.TestCase):
         self.assertEqual(c4['bounds'][1], 50 - 0.5 - 20)
 
     def test_holes_face_grouped(self):
+        """THT drills punch through BOTH faces (the physical board does;
+        SMD pads carry no drill)."""
         self.assertIn('data-layer="holes"', self.data['faces']['top'])
-        self.assertNotIn('r="0.250"', self.data['faces']['bottom'])
+        # pad 3 is thru_hole: its 0.5 mm drill shows on top AND bottom.
+        self.assertIn('r="0.250"', self.data['faces']['top'])
+        self.assertIn('r="0.250"', self.data['faces']['bottom'])
 
     def test_routes_grouped_by_layer_and_width(self):
         f = next(r for r in self.data['routes'] if r['layer'] == 'F.Cu')
@@ -78,6 +90,59 @@ class BoardDataTests(unittest.TestCase):
     def test_empty_board_refused(self):
         with self.assertRaisesRegex(ValueError, 'neither'):
             boarddata.board_view_blob(sexpr.parse('(kicad_pcb (version 20241229))'))
+
+    def test_silk_group_carries_graphics_and_text(self):
+        top = self.data['faces']['top']
+        self.assertIn('data-layer="silk"', top)
+        self.assertNotIn('<g data-layer="silk" class="silk"></g>', top)
+        self.assertIn('silktext', top)
+        self.assertIn('>U9</text>', top)
+        self.assertIn('M39.000 39.400L41.000 39.400', top)  # R7's fp_line, shifted
+
+    def test_component_metadata_enriched(self):
+        r7 = next(c for c in self.data['components'] if c['reference'] == 'R7')
+        self.assertEqual(r7['type'], 'SMD')
+        self.assertEqual(r7['mpn'], 'RC0603FR-0747RL')
+        self.assertEqual(r7['population'], 'DNP')
+        u9 = next(c for c in self.data['components'] if c['reference'] == 'U9')
+        self.assertEqual(u9['type'], 'SMD')
+
+    def test_true_mask_apertures_separate_from_lands(self):
+        top = self.data['faces']['top']
+        mask = top.split('data-layer="mask"')[1].split('</g>')[0]
+        self.assertIn('<rect', mask)
+        # R7's roundrect pad aperture: a rect with its true corner radius
+        self.assertIn('rx="0.113"', mask)
+        # R7's oval drill: its slot is a black stadium (rect + rx) on both faces
+        self.assertIn('rx="0.400"', top)
+        self.assertIn('fill:#000', top)
+        self.assertIn('fill:#000', self.data['faces']['bottom'])
+
+    def test_via_drill_punched_and_via_pad_visible(self):
+        # via at (70,60): shifted to (60, 40); drill 0.3 -> r 0.15 hole
+        for face in ('top', 'bottom'):
+            self.assertIn('<circle cx="60.000" cy="40.000" r="0.150"/>', self.data['faces'][face])
+        f = next(r for r in self.data['routes'] if r['layer'] == 'F.Cu')
+        self.assertIn('r="0.300"', f['svg'])  # annulus copper remains
+
+    def test_open_outline_refused(self):
+        open_board = BOARD.replace(
+            '(gr_line (start 10 70) (end 10 20) (layer "Edge.Cuts") (stroke (width 0.15) (type solid)))', '')
+        with self.assertRaisesRegex(ValueError, 'does not close'):
+            boarddata.board_view_blob(sexpr.parse(open_board))
+
+    def test_blob_declares_schema_version(self):
+        """release_review.html unhides #board-view only when
+        DATA.schema_version === 1 -- its absence silently hides the 2D board."""
+        self.assertEqual(self.data['schema_version'], 1)
+
+    def test_verification_record_discloses_sources(self):
+        v = self.data['verification']
+        self.assertEqual(v['substrate']['loops'], 1)
+        self.assertEqual(v['counts']['pads'], 7)
+        self.assertEqual(v['counts']['via_holes'], 1)
+        self.assertEqual(v['counts']['slot_holes'], 1)
+        self.assertIn('monospace', v['silk']['source'])
 
     def test_hits_carry_references_for_overlays(self):
         self.assertIn('data-ref="U9"', self.data['faces']['top'])

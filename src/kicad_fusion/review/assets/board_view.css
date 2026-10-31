@@ -7,10 +7,17 @@
 #board .hit{pointer-events:all;fill:transparent;stroke:none}
 #board .hit:hover{stroke:#ffb52e;stroke-width:.12}
 #board .reference{pointer-events:none;font-size:.65px;fill:#fff8d0;text-anchor:middle;font-family:monospace}
-#board .bodies rect{fill:#59b98a2e;stroke:#59b98a;stroke-width:.12}
+#board .bodies rect{fill:#374d44;stroke:#4a6157;stroke-width:.12}
 #board .bodies polygon{fill:none;stroke:#59b98a;stroke-width:.1;stroke-opacity:.5}
-#board .mask polygon{fill:#c8a24a66;stroke:#c8a24a;stroke-width:.08}
-#board .holes circle{fill:#000;stroke:#c8a24a;stroke-width:.1}
+#board .bodies polygon.body{fill:#374d44;stroke:#4a6157;stroke-width:.12}
+#board .mask polygon{fill:#b9a56a;stroke:none}
+#board .mask rect{fill:#b9a56a;stroke:none}
+#board .mask circle{fill:#b9a56a;stroke:none}
+#board .holes circle{fill:#000;stroke:none}
+#board .silk path{fill:none;stroke:#e8eef2}
+#board .silk polygon{fill:#e8eef2;stroke:#e8eef2;stroke-width:.1}
+#board .silk circle{fill:none;stroke:#e8eef2}
+#board .silk text{font-family:monospace;text-anchor:middle;pointer-events:none}
 #overview{position:absolute;right:8px;bottom:8px;width:95px;height:95px;background:#000;border:1px solid #8bb6a1;cursor:crosshair}
 #viewport{fill:#ffb52e22;stroke:#ffb52e;stroke-width:1;pointer-events:none}
 #tooltip{position:fixed;z-index:5;pointer-events:none;background:#102b23ee;color:white;padding:.6rem;border:1px solid #b9a56a;border-radius:6px;max-width:min(360px,90vw);white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}

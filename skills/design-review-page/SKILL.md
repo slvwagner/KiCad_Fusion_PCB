@@ -255,6 +255,28 @@ See `scripts/review_browser_check.mjs` for a working harness. The rules it encod
 - A large regenerable page is usually better gitignored; commit it only when the
   rendered page *is* the reviewable artifact of record.
 
+- **The data blob's `schema_version` is a display gate; verify it without mutating
+  the page.** The page shell unhides `#board-view` only when the embedded blob
+  declares `schema_version: 1` at its TOP level — a cleanup that removes a
+  stray-looking duplicate key can remove the gate's fuel, and the whole 2D
+  section stays `hidden` while every count, test and census stays green
+  (reviewer-caught 2026-10-31). Pin the key with a contract test, and *never*
+  accept a browser probe that force-unhides elements before measuring: an
+  instrument that mutates the page under test reports the page it created, not
+  the one it was served. Verify display state on a fresh load, untouched
+  (`tests/browser/probe_2d_visibility.mjs`).
+- **Board-artwork fidelity beats convenience, and the CSS must know every shape.**
+  Draw real geometry: closed Edge.Cuts loops (refuse an open outline rather
+  than invent a bounding rectangle — the gate caught a real corner gap on the
+  first live board), true mask apertures, native SVG primitives for round pads
+  (circle/stadium/roundrect-rx so round stays round at any zoom), THT drills on
+  both faces, via annuli restored, and a `verification` record disclosing
+  sources and approximations. Never draw a bounding box as a component body:
+  it covers the part's own pads and hides the artwork (612/612 were such
+  rects on the live board). When a producer starts emitting a new shape, a
+  stylesheet that only matched the old shapes silences it — every emitted
+  element kind needs a matching rule.
+
 ## Working example
 
 The shape of it, in three steps — none of them date-stamped, because a one-off script
