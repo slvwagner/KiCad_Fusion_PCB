@@ -91,6 +91,13 @@ def _views3d_html(views3d):
     model link must appear as a literal ``href`` so the serving guard's link
     crawl hash-binds it, and the viewer fetches that same URL, so the crawled
     byte and the rendered model can never diverge.
+
+    The reference -> family map, when the preparation binds one, rides inline
+    (``<script type="application/json">``) rather than behind a fetch: it is
+    hash-bound through the page itself, and kin-aware rotation needs no extra
+    server surface.  It carries the per-instance board-frame pivot (pin-pair
+    centre) and origin rows the viewer needs to calibrate the board->GLB map
+    from bytes instead of trusting an axis convention.
     """
     views3d = views3d or {}
     model = views3d.get('model')
@@ -99,7 +106,7 @@ def _views3d_html(views3d):
     out = []
     if model:
         out.append(
-            '<div id="views3d-live" data-model="%s">'
+            ('<div id="views3d-live" data-model="%s">'
             '<p id="views3d-live-buttons"><button type="button" data-v3dlive="iso-top">Isometric, top</button> '
             '<button type="button" data-v3dlive="top">Top</button> '
             '<button type="button" data-v3dlive="iso-bottom">Isometric, bottom</button> '
@@ -110,13 +117,20 @@ def _views3d_html(views3d):
             '<button type="button" data-v3dlight="dusk">Dusk</button> '
             '<span class="muted">Show:</span> '
             '<button type="button" data-v3dshow="bodies" aria-pressed="true">Components</button></p>'
-            '<div id="views3d-canvas"></div>'
+            '<div id="views3d-canvas"></div>')
+            % _esc(model['href']))
+        families = views3d.get('families')
+        if families:
+            fam_json = json.dumps(families, separators=(',', ':'), sort_keys=True)
+            out.append('<script type="application/json" id="views3d-families-data">'
+                       + fam_json.replace('</', '<\\/') + '</script>')
+        out.append(
             '<p class="muted">Drag to rotate, wheel to zoom, right-drag to pan. '
             'Interactive model: <a download href="%s" data-sha256="%s">%s</a> '
             '(GLB exported by the engine from the model-injected derived board, hash-checked like downloads). '
             'The live view loads through the review server; from file:// download the GLB and open it '
             'in any glTF viewer. %s</p></div>'
-            % (_esc(model['href']), _esc(model['href']), _esc(model['sha256']),
+            % (_esc(model['href']), _esc(model['sha256']),
                _esc(model['name']), _esc(model['note'])))
         for name in VIEWER3D_ASSET_FILES:
             out.append('<script>' + _load(name) + '</script>')

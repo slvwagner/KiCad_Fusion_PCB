@@ -194,7 +194,11 @@ See `scripts/review_browser_check.mjs` for a working harness. The rules it encod
   superseded claim. `review serve` alone is the correct host (`no-store`
   everywhere, `/` = 302 to the published pointer, saved preparations answer
   302/410); the guard's recovery click additionally busts its own cache by
-  navigating a fresh `?open=` URL.
+  navigating a fresh `?open=` URL. And a running server is frozen code: it
+  answers with the handler compiled into it at start, so server-side changes
+  (a new endpoint, a changed contract) are invisible until the serve process
+  is restarted — the reviewer's "I rotated and no API received it" symptom
+  was exactly a live server predating its API (measured 2026-10-31).
 - **Retire bound evidence loudly when the page stops displaying it.** A record
   nobody consumes anymore is not inert — it is stale evidence that a later
   session can mistake for current. When the rendered still views were retired
@@ -216,6 +220,34 @@ See `scripts/review_browser_check.mjs` for a working harness. The rules it encod
   fails the gate instead of hiding behind a spinner. "Displayed" is
   pixel-level (colour diversity + edges in the canvas region); `readPixels`
   after the frame returns a cleared buffer and proves nothing.
+- **Per-instance identity must survive the merge; viewer edits stay proposals.**
+  A merge that buckets only by material welds same-material instances into
+  one mesh and makes "which component did I click" unanswerable afterwards.
+  Keep one group per instance (named by the exporter's node reference) with
+  only its child meshes merged inside it; board sheets stay a single bucket --
+  the draw-call delta of the finer grouping is noise once the pass is O(n)
+  (measured 2026-10-31). A highlight must never tint a shared material; draw
+  a bounding outline and name the reference instead. When a viewer gesture is
+  meant to *fix design intent* (an orientation wrong by 90 or 180 degrees),
+  it has to propagate to every instance of the same model -- carry the
+  kinship in from the pipeline as a hash-bound `{ref: family}` sidecar, and
+  pivot the preview at the pin-pair centre, NOT the model origin
+  (reviewer-caught 2026-10-31: stock models carry origins off the pin pair
+  -- a CP_Radial elco's origin sits on lead 1 -- so the engine-correct
+  model-origin pivot, faithfully previewing the `rotate` triple, still
+  walked the pins up to 5 mm off their copper; what "the rebuild does"
+  and what "the user means" are different pivots, and the file edit must
+  fold the pin-centred rotation into the offset to make them agree). The
+  pivot points ride the sidecar in board millimetres and the viewer
+  calibrates the board->GLB map by least squares over their correspondence
+  with the node positions, so no axis convention is trusted that the bytes
+  have not confirmed. The gesture posts its edit record to the page's own
+  review server, bound to the hash of the model the page actually serves
+  (a post made against a superseded model is refused -- stale preview must
+  not read as fresh intent, and the applying round should never have to ask
+  a reviewer to ferry files); the durable edit lands in the pipeline's
+  input record and the rebuild proves it. A viewer-only edit is labelled
+  preview, and the page never implies otherwise.
 - **Zoom/pan must not fight the comment click.** Gate the drag handler on comment
   mode being off, or marking a location starts a pan instead.
 - **Do not let the page become the spec.** It renders a proposal; the source CAD file

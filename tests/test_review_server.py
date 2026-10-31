@@ -175,5 +175,97 @@ class DownloadHttpTests(unittest.TestCase):
         self.assertEqual(e.exception.code, 409)
 
 
+class RotationsApiTests(unittest.TestCase):
+    """The viewer's adjustment read-back: POST binds to the currently served
+    model sha, lands as rotations-posted.json (+ append-only log), and GET
+    returns it.  Loopback gating without the task CSRF token -- the binding
+    stands in for it."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.glb = self.root / 'review' / 'board3d.glb'
+        self.glb.parent.mkdir(parents=True)
+        self.glb.write_bytes(b'GLB-synthetic')
+        self.sha = hashlib.sha256(self.glb.read_bytes()).hexdigest()
+        self.page = self.root / 'review.html'
+        self.page.write_text('<a download href="review/board3d.glb">model</a>')
+        self.server = make_server(ReviewFiles(self.root, self.page), 0, TaskStore(self.root / 'tasks.sqlite3'))
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.base = 'http://127.0.0.1:' + str(self.server.server_port)
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+        self.temp.cleanup()
+
+    def payload(self, sha=None, rotations=None):
+        return {'schema_version': 1, 'model_sha256': sha or self.sha,
+                'rotations': {'CAPPRD508W65D800H1100B': 2} if rotations is None else rotations}
+
+    def post(self, data, origin=None, path='/api/rotations'):
+        req = urllib.request.Request(self.base + path, data=json.dumps(data).encode(),
+                                     headers={'Content-Type': 'application/json',
+                                              'Origin': origin or self.base})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def get(self, path='/api/rotations'):
+        try:
+            with urllib.request.urlopen(self.base + path) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def test_post_lands_file_log_and_get_roundtrip(self):
+        code, body = self.post(self.payload())
+        self.assertEqual(code, 200)
+        self.assertTrue(body['saved'])
+        target = self.glb.parent / 'rotations-posted.json'
+        self.assertTrue(target.is_file())
+        posted = json.loads(target.read_text(encoding='utf-8'))
+        self.assertEqual(posted['rotations'], {'CAPPRD508W65D800H1100B': 2})
+        self.assertIn('received_at', posted)
+        log = (self.glb.parent / 'rotations-posted.json.log').read_text(encoding='utf-8')
+        self.assertEqual(len(log.strip().splitlines()), 1)
+        code, back = self.get()
+        self.assertEqual(code, 200)
+        self.assertEqual(back['rotations'], {'CAPPRD508W65D800H1100B': 2})
+
+    def test_second_post_replaces_latest_and_appends_log(self):
+        self.post(self.payload())
+        self.post(self.payload(rotations={'ELCO_AXIAL_D6.3_12.8': -1, 'CAPPRD508W65D800H1100B': 2}))
+        code, back = self.get()
+        self.assertEqual(code, 200)
+        self.assertEqual(back['rotations']['ELCO_AXIAL_D6.3_12.8'], -1)
+        log = (self.glb.parent / 'rotations-posted.json.log').read_text(encoding='utf-8')
+        self.assertEqual(len(log.strip().splitlines()), 2)
+
+    def test_payload_made_against_another_model_is_refused(self):
+        code, body = self.post(self.payload(sha='0' * 64))
+        self.assertEqual(code, 409)
+        self.assertIn(b'another 3D model', body)
+        self.assertNotIn('rotations-posted.json', [p.name for p in self.glb.parent.iterdir()])
+
+    def test_bad_schema_bad_step_counts_refused(self):
+        self.assertEqual(self.post({'schema_version': 9, 'model_sha256': self.sha, 'rotations': {}})[0], 400)
+        self.assertEqual(self.post(self.payload(rotations={}))[0], 400)
+        self.assertEqual(self.post(self.payload(rotations={'F': True}))[0], 400)
+        self.assertEqual(self.post(self.payload(rotations={'F': 0}))[0], 400)
+        self.assertEqual(self.post(self.payload(rotations={'F': 1.5}))[0], 400)
+        self.assertEqual(self.post(self.payload(rotations={str(i): 1 for i in range(65)}))[0], 400)
+        code, _ = self.get()
+        self.assertEqual(code, 404)
+
+    def test_foreign_origin_and_cross_host_refused(self):
+        self.assertEqual(self.post(self.payload(), origin='http://evil.example')[0], 403)
+        self.assertEqual(self.get('/health')[0], 200)  # GET routes untouched
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

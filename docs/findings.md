@@ -922,6 +922,151 @@ With both fixes the full soup-to-nuts probe (Chrome start, page, 25.8 MB
 download, parse, merge, first frames) runs **14.6 s** -- the merge work that
 remains is real, but the quadratic term is gone.
 
+## Per-instance identity must survive the merge or nothing can be selected
+
+Selecting a component in the viewer failed once for a structural reason:
+the first split-aware merge bucketed by *material across all instances*, so
+C84's triangles lived inside one shared mesh with a hundred other parts and
+no instance boundary survived (measured 2026-10-31 -- "which component did I
+click" became unanswerable post-merge). The fix reverses the granularity:
+each component instance keeps its own `THREE.Group` (named by the GLB node's
+footprint reference) with only its child meshes merged *relative to that
+node*; only the board's layer sheets still merge into one bucket. Measured
+cost of the finer grouping: ~1,500 draw calls instead of ~36, and the
+soup-to-nuts probe stayed fast (**12.0 s vs 14.6 s** -- the draw-call delta
+is noise; the O(n) discipline, not the bucket count, was the whole story).
+Two display consequences follow:
+
+- **Materials are shared across instances; a highlight may not touch
+  them.** Tinting would light up every unrelated part welded to the same
+  material. Selection draws a `Box3Helper` outline on the picked instance
+  and names the reference in the status line instead.
+- **Kinship comes from a hash-bound sidecar.** The GLB names nodes by
+  reference only (`U57`, `C84`; 568 named instances; plus 9 "None" layer
+  nodes); which instances share a 3D model lives in `model-map.json` being
+  family-keyed. `build_views3d` therefore emits `board3d-families.json`
+  (`{ref: family}`, envelope verified against the GLB's sha256), the
+  preparation hash-binds it, and the page embeds it as a raw
+  `<script type="application/json">` map -- an inline embed, not a fetch,
+  so kin needs no extra server surface. Contract mismatch lesson: prepare
+  unwraps the sidecar to the raw map; the first serving bound the *envelope*
+  and the kin map stayed silently empty.
+
+## The rotation preview pivots at the pin-pair centre, not the model origin
+
+A wrong orientation is a design-intent defect, so the fix must land in the
+pipeline, not the page. The viewer's "R" turns the selected instance and
+every instance of its family 90 degrees about the board normal. First
+attempt (2026-10-31, reviewer-caught): pivot at the **model origin**,
+because that is where the engine's `rotate` triple acts (read from
+`pcbnew/exporters/step/step_pcb_model.cpp::getModelLocation` at 10.0.6:
+orientation applied `-Z*-Y*-X`, then offset, then bottom flip, then
+footprint rotation) -- proven live on J8 (a Degson connector whose origin
+sits 31.5 mm off the body's horizontal centre): the node origin stayed
+fixed at 90 and 180 while the bbox centre mirrored about it exactly. That
+proof was about the wrong pivot: the reviewer then rotated the radial
+elcos and **the pins would not fit**. They were right. The engine-pivot is
+not the user-pivot: several stock models carry their origin off the pin
+pair -- the CP_Radial elco's origin sits ON LEAD 1 (its own map
+calibration note says so; the bytes agree, can centre measured 2.5 mm
+from the node origin in GLB-local space) -- so a 180-degree turn about the
+origin swings can and second lead up to 5 mm off the copper. The preview
+was a faithful render of the rebuild; the rebuild was a wrong board.
+
+The pivot the intent needs is the **pin-pair centre** (the footprint's pad
+centroid): turning the assembled part there keeps pins on their copper.
+The pipeline computes it -- per instance, in board millimetres, alongside
+the placed model origin -- and both ride the families sidecar into the
+page. The viewer calibrates the in-plane board->GLB map by least squares
+over the origins' correspondence with the real GLB node positions, so no
+axis convention and no rotation sign is trusted that the bytes have not
+confirmed, and falls back to origin pivots with
+`window.views3d.pivotCal.ok === false` when the solve is bad.
+
+The board->fp laws, both MEASURED against the GLB's own node positions
+(the GLB carries every instance's placed origin -- the ground truth was
+already on disk; a rebuild is not needed to arbitrate a frame law):
+
+- **Top face:** pad centroid and the engine-applied offset
+  (file `(ox, oy, oz)` lands as `(ox, -oy, oz)`, the measured
+  y-negation law), both rotated by the clockwise-positive footprint
+  theta.
+- **Bottom face:** the fp frame mirrors about its x axis -- local
+  `(px, py)` enters as `(px, -py)` -- and the engine inserts `Rx(pi)`
+  between footprint rotation and offset (source law,
+  `step_pcb_model.cpp::getModelLocation`: *"Bottom ? Rotate on X axis*
+  ... *then rotate on +Z"*), so the offset enters as `(-ox, +oy)`.
+  Measured: 324/324 real bottom refs agree with the GLB nodes to
+  < 0.5 mm; only footprints with no reference at all were excluded, and
+  those turned out not to exist -- see below.
+
+Two data traps inside that measurement, both resolved by reading the data
+rather than adjusting the law: (1) nine DNP footprints carry the **literal
+reference `"None"`** (`(property "Reference" "None")` on e.g. a
+`"DNP 120R"` placeholder), so they collide on one sidecar key -- rows are
+per-ref lists and the viewer pairs by occurrence order; (2) the engine's
+GLB writer deduplicates same-named nodes with a `_1, _2...` suffix (the
+nine export as `"None"`, `"None_1"`.."None_8"`), so the build emits the
+suffixed rows too. End state: **576/576 placements in kin, each with a
+pivot, calibration `n=576, maxResidual 0.0 mm`** (the earlier 244-pair and
+0.07 um figures were the top-face-only predecessor of this gate). Two
+instrument bugs surfaced under this: a probe fetched `kin.get(fam)[0]`
+and reported one family's four instances at a single node position, and
+the 2x2 normal-equation solve wrote `sum(ex*dz)` where `sum(ez*dx)`
+belongs -- the data was already perfect while the solver claimed 91 mm.
+
+Persistence is a two-sided contract:
+
+- **Viewer -> server -> file (no paperwork).** Each "R" steps a family counter,
+  surfaces the accumulated edits with an explicit *preview, not applied*
+  label, and **POSTs them to the review server** (`/api/rotations`,
+  same-origin loopback) the moment they are made -- the applying round reads
+  `review/rotations-posted.json` (with an append-only `.log` per press for
+  the history) instead of asking anyone to ferry a file.  The payload is the
+  same record the download link offers (`{rotations: {family: k}}`, signed
+  90-degree units (+ = CCW seen from the top face)) and is **bound to the
+  sha256 of the currently served model**: the server refuses a post made
+  against another GLB (409), so a stale preview can never impersonate fresh
+  intent.  The channel is loopback+Origin gated in place of the task API's
+  CSRF token; the same-origin served viewer carries no token.  The download
+  link stays as the offline path, and from `file://` the POST degrades to
+  it.  The preview itself survives a reload via `localStorage` and is
+  re-announced to the server on load.
+- **JSON -> model-map (the durable copy).** The applying round reads the
+  server-posted record (`rotations-posted.json`; a reviewer-made file works
+  identically -- same schema) and composes
+  the steps into each family's `rotate` triple -- one entry, all instances,
+  exactly the family semantics: `z -= 90*k` for a top-side family,
+  `z += 90*k` for a bottom-side one (the `Rx(pi)` flip reverses the
+  normal); x and y never move. **And it folds the pin-centred pivot into
+  the offset**, because the file's `rotate` alone still pivots at the model
+  origin and would walk the pins off the copper:
+  `off_new = (I - Rz(d)) @ P + Rz(d) @ off_old` in the local frame (d = the
+  frame's angle of the turn; bottom parts work in the mirrored frame and
+  the result is un-mirrored on write), written as
+  `(off_new.x, -off_new.y, off_new.z)` per the file's y-negation law.
+  Dry-run on the elco family (+180): z 0 -> 180 AND offset
+  `[-2.5,0,0] -> [2.5,0,0]` -- the model origin migrates to the far lead
+  while can and pins stay put. A family with instances on BOTH faces is
+  refused (one file triple cannot express per-face rotations); bottom-only
+  families compose (`B-side +90 deg`). Both sides check the model sha256:
+  edits made against one GLB cannot apply to another. The sign rule itself
+  is still ELCO-discipline -- verified against rendered pixels on the
+  first rebuild that uses it.
+
+**The 3D hash-binding has a moving part: the GLB export is not
+byte-deterministic.** Identical inputs (derived board, models, model-map)
+produced different sha256 across rebuilds on 2026-10-31 (7f723e83... then
+6076364a... with only display-side code changed between) -- the engine's
+GLB writer embeds something of the run, so "same inputs" does not imply
+"same bytes" here. Consequences, both now load-bearing: the viewer's
+preview persistence and post binding key on the model sha, so a rebuild
+orphans older previews and demands fresh adjustments (the sha-bound post
+refusal turns that from a silent hazard into a loud 409); and any pipeline
+step that must recognise "the model did not change" needs a different
+signal than the GLB's sha -- compare the derived board and model-pins
+records instead.
+
 Display evidence itself is pixel-level: the model is "displayed" only when
 the canvas region shows colour diversity and edges (15k/17k colours, ~3.9k
 edges measured across the software- and hardware-GL paths -- 2026-10-31);

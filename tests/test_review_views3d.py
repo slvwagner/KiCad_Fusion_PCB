@@ -15,7 +15,7 @@ from tests.test_review_build import BuildTests
 
 
 class Views3dTests(BuildTests):
-    def add_views(self, src, views, model=None):
+    def add_views(self, src, views, model=None, families=None):
         policy = self.policy()
         policy['page']['views3d_role'] = 'views3d'
         self._files['in/policy.json'].write_bytes(json.dumps(policy).encode())
@@ -29,6 +29,14 @@ class Views3dTests(BuildTests):
         if model is not None:
             rec = self.write('in/board3d.glb', model)
             doc['model'] = {'path': rec['path'], 'sha256': rec['sha256'], 'note': 'synthetic'}
+        if families is not None:
+            fam_doc = {'schema_version': 1, 'model_sha256': rec['sha256'],
+                       'families': families.get('refs', {}),
+                       'board_pivots': families.get('pivots', {}),
+                       'board_origins': families.get('origins', {})}
+            frec = self.write('in/board3d-families.json', json.dumps(fam_doc).encode())
+            doc['families'] = {'path': frec['path'], 'sha256': frec['sha256'], 'note': 'synthetic'}
+            self._fam_doc = fam_doc
         rec = self.write('in/views3d.json', doc)
         cfg['inputs']['views3d'] = rec
         cfg['policy'] = build_mod.record(self.root, self._files['in/policy.json'])
@@ -59,6 +67,56 @@ class Views3dTests(BuildTests):
         self.assertIn("applyLight('dusk')", page)
         self.assertIn("mergeStatic(gltf.scene)", page)
         build_mod.verify_delivery(self.root, json.loads(self.pointer_path().read_bytes()))
+
+    def test_families_map_embedded_hash_bound_for_kin_rotation(self):
+        """The reference -> family map (plus the per-instance board-frame
+        pivots/origins the preview calibrates its rotation from) embeds
+        inline, hash- and model-bound; a moved or mismatched byte cancels
+        the build."""
+        src = self.make_source()
+        fam = {'refs': {'C84': 'ELCO_X'}, 'pivots': {'C84': [10.0, 20.0]},
+               'origins': {'C84': [10.0, 20.0]}}
+        self.add_views(src, [], model=b'glb-bytes', families=fam)
+        result = build_mod.build(self.root, 'review-source.json')
+        page = (self.root / result['preparation'] / 'review.html').read_text(encoding='utf-8')
+        self.assertIn('id="views3d-families-data"', page)
+        self.assertIn('ELCO_X', page)
+        self.assertIn('board_pivots', page)
+        build_mod.verify_delivery(self.root, json.loads(self.pointer_path().read_bytes()))
+
+    def test_moved_families_bytes_cancel_the_build(self):
+        src = self.make_source()
+        self.add_views(src, [], model=b'glb-bytes',
+                       families={'refs': {'C84': 'ELCO_X'}, 'pivots': {}, 'origins': {}})
+        (self.root / 'in/board3d-families.json').write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'families hash'):
+            build_mod.build(self.root, 'review-source.json')
+
+    def test_families_built_against_another_glb_rejected(self):
+        src = self.make_source()
+        self.add_views(src, [], model=b'glb-bytes',
+                       families={'refs': {'C84': 'ELCO_X'}, 'pivots': {}, 'origins': {}})
+        doc = json.loads((self.root / 'in/views3d.json').read_bytes())
+        doc['model']['sha256'] = build_mod.sha(self.root / 'in/board3d.glb')
+        doc['families']['sha256'] = build_mod.sha(self.root / 'in/board3d-families.json')
+        # rewrite the families sidecar against a foreign model sha
+        siders = json.loads((self.root / 'in/board3d-families.json').read_bytes())
+        siders['model_sha256'] = 'f' * 64
+        (self.root / 'in/board3d-families.json').write_bytes(json.dumps(siders).encode())
+        doc['families']['sha256'] = build_mod.sha(self.root / 'in/board3d-families.json')
+        (self.root / 'in/views3d.json').write_bytes(json.dumps(doc).encode())
+        src = json.loads((self.root / 'review-source.json').read_bytes())
+        src['inputs']['views3d']['sha256'] = build_mod.sha(self.root / 'in/views3d.json')
+        (self.root / 'review-source.json').write_bytes(json.dumps(src).encode())
+        with self.assertRaisesRegex(ValueError, 'another GLB'):
+            build_mod.build(self.root, 'review-source.json')
+
+    def test_no_families_embed_when_record_carries_none(self):
+        src = self.make_source()
+        self.add_views(src, [], model=b'glb-bytes')
+        result = build_mod.build(self.root, 'review-source.json')
+        page = (self.root / result['preparation'] / 'review.html').read_text(encoding='utf-8')
+        self.assertNotIn('<script type="application/json" id="views3d-families-data">', page)
 
     def test_moved_model_bytes_cancel_the_build(self):
         src = self.make_source()

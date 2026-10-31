@@ -94,11 +94,11 @@ def _views3d_files(root, prep, context_inputs, policy, board_sha256):
     loudly; its producer must regenerate the record.  The ``model`` entry
     carries the engine's GLB export and is hash- and board-bound like every
     evidence input: a moved byte cancels the build, never the page.
-    Returns ``{'views': [], 'model': {...} | None}``.
+    Returns ``{'views': [], 'model': {...} | None, 'families': {ref: family} | None}``.
     """
     role = policy.get('page', {}).get('views3d_role')
     if not role:
-        return {'views': [], 'model': None}
+        return {'views': [], 'model': None, 'families': None}
     rec = context_inputs.get(role)
     if rec is None:
         raise ValueError('views3d role not among the declared inputs: ' + role)
@@ -114,14 +114,33 @@ def _views3d_files(root, prep, context_inputs, policy, board_sha256):
     views = []
     model_rec = doc.get('model')
     if model_rec is None:
-        return {'views': [], 'model': None}
+        return {'views': [], 'model': None, 'families': None}
     path = (root / model_rec['path']).resolve()
     path.relative_to(root)
     if hashlib.sha256(path.read_bytes()).hexdigest() != model_rec.get('sha256'):
         raise ValueError('views3d model hash moved: ' + model_rec['path'])
     model = {'sha256': model_rec['sha256'], 'href': ('../' * depth) + model_rec['path'],
              'name': Path(model_rec['path']).name, 'note': model_rec.get('note', '')}
-    return {'views': views, 'model': model}
+    # The reference -> family map is optional (an older record has none) but,
+    # when present, bound like every evidence input: a moved byte cancels the
+    # build.  The page embeds it, so the viewer rotates every instance of a
+    # model from one selection without any extra fetch surface.
+    families = None
+    fam_rec = doc.get('families')
+    if fam_rec is not None:
+        fam_path = (root / fam_rec['path']).resolve()
+        fam_path.relative_to(root)
+        if hashlib.sha256(fam_path.read_bytes()).hexdigest() != fam_rec.get('sha256'):
+            raise ValueError('views3d families hash moved: ' + fam_rec['path'])
+        fam_doc = json.loads(fam_path.read_bytes())
+        if fam_doc.get('schema_version') != 1:
+            raise ValueError('views3d families file declares no schema_version 1: ' + fam_rec['path'])
+        if fam_doc.get('model_sha256') != model_rec.get('sha256'):
+            raise ValueError('views3d families file was built against another GLB: ' + fam_rec['path'])
+        families = {'refs': fam_doc.get('families') or {},
+                    'board_pivots': fam_doc.get('board_pivots') or {},
+                    'board_origins': fam_doc.get('board_origins') or {}}
+    return {'views': views, 'model': model, 'families': families}
 
 
 def build_preparation(root, context_path, policy, payload, publish=False, runner=None):

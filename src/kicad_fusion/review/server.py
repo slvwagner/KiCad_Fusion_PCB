@@ -7,12 +7,19 @@ older review page answers 410 with a recovery link rather than a redirect that
 could silently show a different design.  Task assignments use the store from
 ``tasks.py`` behind a CSRF token pinned to loopback.
 
+The viewer's adjustment read-back (``/api/rotations``) is the one write outside
+the task store: a reviewer's preview rotations post to the current review, are
+bound to the sha256 of the *currently served* 3D model (a payload made against
+another GLB is refused -- stale preview can never impersonate fresh intent),
+and land as the trial-side ``rotations-posted.json`` plus an append-only log.
+
 Ported from the predecessor repository's review server (``vendor/PROVENANCE.md``).
 Generalized: the service name, alias allow-list and stale-page prefixes are
 parameters, and the follow-pointer mode takes an explicit pointer path plus a
 verify callback instead of importing a project's delivery module.
 """
 import hashlib
+from datetime import datetime, timezone
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -24,6 +31,9 @@ import threading
 from urllib.parse import quote, unquote, urlsplit, parse_qs
 
 from .tasks import TaskStore, Conflict
+
+ADJUSTMENTS_SCHEMA_VERSION = 1
+ADJUSTMENTS_MAX_FAMILIES = 64
 
 TASK_API_VERSION = 3
 DOWNLOAD_CONTRACT_VERSION = 1
@@ -235,6 +245,8 @@ def make_server(files, port=8770, task_store=None):
                 return self.reply(302, b'', Location='/' + quote(files.page_key, safe='/'))
             if key == 'health':
                 return self.reply(200, json.dumps(files.health).encode(), 'application/json')
+            if key == 'api/rotations':
+                return self._get_rotations(files)
             if key == 'api/tasks':
                 review = parse_qs(request.query).get('review', [''])[0]
                 if review not in files.reviews:
@@ -274,14 +286,90 @@ def make_server(files, port=8770, task_store=None):
                     mime += '; charset=utf-8'
             return self.reply(200, data, mime, **headers)
 
+        def _rotations_target(self, files):
+            return files.root / 'review' / 'rotations-posted.json'
+
+        def _get_rotations(self, files):
+            target = self._rotations_target(files)
+            if not target.is_file():
+                return self.reply(404, json.dumps(
+                    {'error': 'no reviewer adjustments posted for the current review',
+                     'posted_path': target.relative_to(files.root).as_posix()}).encode(),
+                    'application/json')
+            try:
+                data = target.read_bytes()
+                doc = json.loads(data)
+                if doc.get('schema_version') != ADJUSTMENTS_SCHEMA_VERSION:
+                    return self.reply(409, b'posted adjustments declare no known schema; re-post')
+            except (OSError, ValueError):
+                return self.reply(409, b'posted adjustments unreadable; re-post from the page')
+            return self.reply(200, data, 'application/json')
+
+        def post_rotations(self):
+            """Reviewer preview rotations -> the trial's rotations-posted.json.
+
+            Host/Origin loopback gating (done in do_POST) plus binding to the
+            currently served model's sha256 stand in for the task API's CSRF
+            token: a payload made against another GLB is stale preview, and
+            stale preview cannot impersonate fresh intent."""
+            if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
+                return self.reply(415, b'JSON required')
+            try:
+                files = self.current()
+                size = int(self.headers.get('Content-Length', '0'))
+                if not 0 < size <= 65536:
+                    raise ValueError('Invalid request size')
+                data = json.loads(self.rfile.read(size))
+            except (OSError, ValueError, KeyError) as error:
+                return self.reply(400, json.dumps({'error': str(error)}).encode(), 'application/json')
+            if not isinstance(data, dict) or data.get('schema_version') != ADJUSTMENTS_SCHEMA_VERSION:
+                return self.reply(400, json.dumps(
+                    {'error': 'adjustments must declare schema_version 1'}).encode(), 'application/json')
+            served_model_sha = next((rec['sha256'] for key, rec in files.files.items()
+                                     if key.rsplit('/', 1)[-1] == 'board3d.glb'), None)
+            if served_model_sha is None:
+                return self.reply(503, json.dumps(
+                    {'error': 'the current review binds no 3D model; nothing to bind adjustments to'}
+                ).encode(), 'application/json')
+            if data.get('model_sha256') != served_model_sha:
+                return self.reply(409, json.dumps(
+                    {'error': 'adjustments were made against another 3D model; reopen the current '
+                              'page (/?open=<anything>) and re-post',
+                     'served_model_sha256': served_model_sha}
+                ).encode(), 'application/json')
+            rotations = data.get('rotations')
+            if not isinstance(rotations, dict) or not rotations \
+                    or len(rotations) > ADJUSTMENTS_MAX_FAMILIES \
+                    or not all(isinstance(k, str) and k and isinstance(v, int) and not isinstance(v, bool) and v
+                               for k, v in rotations.items()):
+                return self.reply(400, json.dumps(
+                    {'error': 'rotations must map family -> nonzero signed 90-degree step count'}
+                ).encode(), 'application/json')
+            received_at = datetime.now(timezone.utc).isoformat(timespec='seconds')
+            doc = dict(data)
+            doc['received_at'] = received_at
+            payload = json.dumps(doc, indent=2, ensure_ascii=False) + '\n'
+            target = self._rotations_target(files)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_suffix('.json.tmp')
+            tmp.write_text(payload, encoding='utf-8')
+            tmp.replace(target)
+            with open(target.with_suffix('.json.log'), 'a', encoding='utf-8') as log:
+                log.write(json.dumps({'received_at': received_at, 'rotations': rotations}) + '\n')
+            return self.reply(200, json.dumps(
+                {'saved': True, 'received_at': received_at, 'families': len(rotations)}
+            ).encode(), 'application/json')
+
         def do_POST(self):
             host = self.headers.get('Host')
             hosts = {f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}'}
             if host not in hosts or self.headers.get('Origin') != 'http://' + host:
                 return self.reply(403, b'Local origin required')
+            operation = urlsplit(self.path).path
+            if operation == '/api/rotations':
+                return self.post_rotations()
             if self.headers.get('X-Review-Token') != token:
                 return self.reply(403, b'Review token required')
-            operation = urlsplit(self.path).path
             if operation not in ('/api/tasks/assign', '/api/tasks/disposition'):
                 return self.reply(404, b'Unknown operation')
             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
