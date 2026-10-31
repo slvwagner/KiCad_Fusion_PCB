@@ -68,26 +68,42 @@ try {
     await sleep(100);
   }
   if (expect.viewer != null) {
-    // The viewer boots only after the GLB round-trip; wait on content, never a timer.
+    // The viewer boots only after the GLB round-trip; wait on the status
+    // line's finished state or a rendered scene, never a timer.  A stalled
+    // or failed load must fail here, not sit on "Loading…".
+    let lastStatus = null;
     for (let i = 0; i < 300; i++) {
       const r = await send('Runtime.evaluate', {returnByValue: true,
-        expression: "document.querySelectorAll('#views3d-canvas canvas').length && !document.querySelector('#views3d-canvas .muted')"});
-      if (r.result.value) break;
+        expression: `JSON.stringify({
+          canvas: document.querySelectorAll('#views3d-canvas canvas').length,
+          built: !!(window.views3d && window.views3d.shown && window.views3d.shown.children.length),
+          status: document.querySelector('#views3d-canvas .muted') ? document.querySelector('#views3d-canvas .muted').textContent : null})`});
+      const s = JSON.parse(r.result.value);
+      lastStatus = s.status;
+      if (s.canvas && s.built && (!s.status || s.status.includes('3D model loaded'))) break;
       await sleep(100);
     }
+    var viewerStatus = {v3dStatus: lastStatus};
   }
   const probe = await send('Runtime.evaluate', {returnByValue: true, expression: `JSON.stringify({
     gates: document.querySelectorAll('.gate').length,
     checks: document.querySelectorAll('input[data-check]').length,
     downloads: document.querySelectorAll('a[download]').length,
     viewer: document.querySelectorAll('#views3d-canvas canvas').length,
+    v3dStatus: document.querySelector('#views3d-canvas .muted') ? document.querySelector('#views3d-canvas .muted').textContent : null,
     health: document.querySelector('#badges') ? document.querySelector('#badges').children.length : 0,
     iframes: document.querySelectorAll('iframe').length,
   })`});
-  const drawn = JSON.parse(probe.result.value);
+  const drawn = Object.assign(JSON.parse(probe.result.value),
+                              typeof viewerStatus === 'object' ? viewerStatus : {});
   assert.equal(errors.length, 0, 'page threw: ' + errors.join('; '));
   for (const k of ['gates', 'checks', 'downloads', 'viewer']) {
     if (expect[k] != null) assert.equal(drawn[k], expect[k], k + ' count');
+  }
+  if (expect.viewer != null) {
+    assert.ok(drawn.viewer, 'the 3D canvas never mounted');
+    assert.ok(drawn.v3dStatus === null || drawn.v3dStatus.includes('3D model loaded'),
+      'the 3D model never reached its loaded state; last status: ' + drawn.v3dStatus);
   }
   assert.equal(drawn.iframes, 0, 'the page must never embed another page');
   const report = {url, drawn, passed: true};

@@ -204,6 +204,18 @@ See `scripts/review_browser_check.mjs` for a working harness. The rules it encod
   producer to regenerate — instead of quietly skipping a field and letting the
   unused render ride along (measured, 2026-10-31: the silent alternative was
   the `views` field kept "supported" and dead at once).
+- **Scene-build cost is O(n) or the load reads as a hang.** The engine's GLB
+  carries ~50k one-node-per-body meshes; anything quadratic in that count
+  (a per-mesh probe that re-walks the subtree, a per-geometry flatten where
+  the bucket stays indexed) turned a 15 s load into 86 s, and a bare
+  "Loading…" with no phase output read as a broken page. The display rules
+  that held: classify per top-level node once and keep membership in a Set;
+  merge indexed buckets in place (a per-geometry flatten triples vertex
+  memory); report the real phases — download percent, building, loaded —
+  and *assert the finished state* in the browser check, so a stalled load
+  fails the gate instead of hiding behind a spinner. "Displayed" is
+  pixel-level (colour diversity + edges in the canvas region); `readPixels`
+  after the frame returns a cleared buffer and proves nothing.
 - **Zoom/pan must not fight the comment click.** Gate the drag handler on comment
   mode being off, or marking a location starts a pan instead.
 - **Do not let the page become the spec.** It renders a proposal; the source CAD file

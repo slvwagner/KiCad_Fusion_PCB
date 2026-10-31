@@ -39,12 +39,21 @@
   renderer.domElement.style.display = 'block';
   renderer.domElement.style.width = '100%';
   renderer.domElement.style.height = '100%';
+  /* The model is ~26 MB and the render loop cannot start before its
+   * geometry is flattened, so a bare 'Loading…' reads as a hang (measured
+   * on the user's machine, 2026-10-31).  The status line carries the three
+   * real phases: download percent (GLTFLoader progress events), scene
+   * building (the merge pass, no progress events of its own), and the
+   * finished state naming what loaded.  A failure keeps its own line. */
   const loading = document.createElement('p');
   loading.className = 'muted';
   loading.style.position = 'absolute';
   loading.style.top = '8px';
   loading.style.left = '12px';
+  loading.setAttribute('role', 'status');
+  loading.setAttribute('aria-live', 'polite');
   loading.textContent = 'Loading 3D model…';
+  const loadState = (text) => { loading.textContent = text; };
   canvasHost.appendChild(loading);
 
   const scene = new THREE.Scene();
@@ -279,7 +288,14 @@
      * r147 call was missing, so the merge silently bailed and the viewer
      * rendered ~50k unmerged draw calls. Accept both names.  The merge is
      * split-aware: nodes bucket per (body|board) group + material, landing
-     * in two sub-groups so the components toggle stays one flag. */
+     * in two sub-groups so the components toggle stays one flag.
+     *
+     * Cost discipline, measured 2026-10-31: classifying PER MESH via
+     * Box3.setFromObject on the top node is O(n^2) (every call re-walks the
+     * subtree) and made the load minutes; the board set is computed ONCE and
+     * membership is a Set lookup.  Indexed geometries stay indexed when the
+     * whole bucket is indexed (merge handles shared index layout), no
+     * non-indexed tripling; identity transforms skip the matrix multiply. */
     const mergeFn = THREE.BufferGeometryUtils
       && (THREE.BufferGeometryUtils.mergeGeometries
           || THREE.BufferGeometryUtils.mergeBufferGeometries);
@@ -287,19 +303,32 @@
     try {
       root.updateMatrixWorld(true);
       const split = splitScene(root);
+      const boardSet = split ? new Set() : null;
+      if (split) {
+        split.rootNode.children.forEach((n) => { if (split.isBoard(n)) boardSet.add(n); });
+      }
       scene.remove(root);
       const buckets = new Map();
+      const IDENT = new THREE.Matrix4();
       root.traverse((o) => {
         if (!o.isMesh || !o.geometry) return;
-        const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
-        g.applyMatrix4(o.matrixWorld);
         let top = o, group = 'body';
         if (split) {
           while (top.parent && top.parent !== split.rootNode) top = top.parent;
-          group = split.isBoard(top) ? 'board' : 'body';
+          group = boardSet.has(top) ? 'board' : 'body';
+        }
+        const indexed = !!o.geometry.index;
+        const identity = o.matrixWorld.equals(IDENT);
+        let g;
+        if (indexed && identity) {
+          g = o.geometry;                 // merge in place; mergeFn offsets indices
+        } else {
+          g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+          g.applyMatrix4(o.matrixWorld);
         }
         const key = group + '|' + o.material.uuid + '|'
-          + Object.keys(g.attributes).sort().join(',');
+          + ((indexed && identity) ? 'idx' : 'flat')
+          + '|' + Object.keys(g.attributes).sort().join(',');
         if (!buckets.has(key)) buckets.set(key, {material: o.material, group, geoms: []});
         buckets.get(key).geoms.push(g);
       });
@@ -321,8 +350,7 @@
     }
   };
 
-  new THREE.GLTFLoader().load(host.dataset.model, (gltf) => {
-    loading.remove();
+  const bootViewer = (gltf) => {
     scene.add(gltf.scene);
     shownGroup = mergeStatic(gltf.scene) || gltf.scene;
     dielectrize();
@@ -346,8 +374,31 @@
     if (buttons) markActive('[data-v3dlight]',
       buttons.querySelector('button[data-v3dlight="dusk"]'));
     place(presets['iso-top'][0], presets['iso-top'][1]);
-  }, undefined, (err) => {
-    loading.textContent = '';
+  };
+
+  new THREE.GLTFLoader().load(host.dataset.model, (gltf) => {
+    loadState('3D model downloaded — building the scene…');
+    // yield once so the status paints before the synchronous merge pass
+    requestAnimationFrame(() => {
+      try {
+        bootViewer(gltf);
+        loadState('3D model loaded. Drag to rotate, wheel to zoom, right-drag to pan.');
+        setTimeout(() => loading.remove(), 6000);
+      } catch (err) {
+        loadState('3D model could not be built: ' + ((err && err.message) || err));
+      }
+    });
+  }, (xhr) => {
+    if (xhr.total) {
+      const pct = Math.round((xhr.loaded / xhr.total) * 100);
+      loadState('Loading 3D model… ' + pct + '% ('
+        + (xhr.loaded / 1048576).toFixed(1) + ' of '
+        + (xhr.total / 1048576).toFixed(1) + ' MB)');
+    } else {
+      loadState('Loading 3D model… ' + (xhr.loaded / 1048576).toFixed(1) + ' MB');
+    }
+  }, (err) => {
+    loadState('');
     note('the model could not be fetched (' + ((err && err.message) || 'network') +
       '). Open this page through the review server, or download the GLB link above.');
   });

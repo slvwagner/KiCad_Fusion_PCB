@@ -896,6 +896,38 @@ The standing light on the live viewer is **dusk** (measured preference,
 buttons, exposure measured 0.7/0.95/1.25), and a Components button toggles
 the merged `bodies` group's single `visible` flag.
 
+**Loading takes real time and the page must say so -- and stay O(n).** The
+~26 MB GLB plus a ~50k-primitive merge pass took **86 s on loopback in the
+display probe** -- long enough that a bare "Loading…" reads as a broken
+page, which is exactly what a reviewer reported ("no 3D model"). The status
+line carries the three real phases (download percent from GLTFLoader
+progress events; "building the scene" around the synchronous merge; the
+finished state naming the model loaded) and the browser harness **asserts
+the finished state**, so a stalled load fails the check instead of sitting
+on a spinner.
+
+Two load-time killers, both found by measuring the same probe afterwards:
+
+- **A per-mesh classification is O(n^2).** The split-aware merge first
+  called `Box3.setFromObject(topNode)` per *mesh* -- every call re-walked
+  the subtree -- and the load exploded (the "86 s" above is that version).
+  Classify each top node once, keep membership in a Set.
+- **Do not flatten blindly.** `toNonIndexed()` triples indexed vertex data
+  per geometry. When a bucket is uniformly indexed, merge it in place
+  (mergeFn offsets per-geometry indices); only transformed geometries need
+  the flatten+applyMatrix4 path, and they merge together regardless of
+  vertex counts, so their bucket key must *not* include the count.
+
+With both fixes the full soup-to-nuts probe (Chrome start, page, 25.8 MB
+download, parse, merge, first frames) runs **14.6 s** -- the merge work that
+remains is real, but the quadratic term is gone.
+
+Display evidence itself is pixel-level: the model is "displayed" only when
+the canvas region shows colour diversity and edges (15k/17k colours, ~3.9k
+edges measured across the software- and hardware-GL paths -- 2026-10-31);
+`readPixels` after the frame is useless (cleared buffer) and returning
+0-luma is a sign the instrument has no display evidence at all.
+
 Re-check:
 
 ```bash
@@ -903,6 +935,26 @@ node tests/browser/probe_v3d_controls.mjs http://127.0.0.1:8793/
 # boot: exposure 0.7, dusk marked active, bodies/board groups 30/6 meshes;
 # toggle off: bodies.visible false; toggle on: true.
 ```
+
+## A symmetric-lead package hides a 180-deg orientation flip from pins-in-holes
+
+The placement checks cannot see a rotational defect of the **body** when the
+lead pattern is symmetric: an electrolytic's two leads land on either pad
+under a 180-deg turn, so 576/576 pins-in-holes held while the part's printed
+band and text faced the wrong radial side. The signal chain that found it:
+the schematic's pin name (`Net-(C84-PIN2(+))` -- the engine's netlist carries
+polarity where footprints do not), the solid census of the extracted body
+(stripe plate and text strips all at one radial side, def x = +3.27), and
+finally the user's eyes on the page. The calibration point is the
+model-map's `rotate` field (same as any pose fix); composed-GLB verification
+measured the stripe at local x -3.07 after the flip. Generalization: for
+extracted bodies of symmetric-lead packages, orientation rests on *marking*
+evidence, never on the pins; record it in the map note with the net name
+that proves the terminal side.
+
+Re-check: `grep -A2 ELCO_AXIAL <trial>/review/model-map.json` (rotate 0 0
+180 + the polarity note), and
+`python <trial>/review/check_views3d.py board` (must stay 576/576).
 
 ## A hash-bound review page must be served by the review server, never a static stand-in
 
