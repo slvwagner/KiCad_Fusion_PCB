@@ -1186,6 +1186,29 @@ convention, cite the engine source AND diff one real landmark against the
 design's original bytes before trusting a renderer -- 0- and 180-degree
 symmetry hides a wrong sign from every eyeball but the rotated parts.
 
+**The BGA drew as rounded squares -- two compounding ratio laws.** The
+reviewer read the MCU's (U3, 196-ball 0.8 mm BGA) gold mask apertures as
+squares although "this is a BGA and the pads are circular". The footprint
+DATA was already faithful (audit: 2051 pad pairs original-Fusion vs trial
+board, zero real shape/size mismatches; the original's
+`roundness="100"` == KiCad `roundrect_rratio 0.5`, verified board-wide
+0 -> none, 20 -> 0.1, 50 -> 0.25, 100 -> 0.5); two render-stage errors
+stacked: `_pad_shapes` computed the roundrect radius as `(min/2)*ratio`
+where the engine's law is `radius = min(size)*ratio`
+(`PADSTACK::RoundRectRadius`, `pcbnew/padstack.cpp`, tag 10.0.6) -- a 2x
+under-round that stopped the fully-round collapse -- AND the mask growth
+added `2*margin` to the extents without growing the radius, so even a
+correctly-round land became a rounded square once grown. Both fixed in one
+pass: radius = ratio * min (clipped [0, 0.5] as the engine clamps), growth
+raises r by the margin and caps at min(w',h')/2, and emission collapses a
+fully-round square aperture to a true `<circle>`. Served census: mask
+circles 1198 -> 1394 (+196 = the whole BGA field), rects 1105 -> 909. The
+durable audit lives with the trial (`review/audit_footprints_vs_fusion.py`):
+it reads the f3z's authoritative PCB-document asset (the one
+ExternalEagleDocument inside the fbrd -- the fprj carries no outlines),
+compares name-paired pads and returns the repo's exit 5 on any real
+mismatch.
+
 ## A symmetric-lead package hides a 180-deg orientation flip from pins-in-holes
 
 The placement checks cannot see a rotational defect of the **body** when the

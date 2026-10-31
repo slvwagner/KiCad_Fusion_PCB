@@ -119,8 +119,15 @@ def _pad_shapes(pad, w, h):
         # with rx = min(w,h)/2, so a tall oval stays tall.
         return [('stadium', w, h)]
     if shape == 'roundrect':
+        # KiCad law (padstack.cpp::RoundRectRadius @10.0.6):
+        # radius = min(size.x, size.y) * ratio -- NOT (min/2) * ratio; the
+        # halved form under-rounded every roundrect pad 2x and stopped the
+        # fully-round case (ratio 0.5 == radius min/2 == a circle) from
+        # collapsing, so the BGA's circular lands drew as rounded squares
+        # (reviewer-caught 2026-10-31).  Ratio is clipped to [0, 0.5] like
+        # SetRoundRectRadiusRatio does.
         ratio = _num(_child(pad, 'roundrect_rratio', [None, 0.25]), 1, 0.25)
-        r = min(w, h) / 2 * max(0.0, min(0.5, ratio))
+        r = min(w, h) * max(0.0, min(0.5, ratio))
         return [('rect', w, h, r)]
     if shape == 'trapezoid':
         delta = _num(_child(pad, 'trapezoid') or [None, 0.0], 1)
@@ -182,8 +189,11 @@ def _place_form(form, pxy, ptheta, margin=0.0):
     if kind == 'stadium':
         return ('stadium', pxy[0], pxy[1], form[1] + 2 * margin, form[2] + 2 * margin, ptheta)
     if kind == 'rect':
-        return ('rect', pxy[0], pxy[1], form[1] + 2 * margin, form[2] + 2 * margin,
-                form[3], ptheta)
+        if margin:
+            w2, h2 = form[1] + 2 * margin, form[2] + 2 * margin
+            rx = min(form[3] + margin, min(w2, h2) / 2)
+            return ('rect', pxy[0], pxy[1], w2, h2, rx, ptheta)
+        return ('rect', pxy[0], pxy[1], form[1], form[2], form[3], ptheta)
     # poly: the mask margin offsets the local polygon first (round shapes
     # grow by radius; polys offset along their edge normals), then the
     # test-verified +theta placement math.
@@ -381,6 +391,12 @@ def _shape_svg(form, cls='', style=''):
         return '<circle%s cx="%.3f" cy="%.3f" r="%.3f"/>' % (a, form[1], form[2], form[3])
     if kind == 'rect':
         cx, cy, w, h, rx, deg = form[1:]
+        if rx >= min(w, h) / 2 - 1e-9:      # fully rounded -> true circle
+            # the BGA case: every grown-round aperture must read round in the
+            # browser census, not as a rounded square with flat sides
+            if abs(w - h) < 1e-9:
+                return '<circle%s cx="%.3f" cy="%.3f" r="%.3f"/>' % (a, cx, cy, w / 2)
+            rx = min(w, h) / 2                  # degenerated to a stadium
         rot = ' transform="rotate(%.2f %.3f %.3f)"' % (-deg, cx, cy) if deg else ''
         return '<rect%s x="%.3f" y="%.3f" width="%.3f" height="%.3f" rx="%.3f"%s/>' \
             % (a, cx - w / 2, cy - h / 2, w, h, rx, rot)

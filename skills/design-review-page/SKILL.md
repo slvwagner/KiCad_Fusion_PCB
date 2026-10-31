@@ -288,6 +288,19 @@ See `scripts/review_browser_check.mjs` for a working harness. The rules it encod
   rects on the live board). When a producer starts emitting a new shape, a
   stylesheet that only matched the old shapes silences it — every emitted
   element kind needs a matching rule.
+- **Pad roundness has two laws that both fail quietly.** The engine's
+  roundrect radius is `ratio × min(size)` (`PADSTACK::RoundRectRadius`,
+  `pcbnew/padstack.cpp`, tag 10.0.6 — ratio 0.5 IS a full circle, reviewer-
+  caught on the 196-ball BGA 2026-10-31 when its apertures drew as rounded
+  squares); the halved form `(min/2) × ratio` under-rounds every roundrect
+  pad by 2×. And a mask aperture grown by `solder_mask_margin` must grow its
+  CORNER RADIUS by the margin (capped at `min(w',h')/2`): growing only the
+  extents turns a round land into a rounded square — the offset of a fully-
+  round pad is a bigger circle, which is what the fabricator etches. Verify
+  footprint data against the design's original file with a name-paired pad
+  audit (the live board measured 2051 pad pairs, zero real mismatches — the
+  defect was always the render, and proving that FIRST kept a board defect
+  from being invented into the board file).
 
 ## Working example
 

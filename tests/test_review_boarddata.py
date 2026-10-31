@@ -118,7 +118,8 @@ class BoardDataTests(unittest.TestCase):
         mask = top.split('data-layer="mask"')[1].split('</g>')[0]
         self.assertIn('<rect', mask)
         # R7's roundrect pad aperture: a rect with its true corner radius
-        self.assertIn('rx="0.113"', mask)
+        # (padstack.cpp @10.0.6: radius = min*size*ratio -> 0.9*0.25 = 0.225)
+        self.assertIn('rx="0.225"', mask)
         # R7's oval drill: its slot is a black stadium (rect + rx) on both faces
         self.assertIn('rx="0.400"', top)
         self.assertIn('fill:#000', top)
@@ -141,6 +142,25 @@ class BoardDataTests(unittest.TestCase):
         """release_review.html unhides #board-view only when
         DATA.schema_version === 1 -- its absence silently hides the 2D board."""
         self.assertEqual(self.data['schema_version'], 1)
+
+    def test_mask_growth_keeps_roundness(self):
+        """A fully-round pad's grown mask aperture is a circle: the offset of a
+        fully-round roundrect (rx = w/2) by margin m is a circle of radius
+        w/2 + m -- the BGA defect the reviewer caught (circles drawn as
+        rounded squares)."""
+        import copy
+        from kicad_fusion.ir import sexpr
+        board = BOARD.replace(
+            '(roundrect_rratio 0.25) (layers "F.Cu" "F.Mask") (net 1 "SIG_A"))',
+            '(roundrect_rratio 0.5) (layers "F.Cu" "F.Mask")'
+            ' (solder_mask_margin 0.05) (net 1 "SIG_A"))')
+        data = boarddata.board_view_blob(sexpr.parse(board))
+        top = data['faces']['top']
+        mask = top.split('data-layer="mask"')[1].split('</g>')[0]
+        mask_rect = mask.split('<mask', 1)[1] if '<mask' in mask else mask
+        # R7 pad 1: 0.9 fully-round, margin 0.05 -> circle r = 0.5
+        self.assertIn('r="0.500"', mask)
+        self.assertIn('<circle', mask)
 
     def test_verification_record_discloses_sources(self):
         v = self.data['verification']

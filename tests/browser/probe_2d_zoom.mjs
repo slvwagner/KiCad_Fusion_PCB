@@ -41,7 +41,7 @@ try {
     if (clear) clear.click();
     // choose() centers its view on the component; ref from argv[3] if given,
     // else the pad-densest part.
-    const wanted = process.argv[3] || null;
+    const wanted = ${JSON.stringify(process.argv[3] || null)};
     const comps = (typeof DATA !== 'undefined' && DATA.components) ? DATA.components
       : (window.DATA && window.DATA.components);
     const dense = wanted && comps.some(c => c.reference === wanted)
