@@ -196,7 +196,17 @@
    * renders complete when isolated, and is covered in the full scene --
    * tests/browser/probe_silk_iso.mjs).  Display-only: any flat translucent
    * white sheet is silk ink, any large translucent coloured sheet is mask;
-   * mask renders before silk.  The bound GLB bytes are untouched. */
+   * mask renders before silk.  The bound GLB bytes are untouched.
+   *
+   * The mask sheet also becomes the board's depth writer (measured
+   * 2026-10-31): the interactive export carries no opaque FR4 slab face --
+   * the translucent mask sheet is the visible board surface -- so with
+   * depthWrite off nothing occludes the *opposite face*, and each face
+   * showed both silk layers (the opposite side's legend reads mirrored
+   * through the board; probe_silk_attribution.mjs).  With the mask writing
+   * depth, the far face's ink fails the depth test and each face displays
+   * only its own silk, as a soldered board does.  Bodies are opaque and
+   * draw first, so they still occlude via the depth buffer. */
   const orderLayers = () => {
     scene.traverse((o) => {
       if (!o.isMesh || !o.material || !o.material.transparent) return;
@@ -208,6 +218,7 @@
         o.renderOrder = 2;                                    // silk ink
       } else if ((bb.max.x - bb.min.x) * (bb.max.z - bb.min.z) > 0.003) {
         o.renderOrder = 1;                                    // mask sheet
+        o.material.depthWrite = true;                         // the board's occluder
       }
     });
   };

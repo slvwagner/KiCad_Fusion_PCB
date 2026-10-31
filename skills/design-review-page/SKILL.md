@@ -170,6 +170,27 @@ See `scripts/review_browser_check.mjs` for a working harness. The rules it encod
 - **Two faces, one coordinate system.** Bottom-side parts are drawn in top-view
   coordinates (negate y). Label it in the UI ("Bottom · top-view coordinates") or
   reviewers misread the mirrored layout.
+- **Each 3D layer shows on its own face.** The engine's interactive GLB has no
+  opaque slab: the translucent mask sheet is the board's visible surface and
+  occludes nothing (`depthWrite: false`), so with no correction each face
+  displays *both* silkscreen layers — the far face's legend readable mirrored
+  through the board. The display-only fixes are mechanical: the mask sheet
+  writes depth (it becomes the board's occluder), silk ink pins above it by
+  `renderOrder` (three.js otherwise sorts transparents by view depth and the
+  full-face mask composites over the legend), and body colour is calibrated
+  against rendered pixels, not hex intent. A display pass may recolour or
+  reorder in the viewer; the bound GLB bytes stay untouched — the served model
+  and the hash-checked link must never diverge. Full mechanisms and re-check
+  commands: `docs/findings.md` ("The glTF mask paints silkscreen out…").
+- **Serve a hash-bound page only from the review server.** The page's download
+  guard fetches `/health` and refuses downloads from a host that cannot answer
+  it — but a plain file server does worse than an offline banner: its 200 at
+  `/` carries no cache control, the browser treats it as fresh for hours, and
+  from then on *every* recovery click resolves from cache and repeats the
+  superseded claim. `review serve` alone is the correct host (`no-store`
+  everywhere, `/` = 302 to the published pointer, saved preparations answer
+  302/410); the guard's recovery click additionally busts its own cache by
+  navigating a fresh `?open=` URL.
 - **Zoom/pan must not fight the comment click.** Gate the drag handler on comment
   mode being off, or marking a location starts a pan instead.
 - **Do not let the page become the spec.** It renders a proposal; the source CAD file

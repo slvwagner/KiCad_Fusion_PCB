@@ -854,14 +854,27 @@ translucent white sheet (the ink) above any large translucent coloured sheet
 (the mask) by `renderOrder` in the viewer, then verify by isolating the
 layer in the live scene and reading it rendered.
 
+The same instrument caught the second half: **the interactive export has no
+opaque FR4 slab face -- the translucent mask sheet is the visible board
+surface -- and each face showed both silk layers**. The opposite face's
+legend reads mirrored through the board (measured over U3: "C18"/"R37"
+reversed on a top view, 2026-10-31). A translucent mask with
+`depthWrite: false` occludes nothing, so making the mask sheet **write
+depth** (renderOrder 1, depth-early) makes the far face's ink fail the
+depth test: each face displays only its own silk, as a soldered board does.
+Bodies are opaque and draw first, so they keep occluding via the depth
+buffer.
+
 Re-check:
 
 ```bash
 node tests/browser/probe_silk_iso.mjs http://127.0.0.1:8793/
+node tests/browser/probe_silk_attribution.mjs    # legends, one silk side hidden at a time
 ```
 
-Silk isolated (1,650 meshes visible, legends readable) versus silk in the
-full scene is the before/after pair this was measured with.
+Silk isolated (1,650 meshes, legends readable) versus silk in the full
+scene, and the attribution pair (hide bottom ink: mirrored legends vanish
+from the top face) are the before/after pairs this was measured with.
 
 ## A hash-bound review page must be served by the review server, never a static stand-in
 
