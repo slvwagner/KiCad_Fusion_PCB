@@ -191,6 +191,15 @@ See `scripts/review_browser_check.mjs` for a working harness. The rules it encod
   everywhere, `/` = 302 to the published pointer, saved preparations answer
   302/410); the guard's recovery click additionally busts its own cache by
   navigating a fresh `?open=` URL.
+- **Retire bound evidence loudly when the page stops displaying it.** A record
+  nobody consumes anymore is not inert — it is stale evidence that a later
+  session can mistake for current. When the rendered still views were retired
+  in favour of the interactive GLB (a viewer nobody displays a still alongside;
+  a hash-pinned PNG chain adds nothing to the model link), the preparation
+  began *rejecting* any views3d record that still binds stills, forcing the
+  producer to regenerate — instead of quietly skipping a field and letting the
+  unused render ride along (measured, 2026-10-31: the silent alternative was
+  the `views` field kept "supported" and dead at once).
 - **Zoom/pan must not fight the comment click.** Gate the drag handler on comment
   mode being off, or marking a location starts a pan instead.
 - **Do not let the page become the spec.** It renders a proposal; the source CAD file

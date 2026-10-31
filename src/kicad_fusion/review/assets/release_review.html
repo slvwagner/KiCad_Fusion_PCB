@@ -136,7 +136,7 @@ footer{margin-top:26px;padding-top:14px;border-top:1px solid #2c3a49;font-size:1
   </form></dialog>
 
   <section id="views3d-view" hidden>
-    <h2>3D model and views (engine-rendered)</h2>/*__VIEWS3D_LINE__*/
+    <h2>3D model (engine-exported)</h2>/*__VIEWS3D_LINE__*/
   </section>
   <section>
     <h2>Workflow</h2>
@@ -167,12 +167,7 @@ if(D.service)window.REVIEW_SERVICE=D.service;
 D.board=(typeof DATA!=='undefined'&&DATA&&DATA.schema_version===1)?true:false;
 document.getElementById('board-view').hidden=!D.board;
 const v3view=document.getElementById('views3d-view');
-v3view.hidden=v3view.querySelector('img,#views3d-live')===null;
-const v3btns=document.getElementById('views3d-buttons');
-if(v3btns)v3btns.addEventListener('click',e=>{const b=e.target.closest('button[data-v3d]');if(!b)return;
-  document.querySelectorAll('#views3d-frame img').forEach(i=>i.hidden=i.dataset.v3d!==b.dataset.v3d);
-  document.querySelectorAll('#views3d-buttons button').forEach(c=>c.classList.toggle('active',c===b));});
-if(v3btns&&v3btns.firstElementChild)v3btns.firstElementChild.classList.add('active');
+v3view.hidden=v3view.querySelector('#views3d-live')===null;
 const $=i=>document.getElementById(i);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const STORE_KEY='release-review-checklists-'+(D.source.fingerprint||'unbound');

@@ -85,15 +85,16 @@ def _findings_reports(root, prep, context_inputs, policy, board_sha256):
 
 
 def _views3d_files(root, prep, context_inputs, policy, board_sha256):
-    """Engine 3D evidence, a policy-declared input: rendered views plus the GLB model.
+    """Engine 3D evidence, a policy-declared input: the interactive GLB model.
 
-    Views are rendered once by the engine (``pcb render`` output is not byte
-    deterministic) and then bound by hash, exactly like findings: the role's
-    JSON lists each view with its root-relative path and sha256, and this
-    re-checks every byte before the page may link it.  An optional ``model``
-    entry carries the engine's GLB export for the interactive viewer and is
-    re-checked the same way: a moved byte cancels the build, never the page.
-    Returns ``{'views': [...], 'model': {...} | None}``.
+    The still-rendered view PNGs of the first 3D evidence are retired
+    (2026-10-31): the GLB viewer supersedes them, and a bound still nobody
+    displays is exactly the kind of stale evidence a preparation must not
+    carry.  A views3d record that still lists rendered views fails the build
+    loudly; its producer must regenerate the record.  The ``model`` entry
+    carries the engine's GLB export and is hash- and board-bound like every
+    evidence input: a moved byte cancels the build, never the page.
+    Returns ``{'views': [], 'model': {...} | None}``.
     """
     role = policy.get('page', {}).get('views3d_role')
     if not role:
@@ -106,24 +107,20 @@ def _views3d_files(root, prep, context_inputs, policy, board_sha256):
         raise ValueError('views3d input declares no schema_version 1: ' + rec['path'])
     if doc.get('board_sha256') != board_sha256:
         raise ValueError('views3d views belong to another board: ' + rec['path'])
+    if doc.get('views'):
+        raise ValueError('retired rendered views still bound in ' + rec['path']
+                         + ': regenerate the views3d record; the GLB viewer supersedes them')
     depth = len(prep.relative_to(root).parts)
     views = []
-    for v in doc.get('views', []):
-        path = (root / v['path']).resolve()
-        path.relative_to(root)
-        if hashlib.sha256(path.read_bytes()).hexdigest() != v.get('sha256'):
-            raise ValueError('views3d file hash moved: ' + v['path'])
-        views.append({'id': v['id'], 'label': v.get('label', v['id']),
-                      'sha256': v['sha256'], 'href': ('../' * depth) + v['path']})
-    model = None
-    m = doc.get('model')
-    if m is not None:
-        path = (root / m['path']).resolve()
-        path.relative_to(root)
-        if hashlib.sha256(path.read_bytes()).hexdigest() != m.get('sha256'):
-            raise ValueError('views3d model hash moved: ' + m['path'])
-        model = {'sha256': m['sha256'], 'href': ('../' * depth) + m['path'],
-                 'name': Path(m['path']).name, 'note': m.get('note', '')}
+    model_rec = doc.get('model')
+    if model_rec is None:
+        return {'views': [], 'model': None}
+    path = (root / model_rec['path']).resolve()
+    path.relative_to(root)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != model_rec.get('sha256'):
+        raise ValueError('views3d model hash moved: ' + model_rec['path'])
+    model = {'sha256': model_rec['sha256'], 'href': ('../' * depth) + model_rec['path'],
+             'name': Path(model_rec['path']).name, 'note': model_rec.get('note', '')}
     return {'views': views, 'model': model}
 
 

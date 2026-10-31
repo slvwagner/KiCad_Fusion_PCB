@@ -83,19 +83,18 @@ def downloads_with_href(root, prep, downloads):
 
 
 def _views3d_html(views3d):
-    """Literal links/images for engine 3D evidence, plus the live model viewer.
+    """The live model viewer and the GLB's literal ``<a download>`` link.
 
-    Like downloads, every view file must appear as a literal ``src``/``href``
-    so the serving guard's link crawl hash-binds it; the switcher toggles the
-    ``hidden`` attribute of already-present tags rather than fetching.  The
-    GLB model gets a literal ``<a download>`` for the same reason -- that link
-    is also the URL the viewer fetches, so the crawled byte and the rendered
-    model can never diverge.
+    The still-rendered view PNGs are retired (the interactive GLB supersedes
+    them; prepared 2026-10-31 -- the viewer carries the same hash-bound link
+    the guard crawl checks, so file:// opens download the GLB instead).  The
+    model link must appear as a literal ``href`` so the serving guard's link
+    crawl hash-binds it, and the viewer fetches that same URL, so the crawled
+    byte and the rendered model can never diverge.
     """
     views3d = views3d or {}
-    views = views3d.get('views') or []
     model = views3d.get('model')
-    if not views and not model:
+    if not model:
         return ''
     out = []
     if model:
@@ -119,18 +118,6 @@ def _views3d_html(views3d):
                _esc(model['name']), _esc(model['note'])))
         for name in VIEWER3D_ASSET_FILES:
             out.append('<script>' + _load(name) + '</script>')
-    if views:
-        note = ('<p class="muted">Engine-rendered views of the bound board, hash-checked like downloads. '
-                'Component bodies appear only where the bound footprints carry 3D models.</p>')
-        buttons = '<p id="views3d-buttons">' + ''.join(
-            '<button type="button" data-v3d="%s">%s</button> ' % (_esc(v['id']), _esc(v['label']))
-            for v in views) + '</p>'
-        imgs = ''.join(
-            '<img data-v3d="%s" src="%s" alt="Rendered board view: %s"%s data-sha256="%s" loading="lazy">'
-            % (_esc(v['id']), _esc(v['href']), _esc(v['label']),
-               '' if i == 0 else ' hidden', _esc(v['sha256']))
-            for i, v in enumerate(views))
-        out.append(note + buttons + '<div id="views3d-frame">' + imgs + '</div>')
     return ''.join(out)
 
 
