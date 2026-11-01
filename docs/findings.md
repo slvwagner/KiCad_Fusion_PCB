@@ -1767,6 +1767,75 @@ What the DSN actually carries, measured on this import:
   `--user_data_path` with a `freerouting.json` whose `profile.id` must be a
   valid UUID string -- an empty id crashes start-up ("Invalid UUID string").
 
+## The task API must match the page by content, and the chain -- not the pointer -- names the current review
+
+Two defects in one serving pass (2026-11-01), both silent until an HTTP
+status was read from the live server:
+
+- **The embedded literal must be parsed by content, not by its exact
+  bytes.**  The task registry pinned `<script>const FINDING_REVIEW=..;`
+  while the page emits `const FINDING_REVIEW = {..};` -- spaces, shared
+  `DATA`/`FINDING_REVIEW` script block.  Never matched: `files.reviews`
+  stayed empty, every `/api/tasks` call answered 404 and the page's
+  assignment panel read "Assignment unavailable" forever -- on a page that
+  was otherwise perfect and that a DOM check of ids could not catch.  The
+  registry now walks script blocks and takes whatever assigns the blob,
+  raising on unparseable JSON ("the task API refuses to guess the review
+  identity").  An embedded-literal match is a contract like every `id` in
+  the page: **verify it against the served bytes, not the template.**
+- **Merged review id is not the role report id -- by design, and the page
+  must serve the one the registry found.**  The merged findings report
+  re-hashes itself, so assignments bind to a review id that no single
+  role report carries; `tests/test_review_task_wire.py` asserts the two
+  differ and drives the real producer -> registry -> store -> HTTP chain.
+
+- **A successor publish follows the chain head, not the pointer's parent.**
+  When a delivered page's review is regenerated out of band (merged report
+  replacing the page's embed after the pointer was published), the
+  pointer's `review_parent` stands one recorded successor behind and the
+  raw parent -> current edge raises a legitimate `Conflict` -- but raised
+  at server start-up it takes the whole serve down (measured: serve exit 2,
+  task API gone).  The store's successor chain, not the pointer, is the
+  authority for "the current review" (`require_current` already refuses
+  saves on anything superseded); the publish therefore walks recorded
+  successors to the living head and publishes head -> current, with the
+  head reconstructed from the store's own rows (`reconstructed_from_store`
+  -- the original page is not re-readable, so the self-hash cannot be
+  recomputed; the stored review id was validated when first registered).
+
+- **The carried finding subset must keep `stable_key`.**  `transfer.identity`
+  prefers an explicit `stable_key`, and pairing is otherwise by identical
+  identity keys -- a stored subset that dropped it could not pair a
+  reconstructed generation against a report that names one (measured:
+  `pairs = {}`, state carried to nothing).  For the same reason the
+  findings upsert instead of ignore: an older registration that carried
+  less must not orphan the pairing fields forever (the review id binds the
+  content, so a re-register is the same truth).
+
+- **Assignments are proven on the served page, not in the DOM.**  The
+  check is `skills/design-review-page/scripts/review_task_flow_check.mjs`:
+  assign to me / assign AI with instructions / ignore with message through
+  the page's own UI, each asserted to survive a full reload via the page's
+  own task map, with every touched row restored afterwards (the ledger
+  keeps the history; the reviewer's queue is left as found).  Three
+  measured traps in that flow: a page that loads over `file://` has no
+  task API (the check needs the served `http://` URL); an ignored row
+  leaves the default "active" view by design, so a note check must switch
+  the state filter to `all` first; and a convergence helper that treats
+  boolean `false` as settled reads its token snapshot before the page's
+  fetch has delivered one -- wait on `? true : null`, never a bare
+  condition.
+
+The re-check:
+
+```bash
+PYTHONPATH=src python -m unittest discover -s tests -p "test_review_task_wire.py"
+curl -w "%{http_code}" "http://127.0.0.1:8793/api/tasks?review=<merged review id>"
+# -> 200 with disposition_api_version 2 and instructions_api_version 1
+node skills/design-review-page/scripts/review_task_flow_check.mjs \
+  "http://127.0.0.1:8793/preparations/<prep>/review.html"   # -> PASS + CLEANUP
+```
+
 Campaign result (all numbers engine-measured): unconnected 23 -> 0 by the
 tool campaign's own copper, no adopted routes (non-silk DRC floor held at
 5 throughout, vias 5 -> 23, segments 31 -> 285, all legal shape after the

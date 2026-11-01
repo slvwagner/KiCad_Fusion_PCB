@@ -88,8 +88,30 @@ class ReviewFiles:
             if path.suffix.lower() not in ('.html', '.htm'):
                 continue
             text = data.decode('utf-8')
-            for match in re.finditer(r'<script>const FINDING_REVIEW=(.*?);</script>', text, re.S):
-                report = json.loads(match.group(1))
+            # The findings report is embedded per page contract. A mismatch
+            # here silenced the whole task API: the former pattern pinned the
+            # exact bytes '<script>const FINDING_REVIEW=..;' while the page
+            # emits 'const FINDING_REVIEW = ..;' with spaces inside a shared
+            # DATA/FINDING_REVIEW script block -- never matched, reviews
+            # stayed empty, every /api/tasks call 404'd ("Assignment
+            # unavailable" forever on a served page, measured 2026-11-01).
+            # Parse by content: any script block that assigns the blob.
+            for m in re.finditer(
+                    r'<script>((?:(?!</script>).)*?)</script>', text, re.S):
+                assign = re.search(
+                    r'(?:const\s+)?FINDING_REVIEW\s*=\s*(null|\{.*\})\s*;',
+                    m.group(1), re.S)
+                if not assign:
+                    continue
+                if assign.group(1) == 'null':
+                    continue
+                try:
+                    report = json.loads(assign.group(1).replace(
+                        r'<\/', '</'))
+                except ValueError:
+                    raise ValueError(
+                        'A page FINDING_REVIEW assignment failed to parse; '
+                        'the task API refuses to guess the review identity')
                 if report.get('review_id'):
                     self.reviews[report['review_id']] = report
             parser = Links()
@@ -196,7 +218,7 @@ def make_server(files, port=8770, task_store=None):
     for report in initial.reviews.values():
         store.register(report)
         if initial.parent_review:
-            store.publish_successor(initial.parent_review, report)
+            store.register_successor_from(initial.parent_review, report)
     registered = set(initial.reviews)
     registration_lock = threading.Lock()
     token = secrets.token_urlsafe(32)
@@ -224,7 +246,7 @@ def make_server(files, port=8770, task_store=None):
                     if key not in registered:
                         store.register(report)
                         if current.parent_review:
-                            store.publish_successor(current.parent_review, report)
+                            store.register_successor_from(current.parent_review, report)
                         registered.add(key)
             return current
 
@@ -526,7 +548,7 @@ def make_server(files, port=8770, task_store=None):
                 return self.reply(403, b'Review token required')
             if operation == '/api/model-rotations':
                 return self.post_model_rotations()
-            if operation not in ('/api/tasks/assign', '/api/tasks/disposition'):
+            if operation not in ('/api/tasks/assign', '/api/tasks/disposition', '/api/tasks/instructions'):
                 return self.reply(404, b'Unknown operation')
             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                 return self.reply(415, b'JSON required')
@@ -543,9 +565,18 @@ def make_server(files, port=8770, task_store=None):
                     if set(data) not in ({'review_id', 'items', 'disposition'},
                                          {'review_id', 'items', 'disposition', 'message'}):
                         raise ValueError('Invalid fields')
+                    # The hosted page acts for the reviewer: an Ignore also
+                    # takes ownership (ported route law).
                     result = {'dispositions': store.set_dispositions(data['review_id'], data['items'],
-                                                                     data['disposition'], data.get('message'))}
+                                                                     data['disposition'], data.get('message'),
+                                                                     reviewer=True)}
                     return self.reply(200, json.dumps(result).encode(), 'application/json')
+                if operation == '/api/tasks/instructions':
+                    if set(data) != {'review_id', 'items', 'message', 'edit_only'}:
+                        raise ValueError('Invalid instruction request fields')
+                    result = store.assign_ai_instructions(data['review_id'], data['items'], data['message'],
+                                                          edit_only=data['edit_only'])
+                    return self.reply(200, json.dumps({'instructions': result}).encode(), 'application/json')
                 if not isinstance(data.get('owner'), str):
                     raise ValueError('Invalid owner')
                 if set(data) == {'review_id', 'finding_id', 'owner', 'expected_revision'}:

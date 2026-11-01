@@ -19,6 +19,13 @@ _KIND_KEYS = {
 }
 # A finding upgraded to a richer kind keeps matching its source kind.
 _UPGRADED_KINDS = {'body_model_review': ('body_proximity', 'body_overlap')}
+# Ported default equivalence rules (the 2026-11-01 successor transfer adds
+# them): fields that only make existing source-outline semantics explicit
+# never reopen an Ignore.  A report's own equivalence_rules extend these.
+DEFAULT_EQUIVALENCE_RULES = {
+    'gap_basis': 'source_documentation_outline',
+    'documentation_gap_mm': None,
+}
 
 
 def identity(f):
@@ -88,7 +95,9 @@ def publish(store, previous, current, publisher):
     if src == dst:
         return publisher()
     old, new, pairs = mapping(previous, current)
-    rules = current.get('equivalence_rules') or previous.get('equivalence_rules')
+    rules = dict(DEFAULT_EQUIVALENCE_RULES)
+    rules.update(current.get('equivalence_rules')
+                 or previous.get('equivalence_rules') or {})
     with store.connect() as db:
         db.execute('BEGIN IMMEDIATE')
         existing = db.execute('SELECT current_review FROM review_successors WHERE previous_review=?', (src,)).fetchone()
@@ -109,10 +118,19 @@ def publish(store, previous, current, publisher):
                 if task['disposition_revision']:
                     revision = task['disposition_revision'] + int(disposition != task['disposition'])
                     db.execute('INSERT OR IGNORE INTO finding_dispositions VALUES (?,?,?,?,?,?,?)', (dst, target, disposition, revision, task['disposition_updated_at'], task['ignore_message'], task['ignore_batch_id']))
-            if task['owner'] != 'unassigned' or task['disposition'] == 'ignored':
+                if task.get('instruction_revision'):
+                    # Transfer AI instructions too; evidence that CHANGED marks
+                    # them for review instead of carrying them silently.
+                    needs_review = bool(task.get('instruction_needs_review')
+                                        or (not unchanged and task.get('instruction_message')))
+                    revision = task['instruction_revision'] + int(needs_review != bool(task.get('instruction_needs_review')))
+                    db.execute('INSERT OR IGNORE INTO finding_instructions VALUES (?,?,?,?,?,?,?)', (dst, target, task['instruction_message'], revision, task['instruction_updated_at'], task['instruction_batch_id'], int(needs_review)))
+            if task['owner'] != 'unassigned' or task['disposition'] == 'ignored' or task.get('instruction_revision'):
                 status = 'No longer flagged; retained in history' if target is None else 'Assignment retained'
                 if task['disposition'] == 'ignored':
                     status = 'Ignore and message retained' if unchanged else 'Changed evidence: active again; prior ignore message retained'
+                if target is not None and task.get('instruction_message') and not unchanged:
+                    status += '; AI instructions retained and need review'
                 history.append(dict(task, current_id=target, current_status=status))
         payload = {'review_id': src, 'board_sha256': previous['board_sha256'], 'tasks': history}
         db.execute('INSERT INTO review_successors VALUES (?,?,?,?)', (src, dst, json.dumps(payload), datetime.datetime.now(datetime.timezone.utc).isoformat()))

@@ -18,7 +18,8 @@ VIEWS3D_MARKER = '/*__VIEWS3D_LINE__*/'
 BOARD_CSS_MARKER = '/*__BOARD_CSS_LINE__*/'
 BOARD_BLOBS_MARKER = '/*__BOARD_BLOBS_LINE__*/'
 BOARD_ASSETS_MARKER = '/*__BOARD_ASSETS_LINE__*/'
-BOARD_ASSET_FILES = ('board_viewer.js', 'route_lookup.js', 'findings_display.js',
+BOARD_ASSET_FILES = ('board_viewer.js', 'route_lookup.js', 'review_instruction_dialog.js',
+                     'findings_display.js',
                      'findings_labels.js', 'display_controls.js')
 # Adopted platform modules (provenance in vendor/PROVENANCE.md): resizers and
 # the grouping/table code the release sections render with, then the release

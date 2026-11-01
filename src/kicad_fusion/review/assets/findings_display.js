@@ -14,7 +14,7 @@ let pendingIgnore=null;
 let findingKeyboardRange=null;
 let initialFindingSelection=true;
 let chosenFinding = null,selectionAnchor=null;const selectedFindings=new Set();
-let assignmentReady=false,assignmentBusy=false,assignmentToken=null,dispositionReady=false;const assignedTasks=new Map();
+let assignmentReady=false,assignmentBusy=false,assignmentToken=null,dispositionReady=false,instructionsReady=false;const assignedTasks=new Map();
 const findingById = new Map(findingRows.map(f => [f.id, f]));
 // A finding may carry a generic `location` produced by any findings producer:
 // `bounds` = [x0,y0,x1,y1] in the DATA frame (board mm minus DATA.origin, file
@@ -58,7 +58,7 @@ const isIgnored=id=>assignedTasks.get(id)?.disposition==='ignored';
 function matchingFindings() {
     const query=$('finding-search').value.trim().toLowerCase(), kind=$('finding-filter').value, face=$('finding-side').value,owner=$('finding-owner').value;
     const state=kind==='ignored'?'ignored':$('finding-state').value;
-    return findingRows.filter(f => (state==='all'||isIgnored(f.id)===(state==='ignored')) && (owner==='all'||(assignedTasks.get(f.id)?.owner||'unassigned')===owner) && (face==='all'||onFindingFace(f,face)) && [f.title,f.description,f.kind,f.side,f.references.join(' '),detourSearchText(f),assignedTasks.get(f.id)?.ignore_message||''].join(' ').toLowerCase().includes(query) &&
+    return findingRows.filter(f => (state==='all'||isIgnored(f.id)===(state==='ignored')) && (owner==='all'||(assignedTasks.get(f.id)?.owner||'unassigned')===owner) && (face==='all'||onFindingFace(f,face)) && [f.title,f.description,f.kind,f.side,f.references.join(' '),detourSearchText(f),assignedTasks.get(f.id)?.ignore_message||'',assignedTasks.get(f.id)?.instruction_message||''].join(' ').toLowerCase().includes(query) &&
         (kind==='resolved'?f.status==='resolved':f.status!=='resolved'&&(kind==='all'||kind==='ignored'||kind==='overlaps'&&['body_overlap','envelope_overlap'].includes(f.kind)||kind===f.kind||kind==='circuit_crowding'&&circuitConstrained(f)||kind==='body_land_overlap'&&f.land_intersections?.length)));
 }
 function renderFindingList() {
@@ -86,6 +86,7 @@ function renderFindingList() {
         button.addEventListener('dblclick',e=>{e.preventDefault();selectFinding(f.id,true,true);});
         button.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();selectFinding(f.id,true,true);}});
         if(isIgnored(f.id)){const note=document.createElement('small');note.className='ignore-note';note.textContent='Review message: '+(assignedTasks.get(f.id)?.ignore_message||'Not recorded in the older review');button.append(note);}
+        const instruction=assignedTasks.get(f.id);if(instruction?.instruction_message){const note=document.createElement('small');note.className='instruction-preview'+(instruction.instruction_needs_review?' instruction-review-needed':'');note.textContent=(instruction.instruction_needs_review?'AI instructions need review: ':'AI instructions: ')+instruction.instruction_message.slice(0,160)+(instruction.instruction_message.length>160?'…':'');button.append(note);}
         $('finding-list').append(button);
     }
     if(!rows.length){const p=document.createElement('p');p.className='finding-empty';p.textContent='No findings match this filter.';$('finding-list').append(p);}
@@ -120,6 +121,7 @@ function showFindingDetails(f) {
     }
 
     if(isIgnored(f.id)){const note=document.createElement('p');note.className='ignore-note';note.textContent='Ignore message: '+(assignedTasks.get(f.id)?.ignore_message||'Not recorded in the older review');detail.append(note);}
+    const instruction=assignedTasks.get(f.id);if(instruction?.instruction_message){const note=document.createElement('p');note.className='ai-instruction-text';note.textContent=(instruction.instruction_needs_review?'AI instructions — review after changed evidence: ':'AI instructions: ')+instruction.instruction_message;detail.append(note);}
     if(f.land_intersections?.length){const land=document.createElement('p');land.className='land-clearance-details';land.textContent='Body / solder-land review: '+f.land_intersections.map(c=>`${c.body_reference} body / ${c.land_reference}.${c.pad}: ${fmt(c.area_mm2)} mm²`).join('; ')+'. Blue: affected pad; magenta: projected intersection. Lead/height clearance is unverified.';detail.append(land);}
 if(f.kind==='crowding'){const scope=document.createElement('p');scope.textContent=circuitConstrained(f)?'No independent movement sample is shown. Keep the circuit relationships under review; physical overlaps, pad/mask clearance and native DRC remain separate checks.':'Blue: sampled component space, not a routed placement. Check bypass loops, signal integrity, existing copper/vias and thermal needs before spreading this group.';detail.append(scope);}$('finding-zoom').disabled=!f.bounds;$('previous-label').hidden=!f.previous;
 }
@@ -169,7 +171,6 @@ function selectFinding(id, focus, preserve=false) {
     else{highlight();updateLayers();}
 }
 function focusFinding(f, zoomToFit=true) {
-    // A located finding is a 2D-artwork problem: show the board, not the model.
     if(window.boardView?.mode()==='3d'&&f.bounds)window.boardView.set('2d');
     // Explicit inspection reveals the relevant print layer; plain selection and
     // later redraws preserve the reviewer's manual layer choices.
@@ -210,8 +211,8 @@ for(const [id,event] of [['finding-search','input'],['finding-filter','change'],
     clearFindingSelection();renderFindingList();
 });
 function findingTable(rows){
-    const cells=[['Finding','Type','Side','References','Status','Assigned to','Score / 100','Gap (mm)','Overlap (mm2)','Description','Route length (mm)','Reference (mm)','Vias','Layers','Connection centre offset (mm)','Ignore message','Schematic circuit context','Net component pads','Pads touching highlighted section','Start pads','End pads']];
-    for(const f of rows)cells.push([f.title,findingType(f),findingFace(f),detourReferences(f).join(', '),f.status==='resolved'?'Corrected':isIgnored(f.id)?'Ignored':'Current',assignmentReady?ownerLabel(assignedTasks.get(f.id)?.owner||'unassigned'):'Unavailable',f.score??'',f.gap_mm??'',f.overlap_mm2??'',f.description,f.routing?.length_mm??'',f.routing?.reference_length_mm??'',f.routing?.via_count??'',f.routing?.layers.join(', ')??f.connection?.layers?.join(', ')??f.connection?.layer??'',f.connection?.offset_mm??'',assignedTasks.get(f.id)?.ignore_message||'',f.circuit_context?.summary||'',routeComponentContext(f)?.net_contacts.map(p=>p.label).join(', ')||'',routeComponentContext(f)?.section_contacts.join(', ')||'',routeComponentContext(f)?.endpoints[0].pads.join(', ')||'',routeComponentContext(f)?.endpoints[1].pads.join(', ')||'']);
+    const cells=[['Finding','Type','Side','References','Status','Assigned to','Score / 100','Gap (mm)','Overlap (mm2)','Description','Route length (mm)','Reference (mm)','Vias','Layers','Connection centre offset (mm)','Ignore message','AI instructions','Instructions need review','Schematic circuit context','Net component pads','Pads touching highlighted section','Start pads','End pads']];
+    for(const f of rows)cells.push([f.title,findingType(f),findingFace(f),detourReferences(f).join(', '),f.status==='resolved'?'Corrected':isIgnored(f.id)?'Ignored':'Current',assignmentReady?ownerLabel(assignedTasks.get(f.id)?.owner||'unassigned'):'Unavailable',f.score??'',f.gap_mm??'',f.overlap_mm2??'',f.description,f.routing?.length_mm??'',f.routing?.reference_length_mm??'',f.routing?.via_count??'',f.routing?.layers.join(', ')??f.connection?.layers?.join(', ')??f.connection?.layer??'',f.connection?.offset_mm??'',assignedTasks.get(f.id)?.ignore_message||'',assignedTasks.get(f.id)?.instruction_message||'',assignedTasks.get(f.id)?.instruction_needs_review?'Yes':'',f.circuit_context?.summary||'',routeComponentContext(f)?.net_contacts.map(p=>p.label).join(', ')||'',routeComponentContext(f)?.section_contacts.join(', ')||'',routeComponentContext(f)?.endpoints[0].pads.join(', ')||'',routeComponentContext(f)?.endpoints[1].pads.join(', ')||'']);
     return cells.map(row=>row.map(value=>String(value??'').replace(/[\t\r\n]+/g,' ')).join('\t')).join('\r\n');
 }
 async function writeReviewClipboard(text){
@@ -336,6 +337,8 @@ function updateAssignmentPanel(message){
     const targets=[...selectedFindings].map(id=>findingById.get(id)),count=targets.length,enabled=assignmentReady&&!assignmentBusy&&count>0&&targets.every(f=>f.status!=='resolved');
     for(const id of ['assign-user','assign-ai','assign-clear'])$(id).disabled=!enabled;
     $('assign-user').textContent=count>1?`Assign ${count} to me (M)`:'Assign to me (M)';$('assign-ai').textContent=count>1?`Assign ${count} to AI (A)`:'Assign to AI (A)';$('assign-clear').textContent=count>1?`Unassign ${count} (U)`:'Unassign (U)';
+    $('assign-ai').disabled=!enabled||!instructionsReady;
+    $('edit-ai-instructions').disabled=!enabled||!instructionsReady||targets.some(f=>assignedTasks.get(f.id)?.owner!=='ai');
     const editable=dispositionReady&&enabled;
     $('ignore-findings').disabled=!editable||targets.every(f=>isIgnored(f.id));
     $('restore-findings').disabled=!editable||targets.every(f=>!isIgnored(f.id));
@@ -347,14 +350,14 @@ function updateAssignmentPanel(message){
     $('assignment-state').textContent=message||(assignmentBusy?'Saving selected assignments…':!assignmentReady?'Open the hosted review to use shared assignments.':!count?'Select findings to assign them.':!enabled?'Corrected history cannot be assigned.':count+' selected · '+(owners.size===1?ownerLabel([...owners][0]):'Mixed owners'));
 }
 async function loadAssignments(){
-    if(!FINDINGS_BOUND||location.protocol!=='http:'||!FINDING_REVIEW.review_id){updateAssignmentPanel();return;}
+    if(location.protocol!=='http:'||!FINDING_REVIEW.review_id){updateAssignmentPanel();return;}
     try{
         const response=await fetch('/api/tasks?review='+encodeURIComponent(FINDING_REVIEW.review_id),{cache:'no-store'});
         if(!response.ok)throw Error('Shared assignments unavailable');const data=await response.json();
-        if(!FINDINGS_BOUND||data.review_id!==FINDING_REVIEW.review_id||data.board_sha256!==FINDING_REVIEW.board_sha256)throw Error('Assignment source differs');
-        dispositionReady=data.disposition_api_version===2;assignmentToken=data.csrf_token;const before=JSON.stringify([...assignedTasks.values()]);assignedTasks.clear();data.tasks.forEach(t=>assignedTasks.set(t.id,t));assignmentReady=true;renderReviewHistory(data.previous_review_choices);
+        if(data.review_id!==FINDING_REVIEW.review_id||data.board_sha256!==FINDING_REVIEW.board_sha256)throw Error('Assignment source differs');
+        dispositionReady=data.disposition_api_version===2;instructionsReady=data.instructions_api_version===1;assignmentToken=data.csrf_token;const before=JSON.stringify([...assignedTasks.values()]);assignedTasks.clear();data.tasks.forEach(t=>assignedTasks.set(t.id,t));assignmentReady=true;renderReviewHistory(data.previous_review_choices);
         if(before!==JSON.stringify(data.tasks))renderFindingList();updateAssignmentPanel();
-    }catch(error){assignmentReady=false;dispositionReady=false;updateAssignmentPanel(error.message);}
+    }catch(error){assignmentReady=false;dispositionReady=false;instructionsReady=false;updateAssignmentPanel(error.message);}
 }
 async function assignFinding(owner){
     const ids=[...selectedFindings];if(!assignmentReady||assignmentBusy||!ids.length)return;
@@ -402,7 +405,19 @@ $('ignore-cancel').onclick=()=>$('ignore-dialog').close();
 $('ignore-dialog').addEventListener('cancel',event=>{if(assignmentBusy)event.preventDefault();});
 $('ignore-dialog').addEventListener('close',()=>{pendingIgnore=null;});
 $('ignore-findings').onclick=()=>openIgnoreModal(false);$('edit-ignore-message').onclick=()=>openIgnoreModal(true);$('restore-findings').onclick=()=>setFindingDisposition('active');
-$('assign-user').onclick=()=>assignFinding('user');$('assign-ai').onclick=()=>assignFinding('ai');$('assign-clear').onclick=()=>assignFinding('unassigned');
+const findingInstructionDialog=createReviewInstructionDialog('finding-instructions','findings');
+function openFindingInstructions(editOnly=false){
+ if(!assignmentReady||!instructionsReady||assignmentBusy||!selectedFindings.size)return;
+ const ids=[...selectedFindings];if(ids.some(id=>findingById.get(id).status==='resolved')||(editOnly&&ids.some(id=>assignedTasks.get(id)?.owner!=='ai')))return;
+ findingInstructionDialog.open({editOnly,items:ids.map(id=>{const f=findingById.get(id),t=assignedTasks.get(id);return {finding_id:id,label:findingNumbers.get(id)+' · '+f.title+' — '+findingType(f)+' · '+findingFace(f),expected_revision:t?.revision||0,expected_instruction_revision:t?.instruction_revision||0,message:t?.instruction_message||'',needs_review:t?.instruction_needs_review,ignored:isIgnored(id)}}),onSave:saveFindingInstructions});
+}
+async function saveFindingInstructions(request){
+ assignmentBusy=true;updateAssignmentPanel('Saving AI assignment and instructions…');
+ try{const response=await fetch('/api/tasks/instructions',{method:'POST',headers:{'Content-Type':'application/json','X-Review-Token':assignmentToken},body:JSON.stringify({review_id:FINDING_REVIEW.review_id,...request})});const result=await response.json();if(!response.ok)throw Error(result.error||'Could not save AI instructions');await loadAssignments();updateAssignmentPanel('Saved AI instructions for '+result.instructions.length+' findings.');return true;}
+ catch(error){await loadAssignments();throw error;}finally{assignmentBusy=false;updateAssignmentPanel();}
+}
+$('edit-ai-instructions').onclick=()=>openFindingInstructions(true);
+$('assign-user').onclick=()=>assignFinding('user');$('assign-ai').onclick=()=>openFindingInstructions(false);$('assign-clear').onclick=()=>assignFinding('unassigned');
 // Reuse enabled review-action buttons so keyboard and mouse share all checks.
 document.addEventListener('keydown',event=>{
     if(document.documentElement.dataset.reviewTaskContext==='components'||event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
@@ -414,7 +429,7 @@ document.addEventListener('keydown',event=>{
     event.preventDefault();button.click();
 });
 
-$('export-tasks').onclick=()=>{if(!FINDINGS_BOUND)return;const data={review_id:FINDING_REVIEW.review_id,board_sha256:FINDING_REVIEW.board_sha256,tasks:[...assignedTasks.values()],exported_at:new Date().toISOString(),automatic_execution:false,manufacturing_approved:false};const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='board-review-tasks-'+FINDING_REVIEW.review_id.slice(0,12)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+$('export-tasks').onclick=()=>{const data={review_id:FINDING_REVIEW.review_id,board_sha256:FINDING_REVIEW.board_sha256,tasks:[...assignedTasks.values()],exported_at:new Date().toISOString(),automatic_execution:false,manufacturing_approved:false};const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='board-review-tasks-'+FINDING_REVIEW.review_id.slice(0,12)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 loadAssignments();setInterval(()=>{if(!document.hidden&&!assignmentBusy)loadAssignments();},10000);
 
 // A changed CAD source does not silently inherit assignments or approvals.
@@ -424,6 +439,6 @@ function renderReviewHistory(previous){
  const open=history.open;history.replaceChildren();history.open=open;
  const heading=document.createElement('summary');heading.textContent='Previous review choices and carried assignments';history.append(heading);
  const note=document.createElement('p');note.textContent='Owners follow matched findings. Ignore decisions carry only when the finding evidence is unchanged. Other decisions remain recorded here.';history.append(note);
- const list=document.createElement('ul');for(const task of previous.tasks){const li=document.createElement('li');li.textContent=task.title+' — '+ownerLabel(task.owner)+' — '+task.current_status+(task.disposition==='ignored'?' — Previous ignore message: '+(task.ignore_message||'No message recorded'):'');list.append(li);}history.append(list);
+ const list=document.createElement('ul');for(const task of previous.tasks){const li=document.createElement('li');li.textContent=task.title+' — '+ownerLabel(task.owner)+' — '+task.current_status+(task.disposition==='ignored'?' — Previous ignore message: '+(task.ignore_message||'No message recorded'):'');if(task.instruction_message)li.textContent+=' — AI instructions: '+task.instruction_message;list.append(li);}history.append(list);
 }
-renderReviewHistory(FINDINGS_BOUND&&FINDING_REVIEW.previous_assignments);
+renderReviewHistory(FINDING_REVIEW.previous_assignments);

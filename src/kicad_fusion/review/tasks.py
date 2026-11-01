@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS assignments(review_id TEXT,finding_id TEXT,owner TEXT
 CREATE TABLE IF NOT EXISTS assignment_events(id INTEGER PRIMARY KEY,review_id TEXT,finding_id TEXT,owner TEXT,revision INTEGER,updated_at TEXT);
 CREATE TABLE IF NOT EXISTS finding_dispositions(review_id TEXT,finding_id TEXT,disposition TEXT NOT NULL,revision INTEGER NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(review_id,finding_id));
 CREATE TABLE IF NOT EXISTS disposition_events(id INTEGER PRIMARY KEY,review_id TEXT,finding_id TEXT,disposition TEXT,revision INTEGER,updated_at TEXT,message TEXT,batch_id TEXT);
+CREATE TABLE IF NOT EXISTS finding_instructions(review_id TEXT,finding_id TEXT,message TEXT NOT NULL,revision INTEGER NOT NULL,updated_at TEXT NOT NULL,batch_id TEXT NOT NULL,needs_review INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(review_id,finding_id));
+CREATE TABLE IF NOT EXISTS instruction_events(id INTEGER PRIMARY KEY,review_id TEXT,finding_id TEXT,message TEXT NOT NULL,revision INTEGER NOT NULL,updated_at TEXT NOT NULL,batch_id TEXT NOT NULL,needs_review INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS review_successors(previous_review TEXT PRIMARY KEY,current_review TEXT NOT NULL,history TEXT NOT NULL,created_at TEXT NOT NULL);''')
             # Additive migration: preserve older decisions without inventing reasons.
             db.execute('BEGIN IMMEDIATE')
@@ -58,6 +60,15 @@ CREATE TABLE IF NOT EXISTS review_successors(previous_review TEXT PRIMARY KEY,cu
     def validate(report):
         key = report.get('review_id')
         board = report.get('board_sha256')
+        if report.get('reconstructed_from_store'):
+            # TaskStore.reconstruct() returns the store's own carried bytes;
+            # the original page that produced them is not re-readable, so the
+            # self-hash can no longer be recomputed. Identity is the stored
+            # review id, whose rows were validated when first registered.
+            if not isinstance(key, str) or not re.fullmatch('[0-9a-f]{64}', key) \
+                    or not isinstance(board, str) or not re.fullmatch('[0-9a-f]{64}', board):
+                raise ValueError('Invalid review fingerprint')
+            return key
         if not isinstance(key, str) or not re.fullmatch('[0-9a-f]{64}', key) or key != review_id(report):
             raise ValueError('Invalid review fingerprint')
         if not isinstance(board, str) or not re.fullmatch('[0-9a-f]{64}', board):
@@ -73,8 +84,14 @@ CREATE TABLE IF NOT EXISTS review_successors(previous_review TEXT PRIMARY KEY,cu
         with self.connect() as db:
             db.execute('INSERT OR IGNORE INTO reviews VALUES (?,?)', (key, board))
             for f in report['findings']:
-                data = {k: f.get(k) for k in ('id', 'title', 'kind', 'severity', 'status', 'references', 'side', 'score')}
-                db.execute('INSERT OR IGNORE INTO findings VALUES (?,?,?)', (key, f['id'], json.dumps(data)))
+                # stable_key rides: transfer.identity prefers it, so the
+                # carried subset must keep it or a reconstructed generation
+                # loses its pairing against a report that names one.
+                data = {k: f.get(k) for k in ('id', 'title', 'kind', 'severity', 'status', 'references', 'side', 'score', 'stable_key')}
+                # Upsert, not IGNORE: an older register that carried less
+                # must not orphan the pairing fields forever -- the review
+                # id binds the content, so a re-register is the same truth.
+                db.execute('INSERT INTO findings VALUES (?,?,?) ON CONFLICT(review_id, finding_id) DO UPDATE SET data=excluded.data', (key, f['id'], json.dumps(data)))
         return key
 
     def carry_unchanged_owners(self, previous, current):
@@ -98,11 +115,68 @@ CREATE TABLE IF NOT EXISTS review_successors(previous_review TEXT PRIMARY KEY,cu
                 if row['finding_id'] in same:
                     db.execute('INSERT OR IGNORE INTO finding_dispositions VALUES (?,?,?,?,?,?,?)',
                                (current['review_id'], row['finding_id'], row['disposition'], row['revision'], row['updated_at'], row['message'], row['batch_id']))
+            for row in db.execute('SELECT * FROM finding_instructions WHERE review_id=?', (previous['review_id'],)).fetchall():
+                if row['finding_id'] in same:
+                    db.execute('INSERT OR IGNORE INTO finding_instructions VALUES (?,?,?,?,?,?,?)',
+                               (current['review_id'], row['finding_id'], row['message'], row['revision'], row['updated_at'], row['batch_id'], row['needs_review']))
         return count
 
     def publish_successor(self, previous, current, publisher=lambda: None):
         from .transfer import publish
         return publish(self, previous, current, publisher)
+
+    def register_successor_from(self, parent, current, publisher=lambda: None):
+        """Publish current as the successor of the LIVING chain head.
+
+        The pointer names the review of one generation back, but the chain --
+        not the pointer -- is the authority for which review is current
+        (require_current refuses saves on anything superseded). When a
+        delivered page's review is regenerated out of band, the pointer's
+        parent can therefore stand one or more recorded successors behind,
+        and the raw parent -> current edge would raise Conflict on an orderly
+        state instead of carrying it. So walk every recorded successor,
+        rebuild the head's stored findings, and publish that edge directly.
+
+        Intermediates are reconstructed from the store's own rows: transfer
+        maps identities and evidence from exactly the fields register()
+        persists, so a rebuilt report is sufficient even though it is not
+        byte-equal to the page that recorded it.
+        """
+        previous = parent
+        target = current.get('review_id')
+        for _ in range(1000):
+            src = self.register(previous)
+            with self.connect() as db:
+                row = db.execute(
+                    'SELECT current_review FROM review_successors WHERE previous_review=?',
+                    (src,)).fetchone()
+            nxt = row['current_review'] if row else None
+            if nxt is None or nxt == target:
+                break
+            previous = self.reconstruct(nxt)
+        else:
+            raise Conflict({'review': target,
+                            'message': 'Successor chain does not terminate'})
+        return self.publish_successor(previous, current, publisher)
+
+    def reconstruct(self, review_id):
+        """Rebuild the store's best understanding of a registered review.
+
+        Only the carried fields survive; publish() needs exactly these
+        (identity keys, evidence fields, board sha). Raises KeyError for a
+        review the store has never seen -- the caller cannot have reached it
+        through a recorded successor edge in that case.
+        """
+        with self.connect() as db:
+            row = db.execute('SELECT board_sha256 FROM reviews WHERE id=?',
+                             (review_id,)).fetchone()
+            if row is None:
+                raise KeyError('The successor chain names an unregistered review')
+            findings = [json.loads(r['data']) for r in db.execute(
+                'SELECT data FROM findings WHERE review_id=? ORDER BY rowid',
+                (review_id,)).fetchall()]
+        return {'review_id': review_id, 'board_sha256': row['board_sha256'],
+                'findings': findings, 'reconstructed_from_store': True}
 
     def require_current(self, db, key):
         row = db.execute('SELECT current_review FROM review_successors WHERE previous_review=?', (key,)).fetchone()
@@ -118,19 +192,27 @@ CREATE TABLE IF NOT EXISTS review_successors(previous_review TEXT PRIMARY KEY,cu
             if review is None:
                 raise ValueError('Unknown review')
             inherited = db.execute('SELECT history FROM review_successors WHERE current_review=? ORDER BY created_at DESC LIMIT 1', (key,)).fetchone()
-            rows = db.execute('SELECT f.finding_id,f.data,a.owner,a.revision,a.updated_at,d.disposition,d.revision AS disposition_revision,d.updated_at AS disposition_updated_at,d.message,d.batch_id FROM findings f LEFT JOIN assignments a ON a.review_id=f.review_id AND a.finding_id=f.finding_id LEFT JOIN finding_dispositions d ON d.review_id=f.review_id AND d.finding_id=f.finding_id WHERE f.review_id=? ORDER BY f.finding_id', (key,)).fetchall()
+            rows = db.execute('SELECT f.finding_id,f.data,a.owner,a.revision,a.updated_at,d.disposition,d.revision AS disposition_revision,d.updated_at AS disposition_updated_at,d.message,d.batch_id,i.message AS instruction_message,i.revision AS instruction_revision,i.updated_at AS instruction_updated_at,i.batch_id AS instruction_batch_id,i.needs_review AS instruction_needs_review FROM findings f LEFT JOIN assignments a ON a.review_id=f.review_id AND a.finding_id=f.finding_id LEFT JOIN finding_dispositions d ON d.review_id=f.review_id AND d.finding_id=f.finding_id LEFT JOIN finding_instructions i ON i.review_id=f.review_id AND i.finding_id=f.finding_id WHERE f.review_id=? ORDER BY f.finding_id', (key,)).fetchall()
         tasks = []
         for r in rows:
             data = json.loads(r['data'])
             data.update(owner=r['owner'] or 'unassigned', revision=r['revision'] or 0, updated_at=r['updated_at'],
                         disposition=r['disposition'] or 'active', disposition_revision=r['disposition_revision'] or 0,
                         disposition_updated_at=r['disposition_updated_at'], ignore_message=r['message'] or '',
-                        ignore_batch_id=r['batch_id'] or '')
+                        ignore_batch_id=r['batch_id'] or '',
+                        instruction_message=r['instruction_message'] or '', instruction_revision=r['instruction_revision'] or 0,
+                        instruction_updated_at=r['instruction_updated_at'], instruction_batch_id=r['instruction_batch_id'] or '',
+                        instruction_needs_review=bool(r['instruction_needs_review']))
             if owner is None or data['owner'] == owner:
                 tasks.append(data)
         return dict(review_id=key, board_sha256=review['board_sha256'], tasks=tasks, disposition_api_version=2,
+                    instructions_api_version=1,
                     automatic_execution=False, manufacturing_approved=False,
                     previous_review_choices=json.loads(inherited['history']) if inherited else None)
+
+    def assign_ai_instructions(self, key, items, message, *, edit_only=False):
+        from .instructions import assign_ai
+        return assign_ai(self, key, items, message, edit_only=edit_only)
 
     def assign(self, key, finding, owner, expected_revision):
         return self.assign_many(key, [{'finding_id': finding, 'expected_revision': expected_revision}], owner)[0]
@@ -179,9 +261,16 @@ CREATE TABLE IF NOT EXISTS review_successors(previous_review TEXT PRIMARY KEY,cu
                 result.append(dict(finding_id=finding, owner=owner, revision=revision, updated_at=now))
         return result
 
-    def set_dispositions(self, key, items, disposition, message=None):
-        """Atomic, reversible list triage; source findings and owners stay intact."""
-        if not isinstance(disposition, str) or disposition not in DISPOSITIONS or not isinstance(items, list) or not 1 <= len(items) <= 500:
+    def set_dispositions(self, key, items, disposition, message=None, *, reviewer=False):
+        """Save triage atomically; a reviewer Ignore also takes ownership.
+
+        Non-interactive callers preserve ownership unless explicitly acting for
+        the reviewer (ported 2026-11-01).  Restore retains the owner and the
+        recorded ignore reason.
+        """
+        if not isinstance(reviewer, bool):
+            raise ValueError('Invalid reviewer flag')
+        if not isinstance(disposition, str) or disposition not in DISPOSITIONS or not isinstance(items, list) or not 1 <= len(items) <= 1000:
             raise ValueError('Invalid disposition batch')
         if disposition == 'ignored':
             if not isinstance(message, str) or not message.strip() or len(message) > 2000:
@@ -220,6 +309,16 @@ CREATE TABLE IF NOT EXISTS review_successors(previous_review TEXT PRIMARY KEY,cu
             now = datetime.datetime.now(datetime.timezone.utc).isoformat()
             batch_id = uuid.uuid4().hex
             for finding, current in pending:
+                if reviewer and disposition == 'ignored':
+                    # In the same transaction, after every disposition
+                    # revision has passed validation; covers edits to an
+                    # existing Ignore reason and never creates a second
+                    # assignment event when the reviewer already owns it.
+                    row = db.execute('SELECT owner,revision FROM assignments WHERE review_id=? AND finding_id=?', (key, finding)).fetchone()
+                    if row is None or row['owner'] != 'user':
+                        owner_revision = (row['revision'] if row else 0) + 1
+                        db.execute('INSERT INTO assignments VALUES (?,?,?,?,?) ON CONFLICT(review_id,finding_id) DO UPDATE SET owner=excluded.owner,revision=excluded.revision,updated_at=excluded.updated_at', (key, finding, 'user', owner_revision, now))
+                        db.execute('INSERT INTO assignment_events(review_id,finding_id,owner,revision,updated_at) VALUES (?,?,?,?,?)', (key, finding, 'user', owner_revision, now))
                 note = message if disposition == 'ignored' else current['message']
                 if current['disposition'] == disposition and current['message'] == note:
                     result.append(dict(finding_id=finding, **current))
