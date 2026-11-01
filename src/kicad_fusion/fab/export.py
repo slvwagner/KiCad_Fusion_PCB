@@ -56,7 +56,7 @@ def _run(command, output):
     target the tool was asked to write.
     """
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=900)
+        result = env.run_hidden(command, timeout=900)
     except OSError as error:
         raise ExportError(f'{output}: {error}') from None
     return result.returncode, result.stdout, result.stderr

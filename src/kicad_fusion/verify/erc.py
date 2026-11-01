@@ -56,7 +56,7 @@ def run_erc(schematic, report, cli=None, units='mm'):
         str(schematic),
     ]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=600)
+        result = env.run_hidden(command, timeout=600)
     except OSError as error:
         raise ErcError(f'{schematic}: {error}') from None
     return result.returncode, result.stdout, result.stderr

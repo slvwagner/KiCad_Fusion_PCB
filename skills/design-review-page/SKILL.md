@@ -427,6 +427,37 @@ rule the sidebar stacks full-width above the board. Keep the base rule
 would beat every adopted template) -- measured 2026-11-01 on the prepared
 page.
 
+## The 3D model's shape and orientation are evidence too
+
+The interactive GLB is derived evidence and gets the same scrutiny as any
+download: a wrong shape or a mirrored frame is a wrong review.  Three
+measured laws (2026-11-01, cartridge trial):
+
+1. **Duplicate Edge.Cuts shapes kill the board silhouette.**  A cutout
+   drawn both board-level and inside its footprint makes `pcb export glb`
+   fall back to the outline's bounding rectangle, silently ("Board outline
+   is malformed").  The derived board drops the board-level duplicate
+   -- the footprint-carried ring is the design intent (`review/derived3d.
+   py::dedupe_edge_cuts`).
+1a. The whole chain is automated: `kfr review board3d --root <project>` --
+   bound board by contract sha, derive + dedupe, engine export,
+   features/optimize/mirror, sidecar + honest rows, record + input
+   re-pin.  Run it instead of re-assembling the steps per hand;
+   `prepare` threads the record's rows and the page serves them.
+2. **The export frame is mirrored vs the page.**  glb z = +pcb y, the 2D
+   svg draws y flipped: no camera rotation undoes a mirror, so z is negated
+   in the vertex data (`mirror_gl_z`) -- baking, because the page's viewer
+   flattens the model's vertex data and a root-node scale never reaches the
+   render.
+3. **Camera presets are measured, not assumed.**  With the mirror baked:
+   top presets at azimuth +pi/2, bottom at -pi/2; verified by projecting
+   board +x/+y to screen per preset against the 2D page's landmarks.
+
+And the rows the rotation card rotates with: when the views3d record
+carries `rows` (a producer that measured glb-space pivots), the page serves
+them verbatim; absent rows are synthesized honestly empty (statuses kept,
+pivots never guessed).
+
 ## Working example
 
 The shape of it, in three steps — none of them date-stamped, because a one-off script
@@ -441,3 +472,13 @@ node   test_<preview>.mjs              # -> proves it renders
 The proposal record carries the measured scope, the unfinished nets and the
 retained-route conflicts; the page *displays* those numbers rather than re-deriving
 them.
+
+## The model map speaks `path` or `stock`
+
+`kfr review board3d` refuses any `model-map.json` entry that carries neither
+`path` (project-relative or absolute) nor `stock` (under the KiCad install's
+`3dmodels` tree): a model the GLB cannot load must fail loudly, not drop the
+placement silently.  Platform copies of the map may speak an extra vocabulary
+(`trail`): translate to `project-relative path` in the data file, never teach
+the loader the extra field name.  Re-run the 3D chain whenever the bound board
+changes — the views bind by board sha.

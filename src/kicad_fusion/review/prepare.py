@@ -140,7 +140,8 @@ def _views3d_files(root, prep, context_inputs, policy, board_sha256):
         families = {'refs': fam_doc.get('families') or {},
                     'board_pivots': fam_doc.get('board_pivots') or {},
                     'board_origins': fam_doc.get('board_origins') or {}}
-    return {'views': views, 'model': model, 'families': families}
+    return {'views': views, 'model': model, 'families': families,
+            'rows': doc.get('rows') or []}
 
 
 def build_preparation(root, context_path, policy, payload, publish=False, runner=None):

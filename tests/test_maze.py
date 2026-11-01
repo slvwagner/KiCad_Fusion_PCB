@@ -549,3 +549,60 @@ class FootprintKeepoutPlaceTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ViaRelocationTest(unittest.TestCase):
+    """A failed transition cell must not kill a route whose legal via sits
+    one or two cells away: the relocation ring-search (measured on the
+    power rails of a real routed board -- power profiles have legal via
+    space on 81% of the lattice, and exact_via_clearance_rejected still
+    killed every transition)."""
+
+    def _fence(self, points, net='VUSB'):
+        return [{'x': x, 'y': y, 'diameter': 0.8, 'drill': 0.4, 'net': net}
+                for x, y in points]
+
+    def test_illegal_transition_via_finds_the_nearest_legal_cell(self):
+        # the real shape of the failure: the transition cell is track-clear
+        # but sits 0.5 mm from a foreign SMD land -- a track passes, a via
+        # needs via radius + gap.  Relocation finds a cell clear of the land
+        # and keeps both legs track-clear.
+        land = ('U3', 9.3, 10, [('1', 1.0, 0, 1, 1, 'TEMP_ALERT', 'rect', 0, 0)])
+        model = _model(footprints=(TWO_PADS[0], (TWO_PADS[1]),))
+        # (simple two-pad board is enough: no foreign via needed -- the
+        # helper is a geometry contract test, not a search test)
+        model = _model(footprints=(TWO_PADS[0], land))
+        self.assertFalse(model.via_clear('LED_RED', 9.3, 10),
+                         'fixture: the transition cell must be via-blocked')
+        self.assertTrue(model.point_clear('LED_RED', 'F.Cu', 9.3, 10, 0.125),
+                        'fixture: the cell must stay track-clear')
+        via = maze._relocate_via(model, 'LED_RED', 9.3, 10, 'F.Cu', 'B.Cu',
+                                 [(8, 10)], 0.7, 0.125)
+        self.assertIsNotNone(via)
+        self.assertTrue(model.via_clear('LED_RED', *via))
+        legs = (model.segment_clear('LED_RED', 'F.Cu', (8, 10), via, 0.125),
+                model.segment_clear('LED_RED', 'B.Cu', via, (9.3, 10), 0.125))
+        self.assertTrue(all(legs), (via, legs))
+
+    def test_no_legal_cell_within_reach_is_a_refusal(self):
+        # a fence denser than the search radius: every candidate cell within
+        # the relocation reach is illegal, so the helper refuses rather than
+        # emitting an illegal via
+        points = []
+        for r in range(1, 4):
+            for dx in range(-r, r + 1):
+                for dy in range(-r, r + 1):
+                    if max(abs(dx), abs(dy)) != r:
+                        continue
+                    points.append((10 + dx * 0.7, 10 + dy * 0.7))
+        model = _model(footprints=TWO_PADS, vias=self._fence(points))
+        via = maze._relocate_via(model, 'LED_RED', 10, 10, 'F.Cu', 'B.Cu',
+                                 [(8, 10)], 0.7, 0.125)
+        self.assertIsNone(via)
+
+    def test_a_legal_transition_cell_is_kept_in_place(self):
+        model = _model(footprints=TWO_PADS)
+        self.assertEqual(
+            maze._relocate_via(model, 'LED_RED', 10, 10, 'F.Cu', 'B.Cu',
+                               [(8, 10)], 0.7, 0.125),
+            (10, 10))

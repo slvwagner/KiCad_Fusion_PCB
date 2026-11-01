@@ -25,6 +25,11 @@
     "LICENSE": {
       "source": "https://cdn.jsdelivr.net/gh/mrdoob/three.js@r147/LICENSE",
       "sha256": "fbf3943930dacbf56aabb8dc5d816440bd16aa6f4cc78ddbdf12106ee1807832"
+    },
+    "TrackballControls.js": {
+      "source": "https://cdn.jsdelivr.net/gh/mrdoob/three.js@r147/examples/js/controls/TrackballControls.js",
+      "sha256": "68efcc085c07621100745d50f0f8dd150f929cfd744b9a98a27e7e1e01ef76bc",
+      "note": "adopted from the sibling review implementation review3d-assets (same pin); verbatim"
     }
   }
 }

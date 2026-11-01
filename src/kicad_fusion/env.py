@@ -28,11 +28,38 @@ from pathlib import Path
 __all__ = [
     'ConfigError', 'kicad_root', 'kicad_cli', 'kicad_python',
     'symbol_libraries', 'footprint_libraries', 'kicad_version', 'describe',
+    'run_hidden',
 ]
 
 
 class ConfigError(RuntimeError):
     """Raised when the environment does not describe a usable KiCad install."""
+
+
+def run_hidden(command, *, timeout=None, check=False, cwd=None, text=True,
+               capture_output=True):
+    """:func:`subprocess.run` that keeps spawned console children invisible
+    on Windows (``CREATE_NO_WINDOW``): the routing/DRC loops shell out to
+    kicad-cli and KiCad's bundled Python dozens of times, and the user is
+    working in the foreground -- no console may flash over that work.
+
+    Two heavier isolations were measured and rejected here (2026-11-01):
+    an isolated Windows desktop *object* breaks KiCad's binaries outright
+    (a child on it exits ``0xC0000142``, DLL initialization failed), and
+    Windows' numbered virtual desktops cannot be pinned for spawned child
+    processes through a documented API.  What this wrapper promises is
+    therefore: headless console children never create a window.  A call
+    that could open a real GUI window belongs elsewhere -- never in a
+    loop the user did not sit in on.
+    Supports the call shapes KiCad's tools use here -- ``check``,
+    ``capture_output``/``text``, ``timeout``, ``cwd``.
+    """
+    if os.name == 'nt':
+        return subprocess.run(command, capture_output=capture_output,
+                              text=text, timeout=timeout, check=check,
+                              cwd=cwd, creationflags=0x08000000)  # CREATE_NO_WINDOW
+    return subprocess.run(command, capture_output=capture_output,
+                          text=text, timeout=timeout, check=check, cwd=cwd)
 
 
 def _require(name):
@@ -113,8 +140,8 @@ def kicad_version():
     in another, with no record of which produced a given result.
     """
     try:
-        result = subprocess.run([str(kicad_cli()), '--version'], capture_output=True,
-                                text=True, timeout=30)
+        result = run_hidden([str(kicad_cli()), '--version'],
+                            capture_output=True, timeout=30)
     except (ConfigError, OSError, subprocess.SubprocessError):
         return None
     if result.returncode != 0:

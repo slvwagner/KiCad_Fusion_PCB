@@ -646,3 +646,54 @@ panel markup existed).
 | (adaptation) | `review/assets/viewer3d/viewer3d.js` | — | This build's own calibrated viewer now exposes the same `window.board3D` contract those modules consume (`selectedRefs` as a getter — their `.length` array contract, `applyRotations` rows in degrees with pivot choice, `select`, x-ray, per-bucket visibility groups classified honestly from material/extent, `board3d-picked`/selection/ready events); the viewer's own R-key + preview-POST machinery is retired in favour of the adopted controller |
 | (adaptation) | `review/assets/viewer3d/loader.js` | one-instance-per-URL | Later `createBoard3DLoader(url)` joins the existing download and registers a state observer, keeping their controls' `board3DModel` and the viewer on ONE background fetch |
 | (data) | `review/page.py::_views3d_html` | — | Emits the section with their attach markup ids, the `BOARD3D_DATA` row set from this build's own boarddata + families sidecar; rows claim only measured things (pivots empty lists — this viewer calibrates), statuses honest (`missing model` for unmapped) |
+
+### The board 3D finalize chain and the shape/orientation repairs (2026-11-01, same session)
+
+The trial's finalize chain (features -> optimize -> mirror) runs on the
+bench; the doctrine owns the two measured repairs as checkable code.
+
+| source (wagniusMotion) | here | source sha256-16 | delta |
+| --- | --- | --- | --- |
+| `hardware/tools/board3d_geometry_features.py` | trial `review/glb_features.py` (verbatim, import-name `glb_optimize` instead of `optimize_review_glb` + provenance header) | (recorded in the trial's copy) | Their substrate naming / mask-bore / fiducial partition step; runs on the exported GLB before the merge pass |
+| `hardware/tools/optimize_review_glb.py` | trial `review/glb_optimize.py` (verbatim + header) | 371edca3bd647ae9 | The primitive merger (already recorded above for the review assets row); finalize runs it before the mirror |
+| (vendored three.js r147 `examples/js/controls/TrackballControls.js`, jsdelivr r147) | `review/assets/viewer3d/TrackballControls.js` | 68efcc085c076211 | Verbatim vendored file; SOURCES.json row records the URL + sha (the adopted viewer rotates through it and expects `THREE.TrackballControls`) |
+| (new, this repo) | `review/derived3d.py` — `dedupe_edge_cuts(tree)` | — | Measured engine failure: a cutout drawn twice on Edge.Cuts (board-level `gr_circle` + the same ring inside its hole footprint) makes `pcb export glb` report a malformed outline and silently export the bounding rectangle. The board-level duplicate is removed; the footprint-carried copy is the design intent. Geometry-keyed match (lines/rects by endpoints, circles by centre+radius, arcs by start/mid/end); unknown shapes left untouched |
+| (new, this repo) | `review/derived3d.py` — `mirror_gl_z(path)` | — | The exporter emits glb z = +pcb y while the 2D board svg draws svg-y = -board-y; a mirror cannot be undone by any camera rotation, and the viewer's merge pass flattens vertex data (a root-node scale never reaches the render) — so z is negated in every VEC3 position/normal accessor (+ min/max) and node translation, indices untouched |
+| (viewer preset delta) | `review/assets/viewer3d/viewer3d.js` `presets` | — | The adopted viewer's camera presets: top family azimuth +pi/2, bottom family -pi/2 (measured by projecting board axes to screen per preset; with the mirror baked these put +x right and y like the 2D page on both faces) |
+
+### The chain itself, automated (2026-11-01, same session, still)
+
+The chain the bench scripts drove step by step now runs as one producer:
+`src/kicad_fusion/review/board3d.py` behind `kfr review board3d --root
+<project>` — bound board by contract sha, derive (model injection +
+outline dedupe), engine GLB export, features/optimize/mirror, families
+sidecar, honest rows for every placed occurrence (modelled ones carrying
+their measured glb-space pivots; `missing model` for the rest with empty
+pivots), record + review-source input re-pin.  Its two GLB tools are the
+sibling's, adopted into the package with the same de-identified headers the
+JS assets carry (the source path lives only here):
+
+| source (wagniusMotion) | here | source sha256-16 | delta |
+| --- | --- | --- | --- |
+| `hardware/tools/optimize_review_glb.py` | `src/kicad_fusion/review/glb_optimize.py` | 371edca3bd647ae9 | Verbatim; package-import only |
+| `hardware/tools/board3d_geometry_features.py` | `src/kicad_fusion/review/glb_features.py` | (trial copy's source) | Verbatim; the import renamed to the package's `glb_optimize` |
+| (new, this repo) | `src/kicad_fusion/review/board3d.py` + CLI `review board3d` | — | The producer ported from the bench scripts; the mounting-hole measurement places pads absolutely (footprint at + pad at, placed by the clockwise-positive law) and oval/offset drills are refused rather than matched to a ring |
+
+### The general router is Freerouting (2026-11-01, cartridge finish)
+
+Measured on the cartridge trial: the maze campaign (place3) accepted 1 of
+4 rounds and stopped (three identical rejections); the sibling platforms
+route their general boards through Freerouting's headless CLI (their
+`native_autoroute.py` imports a constrained Freerouting trial; their
+`.tools/freerouting/freerouting-2.5.0.jar` + a JDK-25 JRE drive it), and
+their own routing lessons record maze/solver work as the escape/local
+repair tool, not the general router.
+
+| asset | here | sha256-16 | use |
+| --- | --- | --- | --- |
+| `wagniusMotion/.tools/freerouting/freerouting-2.5.0.jar` (their recorded copy of Freerouting v2.5.0) | read-only tool binary, path via `KFR_FREEROUTING_JAR` | f6f51bb02245e8e7 | headless routes: `-de <verified dsn> -do <ses> -mp <passes>` |
+| `MotionController_teensy_4.1/.tools/.../jdk-25.0.4.1+1-jre` (their JRE) | read-only runtime, path via `KFR_FREEROUTING_JAVA` | — | runs the jar; no install touched |
+
+| (new, this repo) | `src/kicad_fusion/autoroute/freerouting.py` | — | The headless CLI driver: verified DSN in hand required, session out, engine two-truths gate downstream; no rules re-declared here (the DSN's net classes are the router's rules) |
+| `MotionController_teensy_4.1/.tools/autoroute/freerouting-config/freerouting.json` (their recorded headless Freerouting config; read-only) | the headless switches `--gui.enabled=false --api_server.enabled=false --mcp_server.enabled=false --profile.allow_telemetry=false`, the `automatic_neckdown`/`neck_width_um` settings and the `--user_data_path` mechanism | — | `autoroute/freerouting.py` `_CONFIG_JSON`/`_user_data_dir()` carry the general shape (a throwaway config dir with a minimal json; profile id must be a valid UUID string); the file itself stays theirs |
+| —, this repo | `src/kicad_fusion/autoroute/dsn_keepouts.py` | — | The measured DSN rule-data repair (edge-cutout inflation about the centroid, outline band as per-edge quads, ground-pad rings, session width floor, keepout-grammar laws) developed on the working board's bench driver and generalized from it |

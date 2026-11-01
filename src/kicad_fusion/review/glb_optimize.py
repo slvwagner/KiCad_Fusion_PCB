@@ -1,5 +1,9 @@
-# Adopted from the sibling review implementation (generic source-bound GLB
-# optimization; provenance in vendor/PROVENANCE.md).
+"""Adopted from the review platform's sibling implementation, verbatim;
+the provenance record (source path, sha256 and delta note) lives in
+vendor/PROVENANCE.md, the one place allowed to name it.  This is the GLB
+primitive merger the board-3D chain runs before the frame mirror
+(review.board3d).
+"""
 """Combine GLB primitives by mesh/material before browser load; preserve indexed triangles."""
 from pathlib import Path
 from collections import OrderedDict

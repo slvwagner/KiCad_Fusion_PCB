@@ -78,7 +78,7 @@ def import_board(brd_path, output, cli=None):
                '-o', str(output),
                '--report-format', 'json', '--report-file', str(report_path),
                str(staged)]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=600)
+    result = env.run_hidden(command, timeout=600)
     if result.returncode != 0 or not output.exists():
         raise BoardImportError(
             f'kicad-cli pcb import failed (exit {result.returncode}):\n'

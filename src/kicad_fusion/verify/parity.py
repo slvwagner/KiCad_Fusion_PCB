@@ -225,5 +225,5 @@ def export_netlist(schematic, output, cli=None):
         '--output', str(output),
         str(schematic),
     ]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=300)
+    result = env.run_hidden(command, timeout=300)
     return result.returncode, result.stdout, result.stderr

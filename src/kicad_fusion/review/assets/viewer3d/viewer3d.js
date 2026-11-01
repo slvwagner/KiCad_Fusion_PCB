@@ -1,3 +1,8 @@
+/* Adopted from the sibling review implementation (board3d_viewer.js) --
+   their evolved branch of this build's own viewer: Trackball free
+   rotation, the retargeting navigation pivot, Ctrl+left-drag pan, face
+   indicator, honest board-group labels and the row-driven applyRotations.
+   Source and deltas are recorded in vendor/PROVENANCE.md. */
 /* Interactive GLB viewer for the release review page.
  *
  * The model URL comes from the hash-bound literal link on the page
@@ -5,9 +10,9 @@
  * same byte the guard hash-checks.  The viewer only *displays* the bound
  * evidence; nothing here recomputes or alters it.  Runs on the vendored
  * r147 UMD runtime (see viewer3d/SOURCES.json): THREE, THREE.GLTFLoader,
- * THREE.OrbitControls.
+ * THREE.TrackballControls.
  */
-(function () {
+window.startBoard3D = function () {
   const host = document.getElementById('views3d-live');
   if (!host) return;
   const canvasHost = document.getElementById('views3d-canvas');
@@ -17,7 +22,7 @@
     p.textContent = 'Interactive 3D view unavailable: ' + text;
     canvasHost.appendChild(p);
   };
-  if (!window.THREE || !THREE.GLTFLoader || !THREE.OrbitControls) {
+  if (!window.THREE || !THREE.GLTFLoader || !THREE.TrackballControls) {
     note('the viewer runtime did not load.');
     return;
   }
@@ -39,10 +44,10 @@
   renderer.domElement.style.display = 'block';
   renderer.domElement.style.width = '100%';
   renderer.domElement.style.height = '100%';
-  /* The model is ~26 MB and the render loop cannot start before its
+  /* The model is ~23 MB and the render loop cannot start before its
    * geometry is flattened, so a bare 'Loading…' reads as a hang (measured
    * on the user's machine, 2026-10-31).  The status line carries the three
-   * real phases: download percent (GLTFLoader progress events), scene
+   * real phases: background download (shared loader progress), scene
    * building (the merge pass, no progress events of its own), and the
    * finished state naming what loaded.  A failure keeps its own line. */
   const loading = document.createElement('p');
@@ -126,23 +131,103 @@
     });
   };
   const camera = new THREE.PerspectiveCamera(40, 2, 0.1, 5000);
-  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  const controls = new THREE.TrackballControls(camera, renderer.domElement);
+  controls.staticMoving = true; controls.rotateSpeed = 2.2; controls.keys = [];
+  // The navigation pivot is independent of framing: selecting an off-centre
+  // part must not turn the camera or change its magnification. Trackball's
+  // internal look-at frame is followed by a fixed framing quaternion.
+  const framingOffset=new THREE.Quaternion();
+  const updateTrackball=controls.update.bind(controls);
+  let navigationAnchor=null,hasSelectionBounds=false;
+  function retargetNavigation(point) {
+    if(controls.target.distanceToSquared(point)<1e-24)return;
+    const displayed=camera.quaternion.clone();
+    const screenUp=new THREE.Vector3(0,1,0).applyQuaternion(displayed);
+    const base=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(camera.position,point,screenUp));
+    controls.target.copy(point);
+    camera.up.set(0,1,0).applyQuaternion(base);
+    framingOffset.copy(base).invert().multiply(displayed);
+    camera.quaternion.copy(displayed);camera.updateMatrixWorld(true);
+  }
+  controls.update=()=>{
+    const changed=updateTrackball();
+    camera.quaternion.multiply(framingOffset).normalize();camera.updateMatrixWorld(true);
+    // Panning may move the look-at target; keep the orbit/zoom pivot attached
+    // to the selected bounds while retaining that explicit pan on screen.
+    if(navigationAnchor)retargetNavigation(navigationAnchor);
+    return changed;
+  };
+
+  // Mouse panning is exclusively Ctrl + left-drag. Intercept that gesture
+  // before TrackballControls so it cannot become a rotation or a component pick.
+  // Keep the faster translation rate requested earlier; Ctrl now selects the
+  // gesture rather than switching between two speeds.
+  controls.noPan=true;controls.mouseButtons.RIGHT=-1;
+  const panSpeed=controls.panSpeed*5;
+  let panPointer=null;
+  const panHint=document.createElement('span');panHint.id='board3d-pan-hint';panHint.style.cssText='position:absolute;left:12px;bottom:10px;padding:4px 8px;background:#15242bd9;color:white;border-radius:4px;pointer-events:none';panHint.textContent='Ctrl + left-drag: pan';canvasHost.appendChild(panHint);
+  function endPan(event){
+    if(!panPointer||(event?.pointerId!==undefined&&event.pointerId!==panPointer.id))return false;
+    const id=panPointer.id;panPointer=null;panHint.textContent='Ctrl + left-drag: pan';
+    if(renderer.domElement.hasPointerCapture(id))renderer.domElement.releasePointerCapture(id);
+    return true;
+  }
+  renderer.domElement.addEventListener('pointerdown',event=>{
+    if(event.pointerType==='touch')return;
+    if(event.button===2){event.preventDefault();event.stopImmediatePropagation();return;}
+    if(event.button===0&&event.ctrlKey){
+      event.preventDefault();event.stopImmediatePropagation();controls.update();
+      panPointer={id:event.pointerId,x:event.clientX,y:event.clientY};renderer.domElement.setPointerCapture(event.pointerId);panHint.textContent='Panning · Ctrl + left-drag';
+    }
+  },true);
+  window.addEventListener('pointermove',event=>{
+    if(!panPointer||event.pointerId!==panPointer.id)return;
+    event.preventDefault();event.stopImmediatePropagation();
+    const dx=event.clientX-panPointer.x,dy=event.clientY-panPointer.y;
+    panPointer.x=event.clientX;panPointer.y=event.clientY;
+    if(!(event.buttons&1)){endPan(event);return;}
+    panHint.textContent=event.ctrlKey?'Panning · Ctrl + left-drag':'Pan paused · hold Ctrl';
+    if(!event.ctrlKey)return; // Update coordinates while paused; never accumulate a jump.
+    const b=renderer.domElement.getBoundingClientRect();if(!b.width||!b.height)return;
+    const scale=camera.position.distanceTo(controls.target)*panSpeed;
+    const movement=new THREE.Vector3(-dx/b.width,dy/b.height,0).applyQuaternion(camera.quaternion).multiplyScalar(scale);
+    camera.position.add(movement);controls.target.add(movement);controls.update();
+  },true);
+  window.addEventListener('pointerup',event=>{if(endPan(event)){event.preventDefault();event.stopImmediatePropagation();}},true);
+  renderer.domElement.addEventListener('pointercancel',endPan,true);
+  // Chrome may emit lost capture while the button is still down. Window-level
+  // movement/up handling keeps that drag alive, including outside the canvas.
+  renderer.domElement.addEventListener('lostpointercapture',event=>{if(!(event.buttons&1))endPan(event);},true);
+  window.addEventListener('blur',()=>endPan());
+  renderer.domElement.addEventListener('pointerdown',()=>controls.handleResize(),true);
+  const faceIndicator=document.createElement('span');faceIndicator.id='board3d-face';faceIndicator.style.cssText='position:absolute;right:12px;top:10px;padding:4px 8px;background:#15242bd9;color:white;border-radius:4px;pointer-events:none';canvasHost.appendChild(faceIndicator);
 
   let center = new THREE.Vector3();
   let radius = 1;
   const place = (elev, azim) => {
+    const pivot=navigationAnchor||center;
+    const distance=hasSelectionBounds?camera.position.distanceTo(pivot):radius*2.2;
+    framingOffset.identity();
     camera.position.set(
-      center.x + radius * 2.2 * Math.cos(elev) * Math.cos(azim),
-      center.y + radius * 2.2 * Math.sin(elev),
-      center.z + radius * 2.2 * Math.cos(elev) * Math.sin(azim));
-    controls.target.copy(center);
+      pivot.x + distance * Math.cos(elev) * Math.cos(azim),
+      pivot.y + distance * Math.sin(elev),
+      pivot.z + distance * Math.cos(elev) * Math.sin(azim));
+    camera.up.set(0,1,0);
+    controls.target.copy(pivot);
     controls.update();
   };
   const presets = {
+    /* A near-vertical place() resolves its roll from the residual tilt, and
+     * the tilt direction is the azim.  Measured 2026-11-01 on a served page
+     * by projecting world axes to screen per preset: the adopted viewer's
+     * top presets need the +pi/2 family (+x board -> screen right, +y board
+     * -> screen down, as the 2D page draws); the bottom presets sit at
+     * -pi/2, which yields the page's own bottom-face convention (+x left,
+     * +y down).  A -pi/2 top family was measured 180 degrees off. */
     'iso-top': [Math.PI / 5, Math.PI / 4],
-    'top': [Math.PI / 2 - 0.001, 0],
-    'iso-bottom': [-Math.PI / 5, Math.PI / 4],
-    'bottom': [-Math.PI / 2 + 0.001, 0],
+    'top': [Math.PI / 2 - 0.001, Math.PI / 2],
+    'iso-bottom': [-Math.PI / 5, -Math.PI / 4],
+    'bottom': [-Math.PI / 2 + 0.001, -Math.PI / 2],
   };
   const buttons = document.getElementById('views3d-live-buttons');
   const markActive = (sel, btn) => {
@@ -153,7 +238,8 @@
   const setBodies = (on) => {
     bodiesOn = on;
     const g = shownGroup && shownGroup.getObjectByName('bodies');
-    if (g) g.visible = on;
+    if (g) g.children.forEach(c=>c.visible=on);
+    if(window.board3D)window.board3D.refreshVisibility();
     const t = buttons && buttons.querySelector('button[data-v3dshow="bodies"]');
     if (t) {
       t.setAttribute('aria-pressed', String(on));
@@ -229,15 +315,10 @@
    * white sheet is silk ink, any large translucent coloured sheet is mask;
    * mask renders before silk.  The bound GLB bytes are untouched.
    *
-   * The mask sheet also becomes the board's depth writer (measured
-   * 2026-10-31): the interactive export carries no opaque FR4 slab face --
-   * the translucent mask sheet is the visible board surface -- so with
-   * depthWrite off nothing occludes the *opposite face*, and each face
-   * showed both silk layers (the opposite side's legend reads mirrored
-   * through the board; probe_silk_attribution.mjs).  With the mask writing
-   * depth, the far face's ink fails the depth test and each face displays
-   * only its own silk, as a soldered board does.  Bodies are opaque and
-   * draw first, so they still occlude via the depth buffer. */
+   * Legacy exports used the mask as their depth writer. Keep that behavior
+   * for old evidence; enhanced models additionally have an opaque, watertight
+   * substrate. X-ray explicitly disables depth writes and restores the exact
+   * normal material settings when switched off. */
   const orderLayers = () => {
     scene.traverse((o) => {
       if (!o.isMesh || !o.material || !o.material.transparent) return;
@@ -275,6 +356,7 @@
       boardZ = Math.max(boardZ, (bb.max.z - bb.min.z) * 1000);
     });
     const isBoard = (n) => {
+      if(familiesDoc?.refs)return !Object.prototype.hasOwnProperty.call(familiesDoc.refs,n.name);
       const bb = new THREE.Box3().setFromObject(n);
       return (bb.max.x - bb.min.x) * 1000 >= 0.8 * boardX
           || (bb.max.z - bb.min.z) * 1000 >= 0.8 * boardZ;
@@ -282,16 +364,8 @@
     return {rootNode: root0, isBoard};
   };
 
-  /* The reference -> family map, embedded by the page as a raw
-   * {refs, board_pivots, board_origins} object (prepare.py unwraps the
-   * sidecar's own envelope — measured 2026-10-31: the first serving bound
-   * the envelope and the kin map stayed empty).  Rotating one instance
-   * must rotate every instance of the same 3D model, and the model-map is
-   * family-keyed, so kinship is by family id.  board_pivots/board_origins
-   * are the pin-pair centre and the placed model origin per instance, in
-   * BOARD millimetres; the viewer calibrates the board->GLB in-plane map
-   * from the origins' correspondence with the GLB node positions, so the
-   * preview pivot rests on measured bytes, never an axis convention. */
+  /* Preserve reference/package mesh groups for selection and either per-instance
+   * or package-wide review rotations. Measured pivots arrive in BOARD3D_DATA. */
   const familiesDoc = (() => {
     try {
       const el = document.getElementById('views3d-families-data');
@@ -333,7 +407,7 @@
         split.rootNode.children.forEach((n) => { if (split.isBoard(n)) boardSet.add(n); });
       }
       scene.remove(root);
-      const boardBuckets = new Map();
+      let boardBuckets = new Map(),boardTarget=null;
       const IDENT = new THREE.Matrix4();
       const merged = new THREE.Group();
       const bodies = new THREE.Group(), board = new THREE.Group();
@@ -343,12 +417,7 @@
       const finishBoard = () => {
         boardBuckets.forEach((b) => {
           const g = b.geoms.length === 1 ? b.geoms[0] : mergeFn(b.geoms, false);
-          if (!g) return;
-          const mesh = new THREE.Mesh(g, b.material);
-          mesh.userData.label = labelBucket(mesh);
-          mesh.visible = true;
-          board.add(mesh);
-          boardGroupList.push(mesh);
+          if (g) (boardTarget||board).add(new THREE.Mesh(g, b.material));
         });
       };
       const addBoardMesh = (o, key, g) => {
@@ -367,6 +436,7 @@
          * rows are lists per ref and are paired by appearance order --
          * the calibration residual referees that pairing. */
         const dup = (mergeStatic.dupCount = mergeStatic.dupCount || new Map());
+        g0.userData.featureKind=top.userData.reviewFeature||null;
         g0.userData.occurrence = dup.get(g0.name) || 0;
         dup.set(g0.name, g0.userData.occurrence + 1);
         if (g0.userData.family) {
@@ -410,34 +480,22 @@
         finishBoard();
       } else {
         split.rootNode.children.forEach((n) => {
-          if (boardSet.has(n)) n.traverse((o) => {
-            if (o.isMesh) addBoardBucket(o, boardBuckets, IDENT);
-          });
-          else addInstance(n);
+          if (boardSet.has(n)) {
+            boardBuckets=new Map();boardTarget=new THREE.Group();boardTarget.name=n.name;
+            const bb=new THREE.Box3().setFromObject(n),mid=bb.getCenter(new THREE.Vector3());let material; n.traverse(o=>{if(o.isMesh&&!material)material=o.material;});
+            const c=material?.color,white=c&&c.r>.8&&c.g>.8&&c.b>.8,flat=bb.max.y-bb.min.y<.0002;
+            boardTarget.userData.role=n.userData.reviewRole||null;
+            boardTarget.userData.label=n.userData.reviewRole==='substrate'?'Board body & hole walls':white?'Silkscreen · '+(mid.y>0?'top':'bottom'):material?.transparent?(flat?'Solder mask · '+(mid.y>0?'top':'bottom'):'Board surface & edges'):'Pads / board metal';
+            board.add(boardTarget);n.traverse(o=>{if(o.isMesh)addBoardBucket(o,boardBuckets,IDENT);});finishBoard();
+          } else addInstance(n);
         });
-        finishBoard();
       }
-      bodiesGroup = bodies;     // the board3D groups()/select() surface
       scene.add(merged);
       return merged;
     } catch (e) {
       scene.add(root);
       return null;
     }
-  };
-  /* Label a board bucket for the 3D visibility list, from what the merge
-   * can honestly see (material + extent), never from a guessed layer name:
-   * the export names its sheets nothing usable. */
-  const labelBucket = (mesh) => {
-    if (!mesh.material.transparent) return 'Opaque board surfaces';
-    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-    const bb = mesh.geometry.boundingBox;
-    const area = (bb.max.x - bb.min.x) * (bb.max.z - bb.min.z);
-    const c = mesh.material.color;
-    if (c.r > 0.8 && c.g > 0.8 && c.b > 0.8) {
-      return area > 0.003 ? 'Silkscreen ink' : 'Small silk items';
-    }
-    return area > 0.003 ? 'Solder-mask sheet' : 'Translucent film';
   };
   /* world-space bucketing for the board's layer sheets (unchanged from the
    * pre-selection merge; the sheets have no instance identity to keep). */
@@ -457,24 +515,21 @@
     buckets.get(key).geoms.push(g);
   };
 
+  let xray=false,xrayOpacity=.3;
+  const baseMaterials=new Map();
+  function setXray(on,opacity=xrayOpacity){
+    xray=!!on;xrayOpacity=Math.max(.1,Math.min(.8,Number(opacity)||.3));
+    for(const [material,original] of baseMaterials){material.opacity=xray?original.opacity*xrayOpacity:original.opacity;material.transparent=xray||original.transparent;material.depthWrite=xray?false:original.depthWrite;material.needsUpdate=true;}
+    window.dispatchEvent(new Event('board3d-xray-changed'));
+  }
   const bootViewer = (gltf) => {
     scene.add(gltf.scene);
     shownGroup = mergeStatic(gltf.scene) || gltf.scene;
     dielectrize();
     tintMask();
     orderLayers();
-    window.views3d = { scene, camera, shown: shownGroup, renderer, controls,
-                       // selection + rotation handles for the tests
-                       selectedRef: () => (selected ? selected.name : null),
-                       familyDeg: familyDeg, instDeg: instDeg, kin: kin,
-                       rotateSelected: rotateSelected, setSelection: setSelection,
-                       familyOf: (ref) => {
-                         const rootGrp = shownGroup.children[0];
-                         if (!rootGrp || !rootGrp.children) return null;
-                         const g0 = rootGrp.children.find((c) => c.name === ref);
-                         return g0 ? g0.userData.family : null;
-                       } };  // probe handle for tests
-    calibratePivots();
+    shownGroup.traverse(o=>{if(o.isMesh&&!baseMaterials.has(o.material))baseMaterials.set(o.material,{opacity:o.material.opacity,transparent:o.material.transparent,depthWrite:o.material.depthWrite});});
+    window.board3D = {renderer,controls,camera,setXray,xrayState:()=>({enabled:xray,opacity:xrayOpacity}),select: selectRefs,ready:true,selectedRefs:[],groups:()=>shownGroup.getObjectByName('bodies')?.children||[],boardGroups:()=>shownGroup.getObjectByName('board')?.children||[],refreshVisibility:()=>{bodiesOn=window.board3D.groups().some(g=>g.visible);selectRefs(window.board3D.selectedRefs,false);window.dispatchEvent(new Event('board3d-visibility-changed'));},applyRotations};
     const box = new THREE.Box3().setFromObject(shownGroup);
     const size = box.getSize(new THREE.Vector3());
     center = box.getCenter(new THREE.Vector3());
@@ -492,357 +547,81 @@
     if (buttons) markActive('[data-v3dlight]',
       buttons.querySelector('button[data-v3dlight="dusk"]'));
     place(presets['iso-top'][0], presets['iso-top'][1]);
-    board3D.ready = true;
-    window.dispatchEvent(new Event('board3d-ready'));
+    window.dispatchEvent(new Event("board3d-ready"));
   };
 
-  /* ---- selection + model-rotation review --------------------
-   * A wrong 3D orientation (the elco polarity, measured 2026-10-31) is a
-   * design-intent defect, not a display one: it belongs in the family's
-   * model-map rotate triple, which moves EVERY instance of the model when
-   * the GLB is rebuilt.  The viewer previews exactly that.  The rotation
-   * card and its save/reload/export surface are the adopted controller
-   * (viewer3d/rotations.js); this file exposes the viewer half of the
-   * window.board3D contract: selection sharing, the row-based preview
-   * (degree rows, family first then instance correction, pads pivot or
-   * footprint origin), x-ray and visibility groups.  Until a save lands,
-   * an edit is viewer-only -- the page never implies otherwise. */
-  let bodiesGroup = null, boardGroupList = [];
-  const board3D = {
-    ready: false,
-    xray: {enabled: false, opacity: 0.3},
-    /* refs: the 2D review's current selection (one reference when a single
-     * component is chosen -- then the rotation card targets it).  A real
-     * getter, not a function: the adopted controller reads
-     * window.board3D.selectedRefs.length as an array (a function's .length
-     * is its arity and silently disables the card -- measured). */
-    get selectedRefs() { return selected ? [selected.name] : []; },
-    applyRotations: (rows) => applyRotations(rows || []),
-    select: (refs, focus = false, side = null) => selectRefs(refs, focus, side),
-    refreshVisibility: () => orderLayers(),      // re-apply the layering rules
-    groups: () => (bodiesGroup ? bodiesGroup.children : []),
-    boardGroups: () => boardGroupList.slice(),
-    xrayState: () => ({...board3D.xray}),
-    setXray: (enabled, opacity) => setXray(enabled, opacity),
-  };
-  window.board3D = board3D;
-  window.startBoard3D = () => {};               // this viewer starts eagerly
-  window.retryBoard3D = () => { if (shared) shared.load().catch(() => {}); };
-
-  /* Board->GLB in-plane calibration and the preview pivot.
-   *
-   * Measured 2026-10-31, after the reviewer found pins off the copper: the
-   * engine's file `rotate` triple turns a model about the model ORIGIN --
-   * but several stock models carry their origin off the pin pair (the
-   * CP_Radial elco's origin sits ON LEAD 1, its own map calibration says
-   * so), so an origin pivot walks the pins off their pads: exactly what the
-   * reviewer saw.  The pivot a wrong orientation needs is the PIN-PAIR
-   * CENTRE (pads stay put when the assembled part turns there).  The
-   * pipeline emits both points per instance in board millimetres; this
-   * calibration recovers the in-plane board->GLB map by least squares over
-   * the origins' correspondence with the GLB node positions, so no axis
-   * convention is trusted that the bytes have not confirmed.  A failed or
-   * imprecise solve (`pivotCal.ok === false`) falls back per instance to
-   * the model-origin pivot of the pre-fix behaviour. */
-  /* Pick a ref's row by occurrence index (list values carry one row per
-   * same-named instance, in board file order). */
-  const pickRow = (v, i) => Array.isArray(v)
-    ? (Array.isArray(v[0]) ? v[i] : v)      // list-per-ref vs raw [x, y]
-    : v;
-  const pickList = (v) => (Array.isArray(v) && Array.isArray(v[0])) ? v : (v == null ? [] : [v]);
-
-  const calibratePivots = () => {
-    const cal = {n: 0, maxResidualMm: null, ok: false};
-    window.views3d.pivotCal = cal;
-    if (!familiesDoc || !familiesDoc.board_origins) return;
-    const seenOcc = new Map();
-    const pairs = [];
-    kin.forEach((list) => list.forEach((g0) => {
-      const ref = g0.name;
-      const occ = seenOcc.get(ref) || 0;
-      seenOcc.set(ref, occ + 1);
-      const o = pickRow(familiesDoc.board_origins[ref], occ);
-      if (!o) return;
-      pairs.push({g0, s: o, q: new THREE.Vector3().setFromMatrixPosition(g0.userData.base)});
-    }));
-    if (pairs.length < 3) return;
-    let sx = 0, sz = 0, qx = 0, qz = 0;
-    pairs.forEach((p) => { sx += p.s[0]; sz += p.s[1]; qx += p.q.x; qz += p.q.z; });
-    sx /= pairs.length; sz /= pairs.length; qx /= pairs.length; qz /= pairs.length;
-    let sxx = 0, sxz = 0, szz = 0, exdx = 0, exdz = 0, ezdx = 0, ezdz = 0;
-    pairs.forEach((p) => {
-      const dx = p.s[0] - sx, dz = p.s[1] - sz;
-      const ex = p.q.x - qx, ez = p.q.z - qz;
-      sxx += dx * dx; sxz += dx * dz; szz += dz * dz;
-      exdx += ex * dx; exdz += ex * dz; ezdx += ez * dx; ezdz += ez * dz;
-    });
-    const det = sxx * szz - sxz * sxz;
-    if (Math.abs(det) < 1e-9) return;
-    // A = C G^{-1}, C = [[ex*dx, ex*dz], [ez*dx, ez*dz]] (rows: eq vs ds),
-    // G = [[sxx, sxz], [sxz, szz]]: [a b; c d] mapping (bx, by) -> (wx, wz)
-    const a = (exdx * szz - exdz * sxz) / det;
-    const b = (exdz * sxx - exdx * sxz) / det;
-    const c = (ezdx * szz - ezdz * sxz) / det;
-    const d = (ezdz * sxx - ezdx * sxz) / det;
-    const tx = qx - (a * sx + b * sz);
-    const tz = qz - (c * sx + d * sz);
-    let maxRes = 0;
-    const pivSeen = new Map();
-    pairs.forEach((p) => {
-      const wx = a * p.s[0] + b * p.s[1] + tx;
-      const wz = c * p.s[0] + d * p.s[1] + tz;
-      maxRes = Math.max(maxRes,
-        Math.hypot(wx - p.q.x, wz - p.q.z) * 1000);      // GLB units are metres
-      const all = familiesDoc.board_pivots
-        ? pickList(familiesDoc.board_pivots[p.g0.name]) : [];
-      const occ = (pivSeen.get(p.g0.name) || 0);
-      pivSeen.set(p.g0.name, occ + 1);
-      const pv = all[occ];
-      if (pv) {
-        p.g0.userData.pivotWorld = new THREE.Vector3(
-          a * pv[0] + b * pv[1] + tx, 0, c * pv[0] + d * pv[1] + tz);
+  const helpers=[];
+  const status=document.getElementById('board3d-selection');
+  function selectRefs(refs,focus=false,face='top') {
+    for(const h of helpers){scene.remove(h);h.geometry.dispose();h.material.dispose();}helpers.length=0;
+    const groups=shownGroup?.getObjectByName('bodies')?.children||[];
+    const chosen=groups.filter(g=>g.visible&&refs.includes(g.name)),box=new THREE.Box3();chosen.forEach(g=>box.union(new THREE.Box3().setFromObject(g)));
+    if(chosen.length){const h=new THREE.Box3Helper(box,0xffd479);scene.add(h);helpers.push(h);}
+    hasSelectionBounds=chosen.length>0;
+    navigationAnchor=hasSelectionBounds?box.getCenter(new THREE.Vector3()):center.clone();
+    retargetNavigation(navigationAnchor);
+    const missing=refs.filter(r=>!groups.some(g=>g.name===r)),hidden=refs.filter(r=>groups.some(g=>g.name===r&&!g.visible));
+    status.textContent=refs.length?refs.map(r=>{const row=window.BOARD3D_DATA.rows.find(c=>c.reference===r);return r+(row?' — '+row.value+' ('+row.quality+')'+(row.contact_screen==='review needed'?' — contact bounds need review':''):'');}).join('; ')+(missing.length?' | No rendered model: '+missing.join(', '):'')+(hidden.length?' | Hidden model: '+hidden.join(', '):''):'Click a component, or select a finding in the list.';
+    if(window.board3D)window.board3D.selectedRefs=[...refs];
+    window.dispatchEvent(new CustomEvent('board3d-selection-changed',{detail:{references:[...refs]}}));
+    if(focus&&chosen.length){framingOffset.identity();const target=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3()),distance=Math.max(size.x,size.y,size.z,.004)*2;camera.up.set(0,1,0);camera.position.copy(target).add(new THREE.Vector3(1,face==='bottom'?-1:1,1).normalize().multiplyScalar(distance));controls.target.copy(target);camera.lookAt(target);controls.update();}
+  }
+  function applyRotations(corrections) {
+    const rows=new Map(window.BOARD3D_DATA.rows.map(r=>[r.reference,r]));
+    for(const g of window.board3D.groups()) {
+      g.matrix.copy(g.userData.base);const row=rows.get(g.name);if(!row)continue;
+      for(const scope of ['family','instance'])for(const correction of corrections) {
+        if(correction.scope!==scope||correction.item!==(scope==='family'?row.family:row.reference))continue;
+        const pivot=row[correction.pivot+'_pivot_glb'];if(!pivot||!Number.isFinite(correction.angle))continue;
+        const theta=correction.angle*Math.PI/180*(row.side==='bottom'?-1:1);
+        const transform=new THREE.Matrix4().makeTranslation(...pivot).multiply(new THREE.Matrix4().makeRotationY(theta)).multiply(new THREE.Matrix4().makeTranslation(...pivot.map(x=>-x)));
+        g.matrix.premultiply(transform);
       }
-    });
-    cal.n = pairs.length;
-    cal.maxResidualMm = +maxRes.toFixed(3);
-    cal.a = [a, b, c, d]; cal.t = [+tx.toFixed(4), +tz.toFixed(4)];
-    cal.ok = maxRes < 0.5;     // a wrong rotation law lands metres off, not microns
-  };
-
-  /* Degrees about the board normal (CCW from the component side, the
-   * controller's convention), held per family row and per instance
-   * correction; the preview composes family first, then the instance row. */
-  const familyDeg = new Map();     // family -> {deg, pivot}
-  const instDeg = new Map();       // g0 group -> {deg, pivot}
-
-  const pivotAt = (g0, pivot) => ((pivot === 'pads' && g0.userData.pivotWorld)
-    ? g0.userData.pivotWorld
-    : new THREE.Vector3().setFromMatrixPosition(g0.userData.base));
-
-  const rotMat = (g0, deg, pivot) => {
-    const p = pivotAt(g0, pivot);
-    return new THREE.Matrix4()
-      .makeTranslation(p.x, p.y, p.z)
-      .multiply(new THREE.Matrix4().makeRotationY(deg * Math.PI / 180))
-      .multiply(new THREE.Matrix4().makeTranslation(-p.x, -p.y, -p.z));
-  };
-
-  /* effective rows first reset the preview to the placed model, then apply
-   * family rows (every instance of the family) and instance corrections;
-   * world = R_instance ∘ R_family ∘ base (family first, then correction). */
-  const applyRotations = (rows) => {
-    familyDeg.clear();
-    instDeg.clear();
-    (rows || []).forEach((r) => {
-      if (!r || !['family', 'instance'].includes(r.scope)
-          || typeof r.item !== 'string' || !Number.isFinite(r.angle)) return;
-      let deg = ((Number(r.angle) + 180) % 360 + 360) % 360 - 180;
-      if (!deg) return;
-      const pivot = r.pivot === 'footprint' ? 'footprint' : 'pads';
-      if (r.scope === 'family') {
-        if (kin.has(r.item)) familyDeg.set(r.item, {deg, pivot});
-      } else if (bodiesGroup) {
-        bodiesGroup.children.forEach((g0) => {
-          if (g0.name === r.item) instDeg.set(g0, {deg, pivot});
-        });
-      }
-    });
-    applyPreviews();
-  };
-
-  const applyPreviews = () => {
-    if (bodiesGroup) {
-      bodiesGroup.children.forEach((g0) => {
-        const fam = g0.userData.family;
-        const frow = fam ? familyDeg.get(fam) : null;
-        const irow = instDeg.get(g0);
-        g0.matrix.copy(g0.userData.base);
-        if (frow) g0.matrix.premultiply(rotMat(g0, frow.deg, frow.pivot));
-        if (irow) g0.matrix.premultiply(rotMat(g0, irow.deg, irow.pivot));
-        g0.updateMatrixWorld(true);
-      });
+      g.updateMatrixWorld(true);
     }
-    if (selected) helper.box.setFromObject(selected);
-  };
-
-  const setSelection = (g0) => {
-    selected = g0;
-    if (!g0) {
-      helper.visible = false;
-      window.dispatchEvent(new Event('board3d-selection-changed'));
-      return;
-    }
-    helper.box.setFromObject(g0);
-    helper.visible = true;
-    window.dispatchEvent(new Event('board3d-selection-changed'));
-  };
-
-  /* The 2D review drives the 3D highlight (and the reverse: a canvas pick
-   * reports back as board3d-picked).  With exactly one selection the
-   * rotation card targets it; several references highlight their union. */
-  const selectRefs = (refs, focus = false, side = null) => {
-    const list = (refs || [])
-      .map((ref) => (bodiesGroup
-        ? bodiesGroup.children.find((g0) => g0.name === ref) : null))
-      .filter(Boolean);
-    if (!list.length) {
-      setSelection(null);
-      return;
-    }
-    const box = new THREE.Box3();
-    list.forEach((g0) => box.expandByObject(g0));
-    helper.box.copy(box);
-    helper.visible = true;
-    selected = list.length === 1 ? list[0] : null;
-    window.dispatchEvent(new Event('board3d-selection-changed'));
-    if (focus && box) {
-      const c = box.getCenter(new THREE.Vector3());
-      controls.target.copy(c);
-    }
-  };
-
-  /* X-ray: display-only transparency of the board's surfaces so the inside
-   * of the board (pads, holes, masked copper) reads from outside.  Board
-   * buckets may share one material object, so the state is restored from a
-   * saved per-material snapshot, and bodies are left opaque. */
-  const xraySaved = [];
-  const setXray = (enabled, opacity) => {
-    board3D.xray.enabled = !!enabled;
-    board3D.xray.opacity = Math.max(0, Math.min(1, Number(opacity) || 0));
-    if (enabled) {
-      if (!xraySaved.length) {
-        const seen = new Set();
-        boardGroupList.forEach((m) => {
-          if (seen.has(m.material.uuid)) return;
-          seen.add(m.material.uuid);
-          xraySaved.push({material: m.material, transparent: m.material.transparent,
-                          opacity: m.material.opacity, depthWrite: m.material.depthWrite});
-        });
-      }
-      xraySaved.forEach((s) => {
-        s.material.transparent = true;
-        s.material.opacity = board3D.xray.opacity;
-        s.material.depthWrite = false;
-      });
-    } else {
-      xraySaved.forEach((s) => {
-        s.material.transparent = s.transparent;
-        s.material.opacity = s.opacity;
-        s.material.depthWrite = s.depthWrite;
-      });
-    }
-    window.dispatchEvent(new Event('board3d-xray-changed'));
-  };
-
-  /* Pre-bind fallback: the adopted controller replaces it on board3d-ready. */
-  const rotateSelected = () => {
-    if (!selected) return;
-    const fam = selected.userData.family;
-    if (!fam || !kin.has(fam)) { setSelection(selected); return; }
-    const row = familyDeg.get(fam);
-    familyDeg.set(fam, {deg: normalise180((row?.deg || 0) + 90), pivot: row ? row.pivot : 'pads'});
-    applyPreviews();
-  };
-  const normalise180 = (deg) => ((deg + 180) % 360 + 360) % 360 - 180;
-
-  const raycaster = new THREE.Raycaster();
-  const ndc = new THREE.Vector2();
-  let selected = null;
-  const helper = new THREE.Box3Helper(new THREE.Box3(), 0xffd479);
-  helper.visible = false;
-  scene.add(helper);
-  /* the adopted controller owns R/Escape (in 3D mode); the viewer answers
-   * its clear-selection event and reports picks back to the 2D review. */
-  window.addEventListener('board3d-clear-selection', () => setSelection(null));
-  let downXY = null;
-  renderer.domElement.addEventListener('pointerdown', (e) => { downXY = [e.clientX, e.clientY]; });
-  renderer.domElement.addEventListener('pointerup', (e) => {
-    if (!downXY || e.button !== 0) { downXY = null; return; }
-    const moved = Math.hypot(e.clientX - downXY[0], e.clientY - downXY[1]);
-    downXY = null;
-    if (moved > 5) return;                       // an orbit drag, not a pick
-    const r0 = renderer.domElement.getBoundingClientRect();
-    if (!r0.width || !r0.height) return;
-    ndc.set(((e.clientX - r0.left) / r0.width) * 2 - 1,
-            -((e.clientY - r0.top) / r0.height) * 2 + 1);
-    raycaster.setFromCamera(ndc, camera);
-    const hit = raycaster.intersectObjects(instanceMeshes, false)[0];
-    let g0 = hit && hit.object ? hit.object.parent : null;
-    if (g0 && g0.name === 'board') g0 = null;    // board layers are not selectable
-    setSelection(g0);
-    if (g0) dispatchEvent(new CustomEvent('board3d-picked', {detail: {reference: g0.name, fit: false}}));
-  });
-
-  // One shared download with low fetch priority (adopted loader): the model
-  // loads in the background while the page paints and never re-fetches.
-  const shared = typeof createBoard3DLoader === 'function'
-    ? createBoard3DLoader(host.dataset.model, {}) : null;
-  const fetchModel = (ok, fail, progress) => {
-    if (shared) {
-      shared.load().then((buffer) => {
-        loadState('3D model downloaded — building the scene…');
-        // parse() is synchronous; yield once so the status paints first.
-        requestAnimationFrame(() => {
-          try {
-            new THREE.GLTFLoader().parse(buffer, '', ok, fail);
-          } catch (err) {
-            fail(err);
-          }
-        });
-      }).catch((err) => fail(err));
-      // surface the background fetch progress through the loader's state
-      let active = true;
-      const poll = setInterval(() => {
-        if (!active) return clearInterval(poll);
-        const s = shared.state();
-        if (s.phase === 'error') {
-          active = false;
-          return;
-        }
-        if (s.phase === 'loading' && s.total) {
-          const pct = Math.round((s.loaded / s.total) * 100);
-          loadState('Loading 3D model (background)… ' + pct + '% ('
-            + (s.loaded / 1048576).toFixed(1) + ' of '
-            + (s.total / 1048576).toFixed(1) + ' MB)');
-        }
-      }, 400);
-      setTimeout(() => clearInterval(poll), 120000);
-      return;
-    }
-    new THREE.GLTFLoader().load(host.dataset.model, ok, progress, fail);
-  };
-  fetchModel((gltf) => {
-    loadState('3D model downloaded — building the scene…');
-    // yield once so the status paints before the synchronous merge pass
-    requestAnimationFrame(() => {
-      try {
-        bootViewer(gltf);
-        loadState('3D model loaded. Drag to rotate, wheel to zoom, right-drag to pan.');
-        setTimeout(() => loading.remove(), 6000);
-      } catch (err) {
-        loadState('3D model could not be built: ' + ((err && err.message) || err));
-      }
-    });
-  }, (err) => {
-    loadState('');
-    note('the model could not be fetched (' + ((err && err.message) || 'network') +
-      '). Open this page through the review server, or download the GLB link above.');
-  }, null);
+    selectRefs(window.board3D.selectedRefs,false);
+  }
+  const raycaster=new THREE.Raycaster(),ndc=new THREE.Vector2();let down=null;
+  function pick(e,fit=false){
+    if(!bodiesOn){window.dispatchEvent(new CustomEvent('board3d-picked',{detail:{reference:null}}));return}const b=renderer.domElement.getBoundingClientRect();
+    ndc.set((e.clientX-b.left)/b.width*2-1,-(e.clientY-b.top)/b.height*2+1);raycaster.setFromCamera(ndc,camera);
+    let hit=raycaster.intersectObjects(instanceMeshes.filter(m=>m.parent.visible),false)[0];
+    if(hit&&!xray){const body=window.board3D.boardGroups().filter(g=>g.visible&&g.userData.role==='substrate');const block=raycaster.intersectObjects(body,true)[0];if(block&&block.distance<hit.distance-1e-7)hit=null;}
+    const reference=hit?.object.parent?.userData.family?hit.object.parent.name:null;
+    window.dispatchEvent(new CustomEvent('board3d-picked',{detail:{reference,fit}}));
+  }
+  renderer.domElement.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY]});
+  renderer.domElement.addEventListener('pointerup',e=>{if(!down||e.button!==0||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5){down=null;return}down=null;pick(e,false)});
+  renderer.domElement.addEventListener('dblclick',e=>{if(e.button===0){e.preventDefault();pick(e,true)}});
+  let building=false;
+  async function loadModel(){
+    if(building||window.board3D?.ready)return;building=true;window.dispatchEvent(new Event('board3d-load-start'));
+    try{
+      loadState('Loading 3D data…');const bytes=await window.board3DModel.load();
+      loadState('3D data downloaded — parsing the model…');
+      const gltf=await new Promise((resolve,reject)=>new THREE.GLTFLoader().parse(bytes,new URL('.',new URL(host.dataset.model,location.href)).href,resolve,reject));
+      loadState('3D model downloaded — building the scene…');
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      bootViewer(gltf);window.board3DModel.release();
+      loadState('Drag freely to rotate; wheel to zoom; Ctrl + left-drag to pan. Click selects; double-click zooms.');setTimeout(()=>loading.remove(),6000);
+    }catch(error){const message=error.message||String(error);loadState('3D model could not be loaded: '+message);window.dispatchEvent(new CustomEvent('board3d-load-error',{detail:message}));}
+    finally{building=false;}
+  }
+  window.retryBoard3D=loadModel;loadModel();
 
   const resize = () => {
     const w = canvasHost.clientWidth, h = canvasHost.clientHeight;
     if (!w || !h) return;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
-    camera.updateProjectionMatrix();
+    camera.updateProjectionMatrix();controls.handleResize();
   };
   if (window.ResizeObserver) new ResizeObserver(resize).observe(canvasHost);
   window.addEventListener('resize', resize);
   resize();
   const animate = () => {
     requestAnimationFrame(animate);
-    controls.update();
-    renderer.render(scene, camera);
+    if(!host.hidden){controls.update();const normal=camera.position.clone().sub(controls.target).normalize().y;faceIndicator.textContent=normal>.12?'Viewing top':normal<-.12?'Viewing bottom':'Edge view';renderer.render(scene,camera);}
   };
   animate();
-})();
+};

@@ -1,0 +1,102 @@
+"""Unit tests for review.board3d's measurable producers.
+
+Only the KiCad-free pieces: the feature measurement and the derive-side
+row/sidecar emission; the engine export itself is exercised on the bench.
+"""
+
+import unittest
+from pathlib import Path
+import tempfile
+
+from kicad_fusion.ir.sexpr import parse
+from kicad_fusion.review.board3d import derive, features_from_board
+
+BOARD_TEXT = '''(kicad_pcb (version 20241229) (generator "test")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (footprint "MOUNT" (layer "F.Cu") (at 40 -8)
+    (property "Reference" "H1" (at 0 0 0))
+    (pad "1" thru_hole circle (at 1.5 0.5) (size 4.5 4.5) (drill 2.7)
+      (layers "*.Cu" "*.Mask")))
+  (footprint "MOUNT_OVAL" (layer "F.Cu") (at 60 -8)
+    (property "Reference" "H2" (at 0 0 0))
+    (pad "1" thru_hole oval (at 0 0) (size 4 5) (drill oval 2.5 3.5)
+      (layers "*.Cu" "*.Mask")))
+  (footprint "FID" (layer "F.Cu") (at 100 -20)
+    (property "Reference" "FID1" (at 0 0 0))
+    (pad "1" smd custom (at 1 2) (size 1 1)
+      (layers "F.Cu"))
+    (attr fiducial))
+  (footprint "SMD" (layer "F.Cu") (at 120 -20)
+    (property "Reference" "C1" (at 0 0 0))
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")))
+)'''
+
+
+class FeatureMeasureTest(unittest.TestCase):
+    def setUp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            board = Path(tmp) / 'b.kicad_pcb'
+            board.write_text(BOARD_TEXT, encoding='utf-8')
+            self.features = features_from_board(board)
+
+    def test_mount_hole_placed_at_absolute_pad_position(self):
+        holes = self.features['mounting_holes']
+        self.assertEqual(len(holes), 1)
+        # fp at (40,-8) + pad at (1.5,0.5), placed (theta 0)
+        self.assertEqual(holes[0]['x_mm'], 41.5)
+        self.assertEqual(holes[0]['z_mm'], -7.5)
+        self.assertEqual(holes[0]['diameter_mm'], 2.7)
+
+    def test_oval_drill_refused(self):
+        # H2's (drill oval ...) cannot match a ring cutout: refused, not guessed
+        self.assertEqual(len(self.features['mounting_holes']), 1)
+
+    def test_fiducial_measured_from_copper_pad(self):
+        fids = self.features['fiducials']
+        self.assertEqual(len(fids), 1)
+        self.assertEqual(fids[0]['reference'], 'FID1')
+        self.assertEqual(fids[0]['side'], 'top')
+        self.assertEqual(fids[0]['copper_diameter_mm'], 1.0)
+        self.assertEqual(fids[0]['x_mm'], 101.0)
+        self.assertEqual(fids[0]['z_mm'], -18.0)
+
+    def test_plain_smd_pad_is_neither(self):
+        # C1's SMD pad belongs to no fiducial footprint: both lists exclude it
+        self.assertEqual(len(self.features['fiducials']), 1)
+        self.assertEqual(len(self.features['mounting_holes']), 1)
+
+
+class DeriveRowEmissionTest(unittest.TestCase):
+    """derive() emits the families/sidecar rows: occurrence suffixes for the
+    same-named references, and no model for unmapped footprints."""
+
+    def test_occurrence_suffix_and_unmapped(self):
+        board_text = '''(kicad_pcb (version 20241229) (generator "test")
+  (layers (0 "F.Cu" signal) (1 "B.Cu") (44 "Edge.Cuts" user))
+  (footprint "CONN" (layer "F.Cu") (at 10 -10)
+    (property "Reference" "J1" (at 0 0 0))
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")))
+  (footprint "CONN" (layer "F.Cu") (at 20 -10)
+    (property "Reference" "J1" (at 0 0 0))
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")))
+  (footprint "SMD" (layer "F.Cu") (at 30 -10)
+    (property "Reference" "C1" (at 0 0 0)))
+  (gr_line (start 0 0) (end 40 0) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))
+  (gr_line (start 40 0) (end 40 -20) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))
+  (gr_line (start 40 -20) (end 0 -20) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))
+  (gr_line (start 0 -20) (end 0 0) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))
+)'''
+        with tempfile.TemporaryDirectory() as tmp:
+            board = Path(tmp) / 'b.kicad_pcb'
+            board.write_text(board_text, encoding='utf-8')
+            mapping = {'CONN': ('C:/nowhere/model.step', [0, 0, 0], [0, 0, 0], [1, 1, 1])}
+            derived = Path(tmp) / 'd.kicad_pcb'
+            families, pivots, origins, counts = derive(board, mapping, derived)
+        self.assertEqual(families, {'J1': 'CONN', 'J1_1': 'CONN'})
+        self.assertEqual(sorted(pivots), ['J1', 'J1_1'])
+        self.assertEqual(counts['placed'], 2)
+        self.assertEqual(counts['total'], 3)
+
+
+if __name__ == '__main__':
+    unittest.main()

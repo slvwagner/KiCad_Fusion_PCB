@@ -500,10 +500,9 @@ def _board_load_problem(board_path):
         cli = env.kicad_cli()
     except env.ConfigError:
         return None
-    result = subprocess.run(
+    result = env.run_hidden(
         [str(cli), 'pcb', 'export', 'stats', '-o', str(Path(board_path).with_suffix('.stats.txt')),
-         str(board_path)],
-        capture_output=True, text=True, timeout=300)
+         str(board_path)], timeout=300)
     if result.returncode == 0:
         return None
     message = (result.stdout + result.stderr).strip()
@@ -625,6 +624,17 @@ def build_parser():
             sub.add_argument('--port', type=int, default=8770)
             sub.add_argument('--mode', choices=('board', 'review'), default='review')
         sub.set_defaults(handler=_review)
+    from .review import board3d as review_board3d
+    sub = review_kinds.add_parser(
+        'board3d', help='build the interactive board 3D model and its views3d record')
+    sub.add_argument('--root', required=True, help='the review project root')
+    sub.add_argument('--source', default='review-source.json',
+                     help='the review source contract (default: review-source.json)')
+    sub.add_argument('--board', default=None,
+                     help='override the bound board path (sha still verified against the contract)')
+    sub.add_argument('--model-map', default=None,
+                     help='the model map JSON (default: review/model-map.json)')
+    sub.set_defaults(handler=_review_board3d)
 
     packing = subcommands.add_parser(
         'fusion-pack',
@@ -638,6 +648,19 @@ def build_parser():
     packing.set_defaults(handler=_fusion_pack)
 
     return parser
+
+
+def _review_board3d(args):
+    from .review import board3d as review_board3d
+    try:
+        record = review_board3d.build(args.root, board_path=args.board,
+                                      model_map_path=args.model_map,
+                                      source_name=args.source)
+    except (OSError, ValueError) as error:
+        print(json.dumps({'error': str(error)}), file=sys.stderr)
+        return 2
+    print(json.dumps({'views3d': record, 'rows': len(record['rows'])}, indent=2))
+    return 0
 
 
 def _review(args):

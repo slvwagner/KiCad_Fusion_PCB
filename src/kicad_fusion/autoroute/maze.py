@@ -1,10 +1,23 @@
-"""Multilayer maze routing over a sexpr board, judged by the engine.
+"""Short-link maze routing over a sexpr board, judged by the engine.
 
-Re-implementation of a project router for any board (ported under
-``vendor/PROVENANCE.md``): the routing profile, layers, keepouts and terminal
-pairs are parameters, and the geometry is standard-library only -- the
-package's no-numpy/no-shapely rule is load-bearing.  The hardening lessons the
-source earned in real runs are constructions here, each named in place:
+Scope, stated honestly (corrected 2026-11-01): this is a SHORT-LINK search
+-- the BGA escape and single-link problem it was built for, where one route
+covers a few tens of cells between two endpoints already nearby.  It is NOT
+the general board router; for a board-wide open worklist the package's
+general path is Freerouting (``autoroute/freerouting.py``: DSN out, session
+in, with :mod:`autoroute.boards`' measured export/verify gates), with this
+maze kept for escape-shaped links and local repairs between explicit
+copper.  Measured in the cartridge campaign: three same-layer F-stub links
+the maze either never seeded in truth (the runner mislabelled the DRC
+items' layers) or routed at grid-lattice cost where Freerouting's own
+search would have closed the whole worklist in one pass.
+
+Re-implementation of a project router (ported under ``vendor/PROVENANCE.md``):
+the routing profile, layers, keepouts and terminal pairs are parameters, and
+the geometry is standard-library only -- the package's no-numpy/no-shapely
+rule is load-bearing (Freerouting carries the bulk; this stays for the
+short-link class).  The hardening lessons the source earned in real runs
+are constructions here, each named in place:
 
 - pads are true-rotation rounded rectangles (corner radius honoured), never
   axis-aligned boxes -- the corridor between four round lands is wider than
@@ -20,6 +33,11 @@ source earned in real runs are constructions here, each named in place:
   fine channel between pads cannot fall between cells
 - densest endpoint first, so long runs do not fill the space a dense cluster
   needs
+- a via rejected at its transition cell relocates to the nearest legal
+  lattice position (ring search, both legs re-checked exactly) before the
+  route is refused: track-clear cells near an SMD land are common, and the
+  raster alone cannot see one cell away (measured: 81% of a 0.7 mm lattice
+  is legal via space while every transition attempt died)
 - zones are never obstacles: explicit copper is the only geometry the search
   respects, and refilling is the engine's job after acceptance
 - every accepted candidate is re-checked exactly against full-precision
@@ -1083,9 +1101,14 @@ def connect(model, net, starts, targets, *, step=None, max_seconds=None,
         layer_i, ix, iy = nodes[index]
         x, y = point_of(ix, iy)
         if layer_i != current_layer:
-            paths.append((layers[current_layer], points))
-            vias.append((x, y))
-            points = [(x, y)]
+            via = _relocate_via(model, net, x, y, layers[current_layer],
+                                layers[layer_i], points, step, width)
+            if via is None:
+                return None, {'result': 'via_relocation_failed',
+                              'transition': (x, y), 'expanded': expanded}
+            paths.append((layers[current_layer], points + [via]))
+            vias.append(via)
+            points = [via, (x, y)]
             current_layer = layer_i
         elif math.dist(points[-1], (x, y)) > _EPS:
             points.append((x, y))
@@ -1129,6 +1152,47 @@ def connect(model, net, starts, targets, *, step=None, max_seconds=None,
         if math.dist(a, b) < profile.via_drill + profile.drill_clearance - _EPS:
             return None, {'result': 'proposed_via_drill_spacing_rejected'}
     return route, {'result': 'candidate_added', 'expanded': expanded}
+
+
+def _relocate_via(model, net, x, y, from_layer, to_layer, prev_points, step, width):
+    """Move a transition via to the nearest legal lattice position.
+
+    The raster search proposes vias only at the layer-transition cell; the
+    exact check then refuses a route whose legal via sits one or two cells
+    away (measured on the power rails: 81% of a 0.7 mm lattice is legal via
+    space, yet +24V died with exact_via_clearance_rejected at every
+    transition cell it tried).  Ring-search outward over the lattice for a
+    cell where the via is legal AND both connecting legs are exactly clear
+    -- the caller emits the relocated legs as polyline points, so the final
+    exact gates still judge them.  ``None``: nothing legal within reach; the
+    caller reports a search failure instead of emitting an illegal via.
+    """
+    if model.via_clear(net, x, y):
+        return (x, y)
+    prev = prev_points[-1] if prev_points else None
+    radius = max(1, int(math.ceil((model.profile_of(net).via_diameter
+                                   + 2 * model.required(net, net) + 1.0) / step)))
+    for r in range(1, radius + 1):
+        best = None
+        for dx in range(-r, r + 1):
+            for dy in range(-r, r + 1):
+                if max(abs(dx), abs(dy)) != r:
+                    continue                       # ring order: nearest first
+                cx, cy = x + dx * step, y + dy * step
+                if not model.via_clear(net, cx, cy):
+                    continue
+                if prev is not None and \
+                        not model.segment_clear(net, from_layer, prev,
+                                                (cx, cy), width):
+                    continue
+                if not model.segment_clear(net, to_layer, (cx, cy), (x, y),
+                                           width):
+                    continue
+                if best is None or (dx * dx + dy * dy) < (best[0] ** 2 + best[1] ** 2):
+                    best = (dx, dy, cx, cy)
+        if best is not None:
+            return (best[2], best[3])
+    return None
 
 
 def _pad_reach(terminal):

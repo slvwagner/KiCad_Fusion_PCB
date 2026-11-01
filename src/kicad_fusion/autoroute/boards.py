@@ -43,11 +43,16 @@ def _run_worker(op, *args, timeout=900):
         result_path = Path(tmp) / 'result.json'
         command = [str(env.kicad_python()), '-I', '-X', 'utf8', str(WORKER), op,
                    '--result', str(result_path)] + [str(arg) for arg in args]
-        run = subprocess.run(command, capture_output=True, text=True,
-                             timeout=timeout)
+        run = env.run_hidden(command, timeout=timeout)
         if run.returncode != 0:
+            # An engine crash can leave stderr empty (a hard abort carries
+            # nothing through the pipe); an empty message taught nothing and
+            # hid the diagnosis -- stdout's tail is the next evidence, and
+            # the exit code always reports.
+            detail = run.stderr.strip() or run.stdout.strip()[-2000:]
             raise AutorouteError(
-                f'autoroute worker {op} failed: {run.stderr.strip()}')
+                f'autoroute worker {op} failed with exit {run.returncode}: '
+                f'{detail or "(no engine output)"}')
         if not result_path.is_file():
             raise AutorouteError(f'autoroute worker {op} wrote no result')
         return json.loads(result_path.read_text(encoding='utf-8'))

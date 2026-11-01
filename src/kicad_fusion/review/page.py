@@ -37,6 +37,7 @@ BOARD_CSS_FILES = ('board_view.css', 'findings_display.css', 'display_controls.c
 # the rotation card driver come last.
 VIEWER3D_ASSET_FILES = ('viewer3d/three.min.js', 'viewer3d/GLTFLoader.js',
                         'viewer3d/BufferGeometryUtils.js', 'viewer3d/OrbitControls.js',
+                        'viewer3d/TrackballControls.js',
                         'viewer3d/loader.js', 'viewer3d/viewer3d.js',
                         'viewer3d/controls.js', 'viewer3d/rotations.js')
 
@@ -175,7 +176,11 @@ def _views3d_html(views3d, board=None):
         return ''
     out = []
     families = views3d.get('families')
-    rows = _board3d_rows(board, families)
+    # A build that measured the pivots emits its own rows (glb-space pivots
+    # it calibrated from the GLB it ships); the page serves those verbatim.
+    # Rows are only synthesized here when the record carries none, and then
+    # honestly -- empty pivot arrays, never a guessed convention.
+    rows = views3d.get('rows') or _board3d_rows(board, families)
     modelled = sum(1 for r in rows if r['status'] == 'modelled')
     coverage = (str(modelled) + ' modelled items of ' + str(len(rows))
                 + ' referenced. Unmapped footprints are flat in this view; '

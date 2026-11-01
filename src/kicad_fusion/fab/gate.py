@@ -221,7 +221,7 @@ def run_drc(board, outfile, cli=None, refill_zones=False):
     if refill_zones:
         command.append('--refill-zones')
     command.append(str(board))
-    result = subprocess.run(command, capture_output=True, text=True, timeout=900)
+    result = env.run_hidden(command, timeout=900)
     return result.returncode, result.stdout, result.stderr
 
 

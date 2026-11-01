@@ -1565,3 +1565,234 @@ PYTHONPATH=src python -m unittest tests.test_review_server tests.test_review_vie
 # end-to-end on the served page: select one instance -> +90 -> 'Saved to the
 # review database' -> Reload saved -> the row comes back (C DP probe)
 ```
+
+## An exact via refusal is not a search failure -- relocate the via before refusing
+
+The maze's raster proposes vias only at layer-transition cells, but
+track-clear and via-clear are different thresholds: a cell 0.5 mm from a
+foreign SMD land carries a track freely while rejecting a via (radius + gap),
+so the exact gate killed whole routes whose legal via sat one lattice cell
+away.  Measured on the 2-cartridge power rails: on a 0.7 mm lattice 81% of
+the board is legal via space for the power profile, and yet +24V died with
+`exact_via_clearance_rejected` at every transition it attempted; after the
+relocation ring-search it accepted on the first round.  The fix is general,
+not rail-specific: at each transition, if the cell is via-illegal, search
+outward ring by ring for a lattice cell where the via is legal AND both
+connecting legs are exactly clear, emit the relocated legs as polyline
+points (so the final exact gates still judge them), and refuse only when
+nothing legal is within reach (`via_relocation_failed`) -- emitting an
+illegal via is never an option.  The reach derives from the profile
+(diameter + clearance + 1 mm), so finer lattices reach as far as they must
+and no further.
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_maze   # ViaRelocationTest
+# engine re-check on the bench: the previously failing +24V link accepts,
+# verify refills, DRC unconnected count falls
+```
+
+
+The exporter's board shape is only as good as its outline closure -- and it
+fails SILENT. Measured 2026-11-01 (cartridge trial, kicad-cli 10.0.6): a
+cutout drawn twice on Edge.Cuts -- the 4.5 mm mounting hole exists both as a
+board-level `gr_circle` and as an `fp_circle` inside its hole footprint
+(`D4.5HOLE`) -- makes the renderer's shape assembly give up ("Board outline
+is malformed") and export the outline's BOUNDING RECTANGLE: an L board
+exports 6778 mm^2 instead of 5775, the 3D view shows a rectangle where the
+2D board view shows the L, and nothing in the log says so beyond one
+warning line.  Each drawing alone exports the L correctly (bisected: outline
+alone 5774.9 mm^2, +U$1 alone 5774.9, +both 6759.3 -- the duplicate is the
+failure, not the footprint, not the arc, not the zones: zones inside
+footprints with the outline kept at 5759.2).  Fix at the derived-board
+builder: drop the board-level duplicate when a footprint-carried shape
+repeats its geometry (`review/derived3d.py::dedupe_edge_cuts`, the
+footprint-carried copy is the design intent; it travels with the part).
+
+```bash
+# re-check: export the trial's bound board with and without the duplicate,
+# read the body films' projected area against hand-computed L area
+python scratchpad/glb_films_raster.py     # films area table; L=5759, RECT=6778
+```
+
+The exported frame and the page frame are MIRRORED, and only geometry
+repair closes the gap.  The exporter maps pcb y to glb z with the same sign
+(an L-with-hole probe board exports its body at glb z -50..0 mm); the 2D
+board svg draws svg-y = -board-y (its own layout contract).  A mirror
+cannot be undone by any camera rotation -- rotating 180 degrees flips BOTH
+in-plane axes; the top view can never simultaneously read +x right and +y
+up.  The conversion is geometry-level: negate z in every VEC3 position and
+normal accessor (and their min/max) and every node translation, indices
+untouched -- a mirrored closed solid keeps consistent winding, so rendering
+needs no index surgery (`review/derived3d.py::mirror_gl_z`).  Baking is
+also REQUIRED, not chosen: the viewing page flattens the model's vertex
+data into merged meshes, so a root-node scale [1,1,-1] renders nothing
+different while the loader still reports 'ready' (measured; and a wrapper
+node level leaves the viewer's one-level instance discovery with zero
+groups).
+
+Camera presets follow from the measured frame, not from algebra over
+conventions.  With the mirror baked, the adopted viewer's top presets need
+azimuth +pi/2 and the bottom presets -pi/2: measured by projecting board +x
+/+y to screen-space per preset on the served page -- top then matches the
+2D page's own top view (+x right, fiducial y=-7.5 at 15% from the top,
+landmark-checked against the svg's own getScreenCTM to 0.3%); bottom reads
+the page's bottom-face convention (+x left, +y up).
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_review_derived3d
+```
+
+The model-rotation card's rows are page-consumed verbatim when the views3d
+record carries them.  A producer that measured glb-space pivots from the
+GLB it ships emits `rows` in its record; `prepare` threads them and the
+page serves them instead of synthesizing honest-empty rows -- the card then
+drives real pivots end to end (measured: select J4 -> +90 -> saved with
+revision 1 -> zeroed).  A page that synthesized rows instead served
+`position: [null,null]` and empty pivot lists: honest, but the card had
+nothing to rotate about.
+The chain is automated now, not a set of bench steps: `kfr review board3d
+--root <project>` produces the whole thing from the review contract
+(board sha verified, derive + outline dedupe, export, features, the
+merger, the frame mirror, families sidecar, every placed occurrence as a
+row -- modelled with measured glb-space pivots, the rest honest `missing
+model`), writes review/views3d.json and re-pins the views3d input; the
+next refresh hash-binds the produced bytes.  Mounting holes are measured
+at the pad's absolute position (footprint at + the pad's own at, placed by
+the clockwise-positive rotation law -- a mount tab's hole rarely sits on
+the footprint origin; measured on
+the trial board: the four mounting drills sit 6.25-10.8 mm off their
+footprints' origins).  Oval and offset-form drills
+are refused rather than matched to a ring: a ring cutout does not exist
+for them, and a guessed match would open the wrong mask bore.
+
+## The general router is Freerouting, and its DSN is a rules document (2026-11-01)
+
+The maze (`autoroute/maze.py`) is the short-link/escape search it was written
+as, not the general router; a board-wide open worklist belongs to Freerouting
+(`autoroute/freerouting.py`, headless CLI, jar+java from the recorded assets in
+`vendor/PROVENANCE.md`).  The session import and the two-truths gate
+(grounded in `boards.import_ses` + `boards.verify`: unconnected strictly falls,
+per-net clusters only improve, non-silk DRC objects stay at the measured
+baseline) are the acceptance, never the router's own score.
+
+What the DSN actually carries, measured on this import:
+
+- **A netclass may declare a via its own board refuses.**  The DSN export pins
+  the class's `via_diameter`/`via_drill` into `(circuit (use_via ...))`; a
+  leftover KiCad-default 0.6/0.3 shape in the project's Default class made the
+  router manufacture 31 vias that the board's own DRC refuses (min annular
+  0.2032, min through-hole 0.35).  The repair is the project data (align the
+  class to the board's practice shape 0.7564/0.35, whose annulus equals the
+  min exactly), never the rule.
+- **Specctra keepouts = the cutout shape only.**  The DSN export writes each
+  Edge.Cuts cutout as a structure-level `(keepout "" (polygon signal 0 ...))`;
+  Freerouting honours those (measured: routes stopped shaving the D4.5 hole
+  once the keepout was inflated) but applies only its own ~0.15 clearance to
+  them, and none at all to the `(boundary)` -- the board's
+  `copper_edge_clearance` 1.016 has to reach the router as *inflated keepout
+  geometry*: cutouts scaled by +0.864 (rule minus the router's working
+  clearance), and the outline as a per-edge-quad band between the boundary
+  path and its inward offset.
+- **Keepouts bind only in the keepout position.**  Spliced elsewhere (after
+  `(rule)`, inside `(placement)`, or mid-`(layer)`) they were dropped or
+  corrupted the parse (measured: identical route 3 runs running; a mid-layer
+  splice corrupted `(layer B.Cu)` while Freerouting still ran).  Insert before
+  the first keepout the exporter wrote.  An inserted keepout must be checked
+  balanced (every splice).
+- **A keepout written as an inner contour alone fills the whole interior.**
+  The "band" between the outline and its inward offset is an annulus; written
+  as the inner ring's exterior alone, the router saw a fully blocked board
+  ("the maze search algorithm could not be created", zero routes).  Kept
+  un-merged per-edge quads are what binds.
+- **Freerouting necks wires below the class width it was given** when
+  squeezing escape paths (measured: 0.1142 mm, and 0.0762 mm in the next
+  round, against the 0.1524 floor -- the jar's own DRC sees a clearance it
+  accepts, the board's engine does not).  Two stops: the session is floored
+  before import (widening only; `autoroute/dsn_keepouts.floor_session_widths`,
+  reading the class rules and both files' resolution lines) and the headless
+  config sets `"automatic_neckdown": false` with `"neck_width_um": 0` (the
+  settings the sibling trial's config also pins).
+- **A keepout polygon must be rewritten interleaved.**  The inflate pass
+  regrouped coordinates xs-then-ys in one bench version: the polygons became
+  bowties, silently -- the run completed, the routes crossed the hole, and
+  nothing complained.  Interleaved pairs are what Specctra's rows are; the
+  module's tests carry the shape.
+- **The 2.5.0 jar opens its own GUI** on the desktop even under `-de/-do`
+  (a window titled "freerouting.dsn - Freerouting v2.5.0" during a routed
+  run; caught by watching windowed processes).  Headless comes from the
+  recorded flags `--gui.enabled=false --api_server.enabled=false
+  --mcp_server.enabled=false --profile.allow_telemetry=false` plus
+  `--user_data_path` with a `freerouting.json` whose `profile.id` must be a
+  valid UUID string -- an empty id crashes start-up ("Invalid UUID string").
+
+Campaign result (all numbers engine-measured): unconnected 23 -> 0 by the
+tool campaign's own copper, no adopted routes (non-silk DRC floor held at
+5 throughout, vias 5 -> 23, segments 31 -> 285, all legal shape after the
+class repair).
+The general router closed 23 -> 7; the last seven closed on short-link
+maze work: a +5V splice the general router necked, three GND fill-island
+joins, a DT1_ENC_A+ run, and one contact via (laws below).  The designer's
+own routed board of the same design (identical placements, 17/17,
+completes at 0 opens) had been adopted wholesale first -- his routes were
+replaced after he rejected adoption and required the tool's own solution;
+two measured laws come off that attempt anyway: (a) partial adoption
+collides -- routes chosen by two different optimizers cannot share
+corridors (non-silk 5 -> 43 the moment his routes joined mine, and his
+own board is complete without them); and (b) preserve the designer's
+saved pour fills -- the engine refill re-spokes a pad his copper sits
+near (J3 GND pad 3 dropped to 1 of 2 spokes under refill, in his own
+review too), so the trial's judgement ran without the refill and the
+finding is disclosed in the review instead.  An instrument run (a big probe
+rectangle that must be obeyed or not, never kept) showed the band works
+before the honest run replaced it; its accept wrote the live board and the
+bench restored from its own `prev` copy, sha-pinned in the result json --
+an accept path touching the live board never shares a run with an
+instrument.
+
+Two final laws from the last opens, both instrument-measured on the trial
+board (place3 stage, `gnd_graph.py` -- the graph's component count
+matching the engine's ground findings exactly):
+
+- **A\* with no node cap that exhausts a fixed expansion count is an
+  unreachability proof, not a slow search.**  Both seeds of the pour
+  straggler's stitch expanded ~470k cells inside the time budget and
+  returned `search_budget_exhausted`; the correct reading is that the
+  goal is unreachable in the obstacle model -- the island was fenced on
+  every face (B.Cu by a fan-out bundle whose clearance rings close the
+  north face, F.Cu by four long-haul walls spanning the whole band),
+  which the fence instrument (`gnd_cutter.py`: per-carver distances to
+  both pours and to each endpoint) shows plainly once listed.
+- **A fenced same-net fill island is repaired by one contact via, not a
+  route.**  No pathfinder can thread a fully fenced island, but no track
+  is required: one via inside the island joins it by contact -- the
+  annulus touches the B.Cu island fill, the other side must land inside
+  the F.Cu ground world (one connected fill, checked geometrically at
+  the site).  Site rules, all conservative since the gate still measures:
+  land >= via radius beyond every foreign-net segment/pad land on either
+  layer, hole-to-hole >= 0.2 from drilled pads, via land >= the board's
+  edge rule from Edge.Cuts.  Measured: engine 2 -> 1, graph components
+  2 -> 1, non-silk held at 5, clearance headroom 0.303 at the chosen
+  site.  It is the only stitch that cannot collide, because it carries
+  no corridor at all.
+
+The review platform's findings envelope is its own small contract:
+`routing-findings.json` carries `findings: [{id, title, kind, severity,
+status, references, side, score}]` with `id` a stable string 1..180 chars
+and `references` a LIST (null crashes the prepare's identity mapping,
+review/transfer.py), and `review_id` = sha256 of the report sans the id
+itself (self-hashed; any later edit recomputes it, else "Invalid review
+fingerprint").  An empty `findings` list means "nothing beyond the engine
+DRC", not "the board is clean" -- the DRC report rides beside it.
+Spawns stay invisible: every KiCad child goes through `env.run_hidden`
+(`CREATE_NO_WINDOW`); two heavier isolations were measured and rejected
+here -- an isolated Windows desktop *object* breaks KiCad's binaries (the
+child exits `0xC0000142`, DLL initialization failed) and numbered virtual
+desktops cannot be pinned for spawned children through a documented API.
+
+Re-check the headless + keepout behaviour:
+
+```bash
+PYTHONPATH=src python -c "from kicad_fusion import env; print(env.kicad_version())"  # no window
+# run a probe keepout: KEEPOUT_PROBE=1 <the bulk driver> -- score must move
+# off the unprobed run; a keepout the router obeys silently is no instrument
+```
