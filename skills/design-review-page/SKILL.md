@@ -28,7 +28,7 @@ user.
 
 This is the **mirrored copy** of the review-page pattern. The maintained doctrine — including
 *which* instrument to hand over at all, and why a rendered image is not one — is
-`../kicad-design/SKILL.md`; this copy's own assets are `scripts/review_browser_check.mjs`, `scripts/review_finding_location_check.mjs` (selecting a located finding must move the view inside its bounds, draw its rings and markers, and throw nothing) and
+`../kicad-design/SKILL.md`; this copy's own assets are `scripts/review_browser_check.mjs`, `scripts/review_finding_location_check.mjs` (selecting a located finding must move the view inside its bounds, draw its rings and markers, and throw nothing), `scripts/review_3d_screenshot.mjs` (3D view capture: switch mode, wait for real geometry, never a bare timer) and
 `templates/review_page.html`, which that doctrine points back to. The same template/marker
 contract also drives the packaged release-review page (`src/kicad_fusion/review/assets/`).
 

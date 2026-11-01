@@ -1334,7 +1334,39 @@ python -I <trial>/review/probe_compose.py          # prints both compose maps
 python -I <trial>/review/extract_step_models.py    # writes the def frames
 python -I <trial>/review/check_views3d.py board    # pins-in-holes must be all OK
 python -I <trial>/review/check_views3d.py audit    # misposed bodies must be 0
+python -I <trial>/place3/step_colors.py <file.step>  # per-solid source colours
 ```
+
+## The source STEP's own colours are real -- read them back per solid, in sRGB
+
+Two measured facts about colour on this path (both from the 2026-11-01 trial;
+the complaint was "the 3D component colouring is wrong"):
+
+- **A synced Fusion STEP carries per-solid colours, and they are not the
+  two-tone the extraction synthesizes.**  The trial source's families: TE
+  body "Plastic - Matte (Black)" (~#1f1f1f) with **gold
+  `Opaque(255,191,0)` pins** (real brass, passed straight through -- not a
+  defect), SACC M8 body `Opaque(202,209,238)` periwinkle, JST PH bodies
+  `Opaque(192,192,192)` grey.  The old blanket "largest solid = body →
+  #0a0a0a, rest → #b4b8bc" painted blue-grey and grey connectors black.
+  The per-solid colours are read through the CAF path (STEPCAFControl_Reader,
+  walk the label tree, emit the colour tool's own label list too --
+  styles written on component labels never surface on the referred shape
+  labels) and solids the source leaves uncoloured fall back to the
+  two-tone.
+- **The CAF reader converts sRGB to linear; the writer round-trips raw
+  channels.**  Measured: the source's `Opaque(202,209,238)` reads back
+  0.592/0.639/0.855 = `^2.2` exactly; feeding that back through the
+  writer's `TOC_RGB` raw path double-darkens every colour and turned the
+  gold pins' (255,191,0) into `#ff8500` on the rendered page.  Invert the
+  conversion (`^(1/2.2)`) before writing.  Re-check: dump the review GLB's
+  materials per node (`place3/glb_component_colors.py review/board3d.glb`)
+  and read the hexes against the STEP text's `COLOUR_RGB` rows.
+
+Re-check (trail-side): re-run the extraction and board3d build, then the
+material dump above -- the family colours must equal the STEP text's
+sRGB triples, and no node may carry a colour absent from the source or
+the fallback pair.
 
 ## Verify a placement law against the engine's own render, or your chain can be self-consistently wrong
 
@@ -1629,6 +1661,16 @@ data into merged meshes, so a root-node scale [1,1,-1] renders nothing
 different while the loader still reports 'ready' (measured; and a wrapper
 node level leaves the viewer's one-level instance discovery with zero
 groups).
+
+Corollary for anything reading the composed GLB back as board geometry
+(2026-11-01): the served model carries the baked mirror, so **glb z =
+- board y**, and a consumer that reads accessor-Z directly as the board
+axis reads every position y-flipped.  The trial's pins-in-holes referee
+did exactly that and reported 2 OK / 8 FAIL with 25-80 mm "offsets" on
+models that were correct -- while the y-symmetric TE pads passed both
+ways, which is how a frame error hides.  The referee normalizes the
+frame once at load (`check_views3d.load_glb(mirror_correct=True)`); a
+raw exporter-frame GLB stays opt-out-able.
 
 Camera presets follow from the measured frame, not from algebra over
 conventions.  With the mirror baked, the adopted viewer's top presets need
