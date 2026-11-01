@@ -1943,3 +1943,91 @@ PYTHONPATH=src python -c "from kicad_fusion import env; print(env.kicad_version(
 # run a probe keepout: KEEPOUT_PROBE=1 <the bulk driver> -- score must move
 # off the unprobed run; a keepout the router obeys silently is no instrument
 ```
+
+## Routing practice, adopted from the predecessor (2026-11-01)
+
+Their measured doctrine, transcribed board-neutral into
+`skills/kicad-pcb/references/routing-practice.md` (source in PROVENANCE);
+the six laws the adoption was judged on, each with its measured example and
+its re-check:
+
+- **Bar a corridor at a large shell/mounting land and revert the whole
+  network on the first shell-pad finding.** The router's copper model
+  under-models big PTH shell lands, so a corridor "passes" the router's
+  path check and still violates the engine's DRC — the same corridor
+  re-offended three separate maze joins there before being barred. Revert
+  the whole detour network (exact width-class identification), never single
+  segments; patching leaves the same corridor preference to re-offend.
+  Re-check: fresh native DRC on the accepted copper along every corridor
+  that comes within one land of a shell/mounting pad; `kicad-cli pcb drc`
+  on the staged board is re-run before acceptance either way, so the gate
+  itself is the re-check.
+- **Join same-net groups by nearest-pair agglomeration, not to a "main"
+  group.** Joining stragglers to the single largest group stalls them
+  against the whole board span (81 pending after 28 closures); joining the
+  two closest groups keeps the same-layer direct hop and merges plane
+  islands. Merges count, not which group is main. Re-check: per-net group
+  counts with ONE filled-connectivity audit method, before vs after.
+- **Reserve the returns before rerouting around them.** A signal-induced
+  island repair after routing was harder than reserving its return first
+  (the ordering lesson); an accepted pass that severs a ground neck is
+  refused even at a lower total open count (one signal was withdrawn and
+  its ground reserved, then the signal re-routed). Re-check: filled-ground
+  membership on the refilled stem for every touched net + the island-stitch
+  reconciliation pass.
+- **A plane-pour layer is never in a signal maze's layer set.** The maze
+  takes an "empty" plane as a free lane, and the next refill slits the pour
+  into islands (3,600 plane segments from one pass there; measured here the
+  same way in the campaign: fills are world nodes, maze layers are signal
+  copper only). Re-check: `tools/`-side fence instrument (gnd_cutter.py in
+  the trial tree) or a fresh refill group recount after every pass.
+- **Verify routing passes by recounting groups on the FRESH refill** — not
+  per-join monitoring against the source stem's fills (copper added by the
+  running pass is invisible to it; a pass can slit pours and report 0
+  reverts). And refill churn is not a regression: a pending-group count can
+  RISE after refill while the true open-connection count falls — compare
+  audits within one method and state. Re-check: the filled-connectivity
+  audit (`gnd_graph.py` in the trial tree) on the refilled board, before
+  and after.
+- **"Unroutable" is a claim only after a blocker inventory.** Strategy set
+  (blocker inventory ~4.5 mm with kind/layer/net/distance, legal via census
+  by radius/angle with the router's clearance model, single-layer maze
+  reachability to each legal via, multi-layer coarse-first attempts), roll
+  back, bind to the stem digest, then hand the corridor-opening options to
+  the user — never widen a clearance or accept a detour to make the join.
+  Re-check: this here engine's A*-exhaustion law (the measured
+  unreachability proof in the routing-campaign section) is the local form
+  of the same discipline.
+
+The remaining sections of that reference (exchange preservation, filled
+connectivity as the finishing check, shove/bounded repair, the manual
+revision lessons) carry their own measured numbers; adopt them as the areas
+get touched — tier-3 rows.
+
+## A spawn borrows its hardening masks for the spawn, and keeps nothing
+
+Task 2.4 (2026-11-01), measured on real child processes via
+`env.run_hidden(..., crash_dialogs_suppressed=True, kicad_config_home=...)`:
+
+- **`SetErrorMode(0x8003)` is borrowed for the spawn, then restored.** The
+  child inherits its own copy of the error mode at creation; if the parent
+  restored nothing, the calling process (and its other children) would
+  carry the mask forever. The wrapper sets the mask, spawns, restores —
+  asserted bit-for-bit: the parent's mode after the call equals its mode
+  before.
+- **The clean-zero default was an unmeasured assumption.** The first test
+  asserted a default child's `GetErrorMode()` has no 0x8003 bits; this
+  session's process tree already carries bits 1|2 (3) at every depth —
+  inherited, not ours. The honest assertion is the DELTA against the
+  caller's current mode plus the open-file bit (0x8000) as the
+  distinguishing marker. A default is a measurement, not a constant.
+- **A spawned KiCad engine needs its own `KICAD_CONFIG_HOME`/
+  `KICAD_DOCUMENTS_HOME`** — pointed inside a campaign-local directory —
+  or it reads and writes the user's KiCad profile. Asserted through a
+  child that prints its own environment.
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m unittest discover -s tests -p "test_env_hardening.py"
+```

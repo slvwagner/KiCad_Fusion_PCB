@@ -23,6 +23,7 @@ Environment:
 
 import os
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 
 __all__ = [
@@ -37,7 +38,8 @@ class ConfigError(RuntimeError):
 
 
 def run_hidden(command, *, timeout=None, check=False, cwd=None, text=True,
-               capture_output=True):
+               capture_output=True, crash_dialogs_suppressed=False,
+               kicad_config_home=None, extra_env=None):
     """:func:`subprocess.run` that keeps spawned console children invisible
     on Windows (``CREATE_NO_WINDOW``): the routing/DRC loops shell out to
     kicad-cli and KiCad's bundled Python dozens of times, and the user is
@@ -53,13 +55,59 @@ def run_hidden(command, *, timeout=None, check=False, cwd=None, text=True,
     loop the user did not sit in on.
     Supports the call shapes KiCad's tools use here -- ``check``,
     ``capture_output``/``text``, ``timeout``, ``cwd``.
+
+    Optional hardening (task 2.4, adopted from the predecessor's headless
+    run wrapper; both measured there, both opt-in here):
+
+    ``crash_dialogs_suppressed``
+        ``SetErrorMode(0x8003)`` is set before the spawn and restored
+        afterwards (the child inherits its own copy at creation, so the
+        parent carries nothing away). Without it, a child that faults can
+        raise a blocking crash dialog on the user's desktop -- exactly the
+        failure this module exists to prevent. 0x8003 = critical-error,
+        GP-fault and open-file dialogs suppressed; measured: a child
+        reports the three bits through ``GetErrorMode``.
+    ``kicad_config_home``
+        A repo-local directory: the child runs with ``KICAD_CONFIG_HOME``
+        and ``KICAD_DOCUMENTS_HOME`` pointing inside it, so a spawned
+        engine never reads or writes the user's KiCad profile (the
+        predecessor pinned a campaign-local `.tools/.../config` tree).
+    ``extra_env``
+        Additional child environment values, merged over the caller's.
     """
-    if os.name == 'nt':
+    child_env = None
+    if kicad_config_home is not None or extra_env is not None:
+        child_env = dict(os.environ)
+        if kicad_config_home is not None:
+            child_env['KICAD_CONFIG_HOME'] = str(Path(kicad_config_home) / 'config')
+            child_env['KICAD_DOCUMENTS_HOME'] = str(Path(kicad_config_home) / 'documents')
+        if extra_env is not None:
+            child_env.update({str(k): str(v) for k, v in extra_env.items()})
+    with _maybe_suppressed(crash_dialogs_suppressed):
+        if os.name == 'nt':
+            return subprocess.run(command, capture_output=capture_output,
+                                  text=text, timeout=timeout, check=check,
+                                  cwd=cwd, env=child_env,
+                                  creationflags=0x08000000)  # CREATE_NO_WINDOW
         return subprocess.run(command, capture_output=capture_output,
                               text=text, timeout=timeout, check=check,
-                              cwd=cwd, creationflags=0x08000000)  # CREATE_NO_WINDOW
-    return subprocess.run(command, capture_output=capture_output,
-                          text=text, timeout=timeout, check=check, cwd=cwd)
+                              cwd=cwd, env=child_env)
+
+
+@contextmanager
+def _maybe_suppressed(suppress):
+    """(Windows) set 0x8003 for the spawn and restore the old mask after --
+    the child copies the mask at creation time; the parent keeps none."""
+    if not suppress or os.name != 'nt':
+        yield
+        return
+    import ctypes
+    kernel32 = ctypes.windll.kernel32
+    previous = kernel32.SetErrorMode(0x8003)
+    try:
+        yield
+    finally:
+        kernel32.SetErrorMode(previous)
 
 
 def _require(name):
