@@ -375,6 +375,11 @@ class BoardModel:
 
         self.nets = {int(n[1]): str(n[2]) for n in children(root, 'net')
                      if len(n) > 2}
+        # Copper faces for wildcard expansion, declared by the board's own
+        # (layers) table -- needed BEFORE _parse, where pads with a "*.Cu"
+        # scope become copper on these faces (a verbatim wildcard makes a
+        # THT pad copper nowhere, and routes cross it into shorts).
+        self._copper_table = frozenset(self._signal_layers())
         self.pads, self.tracks, self.vias = [], [], []
         self.fills, self.keepouts, self.outline = [], [], []
         self.packages = {}
@@ -468,6 +473,17 @@ class BoardModel:
                 layer_node = child(pad, 'layers')
                 layers = frozenset(str(a).strip('"') for a in layer_node[1:]) \
                     if layer_node else frozenset()
+                # A THT pad's copper scope may be the wildcard "*.Cu" --
+                # KiCad's literal spelling for "all copper faces".  Keeping
+                # the wildcard verbatim makes `layer not in pad.layers` true
+                # on every concrete layer, so the pad vanishes as an obstacle
+                # on both faces (measured 2026-11-01 on an Eagle-converted
+                # board whose every pad is ".Cu .Mask" scoped: routes crossed
+                # foreign THT pads clean into shorts -- the exact failure
+                # the two-truths gate then caught).  Expand the wildcard to
+                # the copper layers the board's own (layers) table declares.
+                if '*.Cu' in layers:
+                    layers = layers | self._copper_table
                 label = f'{ref}.{str(pad[1]).strip(chr(34))}' if ref else \
                     str(pad[1]).strip(chr(34))
                 self.pads.append(Pad(
@@ -503,28 +519,46 @@ class BoardModel:
                 x=float(at[1]), y=float(at[2]),
                 radius=float(child(via, 'size')[1]) / 2,
                 drill_r=float(child(via, 'drill')[1]) / 2))
-        def add_keepout(zone, offset=(0.0, 0.0), rot=0.0):
+        def add_keepout(zone):
             keepout = child(zone, 'keepout')
-            layer = child(zone, 'layer')
-            layer_name = str(layer[1]).strip('"') if layer else ''
             polygons = []
-            c = math.cos(math.radians(rot)) if rot else 1.0
-            sn = math.sin(math.radians(rot)) if rot else 0.0
             for poly in children(zone, 'polygon'):
                 pts = child(poly, 'pts')
-                ring = []
-                for xy in children(pts, 'xy'):
-                    dx, dy = float(xy[1]), float(xy[2])
-                    ring.append((offset[0] + dx * c - dy * sn,
-                                 offset[1] + dx * sn + dy * c))
+                ring = [(float(xy[1]), float(xy[2]))
+                        for xy in children(pts, 'xy')]
                 polygons.append(tuple(ring))
             no_tracks = any('not_allowed' in str(v) for v in
                             (child(keepout, 'tracks') or []))
             no_vias = any('not_allowed' in str(v) for v in
                           (child(keepout, 'vias') or []))
+            # Zone scope: older files carry a single (layer), newer a
+            # (layers) list; a "*.Cu" wildcard means every copper face --
+            # kept verbatim it matches no concrete layer and the keepout
+            # vanishes for the search (same trap as the pads').
+            scope = set()
+            for tag in ('layer', 'layers'):
+                node = child(zone, tag)
+                if node is not None:
+                    scope |= {str(a).strip('"') for a in node[1:]}
+            # KiCad compresses a both-faces scope to the literal "F&B.Cu"
+            # (the engine rewrites it when it saves a zone) -- expand that
+            # form as well as the "*.Cu" wildcard, or the keepout again
+            # matches no concrete layer and vanishes for the search.
+            expanded = set()
+            compressed = set()
+            for token in scope:
+                if token.endswith('.Cu') and '&' in token:
+                    face = token[:-len('.Cu')]
+                    expanded |= {p + '.Cu' for p in face.split('&')
+                                 if p and p != '*'}
+                    compressed.add(token)
+            scope |= expanded
+            scope -= compressed
+            if '*.Cu' in scope:
+                scope |= self._copper_table
+            scope.discard('*.Cu')
             self.keepouts.append(Keepout(
-                layers=frozenset({layer_name}) if layer_name
-                else frozenset(),
+                layers=frozenset(scope),
                 polygons=tuple(polygons),
                 no_tracks=no_tracks, no_vias=no_vias))
 
@@ -532,13 +566,19 @@ class BoardModel:
         # footprint's private keepout is geometry a via must not enter, and a
         # model that sees only board zones will place one right through it
         # (the trial's items_not_allowed finding was exactly that).
+        # IMPORTANT: a zone's outline coordinates are ABSOLUTE board
+        # coordinates even inside footprints (KiCad keeps zone outlines in
+        # board coords everywhere -- unlike pads/graphics, which are
+        # footprint-local).  Adding the footprint anchor to them teleports
+        # the outline to twice the anchor (measured 2026-11-01: every
+        # fiducial keepout parsed at 2x the anchor on y, invisible to the
+        # search, and routes crossed a live keepout into an engine
+        # items_not_allowed verdict) -- footprint zones go through with NO
+        # offset or rotation, exactly like board zones.
         for footprint in children(root, 'footprint'):
-            at = child(footprint, 'at')
-            fs = [float(at[1]), float(at[2])]
-            fa = float(at[3]) if at and len(at) > 3 else 0.0
             for zone in children(footprint, 'zone'):
                 if child(zone, 'keepout') is not None:
-                    add_keepout(zone, offset=(fs[0], fs[1]), rot=fa)
+                    add_keepout(zone)
 
         for zone in children(root, 'zone'):
             net_code = _net_ref(child(zone, 'net'), self.nets)

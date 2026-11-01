@@ -460,5 +460,92 @@ class IntegrationTest(unittest.TestCase):
             self.assertEqual(report['end'], 0)
 
 
+class WildcardPadScopeTest(unittest.TestCase):
+    """KiCad's own spelling of "all copper faces" on a pad scope is the
+    wildcard "*.Cu"; an Eagle-converted board writes it on EVERY through
+    pad.  Kept verbatim, `layer not in pad.layers` is true on every concrete
+    layer and the pad vanishes as an obstacle on both faces -- routes
+    crossed foreign THT pads clean into shorts (measured on the E: trail;
+    the campaign's clearance gate caught them).  The model must expand the
+    wildcard from the board's declared copper layers at parse time."""
+
+    WILD = ('K1', 12, 8, [('1', 0, 0, 2, 2, 'GND', 'circle', 0, 1.2)])
+
+    def model(self):
+        return BoardModel(parse(dumps(_board(footprints=[self.WILD]))),
+                          PROFILES)
+
+    def test_wildcard_pad_is_copper_on_both_faces(self):
+        model = self.model()
+        self.assertEqual(len(model.pads), 1)
+        layers = model.pads[0].layers
+        self.assertIn('F.Cu', layers)
+        self.assertIn('B.Cu', layers)
+        self.assertNotIn('*.Cu', layers)
+
+    def test_segment_crossing_wildcard_pad_refused_on_both_faces(self):
+        model = self.model()
+        for layer in ('F.Cu', 'B.Cu'):
+            self.assertFalse(model.segment_clear(
+                'TEMP_ALERT', layer, (6, 8), (18, 8), 0.125),
+                'a track crossing a wildcard-scoped THT pad on %s was '
+                'allowed' % layer)
+
+
+class FootprintKeepoutPlaceTest(unittest.TestCase):
+    """A footprint's private keepout zone: the outline coordinates are
+    ABSOLUTE board coordinates even inside a footprint (KiCad keeps zone
+    outlines in board coords; pads and graphics are the locals).  Adding the
+    footprint anchor twice teleported every keepout off the board in the
+    measured case, routes crossed a live keepout and the engine answered
+    items_not_allowed.  Zone layer scopes also arrive compressed as
+    "F&B.Cu"; verbatim, they match no concrete layer either."""
+
+    def test_footprint_keepout_stays_at_its_written_coords(self):
+        board = ('(kicad_pcb (version 20260206) (generator "t")'
+                 '  (general (thickness 1.6))'
+                 '  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))'
+                 '  (net 0 "") (net 1 "GND") (net 2 "TEMP_ALERT")'
+                 '  (footprint "Lib:F" (layer "F.Cu") (at 30 5)'
+                 '    (property "Reference" "FID1")'
+                 '    (zone (layer "F.Cu")'
+                 '      (keepout (tracks not_allowed) (vias not_allowed))'
+                 '      (polygon (pts (xy 28 3) (xy 32 3) (xy 32 7) '
+                 '(xy 28 7)))))'
+                 '  (gr_line (start 0 0) (end 0 0) (layer "Edge.Cuts") '
+                 '(width 0.1))'
+                 ')')
+        model = BoardModel(parse(board), PROFILES)
+        self.assertEqual(len(model.keepouts), 1)
+        ring = model.keepouts[0].polygons[0]
+        xs = sorted(p[0] for p in ring)
+        ys = sorted(p[1] for p in ring)
+        self.assertEqual((xs[0], xs[-1], ys[0], ys[-1]), (28.0, 32.0, 3.0, 7.0),
+                         'keepout outline moved off its written coords')
+
+    def test_both_faces_scope_expands(self):
+        board = ('(kicad_pcb (version 20260206) (generator "t")'
+                 '  (general (thickness 1.6))'
+                 '  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))'
+                 '  (net 0 "")'
+                 '  (footprint "Lib:F" (layer "F.Cu") (at 30 5)'
+                 '    (property "Reference" "FID1")'
+                 '    (zone (layers "F&B.Cu")'
+                 '      (keepout (tracks not_allowed))'
+                 '      (polygon (pts (xy 28 3) (xy 32 3) (xy 32 7) '
+                 '(xy 28 7)))))'
+                 '  (gr_line (start 0 0) (end 0 0) (layer "Edge.Cuts") '
+                 '(width 0.1))'
+                 ')')
+        model = BoardModel(parse(board), PROFILES)
+        self.assertEqual(len(model.keepouts), 1)
+        self.assertEqual(model.keepouts[0].layers,
+                         frozenset({'F.Cu', 'B.Cu'}))
+        for layer in ('F.Cu', 'B.Cu'):
+            self.assertFalse(model.segment_clear(
+                'TEMP_ALERT', layer, (24, 5), (36, 5), 0.125),
+                'no-tracks keepout not respected on %s' % layer)
+
+
 if __name__ == '__main__':
     unittest.main()

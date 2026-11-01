@@ -1385,3 +1385,41 @@ then claim leftovers that are real solids (dz > 0.5, at least 2 mm across) by
 nearest footprint origin within a generous cap (15 mm; measured worst legit
 11.4 mm) -- and report absorbed bodies and their distances in the run log so a
 steal is visible.
+
+## The router's obstacle model must decode KiCad's compressed copper scopes
+
+Two spellings of "all copper faces" arrived on one E:-trail board and the maze
+router swallowed neither, in opposite directions:
+
+- **Pad scopes**: an Eagle-converted board writes every through pad as
+  `(layers "*.Cu" "*.Mask")`. The model kept `*.Cu` verbatim, so
+  `layer not in pad.layers` was true on every concrete layer -- the pad was
+  copper NOWHERE, invisible as an obstacle on both faces, and routes crossed
+  foreign THT pads clean into shorts. The engine's two-truths clearance gate
+  caught exactly these (shorting_items + solder_mask_bridge appeared in the
+  candidate verdict while the unconnected count fell). The fix expands
+  `*.Cu` on a pad to the copper layers the board's own `(layers)` table
+  declares, at parse time.
+- **Footprint-private keepouts**: a zone outline's coordinates are ABSOLUTE
+  board coordinates even inside a footprint (KiCad keeps zone outlines in
+  board coords everywhere; pads and graphics are the footprint-locals).
+  Adding the footprint anchor a second time teleported every keepout to
+  twice its anchor -- measured: a whole set of fiducial keepouts parsed at
+  doubled y, invisible to the search, and a live accepted route crossed one
+  into an engine `items_not_allowed` verdict. Footprint zones pass through
+  the parse with NO offset or rotation, exactly like board zones.
+- Zone scope wildcards also arrive compressed: the engine rewrites a both-
+  faces keepout as the literal `F&B.Cu` when it saves. Expanded alongside
+  `*.Cu`; the compressed token itself is removed so the set matches
+  concrete faces exactly.
+
+The pattern behind all three: **a scope token that fails every containment
+test is not merely "unused scope" -- it makes the object's geometry vanish**.
+When an obstacle model stores layer sets verbatim, decode the dialect first.
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_maze        # WildcardPadScopeTest
+python -I <trial>/place/route_nets.py                    # campaign: shorts must not reappear
+```

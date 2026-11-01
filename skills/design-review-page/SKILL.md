@@ -348,6 +348,21 @@ See `scripts/review_browser_check.mjs` for a working harness. The rules it encod
   solids dz > 0.5 and ≥ 2 mm across by nearest origin within a measured-and-
   reported cap), and print absorptions in the run log so a steal is visible.
 
+- **Decode the copper-scope dialect before modelling obstacles.** An
+  Eagle-converted board writes THT pads `(layers "*.Cu" "*.Mask")`, and the
+  engine compresses a both-faces zone scope to the literal `"F&B.Cu"`; both,
+  kept verbatim, match no concrete layer -- the pad or keepout vanishes as an
+  obstacle and routes cross it into shorts / keepout violations
+  (items_not_allowed). Expand `*.Cu` from the board's declared copper table
+  at parse time (pads), and expand `F&B.Cu`-form zone scopes; a footprint
+  keepout zone's outline is ABSOLUTE board coordinates, never
+  anchor-relative -- adding the footprint's anchor a second time teleports
+  it off the board and the route crosses a live keepout. Gate behaviour is
+  the referee here: violations whose classes are non-silk
+  (shorting_items, solder_mask_bridge, items_not_allowed) reject a candidate
+  even when the unconnected count falls; silk classes grow legitimately and
+  stand outside the gate.
+
 ## Working example
 
 The shape of it, in three steps — none of them date-stamped, because a one-off script
