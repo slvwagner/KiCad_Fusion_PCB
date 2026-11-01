@@ -28,6 +28,7 @@ from pathlib import Path
 
 from .. import env, io
 from ..ir.eagle_compat import EagleCompatError, normalize_for_kicad
+from . import pours
 from ..ir.sexpr import Node, Q, atoms, child, children, dumps, parse
 
 __all__ = ['BoardImportError', 'import_board', 'apply_design_rules',
@@ -103,11 +104,24 @@ def import_board(brd_path, output, cli=None):
             f'{source_vias} vias in the source, {imported_vias} in the imported board; '
             f'the importer dropped copper without saying so')
 
+    # The importer reads everything around a <polygonpour> and writes no
+    # zone: every plane the design pours is gone, and its pads read as
+    # open ratsnest links (a router then hand-routes copper the pour
+    # already owns).  The zones come back from the normalized source,
+    # before the board is declared loadable -- an import that only loads
+    # because the pours are missing has not passed the check that counts.
+    pour_report = pours.rebuild(staged, output)
+    problem = _board_load_problem(output)
+    if problem:
+        raise BoardImportError(
+            f'the board with rebuilt pours does not load: {problem}')
+
     return {
         'source_board': str(brd_path),
         'output_board': str(output),
         'import_cli': str(cli),
         'colors_added': colors_added,
+        'pours': pour_report,
         'layers_renamed': renamed,
         'stack_remapped': stack,
         'unmapped_annotations_placed': placed,

@@ -1,0 +1,147 @@
+"""Rebuild the copper pours the EAGLE importer drops.
+
+Fusion 9.7 and the Fusion-dialect EAGLE writer store a pour as
+``<polygonpour>`` inside its ``<signal name="...">``.  KiCad 10's EAGLE
+importer reads everything around it but writes no zone at all: the
+converted board loses every plane, every GND pad on it reads as an
+open ratsnest link, and a router run over that board hand-routes
+copper the pour already owns (measured 2026-11-01 on a real routed
+convert: two full-board pours -- Top plus a Fusion-dialect Bottom
+layer -- became zero zones, and every pour-connected pad read as an
+open ratsnest link).
+
+The zone the importer never wrote is rebuilt from the source, not
+guessed:
+
+- the signal name of the pour's ``<signal>`` ancestor becomes the zone
+  net, in the modern file's string form (``(net "GND")``) -- measured
+  2026-11-01: KiCad 10 assigns numeric net codes at load, binds a zone's
+  ``(net <n>)`` (legacy) against nothing in a name-referenced board and
+  reads the zone as unassigned, which an unfilled island-less pour then
+  erases at refill;
+- the pour layer maps by EAGLE number onto the KiCad stack (1 ->
+  ``F.Cu``, 16 -> ``B.Cu``, 2..15 -> ``In1..In15``);
+- the FIRST ``<polygonoutlineobjects>`` that is a direct child of the
+  pour is the zone outline (its vertices are the drawing; the
+  ``<polygonfilldetails>`` block is the *computed* fill -- its
+  ``<polygonshape>`` ring carries >1600 vertices for the same pour and
+  is never the deliverable);
+- ``width`` becomes ``min_thickness`` (the pour's own stroke rule) and
+  ``thermalwidth`` becomes ``thermal_bridge_width``;
+- the outline's **y is negated**: Eagle/Fusion is a y-down frame and the
+  importer flips every other coordinate into KiCad's y-up frame -- an
+  unflipped pour lands almost entirely off the board and the filler
+  keeps only the sliver below the flip line (measured 2026-11-01:
+  142 mm^2 of fill out of a ~6750 mm^2 board, and an empty fill on the
+  flipped side).
+
+Zones are written unfilled: ``boards.verify`` and every downstream
+save refill them against rebuilt connectivity, which is the only fill
+that tells the truth about joins.
+
+  pours.rebuild(import_source_brd, out_board) -> report dict
+"""
+import uuid
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from ..ir.sexpr import Node, Q, parse, dumps
+
+# EAGLE copper number -> KiCad layer id (after normalize_for_kicad the
+# table is the standard 1..16 stack; 304-style Fusion numbers are gone).
+COPPER_LAYER = {1: 'F.Cu'}
+for _n in range(2, 16):                                   # 2..15 -> In1..In14
+    COPPER_LAYER[_n] = f'In{_n - 1}.Cu'
+COPPER_LAYER[16] = 'B.Cu'
+
+
+class PourError(ValueError):
+    pass
+
+
+def _vertices(ring):
+    """Outline ring, y negated into KiCad's y-up frame (see module doc)."""
+    pts = []
+    for vertex in ring.findall('vertex'):
+        pts.append([repr(round(float(vertex.get('x')), 6)),
+                    repr(round(-float(vertex.get('y')), 6))])
+    return pts
+
+
+def read_pours(brd_path):
+    """Every ``<polygonpour>`` in the board: net, layer, outline, widths."""
+    root = ET.parse(brd_path).getroot()
+    pours = []
+    for signal in root.iter('signal'):
+        net = signal.get('name') or ''
+        for pour in signal.findall('polygonpour'):
+            layer = int(pour.get('layer'))
+            if layer not in COPPER_LAYER:
+                raise PourError(f'pour layer {layer} is outside the standard '
+                                f'1..16 stack -- normalize the board first')
+            outline = pour.findall('polygonoutlineobjects')
+            if not outline:
+                raise PourError(f'pour on {net}/{layer} has no outline '
+                                f'objects -- nothing to rebuild from')
+            pts = _vertices(outline[0])
+            if len(pts) < 3:
+                continue                                  # degenerate: skip
+            pours.append({
+                'net': net,
+                'eagle_layer': layer,
+                'kicad_layer': COPPER_LAYER[layer],
+                'pts': pts,
+                'min_thickness': pour.get('width') or '0.254',
+                'thermal_width': pour.get('thermalwidth') or '0.5',
+            })
+    return pours
+
+
+def _zone(pour):
+    """One pour as a Node -- quoted strings are ``Q`` leaves, the rest atoms."""
+    def node(tag, *items):
+        return Node([tag] + list(items))
+
+    return node('zone',
+            node('net', Q(pour['net'])),
+            node('layers', Q(pour['kicad_layer'])),
+            node('name', Q('')),
+            node('uuid', Q(str(uuid.uuid4()))),
+            node('hatch', 'edge', 0.5),
+            node('priority', 0),
+            node('connect_pads', node('clearance', 0)),
+            node('min_thickness', float(pour['min_thickness']) or 0.254),
+            node('filled_areas_thickness', 'no'),
+            node('fill',
+                 node('island_removal_mode', 0),
+                 node('thermal_gap', 0.5),
+                 node('thermal_bridge_width', float(pour['thermal_width']) or 0.5)),
+            node('polygon', node('pts',
+                 *[node('xy', x, y) for x, y in pour['pts']])))
+
+
+def rebuild(brd_path, board_path):
+    """Inject a pour zone for every source ``<polygonpour>``.
+
+    ``brd_path`` is the normalized EAGLE board fed to the importer (the
+    ``*.import-source.brd`` beside the output), ``board_path`` the
+    imported KiCad board.  Zones are appended to the board after the
+    net table; refilling is the caller's job.  Returns a report dict.
+    """
+    pours = read_pours(brd_path)
+    tree = parse(Path(board_path).read_text(encoding='utf-8'))
+
+    zone_idx = next((i for i, child in enumerate(tree)
+                     if isinstance(child, Node) and child.tag == 'zone'),
+                    next((i for i, child in enumerate(tree)
+                          if isinstance(child, Node) and child.tag == 'net'),
+                         len(tree)))
+    new_zones = []
+    for pour in pours:
+        tree.insert(zone_idx, _zone(pour))
+        zone_idx += 1
+        new_zones.append({'net': pour['net'],
+                          'layer': pour['kicad_layer'],
+                          'vertices': len(pour['pts'])})
+    Path(board_path).write_text(dumps(tree), encoding='utf-8')
+    return {'pours': new_zones}

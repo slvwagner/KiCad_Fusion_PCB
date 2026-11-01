@@ -1423,3 +1423,63 @@ Re-check:
 PYTHONPATH=src python -m unittest tests.test_maze        # WildcardPadScopeTest
 python -I <trial>/place/route_nets.py                    # campaign: shorts must not reappear
 ```
+
+## The Eagle importer keeps everything except the pour -- rebuild the pour before any routing
+
+Fusion-dialect boards keep their planes as `<polygonpour>` inside
+`<signal name="...">` (Fusion renames Eagle's Route layers; Bottom can sit at
+305-style numbers, e.g. 304 on a 66-signal-layer dialect). KiCad 10's
+`kicad-cli pcb import --format eagle` reads every wire, pad and via around it
+and writes **no zone at all** -- the converted board's GND simply does not
+exist as copper, every pour-connected pad reads as an open ratsnest link, and
+a DRC worklist then drives a router to hand-route copper the pour already
+owns. Measured on a real 1 h hand-routed convert (2026-11-01): 11 "unconnected"
+items, all GND, all phantom -- after the pour was rebuilt the count fell to
+**0** with zero added tracks, and even the board's 2 dangling-pour vias
+cleared.
+
+The rebuild (src/kicad_fusion/emit/pours.py, wired inside import_board):
+
+- **Outline** = the FIRST `<polygonoutlineobjects>` that is a DIRECT child of
+  the pour. A `polygonpour`'s `<polygonfilldetails>` block also carries
+  `polygonoutlineobjects` -- >1600 computed vertices of the *computed fill*;
+  taking that ring builds a zone full of copper art instead of a pour.
+  Verified: the direct ring is 4 vertices.
+- **Net, modern dialect**: write the zone as `(net "GND")` -- the exact string
+  form KiCad 10 itself emits (verified by creating a zone over pcbnew and
+  reading the save). The legacy pair `(net 3)` + `(net_name "GND")` on a
+  name-referenced board binds to nothing: the zone is read unassigned, then
+  erased at refill (the filler removes it as an island), which is how a wrong
+  dialect *deletes* its own zone silently.
+- **Y is negated.** Eagle/Fusion is y-down; the importer flips everything else
+  into KiCad's y-up frame. An unflipped pour outline lands almost entirely off
+  the board and the filler keeps only the sliver under the flip line -- measured
+  142 mm^2 of fill on a ~6750 mm^2 board, and zero on the flipped side, both
+  *after* the net was already correct. A wrong-coordinate pour does not fail
+  loudly; it fills a little and looks plausible.
+- `width` -> `(min_thickness ...)`, `thermalwidth` -> `(thermal_bridge_width ...)`.
+- Zones are written unfilled; `boards.verify` (refill against rebuilt
+  connectivity) is the only fill that tells the truth about joins.
+
+Corollary for any routing campaign: **rebuild pours before routing**, and
+re-read the DRC worklist after the refill -- the unconnected list is only
+truthful about pours after the pour exists. A baseline list measured pre-fix
+is not a worklist, it is the importer's amnesia.
+
+Corollary for the plan itself, and it precedes the manifest: **the pour plan
+precedes the route manifest**. GND is poured on every board; a further power
+rail (+5V, +24 V, ...) earns a pour of its own whenever many connections hang
+off it -- the worklist the pour owns does not reach the router at all. On
+this board that rule left 0 of 42 links to route instead of the 11 the
+pre-pour baseline pretended were open; the correct routing decision after a
+pour is often "none". A gate that binds harm but not necessity will wave
+redundant routes through -- ask whether an open link is real before the
+router touches it, and whether a pour should have owned it first.
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_pours
+# engine re-check on a converted board: kicad-cli pcb drc json ->
+#   unconnected_items == 0 wherever a pour covers the pad
+```
