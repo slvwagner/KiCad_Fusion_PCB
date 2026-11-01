@@ -16,8 +16,30 @@ let initialFindingSelection=true;
 let chosenFinding = null,selectionAnchor=null;const selectedFindings=new Set();
 let assignmentReady=false,assignmentBusy=false,assignmentToken=null,dispositionReady=false;const assignedTasks=new Map();
 const findingById = new Map(findingRows.map(f => [f.id, f]));
+// A finding may carry a generic `location` produced by any findings producer:
+// `bounds` = [x0,y0,x1,y1] in the DATA frame (board mm minus DATA.origin, file
+// y-down), `side` ('top'|'bottom'), optional `both_faces`, optional `markers`
+// [{x,y,label,r}] = the problem positions themselves.  Normalized once here
+// into the geometry the artwork machinery already consumes -- bounds drive
+// the numbered markers, the caption anchor, plain-click centring and
+// Zoom-to-finding; markers become ring+dot overlays.  A producer's own
+// `bodies` svg always takes precedence over the generic rings.
+const markerPalette=['#67e5d1','#ffd17b','#9baaff'];
+for(const f of findingRows){
+    if(!f.location)continue;
+    f.side=f.location.side||f.side||'top';
+    f.both_faces=!!f.location.both_faces;
+    if(f.location.bounds)f.bounds=f.location.bounds;
+    if(f.location.markers&&!f.bodies)f.bodies=f.location.markers.map((m,i)=>{
+        const color=markerPalette[i%markerPalette.length],r=m.r??0.95;
+        return {reference:'marker-'+(m.label??i),
+            svg:'<circle cx="'+m.x+'" cy="'+m.y+'" r="'+r+'" fill="none" stroke="'+color+'" stroke-width="0.18"/>'
+               +'<circle cx="'+m.x+'" cy="'+m.y+'" r="0.16" fill="'+color+'"/>',
+            label:m.label};
+    });
+}
 const findingLabels = {silk_text_overlap:'Silkscreen text overlap',silk_text_spacing:'Silkscreen text spacing',silk_body_outline:'Orientation body silkscreen',generic_net_name:'Generic net name',body_overlap:'Body overlap',envelope_overlap:'Uncertain outline',body_land_overlap:'Body / solder land',body_proximity:'Tight gap',body_model_review:'Model / outline review',missing_outline:'Missing outline',crowding:'Crowding suggestion',routing_detour:'Routing detour',wire_stub:'Loose track end',missed_pad:'Possible missed pad',pad_anchor:'Pad-centre contact',junction_contact:'Implicit junction',native_stub:'KiCad dangling track',native_open:'KiCad open',native_thermal:'KiCad starved thermal'};
-const onFindingFace=(f,face)=>f.net_name?f.net_name.board_location:f.kind==='routing_detour'||!!f.connection||f.side===face;
+const onFindingFace=(f,face)=>f.net_name?f.net_name.board_location:f.kind==='routing_detour'||!!f.connection||f.side===face||f.both_faces===true;
 const connectionMeasure=f=>f.connection.native?'Source-matched KiCad10 evidence':f.connection.offset_mm!==undefined?(f.connection.offset_mm*1000).toFixed(3)+' µm centre offset':fmt(f.connection.segment_length_mm||0)+' mm loose segment';
 const circuitConstrained=f=>Boolean(f.kind==='crowding'&&f.circuit_context?.move_requires_circuit_review);
 const findingType=f=>circuitConstrained(f)?'Circuit placement review':findingLabels[f.kind]||f.kind;
@@ -77,7 +99,8 @@ function showFindingDetails(f) {
     const numbers=document.createElement('p');numbers.textContent=f.silkscreen_text?(f.overlap_mm2>0?`Conservative text-envelope intersection: ${fmt(f.overlap_mm2)} mm².`:`Text-envelope gap: ${fmt(f.gap_mm)} mm; required review gap 0.18 mm.`):f.model_assignment_issue?f.description:f.model_assignment_missing?'The current CAD has no assigned 3D model. The highlighted 2D body is still used for clearance checks.':f.silkscreen?'Printed outline coverage needs review; see the highlighted body and silkscreen layer.':f.net_name?`${f.net_name.contacts.length} PCB pads. ${f.net_name.board_location?'Highlighted copper and pads belong to this net.':'No PCB geometry exists for this schematic net.'}`:f.connection?connectionMeasure(f)+'; automatic deletion is disabled.':f.kind==='routing_detour'?`Current explicit path ${fmt(f.routing.length_mm)} mm; obstacle-free 45° reference ${fmt(f.routing.reference_length_mm)} mm; excess ${fmt(f.routing.excess_mm)} mm. ${f.routing.via_count} vias, ${f.routing.corners} corners. ${f.routing.policy==='ordinary_digital'?'Digital control path':'Specialist constraints required'}. Reference ignores obstacles; it is not a verified shortening.`:f.kind==='crowding'?`Opportunity score ${Number(f.score).toFixed(1)} / 100. Current land/mask gap ${fmt(f.metrics.current_min_gap_mm)} mm; sampled gap up to ${fmt(f.metrics.sampled_gap_mm)} mm. Nearby unoccupied component area ${(100*f.metrics.nearby_free_fraction).toFixed(0)}%; ${f.metrics.feasible_samples}/${f.metrics.samples_tested} space samples fit. Optional review, not a required move.`:f.overlap_mm2>0?`Overlap area: ${fmt(f.overlap_mm2)} mm².`:f.gap_mm!==null?`${f.gap_basis==='manufacturer_maximum_body'?'Calculated body clearance':'Source-outline clearance'}: ${fmt(f.gap_mm)} mm.`:'Body geometry unavailable.';
     if(circuitConstrained(f))numbers.textContent=`Geometric score ${Number(f.score).toFixed(1)} / 100; body/land-mask envelope gap ${fmt(f.metrics.current_min_gap_mm)} mm. The independent move sample is withheld because the circuit association must be reviewed. No clearance or assembly requirement is waived.`;
     const legend=document.createElement('p');legend.className='finding-legend';
-    f.references.forEach((ref,i)=>{const chip=document.createElement('span');chip.textContent=ref+(i<f.references.length-1?' · ':'');chip.style.color=['#67e5d1','#ffd17b','#9baaff'][i%3];legend.append(chip);});legend.append(' — body outlines. Magenta: overlapping area. Review overlays are not printed.');
+    if(f.location?.markers)legend.textContent='Rings: the problem positions the finding is anchored to (producer-measured, board coordinates). Review overlays are not printed.';
+    else{f.references.forEach((ref,i)=>{const chip=document.createElement('span');chip.textContent=ref+(i<f.references.length-1?' · ':'');chip.style.color=['#67e5d1','#ffd17b','#9baaff'][i%3];legend.append(chip);});legend.append(' — body outlines. Magenta: overlapping area. Review overlays are not printed.');}
     if(f.silkscreen_text)legend.textContent='Coloured boxes: printed text envelopes. Magenta: their intersection. Highlights are review-only; check the underlying text in the final CAM legend.';
     if(f.gap_basis==='manufacturer_maximum_body')legend.textContent='Coloured bodies: reviewed manufacturer maximum IC/diode dimensions and the source outline of the other component. CAD positions and copper are unchanged. Capacitor MPN/tolerance and actual Fusion model attachment remain unverified.';
     if(f.kind==='routing_detour')legend.textContent='Coloured lines: current copper by native layer. Green/white dots: inspected path ends. No replacement route is implied. Native connectivity, pours and DRC must validate a repair.';
@@ -146,6 +169,8 @@ function selectFinding(id, focus, preserve=false) {
     else{highlight();updateLayers();}
 }
 function focusFinding(f, zoomToFit=true) {
+    // A located finding is a 2D-artwork problem: show the board, not the model.
+    if(window.boardView?.mode()==='3d'&&f.bounds)window.boardView.set('2d');
     // Explicit inspection reveals the relevant print layer; plain selection and
     // later redraws preserve the reviewer's manual layer choices.
     if(zoomToFit&&['silk_body_outline','silk_text_overlap','silk_text_spacing'].includes(f.kind))visible.set('silk',true);
