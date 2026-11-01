@@ -1,6 +1,5 @@
-/* Ported findings panel styles (vendor/PROVENANCE.md). */
 /* Board findings stay beside the board on desktop and below it on small screens. */
-.board-grid{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(300px,390px);gap:1rem;align-items:start}
+main{grid-template-columns:minmax(0,1.9fr) minmax(300px,390px);align-items:start}
 .review-sidebar{min-width:0}#finding-panel{border:1px solid #41615c;border-radius:8px;background:#142a2a;padding:14px;color:#e6f2ef}
 #finding-panel h2{font-size:1.15rem;margin:0}.finding-help,#finding-count,#finding-source{font-size:.82rem;color:#afc8bf;margin:.5rem 0}#finding-summary{font-size:.9rem;line-height:1.5}
 #finding-search{width:100%;padding:.55rem;margin:.65rem 0;background:#0b1e20;border:1px solid #54706a;border-radius:5px;color:#e8f4ef}.finding-filters{display:flex;gap:.5rem}.finding-filters select{min-width:0;flex:1;padding:.4rem;background:#0b1e20;color:#e8f4ef;border:1px solid #54706a;border-radius:5px}
@@ -8,7 +7,7 @@
 #component-inspector{margin-top:.75rem;border:1px solid #426058;border-radius:6px;padding:.7rem}#component-inspector summary{cursor:pointer}#component-inspector #info{margin-top:.6rem}#component-inspector #list{max-height:28vh}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #finding-overlay .finding-marker{cursor:pointer}#finding-highlight path{stroke-width:.07;fill-opacity:.7}#finding-overlap-area path{fill:#ff367d!important;fill-opacity:.92;stroke:#fff!important;stroke-width:.055}#finding-history-badge{position:absolute;left:10px;top:10px;background:#5d3c18ed;color:#fff4d7;border:1px solid #d49a4f;border-radius:4px;padding:.5rem;max-width:80%;font-size:.85rem;pointer-events:none}
 html[data-theme=light] #finding-panel{background:#edf5f0;color:#183a32}html[data-theme=light] #finding-count,html[data-theme=light] #finding-source,html[data-theme=light] .finding-help{color:#355d52}
-@media(max-width:820px){.board-grid{display:block}#finding-panel{margin-top:1rem}#finding-list{height:42vh}.finding-filters{flex-wrap:wrap}}
+@media(max-width:820px){main{display:block}#finding-panel{margin-top:1rem}#finding-list{height:42vh}.finding-filters{flex-wrap:wrap}}
 
 .finding-row.suggestion{border-left-color:#69aaff}.task-owner-filter{display:flex;align-items:center;gap:.5rem;font-size:.85rem;margin:.6rem 0}.task-owner-filter select{background:#0b1e20;color:#e8f4ef;border:1px solid #54706a;border-radius:5px;padding:.3rem}#assignment-panel{border-top:1px solid #49655d;margin:.7rem 0;padding-top:.5rem}#assignment-state{font-size:.85rem}#assignment-panel button{font-size:.82rem}.assignment-badge{color:#a8d9ff!important}#export-tasks{margin-top:.5rem}#crowding-space path{fill-opacity:.18;stroke:#73bcff;stroke-dasharray:.15 .1}#crowding-sample path{fill:none;stroke:#8fcaff;stroke-dasharray:.13 .08;stroke-width:.06}
 
@@ -47,3 +46,13 @@ html[data-theme=light] #finding-panel{background:#edf5f0;color:#183a32}html[data
 #ignore-dialog{width:min(640px,calc(100vw - 32px));max-height:85vh;overflow:auto;box-sizing:border-box;padding:22px;background:#142a2a;color:#e6f2ef;border:1px solid #79bbae;border-radius:10px;box-shadow:0 12px 50px #0009}#ignore-dialog::backdrop{background:#000a}#ignore-dialog h2{margin-top:0}#ignore-dialog label{display:block;font-weight:600;margin:.8rem 0 .35rem}#ignore-message{box-sizing:border-box;width:100%;resize:vertical;background:#0b1e20;color:#e8f4ef;border:1px solid #79bbae;border-radius:5px;padding:.6rem;font:inherit}#ignore-warning{border-left:4px solid #e4b15a;background:#4a381b;color:#fff1ca;padding:.7rem}#ignore-items{max-height:26vh;overflow:auto;padding-left:1.5rem}#ignore-items li{margin:.4rem 0;overflow-wrap:anywhere}#ignore-error{color:#ffb3bb;white-space:pre-wrap}#ignore-message-hint{font-size:.85rem;color:#bfd5cb}.ignore-note{white-space:pre-wrap;overflow-wrap:anywhere}html[data-theme=light] #ignore-dialog{background:#edf5f0;color:#183a32}html[data-theme=light] #ignore-message{background:#fff;color:#183a32}
 
 .finding-row:focus-visible{box-shadow:inset 0 0 0 2px #e1faf5}
+
+#finding-explanations{margin:.6rem 0;border:1px solid #41615c;border-radius:6px;padding:.55rem .65rem}#finding-explanations>summary{cursor:pointer;color:inherit;font-size:.85rem;font-weight:600}#finding-explanations>summary:focus-visible{outline:2px solid #80d9ca;outline-offset:3px}#finding-explanations #finding-summary{padding-top:.5rem;border-top:1px solid #41615c}
+
+.detour-components{overflow-wrap:anywhere}.detour-component-detail{margin:.65rem 0;padding:.65rem;border:1px solid #54706a;border-radius:6px}.detour-component-links{display:flex;flex-wrap:wrap;gap:.35rem;max-height:180px;overflow:auto}.detour-component-links button{font-size:.82rem;padding:.35rem .5rem}.detour-section-contacts,.detour-endpoints{font-size:.82rem;overflow-wrap:anywhere}
+
+/* Selection annotations stay legible above X-ray copper. The explicit face label
+   identifies the assembly side; these are review overlays, not printed ink. */
+#finding-overlay .routing-component-highlight path{fill:var(--route-component-color);fill-opacity:.16;stroke:var(--route-component-color);stroke-width:2px;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+#finding-overlay .routing-component-highlight[data-opposite="true"] path{stroke-dasharray:5px 3px}
+#finding-overlay .routing-component-highlight[data-route-contact="net-only"] path{fill:none;stroke-dasharray:2px 4px}

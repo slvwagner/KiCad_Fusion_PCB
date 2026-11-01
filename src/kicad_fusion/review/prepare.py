@@ -172,6 +172,10 @@ def build_preparation(root, context_path, policy, payload, publish=False, runner
     if policy.get('page', {}).get('board_view', True) and str(board_path).endswith('.kicad_pcb'):
         from . import boarddata
         board_blob = boarddata.board_view_blob(Path(board_path))
+        # The blob's identity: every page consumer (COMPONENT_REVIEW binding,
+        # the 3D rotation card's BOARD3D_DATA) binds to this sha like the
+        # pointer's download binding does.
+        board_blob['board_sha256'] = board_sha
     findings_review = page_mod.merged_findings(findings, board_sha)
     views3d = _views3d_files(root, prep, context_inputs, policy, board_sha)
     if board_blob is not None and findings_review is not None:

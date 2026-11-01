@@ -1,0 +1,14 @@
+/* Adopted from the sibling review implementation (review3d.py attach styles);
+   source and deltas are recorded in vendor/PROVENANCE.md. */
+#board-view-mode{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;margin:.5rem 0;padding:.4rem;position:sticky;top:var(--review-header-height,60px);z-index:8;background:#15242b;border:1px solid #425b62;border-radius:5px}
+[data-theme=light] #board-view-mode{background:#eff5f3}
+#board-view-mode button[aria-pressed=true]{background:#326e61;color:white}
+#views3d-live[hidden],#views3d-live-buttons[hidden],#board-view-mode [hidden],.stage[hidden]{display:none!important}
+#views3d-live{min-width:0}
+#views3d-live-buttons{display:flex;flex-wrap:wrap;gap:.35rem}
+#views3d-live p{overflow-wrap:anywhere}
+#views3d-live button{cursor:pointer}
+#board3d-rotation{border:1px solid #425b62;border-radius:6px;padding:10px;margin:8px 0}
+#board3d-rotation-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#board3d-rotation input{width:80px}
+#board3d-rotation p{margin:.4rem 0}

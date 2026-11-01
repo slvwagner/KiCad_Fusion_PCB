@@ -18,14 +18,27 @@ VIEWS3D_MARKER = '/*__VIEWS3D_LINE__*/'
 BOARD_CSS_MARKER = '/*__BOARD_CSS_LINE__*/'
 BOARD_BLOBS_MARKER = '/*__BOARD_BLOBS_LINE__*/'
 BOARD_ASSETS_MARKER = '/*__BOARD_ASSETS_LINE__*/'
-BOARD_ASSET_FILES = ('board_viewer.js', 'findings_display.js', 'findings_labels.js', 'display_controls.js')
+BOARD_ASSET_FILES = ('board_viewer.js', 'route_lookup.js', 'findings_display.js',
+                     'findings_labels.js', 'display_controls.js')
+# Adopted platform modules (provenance in vendor/PROVENANCE.md): resizers and
+# the grouping/table code the release sections render with, then the release
+# renderer itself, which builds #release-checklist from the preparation blob.
+PREP_ASSET_FILES = ('resizers.js', 'grouping.js', 'board_review_links.js',
+                    'preparation_renderer.js')
+PREP_MARKER = '/*__PREP_LINE__*/'
+RELEASE_CSS_MARKER = '/*__RELEASE_CSS_LINE__*/'
+RELEASE_CHECKLIST_MARKER = '/*__RELEASE_CHECKLIST__*/'
+REVIEW_HEADER_MARKER = '/*__REVIEW_HEADER_LINE__*/'
 BOARD_CSS_FILES = ('board_view.css', 'findings_display.css', 'display_controls.css')
 # Vendored three.js runtime for the interactive GLB view; sources, hashes and
 # the reason for pinning r147 (last UMD release) live in viewer3d/SOURCES.json.
-# Order matters: the loader and controls attach to the global THREE.
+# Order matters: the loader and controls attach to the global THREE; the
+# viewer exposes window.board3D; the adopted mode/visibility controller and
+# the rotation card driver come last.
 VIEWER3D_ASSET_FILES = ('viewer3d/three.min.js', 'viewer3d/GLTFLoader.js',
                         'viewer3d/BufferGeometryUtils.js', 'viewer3d/OrbitControls.js',
-                        'viewer3d/viewer3d.js')
+                        'viewer3d/loader.js', 'viewer3d/viewer3d.js',
+                        'viewer3d/controls.js', 'viewer3d/rotations.js')
 
 
 def _load(name):
@@ -65,11 +78,32 @@ def _esc(s):
 
 
 def _downloads_html(downloads):
+    """Downloads in the sibling's two-band structure.
+
+    The primary design files (board, schematic) sit in the green-bordered
+    fusion-files band; everything else rides the standalone-downloads card as
+    .review-download rows.  Every link stays the hash-guarded literal
+    <a download data-sha256>href</a> the crawl binds -- only the container
+    markup differs from a flat list."""
     if not downloads:
-        return '<li class="muted">none declared</li>'
-    return ''.join(f'<li><a download data-sha256="{_esc(d["sha256"])}" href="{_esc(d["href"])}">'
-                   f'{_esc(d["name"])}</a> <code>{_esc(d["sha256"][:16])}…</code></li>'
-                   for d in downloads)
+        return '<p class="muted">none declared</p>'
+    primary = [d for d in downloads if d['role'] in ('board', 'schematic')]
+    other = [d for d in downloads if d['role'] not in ('board', 'schematic')]
+    def link(d):
+        return (f'<a download data-sha256="{_esc(d["sha256"])}" href="{_esc(d["href"])}">'
+                f'{_esc(d["name"])}</a>')
+    rows = []
+    if primary:
+        rows.append('<section id="fusion-files"><h2>Fusion files</h2>'
+                    + ''.join(link(d) for d in primary)
+                    + '<p class="muted">The design archives this review binds; byte-identical downloads.</p></section>')
+    if other:
+        rows.append('<section id="standalone-downloads"><h2>Other downloads</h2><div class="download-cards">'
+                    + ''.join(f'<div class="review-download">{link(d)}'
+                              f'<code>{_esc(d["sha256"][:16])}…</code></div>'
+                              for d in other)
+                    + '</div></section>')
+    return ''.join(rows) or '<p class="muted">none declared</p>'
 
 
 def downloads_with_href(root, prep, downloads):
@@ -82,20 +116,56 @@ def downloads_with_href(root, prep, downloads):
     return rows
 
 
-def _views3d_html(views3d):
-    """The live model viewer and the GLB's literal ``<a download>`` link.
+def _board3d_rows(board, families):
+    """The per-reference rows the 3D module set consumes (BOARD3D_DATA.rows).
 
-    The still-rendered view PNGs are retired (the interactive GLB supersedes
-    them; prepared 2026-10-31 -- the viewer carries the same hash-bound link
-    the guard crawl checks, so file:// opens download the GLB instead).  The
-    model link must appear as a literal ``href`` so the serving guard's link
-    crawl hash-binds it, and the viewer fetches that same URL, so the crawled
-    byte and the rendered model can never diverge.
+    Family membership comes from the pipeline's own sidecar; a reference
+    without one is honestly 'missing model' (the GLB carries nothing for it,
+    so the rotation card stays disabled for it).  GLB-space pivot arrays are
+    not claimed: this viewer calibrates its pin-pair pivots from the sidecar
+    and the node positions, so rows carry what the row set is used for --
+    identity, family, side, value -- as empty lists where the sibling build
+    would carry its own emitted pivots."""
+    components = (board or {}).get('components') or []
+    refs = (families or {}).get('refs') or {}
+    rows = []
+    for c in components:
+        ref = str(c.get('reference') or '')
+        if not ref or ref == 'None':
+            continue
+        fam = refs.get(ref) or None
+        rows.append({
+            'reference': ref, 'family': fam,
+            'status': 'modelled' if fam else 'missing model',
+            'value': c.get('value', '') or '', 'side': c.get('side', ''),
+            'package': c.get('package', ''),
+            # Not measured in this build's producer; claimed empty, not faked.
+            'quality': '', 'contact_screen': [], 'position': [None, None],
+            'rotation': None, 'fusion_rotation': None, 'rotation_error_deg': None,
+            'pads_pivot_glb': [], 'footprint_pivot_glb': [], 'feature_kind': '',
+        })
+    return rows
+
+
+def _views3d_html(views3d, board=None):
+    """The live model viewer, its rotation review and the GLB's download link.
+
+    The markup follows the sibling page's attach shape exactly (mode-bar
+    camera buttons, board3d-selection status, the component-model rotation
+    card, the coverage note, the hash-bound GLB link): the adopted 3D
+    modules create their own mode bar and sidebar panel from these ids, and
+    the rotation controller reads ``window.BOARD3D_DATA``.  The still-rendered
+    view PNGs are retired (the interactive GLB supersedes them; prepared
+    2026-10-31 -- the viewer carries the same hash-bound link the guard crawl
+    checks, so file:// opens download the GLB instead).  The model link must
+    appear as a literal ``href`` so the serving guard's link crawl hash-binds
+    it, and the viewer fetches that same URL, so the crawled byte and the
+    rendered model can never diverge.
 
     The reference -> family map, when the preparation binds one, rides inline
     (``<script type="application/json">``) rather than behind a fetch: it is
     hash-bound through the page itself, and kin-aware rotation needs no extra
-    server surface.  It carries the per-instance board-frame pivot (pin-pair
+    fetch surface.  It carries the per-instance board-frame pivot (pin-pair
     centre) and origin rows the viewer needs to calibrate the board->GLB map
     from bytes instead of trusting an axis convention.
     """
@@ -104,37 +174,128 @@ def _views3d_html(views3d):
     if not model:
         return ''
     out = []
-    if model:
-        out.append(
-            ('<div id="views3d-live" data-model="%s">'
-            '<p id="views3d-live-buttons"><button type="button" data-v3dlive="iso-top">Isometric, top</button> '
-            '<button type="button" data-v3dlive="top">Top</button> '
-            '<button type="button" data-v3dlive="iso-bottom">Isometric, bottom</button> '
-            '<button type="button" data-v3dlive="bottom">Bottom</button> '
-            '<span class="muted">Light:</span> '
-            '<button type="button" data-v3dlight="studio">Studio</button> '
-            '<button type="button" data-v3dlight="bright">Bright inspection</button> '
-            '<button type="button" data-v3dlight="dusk">Dusk</button> '
-            '<span class="muted">Show:</span> '
-            '<button type="button" data-v3dshow="bodies" aria-pressed="true">Components</button></p>'
-            '<div id="views3d-canvas"></div>')
-            % _esc(model['href']))
-        families = views3d.get('families')
-        if families:
-            fam_json = json.dumps(families, separators=(',', ':'), sort_keys=True)
-            out.append('<script type="application/json" id="views3d-families-data">'
-                       + fam_json.replace('</', '<\\/') + '</script>')
-        out.append(
-            '<p class="muted">Drag to rotate, wheel to zoom, right-drag to pan. '
-            'Interactive model: <a download href="%s" data-sha256="%s">%s</a> '
-            '(GLB exported by the engine from the model-injected derived board, hash-checked like downloads). '
-            'The live view loads through the review server; from file:// download the GLB and open it '
-            'in any glTF viewer. %s</p></div>'
-            % (_esc(model['href']), _esc(model['sha256']),
-               _esc(model['name']), _esc(model['note'])))
-        for name in VIEWER3D_ASSET_FILES:
-            out.append('<script>' + _load(name) + '</script>')
+    families = views3d.get('families')
+    rows = _board3d_rows(board, families)
+    modelled = sum(1 for r in rows if r['status'] == 'modelled')
+    coverage = (str(modelled) + ' modelled items of ' + str(len(rows))
+                + ' referenced. Unmapped footprints are flat in this view; '
+                'their labels stay with the 2D board review.')
+    out.append(
+        ('<section id="views3d-live" hidden data-model="%s">'
+        '<p id="views3d-live-buttons"><button type="button" data-v3dlive="iso-top">Isometric top</button> '
+        '<button type="button" data-v3dlive="top">Top</button> '
+        '<button type="button" data-v3dlive="iso-bottom">Isometric bottom</button> '
+        '<button type="button" data-v3dlive="bottom">Bottom</button> '
+        '<button type="button" data-v3dlight="studio">Studio</button> '
+        '<button type="button" data-v3dlight="bright">Bright inspection</button> '
+        '<button type="button" data-v3dlight="dusk">Dusk</button></p>'
+        '<div id="views3d-canvas"></div>'
+        '<p id="board3d-selection" role="status">Click a component, or select a finding.</p>'
+        '<details id="board3d-rotation" open><summary>Adjust component model rotation</summary>'
+        '<p id="board3d-rotation-target">Select one component to adjust its model.</p>'
+        '<div id="board3d-rotation-controls">'
+        '<label>Apply to <select id="board3d-rotation-scope">'
+        '<option value="instance">This component</option>'
+        '<option value="family" selected>Same package</option></select></label>'
+        '<label>Pivot <select id="board3d-rotation-pivot">'
+        '<option value="pads">Pad centre</option>'
+        '<option value="footprint">Footprint origin</option></select></label>'
+        '<button type="button" id="board3d-rotate-minus">&minus;90&deg;</button>'
+        '<label>Correction <input id="board3d-rotation-angle" type="number" min="-360" max="360" step="1" value="0">&deg;</label>'
+        '<button type="button" id="board3d-rotate-plus">+90&deg;</button>'
+        '<button type="button" id="board3d-rotation-apply">Apply and save</button>'
+        '<button type="button" id="board3d-rotation-reset">Reset</button>'
+        '<button type="button" id="board3d-rotation-reload">Reload saved</button>'
+        '<button type="button" id="board3d-rotation-export">Export adjustments</button></div>'
+        '<p id="board3d-rotation-status" role="status">Corrections affect the review model; '
+        'Fusion and PCB placement stay unchanged.</p>'
+        '<small>Rotation about the PCB normal. Positive is counterclockwise from the component '
+        'side. R: +90&deg; &middot; Shift+R: &minus;90&deg; &middot; Esc: deselect. '
+        'Package-wide rotation is the default.</small></details>'
+        '<p>%s</p>')
+        % (_esc(model['href']), _esc(coverage)))
+    p_hint = ('<p>Drag to rotate, wheel to zoom, right-drag to pan. '
+              'Interactive model: <a download href="%s" data-sha256="%s">%s</a> '
+              '(GLB exported by the engine from the model-injected derived board, hash-checked '
+              'like downloads). The live view loads through the review server; from file:// '
+              'download the GLB and open it in any glTF viewer. %s</p>'
+              % (_esc(model['href']), _esc(model['sha256']),
+                 _esc(model['name']), _esc(model['note'])))
+    out.append(p_hint)
+    out.append('</section>')
+    if families:
+        fam_json = json.dumps(families, separators=(',', ':'), sort_keys=True)
+        out.append('<script type="application/json" id="views3d-families-data">'
+                   + fam_json.replace('</', '<\\/') + '</script>')
+    b3d = {'schema_version': 1,
+           'board_sha256': (board or {}).get('board_sha256', ''),
+           'model_sha256': model['sha256'],
+           'rows': rows}
+    out.append('<script>window.BOARD3D_DATA='
+               + json.dumps(b3d, separators=(',', ':'), ensure_ascii=False).replace('</', '<\\/')
+               + ';</script>')
+    out.append('<style>' + _load('viewer3d/board3d_style.css') + '</style>')
+    for name in VIEWER3D_ASSET_FILES:
+        out.append('<script>' + _load(name) + '</script>')
     return ''.join(out)
+
+
+def preparation_data(source, workflow, checks, board, findings_review):
+    """The release-section blob, adapted to this build's own inputs.
+
+    The adopted release renderer consumes the sibling's preparation contract;
+    every field is filled honestly from what THIS build has: component rows
+    from the board blob (undeclared release aspects stay empty/Not reviewed),
+    remaining joins from the DRC verdict of this build, no invented
+    populations, exports or assembly measures."""
+    components = (board or {}).get('components') or []
+    rows = []
+    for c in components:
+        ref = str(c.get('reference') or '')
+        if not ref or ref == 'None':
+            continue
+        rows.append({
+            'id': 'component-' + ref, 'reference': ref,
+            'side': c.get('side', ''), 'value': c.get('value', '') or c.get('type', ''),
+            'package': c.get('package', ''), 'mpn': c.get('mpn', '') or '',
+            # Release aspects this build does not measure: declared, not faked.
+            'population': '', 'open_items': [], 'sizing_screen': False,
+            'orientation': '', 'target_pad': '', 'marking_faces': '',
+            'tolerance': '', 'power': '', 'voltage': '',
+            'specification_review': '', 'review_notes': '',
+            'x': c.get('x', ''), 'y': c.get('y', ''),
+            'rotation': c.get('rotation', ''), 'nets': c.get('nets', ''),
+            'circuit_role': c.get('kind', ''),
+        })
+    drc = next((c for c in checks if c.get('id') == 'kicad_drc'), None)
+    remaining_joins = 0 if (drc and drc.get('status') == 'passed') else None
+    counts = (findings_review or {}).get('counts') or {}
+    return {
+        'schema_version': 1,
+        'context': {'id': source['review_id'],
+                    'fingerprint': source.get('fingerprint', ''),
+                    'source_scope': source.get('scope', '')},
+        'summary': {
+            'references': len(rows),
+            'sizing_screen_references': 0,
+            'remaining_joins': remaining_joins,
+            'population_conflicts': [],
+            'board_findings': ({'body_overlaps': counts.get('body_overlaps', 0),
+                                'uncertain_overlaps': counts.get('uncertain_overlaps', 0)}
+                               if findings_review else None),
+        },
+        'silkscreen': None,
+        'workflow': {'gates': workflow.get('gates', []),
+                     'phase': workflow.get('phase', ''),
+                     'next_gate': workflow.get('next_gate')},
+        'checks': checks,
+        'rows': rows,
+        'assembly': {'plain_holes': [], 'declared_feature_components': [],
+                     'required': [],
+                     'scope': 'Not measured in this trial; the release-preparation '
+                              'procedure owns the mounting/fiducial inventory.'},
+        'exports': [],
+    }
 
 
 def payload(root, prep, source, workflow, checks, findings, missing_inputs, downloads,
@@ -150,6 +311,7 @@ def payload(root, prep, source, workflow, checks, findings, missing_inputs, down
         'workflow': workflow,
         'checks': checks,
         'findings': findings,
+        'required_exports': source.get('required_exports', []),
         'previous_choices': None,
         'downloads': downloads_with_href(root, prep, downloads),
         'views3d': views3d or {'views': [], 'model': None},
@@ -158,13 +320,17 @@ def payload(root, prep, source, workflow, checks, findings, missing_inputs, down
         'service': source.get('service', 'review-server'),
         'board': board,
         'findings_review': findings_review,
+        'preparation_data': preparation_data(source, workflow, checks, board,
+                                             findings_review),
     }
 
 
 def write(root, prep, data, alias_names=()):
     template = _load('release_review.html')
     for marker in (MODEL_MARKER, GUARD_MARKER, DOWNLOADS_MARKER, VIEWS3D_MARKER,
-                   BOARD_CSS_MARKER, BOARD_BLOBS_MARKER, BOARD_ASSETS_MARKER):
+                   BOARD_CSS_MARKER, BOARD_BLOBS_MARKER, BOARD_ASSETS_MARKER,
+                   PREP_MARKER, RELEASE_CSS_MARKER, RELEASE_CHECKLIST_MARKER,
+                   REVIEW_HEADER_MARKER):
         if template.count(marker) != 1:
             raise ValueError('Review template lost or duplicated a whole-line marker: ' + marker)
     blob = json.dumps(data, separators=(',', ':'), ensure_ascii=False).replace('</', '<\\/')
@@ -179,15 +345,35 @@ def write(root, prep, data, alias_names=()):
     if board_blob is not None:
         assets_lines = '\n'.join(_load(name) for name in BOARD_ASSET_FILES)
     css_lines = '\n'.join(_load(name) for name in BOARD_CSS_FILES)
+    # The release section always renders: its data is the preparation blob
+    # (context/checks/rows), independent of whether a board is bound.
+    prep_blob = json.dumps(data.get('preparation_data') or {}, separators=(',', ':'),
+                           ensure_ascii=False).replace('</', '<\\/')
+    prep_lines = ('<script type="application/json" id="preparation-data">'
+                  + prep_blob + '</script>\n'
+                  + '<script>\n'
+                  + 'const COMPONENT_REVIEW = {schema_version:1, domain:"components", '
+                  + 'review_id:' + json.dumps(data['source']['review_id'])
+                  + ', board_sha256:' + json.dumps(data.get('board', {}).get(
+                      'board_sha256', '') if isinstance(data.get('board'), dict) else '')
+                  + '};\n'
+                  + '\n'.join(_load(name) for name in PREP_ASSET_FILES)
+                  + '\n</script>')
     page = (template
             .replace(MODEL_MARKER, 'D = ' + blob + ';')
             .replace(BOARD_CSS_MARKER, css_lines)
             .replace(BOARD_BLOBS_MARKER, blobs_lines)
             .replace(BOARD_ASSETS_MARKER, assets_lines)
             .replace(DOWNLOADS_MARKER, _downloads_html(data['downloads']))
-            .replace(VIEWS3D_MARKER, _views3d_html(data.get('views3d') or {})))
+            .replace(VIEWS3D_MARKER, _views3d_html(data.get('views3d') or {}, data.get('board')))
+            .replace(PREP_MARKER, prep_lines)
+            .replace(RELEASE_CSS_MARKER, _load('release_section.css')
+                + '\n' + _load('review_header.css'))
+            .replace(RELEASE_CHECKLIST_MARKER, _load('release_checklist.html'))
+            .replace(REVIEW_HEADER_MARKER, _load('review_header.js')))
     for marker in (MODEL_MARKER, BOARD_CSS_MARKER, BOARD_BLOBS_MARKER,
-                   BOARD_ASSETS_MARKER, DOWNLOADS_MARKER, VIEWS3D_MARKER):
+                   BOARD_ASSETS_MARKER, DOWNLOADS_MARKER, VIEWS3D_MARKER,
+                   PREP_MARKER, RELEASE_CSS_MARKER, RELEASE_CHECKLIST_MARKER, REVIEW_HEADER_MARKER):
         if page.count(marker):
             raise ValueError('A template marker survived substitution: ' + marker)
     guard = _load('download_guard.js')

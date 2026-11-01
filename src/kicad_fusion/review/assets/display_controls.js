@@ -1,13 +1,10 @@
-/* Reuse the actual board controls and handlers in a compact workspace.
-   Contract port of the sibling display-controls module (vendor/PROVENANCE.md):
-   unchanged except the header note. */
+/* Adopted from the sibling review implementation (same page platform, same DOM
+   id contract); source and deltas are recorded in vendor/PROVENANCE.md. */
+/* Reuse the actual artwork controls and handlers in a compact board workspace. */
 (()=>{
  // Initial review defaults only; later user changes remain in control.
- // X-ray defaults off (measured against the sibling artwork viewer, 2026-10-31:
- // a clean single face is the standing look; the reviewer re-arms it when a
- // placement question needs the other face).
- $('xray').checked=false;$('opacity').value='30';updateLayers();
- const main=document.getElementById('board-main'),column=main.querySelector(':scope > section'),faces=$('board-face-controls');
+ $('xray').checked=true;$('opacity').value='30';updateLayers();
+ const main=document.querySelector('main'),column=main.querySelector(':scope > section'),faces=$('board-face-controls');
  main.classList.add('board-review-layout');column.id='board-column';
  const sidebar=document.createElement('aside');sidebar.id='display-sidebar';sidebar.setAttribute('aria-label','Layers and copper pours');
  const heading=document.createElement('h2');heading.textContent='Layers & pours';sidebar.append(heading);main.prepend(sidebar);
@@ -21,19 +18,20 @@
  const multi=document.createElement('button');multi.type='button';multi.id='display-multiselect';multi.textContent='Multi-select';multi.setAttribute('aria-pressed','false');sidebar.append(multi);
  multi.onclick=()=>multi.setAttribute('aria-pressed',String(multi.getAttribute('aria-pressed')!=='true'));
  const syncLists=[];
- function searchList(container,listId,searchId,label){
+ function searchList(container,listId,searchId,label,adapter=null){
+  const update=()=>adapter?adapter.update():updateLayers();
   const list=document.createElement('div');list.id=listId;list.className='display-option-list';list.tabIndex=0;
   list.setAttribute('role','listbox');list.setAttribute('aria-label',label);list.setAttribute('aria-multiselectable','true');list.setAttribute('aria-describedby','display-selection-help');
   const entries=[];let anchor=null,active=null,keyboardRange=null;
   for(const old of [...container.querySelectorAll(':scope > label')]){
    const row=document.createElement('div');row.className='display-option';row.id=listId+'-option-'+entries.length;row.setAttribute('role','option');
    row.append(...old.childNodes);old.remove();const input=row.querySelector('input');input.hidden=true;input.tabIndex=-1;
-   row.dataset.optionValue=input.dataset.layer||input.dataset.pourNet;
+   row.dataset.optionValue=input.dataset.layer||input.dataset.pourNet||input.dataset.option;
    const item={row,input};entries.push(item);list.append(row);
   }
   const shown=()=>entries.filter(e=>!e.row.hidden);
-  const checked=e=>e.input.dataset.layer ? !!visible.get(e.input.dataset.layer) : selectedPours.has(e.input.dataset.pourNet);
-  function set(e,value){e.input.checked=value;if(e.input.dataset.layer)visible.set(e.input.dataset.layer,value);else if(value)selectedPours.add(e.input.dataset.pourNet);else selectedPours.delete(e.input.dataset.pourNet);}
+  const checked=e=>adapter?adapter.checked(e.input.dataset.option):e.input.dataset.layer ? !!visible.get(e.input.dataset.layer) : selectedPours.has(e.input.dataset.pourNet);
+  function set(e,value){e.input.checked=value;if(adapter){adapter.set(e.input.dataset.option,value);return;}if(e.input.dataset.layer)visible.set(e.input.dataset.layer,value);else if(value)selectedPours.add(e.input.dataset.pourNet);else selectedPours.delete(e.input.dataset.pourNet);}
   const status=document.createElement('p');status.id=listId+'-status';status.className='display-list-status';status.setAttribute('aria-live','polite');
   function sync(){
    const rows=shown();if(!active||active.row.hidden)active=rows.find(checked)||rows[0]||null;
@@ -48,14 +46,14 @@
     const first=rows.includes(anchor)?anchor:item,a=rows.indexOf(first),b=rows.indexOf(item);
     if(!add)entries.forEach(e=>set(e,false));rows.slice(Math.min(a,b),Math.max(a,b)+1).forEach(e=>set(e,true));anchor=first;
    }else{const was=checked(item);if(!add&&!toggle)entries.forEach(e=>set(e,false));set(item,add||toggle?!was:true);anchor=item;}
-   active=item;updateLayers();
+   active=item;update();
   }
   list.addEventListener('click',event=>{const item=entries.find(e=>e.row===event.target.closest('[role=option]'));if(!item)return;list.focus({preventScroll:true});choose(item,event);});
   list.addEventListener('keydown',event=>{
    if(event.altKey)return;
    const rows=shown(),ctrl=event.ctrlKey||event.metaKey;if(!rows.length&&event.key!=='Escape')return;
-   if(ctrl&&event.key.toLowerCase()==='a'){event.preventDefault();keyboardRange=null;rows.forEach(e=>set(e,true));updateLayers();return;}
-   if(event.key==='Escape'){event.preventDefault();keyboardRange=null;entries.forEach(e=>set(e,false));anchor=null;updateLayers();return;}
+   if(ctrl&&event.key.toLowerCase()==='a'){event.preventDefault();keyboardRange=null;rows.forEach(e=>set(e,true));update();return;}
+   if(event.key==='Escape'){event.preventDefault();keyboardRange=null;entries.forEach(e=>set(e,false));anchor=null;update();return;}
    if(event.key===' '||event.key==='Enter'){event.preventDefault();choose(active||rows[0],event,event.key===' ');return;}
    if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;event.preventDefault();
    let index=rows.indexOf(active);index=event.key==='Home'?0:event.key==='End'?rows.length-1:Math.max(0,Math.min(rows.length-1,index+(event.key==='ArrowDown'?1:-1)));
@@ -66,7 +64,7 @@
     }
     anchor=keyboardRange.anchor;const a=rows.indexOf(anchor);
     entries.forEach(e=>set(e,keyboardRange.base.has(e)));
-    rows.slice(Math.min(a,index),Math.max(a,index)+1).forEach(e=>set(e,true));active=item;updateLayers();
+    rows.slice(Math.min(a,index),Math.max(a,index)+1).forEach(e=>set(e,true));active=item;update();
    }else if(ctrl){keyboardRange=null;active=item;anchor=item;sync();}else choose(item,event,false,true);
    const bounds=item.row.getBoundingClientRect(),viewport=list.getBoundingClientRect();
    if(bounds.top<viewport.top)list.scrollTop+=bounds.top-viewport.top;
@@ -75,7 +73,7 @@
   list.addEventListener('keyup',event=>{if(event.key==='Shift')keyboardRange=null;});
   const search=document.createElement('input');search.type='search';search.id=searchId;search.placeholder=label;search.setAttribute('aria-label',label);
   search.addEventListener('input',()=>{keyboardRange=null;const q=search.value.trim().toLowerCase();for(const e of entries)e.row.hidden=!e.row.textContent.toLowerCase().includes(q);sync();});
-  container.append(search,list,status);syncLists.push(sync);sync();return list;
+  container.append(search,list,status);syncLists.push(sync);sync();list.sync=sync;return list;
  }
  const layers=$('layers');sidebar.append(layers);searchList(layers,'layer-list','layer-search','Find a layer');
  const actions=document.createElement('div');actions.className='display-list-actions';
@@ -84,6 +82,7 @@
   button.onclick=()=>{for(const input of layers.querySelectorAll('[data-layer]')){input.checked=enabled;visible.set(input.dataset.layer,enabled);}updateLayers();};actions.append(button);
  }
  layers.insertBefore(actions,$('layer-search'));
+ const padLegend=document.createElement('p');padLegend.className='display-selection-help';padLegend.textContent='Gold: copper pads and via rings. Optional pink outlines: solder-mask openings.';layers.append(padLegend);
  const pours=$('pour-panel');sidebar.append(pours);searchList($('pour-nets'),'pour-list','pour-search','Find a pour net');
  // Visual styles use the exact saved paths, including clearance holes.
  const styleLabel=document.createElement('label');styleLabel.textContent='Pour display';
@@ -108,6 +107,18 @@
  pourStyle.onchange=()=>{applyPourStyle();updateLayers();};
  // Existing all/none and artwork controls share the same authoritative state.
  const previousUpdateLayers=updateLayers;updateLayers=function(...args){const result=previousUpdateLayers.apply(this,args);applyPourStyle();syncLists.forEach(sync=>sync());return result;};
+ // Cards collapse independently; moving controls preserves their listeners/state.
+ let cardState={};try{cardState=JSON.parse(localStorage.getItem('d24-review-display-cards-v1')||'{}')}catch{}
+ function collapsibleCard(container,id,label,count){
+  const card=document.createElement('details');card.id=id;card.className='display-card';card.open=cardState[id]!==false;
+  const summary=document.createElement('summary'),badge=document.createElement('span');summary.append(document.createTextNode(label));badge.className='display-card-count';summary.append(badge);card.append(summary);
+  container.before(card);card.append(container);container.querySelector(':scope > legend')?.classList.add('sr-only');
+  const sync=()=>{badge.textContent=count()+' selected';};syncLists.push(sync);sync();
+  card.addEventListener('toggle',()=>{cardState[id]=card.open;try{localStorage.setItem('d24-review-display-cards-v1',JSON.stringify(cardState))}catch{}updateView();});return card;
+ }
+ collapsibleCard(layers,'layer-card','Layers',()=>[...visible.values()].filter(Boolean).length);
+ collapsibleCard(pours,'pour-card','Copper pours',()=>selectedPours.size);
+ window.boardDisplayLists={create:searchList,card:collapsibleCard,refresh:()=>syncLists.forEach(sync=>sync())};
  const note=document.querySelector('body > .note');if(note){const details=document.createElement('details');details.id='artwork-notes';const summary=document.createElement('summary');summary.textContent='Artwork scope and limitations';note.before(details);details.append(summary,note);}
  const toolbarSize=()=>{document.querySelector('.stage').style.setProperty('--board-controls-bottom',(faces.offsetHeight+16)+'px');updateView();};
  new ResizeObserver(toolbarSize).observe(faces);setOpen(!small.matches);toolbarSize();

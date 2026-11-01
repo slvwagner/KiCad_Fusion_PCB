@@ -363,6 +363,70 @@ See `scripts/review_browser_check.mjs` for a working harness. The rules it encod
   even when the unconnected count falls; silk classes grow legitimately and
   stand outside the gate.
 
+## The combined board + release page: one document, four contracts
+
+The packaged page (`src/kicad_fusion/review/assets/`) is no longer just the
+board artwork viewer. The current shape — adopted wholesale from the sibling
+review platform, provenance in `vendor/PROVENANCE.md` — is one document with
+four cooperating contracts, and every one of them was load-bearing in a probe:
+
+- **The board artwork section** — `.note` scope block, artwork toolbar,
+  `#layers` and `#pour-panel` fieldsets, `<main>` with a bare stage section
+  first and `.review-sidebar` after, tooltip after `<main>`. The modules move
+  these pieces: `findings_labels.js` relocates `#top`/`#bottom` into a
+  `#board-face-controls` it creates itself, and `display_controls.js` then
+  moves the toolbar in and lifts `#layers`/`#pour-panel` into the sidebar it
+  builds. Consequence: a page-side element those moves require must exist in
+  the markup, and the load order `... findfinding labels -> display controls`
+  is part of the contract, not an implementation detail.
+- **The release-checklist section** — a skeleton (`release_checklist.html`,
+  ids prefixed `prep-`) rendered entirely by an adopted module
+  (`preparation_renderer.js`) from its own blob at
+  `<script type="application/json" id="preparation-data">`. Its data
+  (`page.py::preparation_data`) is filled honestly from what the build
+  actually measures: undeclared release aspects stay empty or `Not reviewed`,
+  never faked; component assignments inert without the tasks API degrade to
+  visible honest text, not silent no-ops.
+- **The review header** — a sticky bar built by `review_header.js` from the
+  `.page-heading` children (title, artwork-notes, navigation, theme toggle),
+  height measured with a ResizeObserver into `--review-header-height` so the
+  sidebars and scroll targets clear it. The module is verbatim; do not
+  reimplement a header beside it.
+- **The serving contract** — the download guard's `/health` check carries the
+  platform's own service name; the page must be served by the review server
+  (see the server-servicing law below), and the guard's service constant is a
+  per-platform adaptation, recorded in provenance.
+
+**Adoption fails one crash deep, and style is not exempt.** A single missing
+DOM id in the first module of a script block throws and kills every later
+module in that block: the workspace lost sidebar, grid and face controls with
+nothing visible but a console exception. And a page can render with zero
+exceptions and *no styling* when the adopted module's stylesheet is incomplete
+(the sibling's release-card styles live in its builder's STYLE string, not
+beside its modules — the release section drew as flat text until those were
+adopted too). The acceptance test for an adoption is therefore both
+instrumented and visual: CDP screenshot probes of top release and 3D regions
++ `Runtime.exceptionThrown` must be EMPTY, + the key cards assert present and
+styled (`release_section: false` in a probe is a defect, not a cosmetic
+report). Full mechanism in `docs/findings.md`.
+
+**A whole-line marker never lives inside a `<script>` element.** A marker
+whose replacement carries its own `</script>` (the preparation blob, anything
+inlining JSON) must be placed on a markup line of its own: the injected block
+terminates the enclosing script at its first terminator, and everything after
+it escapes the script context. The resulting `Unexpected token '<'` is also
+invisible to a per-script syntax check, whose own extraction splits at the
+same wrong terminator. Always re-check the BUILT page's inline scripts as the
+browser sees them (`application/json` blocks excluded).
+
+**The workspace grid's `display:grid` is page CSS, not module CSS.** The
+adopted display-controls stylesheet only sets `grid-template-columns` on
+`main.board-review-layout`; without the page's own base `main{display:grid}`
+rule the sidebar stacks full-width above the board. Keep the base rule
+*weaker* than the module's selectors (element selector, never an id, which
+would beat every adopted template) -- measured 2026-11-01 on the prepared
+page.
+
 ## Working example
 
 The shape of it, in three steps — none of them date-stamped, because a one-off script

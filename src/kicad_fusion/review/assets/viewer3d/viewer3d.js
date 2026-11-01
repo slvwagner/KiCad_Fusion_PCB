@@ -300,7 +300,6 @@
   })();
   const kin = new Map();                 // family id -> [instance groups]
   const instanceMeshes = [];             // raycast targets
-  const familySteps = new Map();         // family id -> 90-degree steps (signed)
 
   const mergeStatic = (root) => {
     /* r147 (the pinned runtime) exposes mergeBufferGeometries; the
@@ -344,7 +343,12 @@
       const finishBoard = () => {
         boardBuckets.forEach((b) => {
           const g = b.geoms.length === 1 ? b.geoms[0] : mergeFn(b.geoms, false);
-          if (g) board.add(new THREE.Mesh(g, b.material));
+          if (!g) return;
+          const mesh = new THREE.Mesh(g, b.material);
+          mesh.userData.label = labelBucket(mesh);
+          mesh.visible = true;
+          board.add(mesh);
+          boardGroupList.push(mesh);
         });
       };
       const addBoardMesh = (o, key, g) => {
@@ -413,12 +417,27 @@
         });
         finishBoard();
       }
+      bodiesGroup = bodies;     // the board3D groups()/select() surface
       scene.add(merged);
       return merged;
     } catch (e) {
       scene.add(root);
       return null;
     }
+  };
+  /* Label a board bucket for the 3D visibility list, from what the merge
+   * can honestly see (material + extent), never from a guessed layer name:
+   * the export names its sheets nothing usable. */
+  const labelBucket = (mesh) => {
+    if (!mesh.material.transparent) return 'Opaque board surfaces';
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    const bb = mesh.geometry.boundingBox;
+    const area = (bb.max.x - bb.min.x) * (bb.max.z - bb.min.z);
+    const c = mesh.material.color;
+    if (c.r > 0.8 && c.g > 0.8 && c.b > 0.8) {
+      return area > 0.003 ? 'Silkscreen ink' : 'Small silk items';
+    }
+    return area > 0.003 ? 'Solder-mask sheet' : 'Translucent film';
   };
   /* world-space bucketing for the board's layer sheets (unchanged from the
    * pre-selection merge; the sheets have no instance identity to keep). */
@@ -445,9 +464,9 @@
     tintMask();
     orderLayers();
     window.views3d = { scene, camera, shown: shownGroup, renderer, controls,
-                       // selection + kin-rotation handles for the tests
+                       // selection + rotation handles for the tests
                        selectedRef: () => (selected ? selected.name : null),
-                       familySteps: familySteps, kin: kin,
+                       familyDeg: familyDeg, instDeg: instDeg, kin: kin,
                        rotateSelected: rotateSelected, setSelection: setSelection,
                        familyOf: (ref) => {
                          const rootGrp = shownGroup.children[0];
@@ -473,46 +492,42 @@
     if (buttons) markActive('[data-v3dlight]',
       buttons.querySelector('button[data-v3dlight="dusk"]'));
     place(presets['iso-top'][0], presets['iso-top'][1]);
-    loadSteps();                                   // preview rotations survive a reload
-    reportRotations();
-    postRotations();                               // re-announce a restored preview
+    board3D.ready = true;
+    window.dispatchEvent(new Event('board3d-ready'));
   };
 
-  /* ---- selection + kin-aware 90-degree rotation --------------------
+  /* ---- selection + model-rotation review --------------------
    * A wrong 3D orientation (the elco polarity, measured 2026-10-31) is a
    * design-intent defect, not a display one: it belongs in the family's
    * model-map rotate triple, which moves EVERY instance of the model when
-   * the GLB is rebuilt.  The viewer previews exactly that: selecting an
-   * instance and pressing R turns all instances of its family by 90 degrees
-   * about the board normal, and the panel offers the rotation JSON that the
-   * applying round composes into model-map.json.  Until that round runs,
-   * the edit is viewer-only -- the page never implies otherwise. */
-  const editStatus = document.createElement('p');
-  editStatus.className = 'muted';
-  editStatus.style.position = 'absolute';
-  editStatus.style.bottom = '8px';
-  editStatus.style.left = '12px';
-  editStatus.style.right = '12px';
-  editStatus.style.margin = '0';
-  editStatus.setAttribute('role', 'status');
-  editStatus.setAttribute('aria-live', 'polite');
-  canvasHost.appendChild(editStatus);
-  const editLink = document.createElement('a');
-  editLink.setAttribute('download', 'board3d-rotations.json');
-
-  const modelSha = () => {
-    const a = document.querySelector('#views3d-live a[data-sha256]');
-    return a ? a.dataset.sha256 : null;
+   * the GLB is rebuilt.  The viewer previews exactly that.  The rotation
+   * card and its save/reload/export surface are the adopted controller
+   * (viewer3d/rotations.js); this file exposes the viewer half of the
+   * window.board3D contract: selection sharing, the row-based preview
+   * (degree rows, family first then instance correction, pads pivot or
+   * footprint origin), x-ray and visibility groups.  Until a save lands,
+   * an edit is viewer-only -- the page never implies otherwise. */
+  let bodiesGroup = null, boardGroupList = [];
+  const board3D = {
+    ready: false,
+    xray: {enabled: false, opacity: 0.3},
+    /* refs: the 2D review's current selection (one reference when a single
+     * component is chosen -- then the rotation card targets it).  A real
+     * getter, not a function: the adopted controller reads
+     * window.board3D.selectedRefs.length as an array (a function's .length
+     * is its arity and silently disables the card -- measured). */
+    get selectedRefs() { return selected ? [selected.name] : []; },
+    applyRotations: (rows) => applyRotations(rows || []),
+    select: (refs, focus = false, side = null) => selectRefs(refs, focus, side),
+    refreshVisibility: () => orderLayers(),      // re-apply the layering rules
+    groups: () => (bodiesGroup ? bodiesGroup.children : []),
+    boardGroups: () => boardGroupList.slice(),
+    xrayState: () => ({...board3D.xray}),
+    setXray: (enabled, opacity) => setXray(enabled, opacity),
   };
-
-  const tell = (text) => {
-    editStatus.textContent = text;
-    if (editLink.getAttribute('href')) {
-      editStatus.appendChild(document.createElement('br'));
-      editLink.textContent = 'Download board3d-rotations.json (apply to model-map.json, then rebuild the model)';
-      editStatus.appendChild(editLink);
-    }
-  };
+  window.board3D = board3D;
+  window.startBoard3D = () => {};               // this viewer starts eagerly
+  window.retryBoard3D = () => { if (shared) shared.load().catch(() => {}); };
 
   /* Board->GLB in-plane calibration and the preview pivot.
    *
@@ -594,144 +609,141 @@
     cal.ok = maxRes < 0.5;     // a wrong rotation law lands metres off, not microns
   };
 
-  /* Rotating about the board normal (GLB +Y) through each instance's
-   * PIN-PAIR CENTRE (the calibrated pivot), so the preview keeps pins on
-   * their copper exactly as the applied build will.  + steps turn CCW as
-   * seen from the top face (right-hand rule about +Y). */
-  const applyFamily = (fam) => {
-    const theta = (familySteps.get(fam) || 0) * Math.PI / 2;
-    const rot = new THREE.Matrix4().makeRotationY(theta);
-    (kin.get(fam) || []).forEach((g0) => {
-      const p = g0.userData.pivotWorld
-        || new THREE.Vector3().setFromMatrixPosition(g0.userData.base);
-      g0.matrix.copy(new THREE.Matrix4()
-        .makeTranslation(p.x, p.y, p.z).multiply(rot)
-        .multiply(new THREE.Matrix4().makeTranslation(-p.x, -p.y, -p.z))
-        .multiply(g0.userData.base));
-      g0.updateMatrixWorld(true);
+  /* Degrees about the board normal (CCW from the component side, the
+   * controller's convention), held per family row and per instance
+   * correction; the preview composes family first, then the instance row. */
+  const familyDeg = new Map();     // family -> {deg, pivot}
+  const instDeg = new Map();       // g0 group -> {deg, pivot}
+
+  const pivotAt = (g0, pivot) => ((pivot === 'pads' && g0.userData.pivotWorld)
+    ? g0.userData.pivotWorld
+    : new THREE.Vector3().setFromMatrixPosition(g0.userData.base));
+
+  const rotMat = (g0, deg, pivot) => {
+    const p = pivotAt(g0, pivot);
+    return new THREE.Matrix4()
+      .makeTranslation(p.x, p.y, p.z)
+      .multiply(new THREE.Matrix4().makeRotationY(deg * Math.PI / 180))
+      .multiply(new THREE.Matrix4().makeTranslation(-p.x, -p.y, -p.z));
+  };
+
+  /* effective rows first reset the preview to the placed model, then apply
+   * family rows (every instance of the family) and instance corrections;
+   * world = R_instance ∘ R_family ∘ base (family first, then correction). */
+  const applyRotations = (rows) => {
+    familyDeg.clear();
+    instDeg.clear();
+    (rows || []).forEach((r) => {
+      if (!r || !['family', 'instance'].includes(r.scope)
+          || typeof r.item !== 'string' || !Number.isFinite(r.angle)) return;
+      let deg = ((Number(r.angle) + 180) % 360 + 360) % 360 - 180;
+      if (!deg) return;
+      const pivot = r.pivot === 'footprint' ? 'footprint' : 'pads';
+      if (r.scope === 'family') {
+        if (kin.has(r.item)) familyDeg.set(r.item, {deg, pivot});
+      } else if (bodiesGroup) {
+        bodiesGroup.children.forEach((g0) => {
+          if (g0.name === r.item) instDeg.set(g0, {deg, pivot});
+        });
+      }
     });
-    if (selected && selected.userData.family === fam) helper.box.setFromObject(selected);
+    applyPreviews();
   };
 
-  const editPayload = () => {
-    const rotations = {};
-    [...familySteps.entries()].sort().forEach(([f, k]) => { if (k) rotations[f] = k; });
-    const kinds = {};
-    kin.forEach((list, f) => { kinds[f] = list.map((g0) => g0.name); });
-    return {
-      schema_version: 1,
-      step: 'one unit = 90 degrees about the board normal (GLB +Y), CCW as seen from the top face',
-      model_sha256: modelSha(),
-      rotations: rotations,
-      instances_by_family: kinds,
-      note: 'apply by composing each family\'s model-map rotate triple, then rebuild the GLB '
-            + '(y-negation law in the file format applies); measure the result against rendered pixels',
-    };
-  };
-
-  const refreshDownload = () => {
-    if (editLink.getAttribute('href')) {
-      URL.revokeObjectURL(editLink.getAttribute('href'));
-      editLink.setAttribute('href', '');
+  const applyPreviews = () => {
+    if (bodiesGroup) {
+      bodiesGroup.children.forEach((g0) => {
+        const fam = g0.userData.family;
+        const frow = fam ? familyDeg.get(fam) : null;
+        const irow = instDeg.get(g0);
+        g0.matrix.copy(g0.userData.base);
+        if (frow) g0.matrix.premultiply(rotMat(g0, frow.deg, frow.pivot));
+        if (irow) g0.matrix.premultiply(rotMat(g0, irow.deg, irow.pivot));
+        g0.updateMatrixWorld(true);
+      });
     }
-    if (![...familySteps.values()].some((k) => k)) return;
-    editLink.setAttribute('href', URL.createObjectURL(
-      new Blob([JSON.stringify(editPayload(), null, 2)], {type: 'application/json'})));
-  };
-
-  /* Read-back without paperwork: the preview posts itself to the review
-   * server (same origin, loopback), so the applying round reads the
-   * posted file instead of asking for a download.  Failure is not fatal:
-   * the download link stays as the offline path. */
-  const postRotations = () => {
-    if (![...familySteps.values()].some((k) => k)) return;
-    const body = JSON.stringify(editPayload());
-    fetch(new URL('/api/rotations', window.location.origin).href,
-      {method: 'POST', headers: {'Content-Type': 'application/json'}, body})
-      .then((r) => {
-        if (r.ok) {
-          postedOk = true; editServerNote = '';
-        } else {
-          postedOk = false;
-          r.text().then((t) => { editServerNote = ': ' + t.slice(0, 80); });
-        }
-        reportRotations();
-      })
-      .catch(() => { postedOk = false; editServerNote = ''; reportRotations(); });
-  };
-  let postedOk = null;        // null: not tried; true: server has it; false: offline
-  let editServerNote = '';
-
-  const reportRotations = () => {
-    const parts = [];
-    [...familySteps.entries()].sort().forEach(([f, k]) => {
-      if (k) parts.push(f + ' ' + (k * 90) + '° (' + ((kin.get(f) || []).length)
-        + ' instance' + (((kin.get(f) || []).length) === 1 ? '' : 's') + ')');
-    });
-    if (!parts.length) {
-      tell('Click a component to select it; press R to turn it and every instance '
-           + 'of the same 3D model by 90° about the board normal. Esc deselects.');
-      return;
-    }
-    refreshDownload();
-    const state = postedOk === true ? ' — sent to the review server'
-      : postedOk === false ? ' (review server unreachable' + editServerNote
-        + ' — use the download link)' : ' — sending to the review server…';
-    tell('Rotation edits (preview, not applied): ' + parts.join(', ') + state + '.');
+    if (selected) helper.box.setFromObject(selected);
   };
 
   const setSelection = (g0) => {
     selected = g0;
     if (!g0) {
       helper.visible = false;
-      reportRotations();
+      window.dispatchEvent(new Event('board3d-selection-changed'));
       return;
     }
     helper.box.setFromObject(g0);
     helper.visible = true;
-    const fam = g0.userData.family;
-    const list = fam && kin.get(fam);
-    tell('Selected ' + g0.name + (list
-      ? ' (family ' + fam + ', ' + list.length + ' instance' + (list.length === 1 ? '' : 's')
-        + ' — R turns them all)' : ' (no family map bound: R previews on this instance only)'));
+    window.dispatchEvent(new Event('board3d-selection-changed'));
   };
 
+  /* The 2D review drives the 3D highlight (and the reverse: a canvas pick
+   * reports back as board3d-picked).  With exactly one selection the
+   * rotation card targets it; several references highlight their union. */
+  const selectRefs = (refs, focus = false, side = null) => {
+    const list = (refs || [])
+      .map((ref) => (bodiesGroup
+        ? bodiesGroup.children.find((g0) => g0.name === ref) : null))
+      .filter(Boolean);
+    if (!list.length) {
+      setSelection(null);
+      return;
+    }
+    const box = new THREE.Box3();
+    list.forEach((g0) => box.expandByObject(g0));
+    helper.box.copy(box);
+    helper.visible = true;
+    selected = list.length === 1 ? list[0] : null;
+    window.dispatchEvent(new Event('board3d-selection-changed'));
+    if (focus && box) {
+      const c = box.getCenter(new THREE.Vector3());
+      controls.target.copy(c);
+    }
+  };
+
+  /* X-ray: display-only transparency of the board's surfaces so the inside
+   * of the board (pads, holes, masked copper) reads from outside.  Board
+   * buckets may share one material object, so the state is restored from a
+   * saved per-material snapshot, and bodies are left opaque. */
+  const xraySaved = [];
+  const setXray = (enabled, opacity) => {
+    board3D.xray.enabled = !!enabled;
+    board3D.xray.opacity = Math.max(0, Math.min(1, Number(opacity) || 0));
+    if (enabled) {
+      if (!xraySaved.length) {
+        const seen = new Set();
+        boardGroupList.forEach((m) => {
+          if (seen.has(m.material.uuid)) return;
+          seen.add(m.material.uuid);
+          xraySaved.push({material: m.material, transparent: m.material.transparent,
+                          opacity: m.material.opacity, depthWrite: m.material.depthWrite});
+        });
+      }
+      xraySaved.forEach((s) => {
+        s.material.transparent = true;
+        s.material.opacity = board3D.xray.opacity;
+        s.material.depthWrite = false;
+      });
+    } else {
+      xraySaved.forEach((s) => {
+        s.material.transparent = s.transparent;
+        s.material.opacity = s.opacity;
+        s.material.depthWrite = s.depthWrite;
+      });
+    }
+    window.dispatchEvent(new Event('board3d-xray-changed'));
+  };
+
+  /* Pre-bind fallback: the adopted controller replaces it on board3d-ready. */
   const rotateSelected = () => {
     if (!selected) return;
     const fam = selected.userData.family;
-    if (!fam || !kin.has(fam)) {
-      setSelection(selected);            // already tells the user why nothing propagates
-      return;
-    }
-    familySteps.set(fam, (familySteps.get(fam) || 0) + 1);
-    applyFamily(fam);
-    refreshDownload();
-    reportRotations();
-    saveSteps();
-    postRotations();
+    if (!fam || !kin.has(fam)) { setSelection(selected); return; }
+    const row = familyDeg.get(fam);
+    familyDeg.set(fam, {deg: normalise180((row?.deg || 0) + 90), pivot: row ? row.pivot : 'pads'});
+    applyPreviews();
   };
-
-  /* Per-viewer preview persistence: the durable copy is the rotation JSON
-   * round-tripped into model-map.json; this only keeps a lost tab from
-   * losing unsent edits.  Wrapped: storage can be unavailable (private
-   * window, cleared site data) and the display must not depend on it. */
-  const stepsKey = () => 'views3d-rot-' + ((modelSha() || 'unknown').slice(0, 16));
-  const saveSteps = () => {
-    try {
-      const steps = {};
-      familySteps.forEach((k, f) => { if (k) steps[f] = k; });
-      localStorage.setItem(stepsKey(), JSON.stringify(steps));
-    } catch (e) { /* preview-only state */ }
-  };
-  const loadSteps = () => {
-    try {
-      const raw = JSON.parse(localStorage.getItem(stepsKey()) || 'null');
-      if (raw && typeof raw === 'object') Object.entries(raw).forEach(([f, k]) => {
-        if (Number.isInteger(k) && k && kin.has(f)) familySteps.set(f, k);
-      });
-      familySteps.forEach((k, f) => { if (k) applyFamily(f); });
-    } catch (e) { /* preview-only state */ }
-  };
+  const normalise180 = (deg) => ((deg + 180) % 360 + 360) % 360 - 180;
 
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
@@ -739,14 +751,9 @@
   const helper = new THREE.Box3Helper(new THREE.Box3(), 0xffd479);
   helper.visible = false;
   scene.add(helper);
-  window.addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.altKey || e.metaKey) return;
-    if (e.key === 'Escape') { setSelection(null); return; }
-    if (e.key !== 'r' && e.key !== 'R') return;
-    const tag = document.activeElement ? document.activeElement.tagName : '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    rotateSelected();
-  });
+  /* the adopted controller owns R/Escape (in 3D mode); the viewer answers
+   * its clear-selection event and reports picks back to the 2D review. */
+  window.addEventListener('board3d-clear-selection', () => setSelection(null));
   let downXY = null;
   renderer.domElement.addEventListener('pointerdown', (e) => { downXY = [e.clientX, e.clientY]; });
   renderer.domElement.addEventListener('pointerup', (e) => {
@@ -763,9 +770,48 @@
     let g0 = hit && hit.object ? hit.object.parent : null;
     if (g0 && g0.name === 'board') g0 = null;    // board layers are not selectable
     setSelection(g0);
+    if (g0) dispatchEvent(new CustomEvent('board3d-picked', {detail: {reference: g0.name, fit: false}}));
   });
 
-  new THREE.GLTFLoader().load(host.dataset.model, (gltf) => {
+  // One shared download with low fetch priority (adopted loader): the model
+  // loads in the background while the page paints and never re-fetches.
+  const shared = typeof createBoard3DLoader === 'function'
+    ? createBoard3DLoader(host.dataset.model, {}) : null;
+  const fetchModel = (ok, fail, progress) => {
+    if (shared) {
+      shared.load().then((buffer) => {
+        loadState('3D model downloaded — building the scene…');
+        // parse() is synchronous; yield once so the status paints first.
+        requestAnimationFrame(() => {
+          try {
+            new THREE.GLTFLoader().parse(buffer, '', ok, fail);
+          } catch (err) {
+            fail(err);
+          }
+        });
+      }).catch((err) => fail(err));
+      // surface the background fetch progress through the loader's state
+      let active = true;
+      const poll = setInterval(() => {
+        if (!active) return clearInterval(poll);
+        const s = shared.state();
+        if (s.phase === 'error') {
+          active = false;
+          return;
+        }
+        if (s.phase === 'loading' && s.total) {
+          const pct = Math.round((s.loaded / s.total) * 100);
+          loadState('Loading 3D model (background)… ' + pct + '% ('
+            + (s.loaded / 1048576).toFixed(1) + ' of '
+            + (s.total / 1048576).toFixed(1) + ' MB)');
+        }
+      }, 400);
+      setTimeout(() => clearInterval(poll), 120000);
+      return;
+    }
+    new THREE.GLTFLoader().load(host.dataset.model, ok, progress, fail);
+  };
+  fetchModel((gltf) => {
     loadState('3D model downloaded — building the scene…');
     // yield once so the status paints before the synchronous merge pass
     requestAnimationFrame(() => {
@@ -777,20 +823,11 @@
         loadState('3D model could not be built: ' + ((err && err.message) || err));
       }
     });
-  }, (xhr) => {
-    if (xhr.total) {
-      const pct = Math.round((xhr.loaded / xhr.total) * 100);
-      loadState('Loading 3D model… ' + pct + '% ('
-        + (xhr.loaded / 1048576).toFixed(1) + ' of '
-        + (xhr.total / 1048576).toFixed(1) + ' MB)');
-    } else {
-      loadState('Loading 3D model… ' + (xhr.loaded / 1048576).toFixed(1) + ' MB');
-    }
   }, (err) => {
     loadState('');
     note('the model could not be fetched (' + ((err && err.message) || 'network') +
       '). Open this page through the review server, or download the GLB link above.');
-  });
+  }, null);
 
   const resize = () => {
     const w = canvasHost.clientWidth, h = canvasHost.clientHeight;

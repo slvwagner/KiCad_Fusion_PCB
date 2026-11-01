@@ -1483,3 +1483,85 @@ PYTHONPATH=src python -m unittest tests.test_pours
 # engine re-check on a converted board: kicad-cli pcb drc json ->
 #   unconnected_items == 0 wherever a pour covers the pad
 ```
+
+## A whole-line template marker must never sit inside a `<script>` element
+
+The review template's build is marker substitution on whole lines. Placing a
+marker *inside* an existing `<script>...</script>` — `PREP_MARKER` initially
+lived on the tail line of the page's final inline script — is not a
+substitution convenience but a parser-breaking position: the injected block
+carries its own `</script>` terminators, so the browser closes the outer
+script element at the injection's first terminator instead of the template's,
+and the rest of the injected markup and script text lands outside the script
+context with an `Unexpected token '<'` — or worse, no error where the leftover
+text happens to be inert markup. The consequence measured on the prepared
+page: the preparation blob, the renderer module and the review header all
+failed to exist, while the syntax checker over *extracted* script bodies could
+not show which block would break because the extraction regex itself split at
+the same wrong terminator.
+
+The rule: a marker whose replacement contains `</script>` (the preparation,
+the GLB loader, any JSON blob) is replaced as a whole *markup* line, never as
+a fragment inside a script element. Every marker substitution is then
+verified both ways — nothing left in, and the substituted page's inline
+scripts re-checked as the browser sees them, `<script type="application/json">`
+blocks excluded. That re-check is what converts "the page loads" into a
+contract, and it is cheap:
+
+```bash
+# extract inline scripts from the built page (skip application/json blocks)
+# and node --check each one; any SyntaxError is a template defect
+```
+
+Companion laws learned in the same adoption, both measured on the serving
+browser, not in a DOM parser:
+
+- **Adoption failure is one crash deep.** `board_viewer.js` builds the pour
+  net list into `#pour-nets`; when the page markup lacks that element the
+  script throws and, being in the same script block as the workspace
+  modules, `display_controls` never runs — the page loses sidebar, layout and
+  face controls with no browser-visible reason beyond a console exception.
+  A DOM-id contract must be checked element by element; a missing optional
+  element is a page defect, not a module bug.
+- **The workspace grid's `display:grid` is page CSS, not module CSS.**
+  `display_controls.css` only sets `grid-template-columns` on
+  `main.board-review-layout`; the sibling's board page carries the base
+  `main{display:grid}` in its own stylesheet, so an adoption that copies the
+  module but not the page rule renders the sidebar full-width above the
+  board. Keep the base rule weaker than the module's (element/`body>main`
+  selectors, never an id) so the adopted templates win.
+
+## The model-rotation save surface repairs on the review server, revision bound
+
+The sibling's rotation card saves each corrected model target as a durable
+row on the review server, not as a file the reviewer ferries: `GET
+/api/model-rotations?model=<sha>` returns `{board_sha256, model_sha256,
+rotations: [{scope, item, angle, pivot, revision}], csrf_token}` and `POST
+/api/model-rotations` writes one row per `(scope, item)` with
+`expected_revision` — a stale expectation is a 409, never a silent overwrite,
+and a save made against another model's bytes or another board revision is
+refused (binding stands in for CSRF where the token cannot). The rows bind to
+the currently served GLB by sha: a rebuild that changes the model starts its
+corrections over, because a correction made against old model bytes says
+nothing about the new ones. Implemented on this platform's review server
+(`review/server.py`), stored per model under `review/model-rotations-*.json`
+with an append-only log.
+
+Two adoption traps measured on the served page while wiring it:
+
+- `window.board3D.selectedRefs` is an **array property** in the sibling
+  contract. Exposing it as a function from the adoptee's viewer reads
+  `refs.length` as the function's ARITY (0) and silently disables the whole
+  rotation card — no exception, just a dead form. The fix is a getter.
+- The card's controller and the 2D findings modules share top-level
+  bindings across separate `<script>` tags (script-level
+  `let`/`const`/function declarations are a shared global lexical scope), so
+  the 3D module can wrap `paintSelection`/`choose`/`focusFinding` — but only
+  because those are declared replacable (`let`/function); a `const` wrapper
+  target is a silent parse-order defect.
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_review_server tests.test_review_views3d
+# end-to-end on the served page: select one instance -> +90 -> 'Saved to the
+# review database' -> Reload saved -> the row comes back (C DP probe)
+```

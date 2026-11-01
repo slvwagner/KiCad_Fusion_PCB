@@ -1,7 +1,8 @@
-/* Ported display-controls styles (vendor/PROVENANCE.md). */
+/* Adopted from the sibling review implementation (same page platform, same DOM
+   id contract); source and deltas are recorded in vendor/PROVENANCE.md. */
 
-main.board-review-layout,#board-main.board-review-layout{display:grid;grid-template-columns:210px minmax(0,1fr) 320px;gap:12px;align-items:start}
-main.board-review-layout.display-controls-hidden,#board-main.board-review-layout.display-controls-hidden{grid-template-columns:minmax(0,1fr) 320px}
+main.board-review-layout{grid-template-columns:210px minmax(0,1fr) 320px;gap:12px;align-items:start}
+main.board-review-layout.display-controls-hidden{grid-template-columns:minmax(0,1fr) 320px}
 #display-sidebar{position:sticky;top:8px;max-height:calc(100vh - 16px);overflow:auto;min-width:0;border:1px solid var(--line);border-radius:7px;background:var(--surface);padding:10px;font-size:13px}
 #display-sidebar[hidden],#display-sidebar [hidden]{display:none!important}
 #display-sidebar h2{font-size:15px;margin:0 0 10px}#display-sidebar fieldset{display:block;min-width:0;margin:0 0 12px;padding:8px;border:1px solid var(--line);border-radius:5px}
@@ -20,9 +21,9 @@ main.board-review-layout.display-controls-hidden,#board-main.board-review-layout
 #board-face-controls input[type=range]{width:90px;min-width:60px}#board-face-controls button{padding:5px 8px;font-size:12px}#board-face-controls #display-toggle{margin-right:auto}
 #board-column .finding-annotation-caption{top:var(--board-controls-bottom,62px);max-width:min(480px,calc(100% - 16px))}
 #artwork-notes{margin:6px 0;font-size:13px}#artwork-notes summary{cursor:pointer}#artwork-notes .note{font-size:13px}
-@media(max-width:1250px) and (min-width:1051px){main.board-review-layout,#board-main.board-review-layout{grid-template-columns:190px minmax(0,1fr) 290px}main.board-review-layout.display-controls-hidden,#board-main.board-review-layout.display-controls-hidden{grid-template-columns:minmax(0,1fr) 290px}}
-@media(max-width:1050px){main.board-review-layout,main.board-review-layout.display-controls-hidden,#board-main.board-review-layout{display:block}#display-sidebar{position:static;max-height:65vh;margin-bottom:10px}#board-column{position:static}#board-column #board{height:75vh;min-height:380px}#finding-panel{margin-top:12px}}
-@media print{#display-sidebar,#board-face-controls,#artwork-notes{display:none}main.board-review-layout,#board-main.board-review-layout{display:block}#board-column{position:static}}
+@media(max-width:1250px) and (min-width:1051px){main.board-review-layout{grid-template-columns:190px minmax(0,1fr) 290px}main.board-review-layout.display-controls-hidden{grid-template-columns:minmax(0,1fr) 290px}}
+@media(max-width:1050px){main.board-review-layout,main.board-review-layout.display-controls-hidden{display:block}#display-sidebar{position:static;max-height:65vh;margin-bottom:10px}#board-column{position:static}#board-column #board{height:75vh;min-height:380px}#finding-panel{margin-top:12px}}
+@media print{#display-sidebar,#board-face-controls,#artwork-notes{display:none}main.board-review-layout{display:block}#board-column{position:static}}
 
 #display-sidebar .display-option{border:1px solid var(--line);padding:6px 8px;user-select:none}
 #display-sidebar .display-option[aria-selected=true]{background:#285653;border-color:#74d0ce;color:#f0ffff;box-shadow:inset 3px 0 #74d0ce}
@@ -30,3 +31,31 @@ main.board-review-layout.display-controls-hidden,#board-main.board-review-layout
 #display-sidebar .display-option-list:focus .is-active{outline:1px dashed #e1faf5;outline-offset:-4px}
 #display-sidebar .display-selection-help,#display-sidebar .display-list-status{font-size:11px;color:var(--muted);line-height:1.5;margin:5px 0}
 #display-sidebar #display-multiselect{margin-bottom:10px}#display-sidebar #display-multiselect[aria-pressed=true]{background:#285653;color:#f0ffff;border-color:#74d0ce}
+
+#display-sidebar .display-card{border:1px solid var(--line);border-radius:6px;margin:10px 0;min-width:0}#display-sidebar .display-card>summary{cursor:pointer;padding:9px 8px;font-weight:650;font-size:13px}#display-sidebar .display-card>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}#display-sidebar .display-card-count{float:right;font-weight:400;font-size:11px;color:var(--muted);margin-left:8px}#display-sidebar .display-card>fieldset{border:0;margin:0;padding:8px}
+
+/* Two accessible drag dividers; retain a usable board canvas at narrow widths. */
+@media(min-width:1051px){
+ main.board-review-layout{grid-template-columns:var(--review-left-width,210px) 12px minmax(320px,1fr) 12px var(--review-right-width,320px);column-gap:0;row-gap:12px}
+ main.board-review-layout>#display-sidebar{grid-column:1;grid-row:1}
+ main.board-review-layout>#review-resize-left{grid-column:2;grid-row:1}
+ main.board-review-layout>#board-column{grid-column:3;grid-row:1}
+ main.board-review-layout>#review-resize-right{grid-column:4;grid-row:1}
+ main.board-review-layout>.review-sidebar{grid-column:5;grid-row:1}
+ main.board-review-layout.display-controls-hidden{grid-template-columns:minmax(320px,1fr) 12px var(--review-right-width,320px)}
+ main.board-review-layout.display-controls-hidden>#review-resize-left{display:none}
+ main.board-review-layout.display-controls-hidden>#board-column{grid-column:1}
+ main.board-review-layout.display-controls-hidden>#review-resize-right{grid-column:2}
+ main.board-review-layout.display-controls-hidden>.review-sidebar{grid-column:3}
+ .review-resizer{display:flex;justify-content:center;align-self:stretch;cursor:col-resize;touch-action:none;user-select:none;outline:none;min-height:100%;border-radius:4px}
+ .review-resizer::before{content:"";width:2px;background:var(--line);transition:background .12s}
+ .review-resizer:hover::before,.review-resizer:focus-visible::before,.resizing-sidebar .review-resizer::before{background:#80d9ca;width:3px}
+ .review-resizer:focus-visible{box-shadow:inset 0 0 0 1px #80d9ca}
+ .resizing-sidebar,.resizing-sidebar *{cursor:col-resize!important;user-select:none!important}
+}
+@media(max-width:1050px){.review-resizer{display:none}}
+@media print{.review-resizer{display:none!important}}
+
+/* Long component names must neither collapse rows nor wrap around count badges. */
+#display-sidebar .display-option-list .display-option{flex-shrink:0}
+#display-sidebar .display-card>summary::after{content:"";display:block;clear:both}

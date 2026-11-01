@@ -1,29 +1,17 @@
-/* Check the currently served review before downloading immutable artifacts.
-   Ported from the predecessor repository's download guard (vendor/PROVENANCE.md);
-   the service name is injected by the page (window.REVIEW_SERVICE) instead of
-   being a fixed project string. */
+/* Adopted from the sibling review implementation (same page platform, same DOM
+   id contract); source and deltas are recorded in vendor/PROVENANCE.md. */
+/* Check the currently served review before downloading immutable artifacts. */
 (()=>{
  if(!/^https?:$/.test(location.protocol))return;
  const notice=document.createElement('aside');notice.id='review-download-status';notice.hidden=true;notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
- const message=document.createElement('span'),latest=document.createElement('a');latest.id='open-current-review';latest.href='/';latest.textContent='Open current review';latest.target='_top';
- /* The recovery link must not reuse a cached answer for '/' itself: one stale
-    entry (e.g. left by a plain file server that once served a 200 at '/')
-    turns the recovery into a loop -- the click resolves locally, the guard
-    re-evaluates the same address, claims superseded again.  A fresh query
-    string is a distinct URL, so the navigation always reaches the server,
-    and the server's 302 carries the browser to the published current review.
-    Measured 2026-10-31 (probe_superseded.mjs). */
- const openCurrent=()=>{location.href='/?open='+(Date.now()&0x7fffffff);};
- latest.addEventListener('click',event=>{if(!event.defaultPrevented){event.preventDefault();openCurrent();}});
- notice.append(message,document.createTextNode(' '),latest);document.body.prepend(notice);
+ const message=document.createElement('span'),latest=document.createElement('a');latest.id='open-current-review';latest.href='/';latest.textContent='Open current review';latest.target='_top';notice.append(message,document.createTextNode(' '),latest);document.body.prepend(notice);
  let busy=false,allow=null;
  function show(text,state){notice.hidden=false;message.textContent=text;notice.dataset.state=state;}
  async function current(){
   try{
    const response=await fetch('/health',{cache:'no-store',signal:AbortSignal.timeout(4000)});
    if(!response.ok)throw Error('Server unavailable');const health=await response.json();
-   if(window.REVIEW_SERVICE&&health.service!==window.REVIEW_SERVICE)throw Error('Server needs updating');
-   if(health.download_contract_version!==1||!Array.isArray(health.review_pages))throw Error('Server needs updating');
+   if(health.service!=='review-server'||health.download_contract_version!==1||!Array.isArray(health.review_pages))throw Error('Server needs updating');
    if(!health.review_pages.includes(decodeURIComponent(location.pathname).replace(/^\//,''))){show('A newer review is available. Downloads from this older page are disabled.','superseded');return false;}
    if(notice.dataset.state==='superseded'||notice.dataset.state==='offline')notice.hidden=true;
    return health;

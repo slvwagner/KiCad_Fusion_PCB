@@ -56,14 +56,17 @@ class Views3dTests(BuildTests):
         self.add_views(src, [], model=b'glb-bytes')
         result = build_mod.build(self.root, 'review-source.json')
         page = (self.root / result['preparation'] / 'review.html').read_text(encoding='utf-8')
-        self.assertIn('id="views3d-live" data-model="../../in/board3d.glb"', page)
+        self.assertIn('<section id="views3d-live" hidden data-model="../../in/board3d.glb"', page)
         self.assertIn('<a download href="../../in/board3d.glb"', page)
         self.assertIn('data-sha256="' + build_mod.sha(self.root / 'in/board3d.glb') + '"', page)
-        # The viewer runtime is inlined (three.js UMD + loader + controls + mount).
+        # The viewer runtime is inlined (three.js UMD + loader + viewer +
+        # adopted controller modules).  The rotation card rides the model
+        # section; the row set the card's controller reads rides with it.
         self.assertIn('THREE.GLTFLoader', page)
         self.assertIn('THREE.OrbitControls', page)
-        # The bodies toggle rides the live button row; dusk is the standing light.
-        self.assertIn('data-v3dshow="bodies"', page)
+        for probe in ('id="board3d-rotation"', 'id="board3d-rotation-scope"',
+                      'id="board3d-rotate-plus"', 'window.BOARD3D_DATA='):
+            self.assertIn(probe, page)
         self.assertIn("applyLight('dusk')", page)
         self.assertIn("mergeStatic(gltf.scene)", page)
         build_mod.verify_delivery(self.root, json.loads(self.pointer_path().read_bytes()))
@@ -130,17 +133,22 @@ class Views3dTests(BuildTests):
         self.add_views(src, [], model=None)
         result = build_mod.build(self.root, 'review-source.json')
         page = (self.root / result['preparation'] / 'review.html').read_text(encoding='utf-8')
-        self.assertIn('id="views3d-view" hidden', page)
+        # The live viewer is bound evidence: without a model no section, no
+        # runtime, no rotation card and no row set are emitted at all (the
+        # mode bar lives inside the adopted controller, which is absent too).
         self.assertNotIn('id="views3d-live"', page)
         self.assertNotIn('THREE.GLTFLoader', page)
+        self.assertNotIn('window.BOARD3D_DATA=', page)
+        self.assertNotIn('id="board3d-rotation"', page)
         self.assertNotIn('data-v3d', page)
 
     def test_page_untouched_without_views3d_role(self):
         self.make_source()
         result = build_mod.build(self.root, 'review-source.json')
         page = (self.root / result['preparation'] / 'review.html').read_text(encoding='utf-8')
-        self.assertIn('id="views3d-view" hidden', page)
-        self.assertNotIn('data-v3d=', page)
+        self.assertNotIn('id="views3d-live"', page)
+        self.assertNotIn('window.BOARD3D_DATA=', page)
+        self.assertNotIn('data-v3d', page)
 
     def test_model_for_another_board_is_rejected(self):
         src = self.make_source()

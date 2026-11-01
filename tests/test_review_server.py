@@ -267,5 +267,130 @@ class RotationsApiTests(unittest.TestCase):
         self.assertEqual(self.get('/health')[0], 200)  # GET routes untouched
 
 
+class ModelRotationsApiTests(unittest.TestCase):
+    """The adopted rotation card's saving surface: one durable row per
+    (scope, item) keyed to the served model and bound to the review's board
+    download, revision-checked against concurrent reviewers, GET returning
+    the saved rows and the CSRF token their POST uses."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.glb = self.root / 'review' / 'board3d.glb'
+        self.glb.parent.mkdir(parents=True)
+        self.glb.write_bytes(b'GLB-synthetic')
+        self.sha = hashlib.sha256(self.glb.read_bytes()).hexdigest()
+        self.board = self.root / 'in' / 'board-design.kicad_pcb'
+        self.board.parent.mkdir(parents=True)
+        self.board.write_bytes(b'board-bytes')
+        self.board_sha = hashlib.sha256(self.board.read_bytes()).hexdigest()
+        self.page = self.root / 'review.html'
+        self.page.write_text('<a download href="review/board3d.glb">model</a>\n'
+                             '<a download href="in/board-design.kicad_pcb">board</a>')
+        self.server = make_server(ReviewFiles(self.root, self.page), 0, TaskStore(self.root / 'tasks.sqlite3'))
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.base = 'http://127.0.0.1:' + str(self.server.server_port)
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+        self.temp.cleanup()
+
+    def get(self, suffix=''):
+        try:
+            with urllib.request.urlopen(self.base + '/api/model-rotations' + suffix) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def post(self, data, token=''):
+        req = urllib.request.Request(self.base + '/api/model-rotations',
+            data=json.dumps(data).encode(),
+            headers={'Content-Type': 'application/json', 'Origin': self.base,
+                     'X-Review-Token': token})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def row(self, **kw):
+        data = {'scope': kw.get('scope', 'family'),
+                'item': kw.get('item', 'ELCO_AXIAL_D6.3_12.8'),
+                'angle': kw.get('angle', 90), 'pivot': kw.get('pivot', 'pads'),
+                'expected_revision': kw.get('expected_revision', 0),
+                'board_sha256': self.board_sha, 'model_sha256': self.sha}
+        data.update({k: v for k, v in kw.items() if k not in
+                     ('scope', 'item', 'angle', 'pivot', 'expected_revision')})
+        return data
+
+    def test_get_requires_the_served_model(self):
+        self.assertEqual(self.get('?model=' + 'a' * 64)[0], 404)
+        self.assertEqual(self.get('?model=')[0], 400)
+        code, payload = self.get('?model=' + self.sha)
+        self.assertEqual(code, 200)
+        self.assertEqual(payload['rotations'], [])
+        self.assertEqual(payload['board_sha256'], self.board_sha)
+        self.assertEqual(payload['model_sha256'], self.sha)
+        self.assertTrue(payload['csrf_token'])
+
+    def test_post_requires_token(self):
+        code, body = self.post(self.row())
+        self.assertEqual(code, 403)
+        code, _ = self.post(self.row(), 'wrong')
+        self.assertEqual(code, 403)
+        code, _ = self.get('?model=' + self.sha)
+        self.assertEqual(code, 200)
+
+    def test_round_trip_revision_and_conflict(self):
+        code, payload = self.get('?model=' + self.sha)
+        token = payload['csrf_token']
+        code, back = self.post(self.row(), token)
+        self.assertEqual(code, 200)
+        self.assertEqual(len(back['rotations']), 1)
+        self.assertEqual(back['rotations'][0]['revision'], 1)
+        self.assertEqual(back['rotations'][0]['angle'], 90.0)
+        # stale revision is a conflict, never a silent overwrite
+        code, body = self.post(self.row(expected_revision=0), token)
+        self.assertEqual(code, 409)
+        # fresh revision advances; deleting (angle 0) drops the row
+        code, back = self.post(self.row(expected_revision=1), token)
+        self.assertEqual(back['rotations'][0]['revision'], 2)
+        code, back = self.post(self.row(expected_revision=2, angle=120), token)
+        self.assertEqual(back['rotations'][0]['angle'], 120.0)
+        # angle normalised to (-180, 180]
+        code, back = self.post(self.row(expected_revision=3, angle=270), token)
+        self.assertEqual(back['rotations'][0]['angle'], -90.0)
+        stored_path = self.root / 'review' / ('model-rotations-' + self.sha[:16] + '.json')
+        self.assertTrue(stored_path.is_file())
+        log = stored_path.with_suffix('.json.log')
+        self.assertTrue(log.is_file())
+
+    def test_other_board_revision_refused_and_no_binding_no_save(self):
+        code, payload = self.get('?model=' + self.sha)
+        token = payload['csrf_token']
+        data = self.row(board_sha256='0' * 64)
+        code, body = self.post(data, token)
+        self.assertEqual(code, 409)
+        self.assertIn(b'another board revision', body)
+        bad = self.row()
+        bad.pop('board_sha256')
+        self.assertEqual(self.post(bad, token)[0], 400)
+
+    def test_row_validation_and_unknown_scope(self):
+        code, payload = self.get('?model=' + self.sha)
+        token = payload['csrf_token']
+        bad = self.row(scope='everything')
+        self.assertEqual(self.post(bad, token)[0], 400)
+        bad = self.row(pivot='rim')
+        self.assertEqual(self.post(bad, token)[0], 400)
+        bad = self.row(angle=720)
+        self.assertEqual(self.post(bad, token)[0], 400)
+        code, _ = self.get('?model=' + self.sha)
+        self.assertEqual(code, 200)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

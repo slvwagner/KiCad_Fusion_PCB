@@ -1,6 +1,6 @@
-/* Screen-space reference callouts for the active finding. Review-only, no CAD ink.
-   Contract port of the sibling labels module (vendor/PROVENANCE.md): unchanged
-   except the header note; requires the display module's globals and DOM ids. */
+/* Adopted from the sibling review implementation (same page platform, same DOM
+   id contract); source and deltas are recorded in vendor/PROVENANCE.md. */
+/* Screen-space reference callouts for the active finding. Review-only, no CAD ink. */
 (()=>{
     const stage=document.querySelector('.stage'),layer=document.createElement('div');
     layer.id='finding-annotations';layer.setAttribute('aria-live','polite');stage.append(layer);
@@ -68,7 +68,7 @@
         const placed=[],displayed=[],retained=new Set(),matrix=projection.getScreenCTM(),rows=selectedFindings.size?matchingFindings():[];
         // Keep relevant component hit areas accessible for hover/copy. This set
         // is independent of selection, so a first click cannot move its badge.
-        const protectedRefs=new Set(rows.filter(f=>onFindingFace(f,side)).flatMap(f=>f.references));
+        const protectedRefs=new Set(rows.filter(f=>onFindingFace(f,side)).flatMap(f=>detourReferences(f)));
         for(const c of DATA.components){
             if(!protectedRefs.has(c.reference))continue;
             const p=board.createSVGPoint();p.x=c.bounds[0];p.y=c.bounds[1];const a=p.matrixTransform(matrix);p.x=c.bounds[2];p.y=c.bounds[3];const b=p.matrixTransform(matrix);
@@ -145,16 +145,30 @@
         detail.textContent=selectedFindings.size>1?selectedFindings.size+' selected; labels identify the active group.':f.side==='top'?'Top side':'Bottom side';
         if(f.kind==='crowding')detail.textContent+=' · '+f.metrics.reference+' is the candidate; others are neighbours.';
         if($('finding-previous').checked&&f.previous)detail.textContent='Historical placement · '+detail.textContent;
-        if(f.side!==side)detail.textContent+=' · Active group is on the other side; use Zoom to finding.';
+        const routeContext=routeComponentContext(f);
+        if(routeContext){
+            const refs=detourReferences(f),shown=refs.slice(0,6).map(ref=>{
+                const face=routeContext.net_contacts.find(p=>p.reference===ref).component_side;
+                return ref+' ('+(face==='top'?'Top':'Bottom')+')';
+            });
+            detail.textContent='Connected: '+(shown.join(' · ')||'no component pads')+(refs.length>6?' · +'+(refs.length-6)+' more':'');
+            if(routeContext.net_contacts.some(p=>p.component_side!==side)&&(!$('xray').checked||Number($('opacity').value)<=0))detail.textContent+=' · Opposite-side parts hidden; enable X-ray or flip the board.';
+        }else if(f.side!==side)detail.textContent+=' · Active group is on the other side; use Zoom to finding.';
         caption.append(heading,detail);layer.append(caption);
-        if(f.side!==side)return;
+        if(!routeContext&&f.side!==side)return;
         const selectedGroup=$('finding-highlight');if(!selectedGroup)return;
         const targets=[];
-        for(const [i,ref] of f.references.entries()){
+        for(const [i,ref] of detourReferences(f).entries()){
             const node=[...selectedGroup.querySelectorAll('[data-finding-body]')].find(n=>n.dataset.findingBody===ref);
             if(!node)continue;
             const role=f.kind==='crowding'?(ref===f.metrics.reference?'candidate':'neighbour'):'component';
-            targets.push({ref,role,node,color:palette[i%palette.length],text:ref+(role==='candidate'?' · candidate':'')});
+            if(routeContext){
+                const pads=routeContext.net_contacts.filter(p=>p.reference===ref),face=node.dataset.componentSide;
+                const touching=pads.filter(p=>routeContext.section_contacts.includes(p.label));
+                targets.push({ref,role:'route-component',node,color:detourColors[i%detourColors.length],
+                    text:ref+' · '+(face==='top'?'Top':'Bottom'),
+                    subtext:touching.length?'Route pads: '+touching.map(p=>p.pad).join(', '):'Same net; beyond highlighted section'});
+            }else targets.push({ref,role,node,color:palette[i%palette.length],text:ref+(role==='candidate'?' · candidate':'')});
         }
         for(const item of selectedGroup.querySelectorAll('[data-finding-land]')){
             const ref=item.dataset.findingLand;targets.push({ref,role:'pad',node:item,color:'#80baff',text:ref+' · pad'});

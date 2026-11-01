@@ -14,7 +14,11 @@ from tests.test_review_boarddata import BOARD
 
 
 def ids_of(html):
-    found = re.findall(r'id="([^"]+)"', html)
+    # Element ids live in markup only; inside <script> blocks `id="..."` also
+    # matches JS template literals (e.g. tr[data-component-id="${CSS.escape(..)}"]),
+    # which are selectors, not ids -- strip script bodies before scanning.
+    markup = re.sub(r'<script\b.*?</script\s*>', '', html, flags=re.S | re.I)
+    found = re.findall(r'id="([^"]+)"', markup)
     return found, [i for i in found if found.count(i) > 1]
 
 
@@ -66,7 +70,8 @@ class PageBoardTests(BuildTests):
 
     def test_board_section_present_with_findings_merged(self):
         html = self.build_page(findings=True)
-        self.assertIn('D.board=', html)
+        self.assertIn('const HAS_DATA=', html)
+        self.assertIn("document.getElementById('board-view').hidden", html)
         data = re.search(r'const FINDING_REVIEW = (\{.*?\});\n', html, re.S).group(1)
         report = json.loads(data.replace('<\\/', '</'))
         self.assertEqual({f['id'] for f in report['findings']}, {'open-1', 'open-2'})

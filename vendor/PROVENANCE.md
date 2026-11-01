@@ -592,3 +592,57 @@ its shared geometry dependencies are **not self-contained** across checkouts —
 piecemeal file-lifting would inherit the same disease this repository's
 no-literals rules exist to cure. The shim-and-contract route above is the plan
 for that reason.
+
+## Sibling review-page platform adoption, 2026-11-01 (combined release page)
+
+The sibling (`wagniusMotion`, branch `planning/io-cost-reduction` working tree
+of 2026-11-01) published a combined board + release review page — their
+`board-review.html` (the board artwork page) merged with a release-checklist
+section by `hardware/tools/combined_review.py::merge`, plus a sticky review
+header. The user directed a full adoption: same layout, same modules, same
+functionality. Recorded against `D:\Projects\wagniusMotion` working tree on
+2026-11-01 (their template `hardware/tools/di16do8_release_review.html`
+hashes f152bd107ed3faf7 — the same source the release_review.html row above
+already pins).
+
+| source (wagniusMotion) | here | source sha256-16 | delta |
+| --- | --- | --- | --- |
+| `hardware/tools/board_display_controls.js` (9677c06e983b1f61, re-adopted current) | `review/assets/display_controls.js` (a7c6fc34b0cf5839) | 9677c06e983b1f61 | Header note only; supersedes the 2026-10-31 re-derivative that had lost the `searchList(layers,...)` call |
+| `hardware/tools/board_display_controls.css` (1513eed25da579101, re-adopted current) | `review/assets/display_controls.css` | 1513eed25da579101 | Header note; `main.board-review-layout` selectors as-is — the page supplies the base `main{display:grid}` rule the sibling carried in its board-page CSS |
+| `hardware/tools/board_sidebar_resize.js` (0b22293baab572e9) | `review/assets/resizers.js` (84d456fee647d297) | 0b22293baab572e9 | Header note; creates its own `#review-resize-left/right` separators — they must not exist in page markup |
+| `hardware/tools/routing_component_context.js` (b759cf978aa2eade) | `review/assets/route_lookup.js` (48f69dc798c30158) | b759cf978aa2eade | Header note + `typeof ROUTE_COMPONENT_CONTEXT!=='undefined'` guard (the blob is optional here) |
+| `hardware/tools/component_review_groups.js` (7ae5b4a95b81f3c2) | `review/assets/grouping.js` (a47771d1cf4fbd96) | 7ae5b4a95b81f3c2 | Header note only |
+| `hardware/tools/board_finding_labels.js` (658d63092b75b1c5) | `review/assets/findings_labels.js` (887cdcb9ce9a0ce8) | 658d63092b75b1c5 | Header note only |
+| `hardware/tools/board_findings.js` (498d9402475763ee, current) | `review/assets/findings_display.js` (ea0328efc54f6bcb) | 498d9402475763ee | Null-tolerance guards: `FINDING_REVIEW=null` must not throw (an unguarded `findingRows`/`counts`/summary deref kills every later module on the page — measured on a preparation where no findings report is bound) |
+| `hardware/tools/board_findings.css` (ef30a6675a6029d4) | `review/assets/findings_display.css` | ef30a6675a6029d4 | as pinned 2026-10-31 |
+| `hardware/tools/review_download_guard.js` (957e800be22adb9d) | `review/assets/download_guard.js` (0d5e8e0a1c71bac7) | 957e800be22adb9d | Service name in the `/health` check: `review-server` (this platform), replacing the sibling's own server name; the nonce-recovery row above still applies |
+| `hardware/tools/review_header.js` (c08ad855b7b7f116) | `review/assets/review_header.js` (c08ad855b7b7f116) | c08ad855b7b7f116 | Verbatim — hashes equal |
+| `hardware/tools/review_header.css` (52d13144df8dfa46) | `review/assets/review_header.css` (52d13144df8dfa46) | 52d13144df8dfa46 | Verbatim — hashes equal |
+| `hardware/tools/optimize_review_glb.py` (371edca3bd647ae9) | `review/glb_optimize.py` (ef0437dcc19328b7) | 371edca3bd647ae9 | Header note + import-name adaptation; GLB primitive merger with hash-bound evidence chain |
+| `hardware/tools/board3d_loader.js` (8d8c8c2ddc1b7b0b) | `review/assets/viewer3d/loader.js` (8778a078b96e74df) | 8d8c8c2ddc1b7b0b | Header note only; shared background GLB download (fetch priority low, parse in place) |
+| (inline) `viewer3d/viewer3d.js` (b20993e2b28fc73a) — model fetch switch | `review/assets/viewer3d/loader.js` + existing viewer3d.js | — | The viewer's direct GLTFLoader.load replaced by the shared loader's buffered `parse`, with a direct-load fallback; progress polls the loader's state machine |
+| `hardware/tools/di16do8_release_review.html` (f152bd107ed3faf7) — board-page DOM contract | `review/assets/release_review.html` (99d26e5f38544c06, full rewrite) | f152bd107ed3faf7 | Page heading + review-navigation + theme toggle, body `.note`, artwork toolbar, `#layers`/`#pour-panel` fieldsets, `main` = stage section + `.review-sidebar`, tooltip after main; board workspace grid base rule `body>main{display:grid;...}` mirrors the sibling board page's `main` rule; 2D/3D mode bar and the engine rotation card added from their `review3d.py` attach; dark standing default (their page is dark-first; light only by explicit saved choice) |
+| `hardware/tools/di16do8_release_review.html` (f152bd107ed3faf7) — checklist markup, prep- ids applied by `combined_review.merge` | `review/assets/release_checklist.html` (38a38700a9cf7f64) | f152bd107ed3faf7 | The release skeleton as their merge emits it (ids prefixed, their work-update strip removed), including the full `#prep-component-review` control set |
+| `hardware/tools/di16do8_release_review.html` (f152bd107ed3faf7) — preparation `<script>` | `review/assets/preparation_renderer.js` (b817c454a4726b05) | f152bd107ed3faf7 | Wrapped as a self-contained IIFE reading `#preparation-data` (their `combined_review.py` wraps it the same way); the release-overview sentence naming their board family replaced by `DATA.context.source_scope` — one product's release notes must not print on another platform's page |
+| `hardware/tools/combined_review.py` STYLE strings (lines 6+8) + the S57 page's board3d/mode `<style>` blocks | `review/assets/release_section.css` (7e9c8e6f113f1128) | f152bd107ed3faf7 | Verbatim (dark-first with their `html[data-theme=light]` overrides); literal colors intentional — the tokens in `release_review.html` own the page chrome, these own the release section, as on the sibling page |
+| (inline scripts of the S55 prep page, module 14) | `review/assets/board_review_links.js` (fc5c5fa7b72095ec) | — | `data-work-finding` deep links, inert without the buttons |
+
+Adoption-order law the build enforces (also in docs/findings.md): `#top/`
+`#bottom` move into `#board-face-controls` only in `findings_labels.js`, and
+`display_controls.js` then moves the artwork toolbar in — so findings_labels
+must load before display_controls, both inside the board-asset script block,
+and the page must carry the pour-panel/toolbar/layers fieldsets for that move
+to have something to move. A missing `#pour-nets` does not degrade gracefully:
+the pour list build throws and every later module in the same script block
+never runs (measured — the adopted workspace came up only after the pour
+panel markup existed).
+
+### The rotation card's controller and its server surface (2026-11-01, same session)
+
+| source (wagniusMotion) | here | source sha256-16 | delta |
+| --- | --- | --- | --- |
+| `hardware/tools/board3d_rotations.js` (read from their checkout; hash above) | `review/assets/viewer3d/rotations.js` | verbatim otherwise | Draft-storage key prefix `review-` instead of `wagnius-`; their `/api/model-rotations` is implemented on this platform's review server (`review/server.py`, revision + binding contract per docs/findings.md) |
+| `hardware/tools/board3d_controls.js` | `review/assets/viewer3d/controls.js` | verbatim | Builds the 2D/3D mode bar, retry chip, 3D x-ray + opacity, sidebar 3D visibility lists |
+| (adaptation) | `review/assets/viewer3d/viewer3d.js` | — | This build's own calibrated viewer now exposes the same `window.board3D` contract those modules consume (`selectedRefs` as a getter — their `.length` array contract, `applyRotations` rows in degrees with pivot choice, `select`, x-ray, per-bucket visibility groups classified honestly from material/extent, `board3d-picked`/selection/ready events); the viewer's own R-key + preview-POST machinery is retired in favour of the adopted controller |
+| (adaptation) | `review/assets/viewer3d/loader.js` | one-instance-per-URL | Later `createBoard3DLoader(url)` joins the existing download and registers a state observer, keeping their controls' `board3DModel` and the viewer on ONE background fetch |
+| (data) | `review/page.py::_views3d_html` | — | Emits the section with their attach markup ids, the `BOARD3D_DATA` row set from this build's own boarddata + families sidecar; rows claim only measured things (pivots empty lists — this viewer calibrates), statuses honest (`missing model` for unmapped) |

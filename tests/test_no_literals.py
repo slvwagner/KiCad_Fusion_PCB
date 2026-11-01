@@ -68,6 +68,25 @@ class NoLiteralsTest(unittest.TestCase):
         text = ''.join(p.read_text(encoding='utf-8') for p in SOURCE.rglob('*.py'))
         self.assertIn('def kicad_cli', text)
 
+    def test_no_banned_literals_in_review_assets(self):
+        # The review page's client modules (js/html/css) carry the same
+        # liability and the same near-miss history: an adopted module once
+        # printed the source project's board-family name onto another
+        # platform's page.  The vendored three.js runtime under viewer3d/ is
+        # excluded -- third-party code with its own SOURCES.json pinning.
+        files = [p for p in sorted((SOURCE / 'review' / 'assets').rglob('*'))
+                 if p.suffix in ('.js', '.html', '.css') and (p.parent.name != 'viewer3d' or p.name in ('viewer3d.js', 'loader.js'))]
+        self.assertGreater(len(files), 8, 'did not find the review asset modules')
+        # URL schemes trigger the drive-letter rule; strip them before scanning.
+        scheme = re.compile(r'(?i)(?:https?|file|data):(?=//|;)')
+        for rule_name, pattern, why in RULES:
+            for path in files:
+                for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+                    if pattern.search(scheme.sub('x', line)):
+                        self.fail(
+                            f'{path.relative_to(SOURCE.parent.parent)}:{number} contains a '
+                            f'{rule_name}: {line.strip()!r} -- {why}')
+
 
 if __name__ == '__main__':
     unittest.main()

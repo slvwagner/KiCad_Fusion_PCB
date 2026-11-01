@@ -1,0 +1,21 @@
+#review-header{position:sticky;top:0;z-index:90;display:flex;align-items:center;gap:8px;padding:9px 10px;margin:0 0 12px;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:8px;box-shadow:0 3px 12px #0003;min-width:0}
+#review-header h1{font-size:clamp(13px,1.05vw,16px);line-height:1.4;margin:0;flex:1 1 auto;white-space:nowrap;overflow-wrap:normal;min-width:0}
+#review-header #theme-toggle,#review-header #artwork-notes,#review-header #review-navigation{flex:none}
+#review-header #theme-toggle,#review-header #artwork-notes summary,#review-header #review-navigation a{font-size:12px;line-height:1.4;white-space:nowrap;padding:7px 8px;border:1px solid var(--line);border-radius:5px;background:var(--control);color:var(--text)}
+#review-header #artwork-notes{margin:0;position:static}
+#review-header #artwork-notes summary{cursor:pointer;list-style:none}
+#review-header #artwork-notes summary::-webkit-details-marker{display:none}
+#review-header #artwork-notes summary::after{content:' ▾';color:var(--muted)}
+#review-header #artwork-notes[open] summary::after{content:' ▴'}
+#review-header #artwork-notes .note{position:absolute;right:0;top:calc(100% + 8px);width:min(640px,calc(100vw - 32px));max-height:60vh;overflow:auto;margin:0;padding:16px;border:1px solid var(--line);box-shadow:0 6px 24px #0006;font-size:14px;line-height:1.6}
+#review-header #review-navigation{gap:5px;margin:0;flex-wrap:nowrap}
+#review-header #review-navigation a{display:block;text-decoration:none}
+#review-header #review-navigation a:hover,#review-header summary:hover{border-color:var(--accent)}
+#review-header :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.review-header-ready #display-sidebar{top:calc(var(--review-header-height,54px) + 8px);max-height:calc(100vh - var(--review-header-height,54px) - 16px)}
+.review-header-ready #review-download-status{top:var(--review-header-height,54px)}
+.review-header-ready :is(#board,#review-downloads,#release-checklist,#prep-components,#prep-component-review){scroll-margin-top:calc(var(--review-header-height,54px) + 12px)}
+@media(min-width:1051px){.review-header-ready #board-column #board{height:calc(100vh - var(--review-header-height,54px) - 48px)}}
+@media(max-width:1299px){#review-header{flex-wrap:wrap;gap:6px}#review-header h1{flex:1 0 100%;white-space:normal;font-size:15px}#review-header #review-navigation{margin-left:auto;flex-wrap:wrap}}
+@media(max-width:700px){#review-header{padding:8px}#review-header h1{font-size:13px}#review-header #review-navigation{flex:1 0 100%;margin:0;gap:4px}#review-header #review-navigation a{font-size:11px;padding:6px}#review-header #artwork-notes summary,#review-header #theme-toggle{font-size:11px;padding:6px}}
+@media print{#review-header{position:static;display:block;border:0;box-shadow:none}#review-header h1{white-space:normal}#review-header #review-navigation,#review-header #theme-toggle,#review-header #artwork-notes{display:none}}

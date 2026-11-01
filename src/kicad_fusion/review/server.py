@@ -35,6 +35,11 @@ from .tasks import TaskStore, Conflict
 ADJUSTMENTS_SCHEMA_VERSION = 1
 ADJUSTMENTS_MAX_FAMILIES = 64
 
+MODEL_ROTATIONS_SCHEMA_VERSION = 1
+MODEL_ROTATIONS_MAX_TARGETS = 512
+MODEL_ROTATION_SCOPES = ('family', 'instance')
+MODEL_ROTATION_PIVOTS = ('pads', 'footprint')
+
 TASK_API_VERSION = 3
 DOWNLOAD_CONTRACT_VERSION = 1
 
@@ -247,6 +252,9 @@ def make_server(files, port=8770, task_store=None):
                 return self.reply(200, json.dumps(files.health).encode(), 'application/json')
             if key == 'api/rotations':
                 return self._get_rotations(files)
+            if key == 'api/model-rotations':
+                return self.get_model_rotations(
+                    files, parse_qs(request.query).get('model', [''])[0])
             if key == 'api/tasks':
                 review = parse_qs(request.query).get('review', [''])[0]
                 if review not in files.reviews:
@@ -304,6 +312,152 @@ def make_server(files, port=8770, task_store=None):
             except (OSError, ValueError):
                 return self.reply(409, b'posted adjustments unreadable; re-post from the page')
             return self.reply(200, data, 'application/json')
+
+        def _served_model_key(self, files):
+            return next((key for key, rec in files.files.items()
+                         if key.rsplit('/', 1)[-1] == 'board3d.glb'), None)
+
+        def _model_rotations_target(self, files, model_sha):
+            return files.root / 'review' / ('model-rotations-' + model_sha[:16] + '.json')
+
+        def _model_rotations_payload(self, files, model_sha):
+            """The GET/POST return shape the adopted controller's load() parses."""
+            target = self._model_rotations_target(files, model_sha)
+            rows = []
+            board_sha = ''
+            if target.is_file():
+                try:
+                    doc = json.loads(target.read_bytes())
+                    if (doc.get('schema_version') == MODEL_ROTATIONS_SCHEMA_VERSION
+                            and doc.get('model_sha256') == model_sha):
+                        rows = list(doc.get('rotations') or [])
+                        board_sha = doc.get('board_sha256', '')
+                except (OSError, ValueError):
+                    rows = []
+            if not board_sha:
+                board_sha = self._bound_board_sha256(files)
+            return {'schema_version': MODEL_ROTATIONS_SCHEMA_VERSION,
+                    'board_sha256': board_sha, 'model_sha256': model_sha,
+                    'rotations': rows, 'csrf_token': token}
+
+        def _bound_board_sha256(self, files):
+            """The review's own board: the deliveries board-.kicad_pcb download hash."""
+            keys = sorted(k for k in files.downloads if k.endswith('.kicad_pcb')
+                          and '/board-' in k)
+            if not keys:
+                keys = sorted(k for k in files.downloads if k.endswith('.kicad_pcb'))
+            return files.files[keys[0]]['sha256'] if keys else ''
+
+        def get_model_rotations(self, files, model):
+            served = [rec['sha256'] for key, rec in files.files.items()
+                      if key == self._served_model_key(files)]
+            if not model:
+                return self.reply(400, json.dumps({'error': 'model parameter is required'}).encode(),
+                                  'application/json')
+            if model != (served[0] if served else None):
+                return self.reply(404, json.dumps(
+                    {'error': 'requested model is not the currently served 3D model',
+                     'served_model_sha256': served[0] if served else None}).encode(),
+                    'application/json')
+            return self.reply(200, json.dumps(
+                self._model_rotations_payload(files, model)).encode(), 'application/json')
+
+        def post_model_rotations(self):
+            """One model-rotation row per scope+item, revision-checked.
+
+            The adopted card saves each {scope, item, angle, pivot} as its own
+            durable row with a monotonically increasing revision; a POST whose
+            ``expected_revision`` no longer matches is a 409, never a silent
+            overwrite.  Rows bind to the served model's sha256: a rebuild that
+            changes the GLB starts the model's corrections over, because a
+            correction made against old model bytes says nothing about the new
+            ones.  Loopback + token gates ride do_POST."""
+            try:
+                files = self.current()
+                size = int(self.headers.get('Content-Length', '0'))
+                if not 0 < size <= 65536:
+                    raise ValueError('Invalid request size')
+                data = json.loads(self.rfile.read(size))
+            except (OSError, ValueError, KeyError) as error:
+                return self.reply(400, json.dumps({'error': str(error)}).encode(), 'application/json')
+            served_key = self._served_model_key(files)
+            served = files.files[served_key]['sha256'] if served_key else None
+            if data.get('model_sha256') != served:
+                return self.reply(409, json.dumps(
+                    {'error': 'corrections were made against another 3D model; reopen the '
+                              'current review and save again',
+                     'served_model_sha256': served}).encode(), 'application/json')
+            board_sha = self._bound_board_sha256(files)
+            if not board_sha:
+                return self.reply(409, json.dumps(
+                    {'error': 'the current review binds no board download; corrections '
+                              'cannot be bound'}).encode(), 'application/json')
+            if 'board_sha256' not in data:
+                return self.reply(400, json.dumps(
+                    {'error': 'corrections must declare the board they were made against'}
+                ).encode(), 'application/json')
+            if data.get('board_sha256') != board_sha:
+                return self.reply(409, json.dumps(
+                    {'error': 'corrections were made against another board revision'}).encode(),
+                    'application/json')
+            if data.get('scope') not in MODEL_ROTATION_SCOPES \
+                    or data.get('pivot') not in MODEL_ROTATION_PIVOTS \
+                    or not isinstance(data.get('item'), str) or not 0 < len(data['item']) <= 96 \
+                    or not isinstance(data.get('angle'), (int, float)) or isinstance(data.get('angle'), bool) \
+                    or abs(data['angle']) > 360 \
+                    or not isinstance(data.get('expected_revision'), int) or data['expected_revision'] < 0:
+                return self.reply(400, json.dumps(
+                    {'error': 'correction needs scope, item, angle in [-360, 360], pivot '
+                              'and expected_revision'}).encode(), 'application/json')
+            target = self._model_rotations_target(files, data['model_sha256'])
+            doc = {'schema_version': MODEL_ROTATIONS_SCHEMA_VERSION,
+                   'board_sha256': board_sha, 'model_sha256': data['model_sha256'], 'rotations': []}
+            if target.is_file():
+                try:
+                    stored = json.loads(target.read_bytes())
+                    if stored.get('schema_version') == MODEL_ROTATIONS_SCHEMA_VERSION \
+                            and stored.get('model_sha256') == data['model_sha256']:
+                        doc = stored
+                except (OSError, ValueError):
+                    pass
+            rows = doc.setdefault('rotations', [])
+            row_id = data['scope'] + ':' + data['item']
+            hit = next((r for r in rows if r.get('scope') == data['scope']
+                        and r.get('item') == data['item']), None)
+            revision = (hit or {}).get('revision', 0)
+            if data['expected_revision'] != revision:
+                return self.reply(409, json.dumps(
+                    {'error': 'another reviewer changed this correction; reload the saved '
+                              'value first', 'revision': revision}).encode(), 'application/json')
+            received_at = datetime.now(timezone.utc).isoformat(timespec='seconds')
+            updated = {'scope': data['scope'], 'item': data['item'],
+                       'angle': (float(data['angle']) + 180.0) % 360.0 - 180.0,
+                       'pivot': data['pivot'], 'revision': revision + 1,
+                       'updated_at': received_at}
+            if updated['angle'] == 0.0:
+                if hit:
+                    rows.remove(hit)
+            elif hit:
+                hit.update(updated)
+            else:
+                if len(rows) >= MODEL_ROTATIONS_MAX_TARGETS:
+                    return self.reply(400, json.dumps(
+                        {'error': 'too many correction targets on this model'}).encode(),
+                        'application/json')
+                rows.append(updated)
+            doc['updated_at'] = received_at
+            payload = json.dumps(doc, indent=2, ensure_ascii=False) + '\n'
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_suffix('.json.tmp')
+            tmp.write_text(payload, encoding='utf-8')
+            tmp.replace(target)
+            with open(target.with_suffix('.json.log'), 'a', encoding='utf-8') as log:
+                log.write(json.dumps({'received_at': received_at, 'row_id': row_id,
+                                      'revision': updated['revision'], 'angle': updated['angle'],
+                                      'pivot': updated['pivot']}) + '\n')
+            return self.reply(200, json.dumps(
+                self._model_rotations_payload(files, data['model_sha256'])).encode(),
+                'application/json')
 
         def post_rotations(self):
             """Reviewer preview rotations -> the trial's rotations-posted.json.
@@ -370,6 +524,8 @@ def make_server(files, port=8770, task_store=None):
                 return self.post_rotations()
             if self.headers.get('X-Review-Token') != token:
                 return self.reply(403, b'Review token required')
+            if operation == '/api/model-rotations':
+                return self.post_model_rotations()
             if operation not in ('/api/tasks/assign', '/api/tasks/disposition'):
                 return self.reply(404, b'Unknown operation')
             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':

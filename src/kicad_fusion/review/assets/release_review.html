@@ -1,160 +1,199 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en" data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Release review</title>
 <style>
-:root{color-scheme:dark;font:15px/1.5 system-ui,Segoe UI,sans-serif;background:#0f151c;color:#e3ecf5}
+/* Page chrome tokens — dark standing default; light only by explicit saved
+   choice (sibling rule; the toggle persists per viewer's browser). */
+:root{color-scheme:dark;font:15px/1.5 system-ui,Segoe UI,sans-serif;
+ --bg:#0f151c;--header:#151f29;--panel:#121b24;--surface:#16212d;--control:#1d2a36;--control-hover:#26374a;
+ --code:#1a2531;--line:#24313d;--line-strong:#2c3a49;--badgeline:#3b5063;--badgebg:#22303d;
+ --text:#e3ecf5;--text2:#a9bac8;--muted:#7f93a5;--accent:#6adecf;
+ --amber:#ffd28e;--amber-line:#7a623c;--red:#ff9f9f;--red-line:#7a3c3c;--green:#9fe6b8;--green-line:#3c7a4d;
+ background:var(--bg);color:var(--text)}
+:root[data-theme="light"]{color-scheme:light;
+ --bg:#f3f6f9;--header:#ffffff;--panel:#eef2f6;--surface:#eef2f6;--control:#e3eaf1;--control-hover:#d7e0e9;
+ --code:#dde5ec;--line:#c8d2da;--line-strong:#b2bfca;--badgeline:#a9b8c4;--badgebg:#e5ebf1;
+ --text:#14212c;--text2:#3c5265;--muted:#5d7386;--accent:#0c8577;
+ --amber:#8a5a00;--amber-line:#cdb06a;--red:#a02424;--red-line:#d8a0a0;--green:#1c7a3d;--green-line:#9dd0af}
+html,body{background:var(--bg);color:var(--text)}
 *{box-sizing:border-box}body{margin:0}
-header{padding:20px 28px 16px;border-bottom:1px solid #2c3a49;background:#151f29}
-h1{font-size:24px;margin:4px 0 6px}p{margin:6px 0;color:#a9bac8;max-width:110ch}
-.eyebrow{letter-spacing:.16em;font-size:11px;color:#6adecf;text-transform:uppercase}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin:0 0 8px}
+h3{font-size:14px;margin:14px 0 4px;color:var(--text2)}
+p{margin:6px 0;color:var(--text2);max-width:110ch}
+table{border-collapse:collapse;width:100%;font-size:13px;margin-top:6px}
+th,td{text-align:left;padding:5px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.08em}
+ul{margin:6px 0;padding-left:20px;color:var(--text2);font-size:13px}
+code{background:var(--code);padding:1px 5px;border-radius:4px;font-size:12px;word-break:break-all}
+button{background:var(--control);color:var(--text);border:1px solid var(--badgeline);border-radius:6px;padding:3px 10px;font:inherit;font-size:12px;cursor:pointer}
+button:hover{background:var(--control-hover)}
+aside#review-download-status{position:sticky;top:0;z-index:5;padding:8px 14px;background:#33240f;border-bottom:1px solid var(--amber-line);color:var(--amber);font-size:13px}
+aside#review-download-status[data-state=online]{background:#12331a;border-color:var(--green-line);color:var(--green)}
+input[type=text]{background:var(--code);color:var(--text);border:1px solid var(--badgeline);border-radius:6px;padding:4px 8px;font:inherit;font-size:12px;width:70%}
+.muted{color:var(--muted)}.dialog{background:var(--surface);border:1px solid var(--badgeline);border-radius:8px;padding:10px;margin:6px 0}
+.eyebrow{letter-spacing:.16em;font-size:11px;color:var(--accent);text-transform:uppercase}
 .badges{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
-.badge{padding:3px 10px;background:#22303d;border:1px solid #3b5063;border-radius:14px;font-size:12px}
-.amber{color:#ffd28e;border-color:#7a623c}.red{color:#ff9f9f;border-color:#7a3c3c}.green{color:#9fe6b8;border-color:#3c7a4d}
-main{padding:16px 28px 40px}
+.badge{padding:3px 10px;background:var(--badgebg);border:1px solid var(--badgeline);border-radius:14px;font-size:12px}
+.amber{color:var(--amber);border-color:var(--amber-line)}.red{color:var(--red);border-color:var(--red-line)}.green{color:var(--green);border-color:var(--green-line)}
+header#review-header{position:sticky;z-index:90}
+.page-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px 0}
+h1{font-size:clamp(14px,1.4vw,20px);margin:0;flex:1 1 auto;min-width:0}
+[hidden]{display:none!important}
+footer{margin-top:26px;padding:14px 0 0;border-top:1px solid var(--line-strong);font-size:11px;color:var(--muted);word-break:break-all}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin-top:18px}
 @media(max-width:960px){.cols{grid-template-columns:1fr}}
-h2{font-size:13px;text-transform:uppercase;letter-spacing:.1em;color:#8fa3b5;margin:0 0 8px}
-h3{font-size:14px;margin:14px 0 4px;color:#c3d2de}
-table{border-collapse:collapse;width:100%;font-size:13px;margin-top:6px}
-th,td{text-align:left;padding:5px 10px;border-bottom:1px solid #24313d;vertical-align:top}
-th{color:#8fa3b5;font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.08em}
-ul{margin:6px 0;padding-left:20px;color:#c3d2de;font-size:13px}
-code{background:#1a2531;padding:1px 5px;border-radius:4px;font-size:12px;word-break:break-all}
-.pill{display:inline-block;min-width:64px;text-align:center;padding:1px 8px;border-radius:10px;font-size:11px;border:1px solid #3b5063;background:#22303d}
-.passed{color:#9fe6b8;border-color:#3c7a4d}.failed,.blocked{color:#ff9f9f;border-color:#7a3c3c}
-.pending,.partial{color:#ffd28e;border-color:#7a623c}.not_verified{color:#8fa3b5}
-button{background:#1d2a36;color:#e3ecf5;border:1px solid #3b5063;border-radius:6px;padding:3px 10px;font:inherit;font-size:12px;cursor:pointer}
-button:hover{background:#26374a}
-.gate{margin:14px 0;padding:12px 14px;background:#121b24;border:1px solid #24313d;border-radius:8px}
-aside#review-download-status{position:sticky;top:0;z-index:5;padding:8px 14px;background:#33240f;border-bottom:1px solid #7a623c;color:#ffd28e;font-size:13px}
-aside#review-download-status[data-state=online]{background:#12331a;border-color:#3c7a4d;color:#9fe6b8}
-input[type=text]{background:#1a2531;color:#e3ecf5;border:1px solid #3b5063;border-radius:6px;padding:4px 8px;font:inherit;font-size:12px;width:70%}
-:root{--line:#24313d;--surface:#16212d;--control:#1d2a36;--muted:#8fa3b5}
+/* Base workspace grid, mirroring the sibling board page's main rule so the
+   adopted display-controls layout (main.board-review-layout templates) wins. */
+body>main{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,1fr);gap:1rem;margin-top:.7rem}
 /*__BOARD_CSS_LINE__*/
-footer{margin-top:26px;padding-top:14px;border-top:1px solid #2c3a49;font-size:11px;color:#7f93a5;word-break:break-all}
-.muted{color:#7f93a5}.dialog{background:#16212d;border:1px solid #3b5063;border-radius:8px;padding:10px;margin:6px 0}
+/*__RELEASE_CSS_LINE__*/
+@media print{#theme-toggle{display:none}}
 </style>
 <body>
-<header>
-  <div class="eyebrow" id="eyebrow"></div>
+<div class="page-heading">
   <h1 id="title"></h1>
-  <p id="scope"></p>
-  <div class="badges" id="badges"></div>
-</header>
-<main>
-  <section id="board-view" class="board-view" hidden>
-    <h2>Board and findings</h2>
+  <details id="artwork-notes">
+    <summary>Board view scope and limitations</summary>
     <p class="note">Board view of the bound design. X-ray shows the opposite face through the board.
        Trace overlays are drawn from saved copper; this viewer does not refill copper or run DRC. Orange
-       outlines and finding overlays are review aids and are not printed.</p>
-    <div class="toolbar">
-      <button id="top" aria-pressed="true">Top</button><button id="bottom" aria-pressed="false">Bottom</button>
-      <label><input id="xray" type="checkbox">X-ray</label>
-      <label>Opposite face <input id="opacity" type="range" min="10" max="80" value="30" aria-label="Opposite face opacity"></label>
-      <button id="reset">Fit board</button>
-      <button id="zoom-in" aria-label="Zoom in">+</button><button id="zoom-out" aria-label="Zoom out">−</button>
+       outlines and finding overlays are review aids and are not printed. Copper pours render from the
+       saved fills exactly as stored; selecting a net shows both faces the pour covers.</p>
+  </details>
+  <nav id="review-navigation" aria-label="Review sections">
+    <a href="#board-view">Board review</a><a href="#work-update">Work update</a>
+    <a href="#review-downloads">Downloads</a><a href="#release-checklist">Release review</a>
+    <a href="#prep-component-review">Component review</a>
+  </nav>
+  <button id="theme-toggle" type="button" aria-label="Toggle light mode">Light mode</button>
+</div>
+<div class="page-subheading">
+  <p id="eyebrow" class="eyebrow" style="margin:.4rem 14px 0"></p>
+  <p id="scope" style="margin:.2rem 14px 0"></p>
+  <div class="badges" id="badges" style="margin:10px 14px 0"></div>
+</div>
+<main id="board-view" hidden>
+  <div class="toolbar">
+    <button id="top" aria-pressed="true">Top</button><button id="bottom" aria-pressed="false">Bottom</button>
+    <label><input id="xray" type="checkbox">X-ray</label>
+    <label>Opposite face <input id="opacity" type="range" min="10" max="80" value="30" aria-label="Opposite face opacity"></label>
+    <button id="reset">Fit board</button>
+    <button id="zoom-in" aria-label="Zoom in">+</button><button id="zoom-out" aria-label="Zoom out">&minus;</button>
+  </div>
+  <fieldset id="layers"><legend>Layers</legend></fieldset>
+  <fieldset id="pour-panel"><legend>Copper pours &mdash; select nets</legend>
+    <div class="toolbar"><button id="pours-all">All pours</button><button id="pours-none">No pours</button><label>Pour layer <select id="pour-layer" aria-label="Filter copper pours by physical layer"><option value="all">All copper layers</option></select></label><label>Pour opacity <input id="pour-opacity" type="range" min="10" max="90" value="40" aria-label="Copper pour opacity"></label></div>
+    <div id="pour-nets"></div><p id="pour-status" aria-live="polite"></p>
+  </fieldset>
+  <section class="board-view">
+    <div id="board-2d-pane">
+      <div class="stage">
+        <div id="board-face-controls"></div>
+        <svg id="board" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 95 95" role="img" aria-label="Interactive board view" tabindex="0"><g id="projection"></g></svg>
+        <svg id="overview" viewBox="0 0 95 95" aria-label="Click to move the visible area"><g id="miniature"></g><rect id="viewport"/></svg>
+      </div>
+      <p class="muted">Wheel: zoom at pointer &middot; Drag: pan &middot; Double-click or Home: fit &middot; Arrow keys: pan &middot; +/&minus;: zoom. Click the overview to move.</p>
     </div>
-    <fieldset id="layers"><legend>Layers</legend></fieldset>
-    <fieldset id="pour-panel"><legend>Copper pours — select nets</legend><div class="toolbar"><button id="pours-all">All pours</button><button id="pours-none">No pours</button><label>Pour layer <select id="pour-layer" aria-label="Filter copper pours by physical layer"><option value="all">All copper layers</option></select></label><label>Pour opacity <input id="pour-opacity" type="range" min="10" max="90" value="40" aria-label="Copper pour opacity"></label></div><div id="pour-nets"></div><p id="pour-status" aria-live="polite"></p></fieldset>
-    <div id="board-main" class="board-grid">
-      <section class="board-view">
-        <div class="stage"><svg id="board" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 95 95" role="img" aria-label="Interactive board view" tabindex="0"><g id="projection"></g></svg><svg id="overview" viewBox="0 0 95 95" aria-label="Click to move the visible area"><g id="miniature"></g><rect id="viewport"/></svg></div>
-        <p class="muted">Wheel: zoom at pointer · Drag: pan · Double-click or Home: fit · Arrow keys: pan · +/−: zoom.</p>
-      </section>
-      <section class="review-sidebar">
-        <div id="finding-panel">
-          <h2>Findings</h2>
-          <div id="finding-source" class="finding-help"></div>
-          <div id="finding-summary" class="finding-help"></div>
-          <input id="finding-search" type="search" placeholder="Find a finding" aria-label="Search findings">
-          <div class="finding-filters">
-            <select id="finding-filter" aria-label="Filter by finding kind">
-              <option value="all">All current findings</option><option value="overlaps">Overlaps</option>
-              <option value="body_land_overlap">Body / solder land</option><option value="body_proximity">Tight gaps</option>
-              <option value="body_model_review">Model / outline reviews</option><option value="crowding">Crowding suggestions</option>
-              <option value="circuit_crowding">Circuit placement reviews</option><option value="routing_detour">Routing detours</option>
-              <option value="wire_stub">Loose track ends</option><option value="junction_contact">Implicit junctions</option>
-              <option value="missed_pad">Possible missed pads</option><option value="pad_anchor">Pad-centre contacts</option>
-              <option value="generic_net_name">Generic net names</option><option value="silk_body_outline">Orientation silkscreen</option>
-              <option value="resolved">Corrected history</option>
-            </select>
-            <select id="finding-side" aria-label="Filter by side"><option value="all">Both sides</option><option value="top">Top</option><option value="bottom">Bottom</option></select>
-            <select id="finding-state" aria-label="Filter by review state"><option value="active">Open</option><option value="ignored">Ignored</option><option value="all">All states</option></select>
-            <select id="finding-owner" aria-label="Filter by owner"><option value="all">All owners</option><option value="user">Mine</option><option value="ai">AI</option><option value="unassigned">Unassigned</option></select>
-          </div>
-          <div class="finding-list-status"><span id="finding-count"></span><button id="finding-reset-filters" type="button">Reset filters</button></div>
-          <div id="finding-list" role="listbox" tabindex="0" aria-label="Findings list"></div>
-          <div class="finding-actions">
-            <button id="finding-select-all" type="button">Select all</button>
-            <button id="finding-clear" type="button">Clear selection</button>
-            <span id="selection-count"></span>
-          </div>
-          <div class="finding-copy finding-actions">
-            <button id="copy-selected-findings" type="button">Copy selected</button>
-            <button id="copy-visible-findings" type="button">Copy visible</button>
-            <span id="finding-copy-status"></span>
-          </div>
-          <div id="assignment-panel">
-            <p id="assignment-state"></p>
-            <div class="finding-actions">
-              <button id="assign-user" type="button">Assign to me</button>
-              <button id="assign-ai" type="button">Assign to AI</button>
-              <button id="assign-clear" type="button">Unassign</button>
-              <button id="ignore-findings" type="button">Ignore selected</button>
-              <button id="restore-findings" type="button">Restore selected</button>
-              <button id="edit-ignore-message" type="button">Edit ignore message</button>
-              <button id="export-tasks" type="button">Download task queue</button>
-            </div>
-          </div>
-          <div id="finding-detail">Select a finding to see measurements.</div>
-          <div class="finding-actions"><button id="finding-zoom" type="button" disabled>Zoom to finding</button>
-          <label id="previous-label" hidden><input type="checkbox" id="finding-previous"> Show historical placement</label></div>
-          <div id="hover-copy-panel">
-            <p id="hover-copy-context">Hover a component, then copy its details.</p>
-            <button id="copy-hover-details" type="button" disabled>Copy hover details</button>
-            <p id="hover-copy-status"></p>
-          </div>
+  </section>
+  <section class="review-sidebar">
+    <div id="finding-panel">
+      <h2>Board findings</h2>
+      <details id="finding-explanations" open>
+        <summary>Help &amp; finding counts</summary>
+        <div id="finding-source" class="finding-help"></div>
+        <div id="finding-summary" class="finding-help"></div>
+      </details>
+      <input id="finding-search" type="search" placeholder="Find a reference or issue" aria-label="Search findings">
+      <div class="finding-filters">
+        <select id="finding-filter" aria-label="Finding category">
+          <option value="all">All current findings</option><option value="ignored">Ignored findings</option>
+          <option value="overlaps">Current overlaps</option><option value="body_overlap">Body overlaps</option>
+          <option value="envelope_overlap">Uncertain outlines</option>
+          <option value="body_land_overlap">Body / solder land</option><option value="body_proximity">Tight gaps</option>
+          <option value="body_model_review">Model / outline reviews</option><option value="missing_outline">Missing outlines</option>
+          <option value="silk_text_overlap">Silkscreen text overlaps</option><option value="silk_text_spacing">Silkscreen text spacing</option>
+          <option value="silk_body_outline">Orientation body silkscreen</option>
+          <option value="crowding">All crowding reviews</option>
+          <option value="circuit_crowding">Circuit placement reviews</option><option value="routing_detour">Routing detours</option>
+          <option value="wire_stub">Loose track ends</option><option value="generic_net_name">Generic net names</option>
+          <option value="missed_pad">Possible missed pads</option><option value="pad_anchor">Pad-centre contacts</option>
+          <option value="junction_contact">Implicit junctions</option><option value="native_stub">KiCad dangling tracks</option>
+          <option value="native_open">KiCad opens</option><option value="native_thermal">KiCad starved thermals</option>
+          <option value="resolved">Corrected findings</option>
+        </select>
+        <select id="finding-side" aria-label="Filter by side"><option value="all">Both sides</option><option value="top">Top</option><option value="bottom">Bottom</option></select>
+      </div>
+      <div class="finding-filter-row"><label for="finding-state">Show</label><select id="finding-state" aria-label="Filter by review state"><option value="active">Active findings</option><option value="ignored">Ignored</option><option value="all">All states</option></select></div>
+      <div class="finding-filter-row"><label for="finding-owner">Assignment filter</label><select id="finding-owner" aria-label="Filter by owner"><option value="all">All assignments</option><option value="user">Mine</option><option value="ai">AI</option><option value="unassigned">Unassigned</option></select></div>
+      <div class="finding-list-status"><span id="finding-count"></span><button id="finding-reset-filters" type="button">Reset filters</button></div>
+      <div id="finding-list" role="listbox" tabindex="0" aria-label="Findings list"></div>
+      <div class="finding-actions">
+        <button id="finding-select-all" type="button">Select all</button>
+        <button id="finding-clear" type="button">Clear selection</button>
+        <span id="selection-count"></span>
+      </div>
+      <div class="finding-copy finding-actions">
+        <button id="copy-selected-findings" type="button">Copy selected</button>
+        <button id="copy-visible-findings" type="button">Copy visible</button>
+        <span id="finding-copy-status"></span>
+      </div>
+      <div id="assignment-panel">
+        <p id="assignment-state"></p>
+        <div class="finding-actions">
+          <button id="assign-user" type="button">Assign to me</button>
+          <button id="assign-ai" type="button">Assign to AI</button>
+          <button id="assign-clear" type="button">Unassign</button>
+          <button id="ignore-findings" type="button">Ignore selected</button>
+          <button id="restore-findings" type="button">Restore selected</button>
+          <button id="edit-ignore-message" type="button">Edit ignore message</button>
+          <button id="export-tasks" type="button">Download task queue</button>
         </div>
-      </section>
-      <section>
-        <div id="info" aria-live="polite">Hover over or select a component for identifier, type and value.</div>
-        <input id="search" type="search" placeholder="Find reference, type, value, package or side" aria-label="Search all PCB references">
-        <div id="count"></div>
-        <div id="list"><table><thead><tr><th>Reference</th><th>Side</th><th>Value / type</th></tr></thead><tbody id="components"></tbody></table></div>
-      </section>
+      </div>
+      <div id="finding-detail">Select a finding to see measurements.</div>
+      <div class="finding-actions"><button id="finding-zoom" type="button" disabled>Zoom to finding</button>
+      <label id="previous-label" hidden><input type="checkbox" id="finding-previous"> Show historical placement</label></div>
+      <div id="hover-copy-panel">
+        <p id="hover-copy-context">Hover a component, then copy its details.</p>
+        <button id="copy-hover-details" type="button" disabled>Copy hover details</button>
+        <p id="hover-copy-status"></p>
+      </div>
     </div>
+    <details id="component-inspector" open>
+      <summary>Components</summary>
+      <div id="info" aria-live="polite">Hover over or select a component for identifier, type and value.</div>
+      <input id="search" type="search" placeholder="Find reference, type, value, package or side" aria-label="Search all PCB references">
+      <div id="count"></div>
+      <div id="list" style="max-height:28vh;overflow:auto"><table><thead><tr><th data-sort="reference">Reference</th><th data-sort="side">Side</th><th data-sort="value">Value / type</th></tr></thead><tbody id="components"></tbody></table></div>
+    </details>
   </section>
   <div id="tooltip" hidden></div>
-  <dialog id="ignore-dialog"><form id="ignore-form" method="dialog">
-    <h2 id="ignore-title"></h2>
-    <p id="ignore-warning" hidden></p>
-    <ul id="ignore-items"></ul>
-    <label for="ignore-message">Ignore message (recorded with the decision)</label>
-    <textarea id="ignore-message" rows="4" required maxlength="2000"></textarea>
-    <p id="ignore-message-hint"></p><p id="ignore-error"></p>
-    <div class="finding-actions"><button id="ignore-cancel" type="button">Cancel</button><button id="ignore-confirm" type="submit">Ignore</button></div>
-  </form></dialog>
+</main>
+<dialog id="ignore-dialog"><form id="ignore-form" method="dialog">
+  <h2 id="ignore-title"></h2>
+  <p id="ignore-warning" hidden></p>
+  <ul id="ignore-items"></ul>
+  <label for="ignore-message">Ignore message (recorded with the decision)</label>
+  <textarea id="ignore-message" rows="4" required maxlength="2000"></textarea>
+  <p id="ignore-message-hint"></p><p id="ignore-error"></p>
+  <div class="finding-actions"><button id="ignore-cancel" type="button">Cancel</button><button id="ignore-confirm" type="submit">Ignore</button></div>
+</form></dialog>
 
-  <section id="views3d-view" hidden>
-    <h2>3D model (engine-exported)</h2>/*__VIEWS3D_LINE__*/
+<section id="work-update" style="margin:20px 0;padding:20px;background:var(--panel);border:1px solid var(--line);border-radius:10px">
+  <h2>Work update</h2>
+  <div class="work-table" style="overflow:auto"><table id="workflow"></table></div>
+  <h2 style="margin-top:18px">Still required</h2><ul id="missing"></ul>
+</section>
+<section id="release-checklist">/*__RELEASE_CHECKLIST__*/
+</section>
+<div class="cols">
+  <section>
+    <h2>Open findings</h2><div id="findings"></div>
+    <h2 style="margin-top:18px">Reviewer choices carried across publications</h2><div id="history" class="muted"></div>
   </section>
   <section>
-    <h2>Workflow</h2>
-    <table id="workflow"></table>
+    /*__DOWNLOADS_LINE__*/
   </section>
-  <section id="gates"></section>
-  <div class="cols">
-    <section>
-      <h2>Open findings</h2><div id="findings"></div>
-    </section>
-    <section>
-      <h2>Downloads (hash-checked)</h2><ul id="downloads">/*__DOWNLOADS_LINE__*/</ul>
-      <h2 style="margin-top:18px">Still required</h2><ul id="missing"></ul>
-      <h2 style="margin-top:18px">Reviewer choices carried across publications</h2><div id="history" class="muted"></div>
-    </section>
-  </div>
-  <footer id="footer"></footer>
-</main>
+</div>
+<footer id="footer"></footer>
 <script>/*__GUARD_LINE__*/</script>
 <script>
 /*__BOARD_BLOBS_LINE__*/
@@ -164,41 +203,47 @@ let D={title:'',badges_fallback:'',workflow:{gates:[]},checks:[],findings:[],dow
 /*__MODEL_LINE__*/
 if(D.service)window.REVIEW_SERVICE=D.service;
 (()=>{
-D.board=(typeof DATA!=='undefined'&&DATA&&DATA.schema_version===1)?true:false;
-document.getElementById('board-view').hidden=!D.board;
-const v3view=document.getElementById('views3d-view');
-v3view.hidden=v3view.querySelector('#views3d-live')===null;
 const $=i=>document.getElementById(i);
+// The board pane and its assets live only on a board-bound preparation; this
+// page is otherwise a pure release review.
+const HAS_DATA=(typeof DATA!=='undefined'&&DATA&&DATA.schema_version===1)?true:false;
+document.getElementById('board-view').hidden=!HAS_DATA;
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const STORE_KEY='release-review-checklists-'+(D.source.fingerprint||'unbound');
-let checks_done={};try{checks_done=JSON.parse(localStorage.getItem(STORE_KEY)||'{}')}catch(e){checks_done={}}
-function save_checks(){try{localStorage.setItem(STORE_KEY,JSON.stringify(checks_done))}catch(e){}}
-
 function badge(cls,text){return `<span class="badge ${cls}">${text}</span>`}
 function pill(s){return `<span class="pill ${esc(s)}">${esc(s.replace('_',' '))}</span>`}
-
 function build(){
   $('eyebrow').textContent=D.eyebrow||('release review · '+D.source.kind+' · '+D.source.review_id);
   $('title').textContent=D.title;
   $('scope').textContent=D.scope||'';
   const open=D.checks.filter(c=>c.status!=='passed').length;
-  $('badges').innerHTML=[
+  const chips=[
     badge('amber','preparation only · issues no release'),
     open?badge('red',open+' checks not passed'):badge('green','all checks passed'),
     badge('',esc((D.workflow.next_gate?'next gate '+D.workflow.next_gate:'workflow complete'))),
     badge('','review '+esc((D.source.fingerprint||'').slice(0,12))),
-  ].join('');
+  ];
+  if(HAS_DATA&&DATA.components){
+    const pourNets=DATA.pours&&DATA.pours.length?new Set(DATA.pours.map(p=>p.net)).size:0;
+    chips.push(badge('',DATA.components.length+' references'));
+    if(pourNets)chips.push(badge('',pourNets+' pour net'+(pourNets>1?'s':'')));
+    if(DATA.routes&&DATA.routes.length)chips.push(badge('',DATA.routes.length+' copper layers shown'));
+  }
+  $('badges').innerHTML=chips.join('');
+  // Dark standing default; the toggle persists an explicit choice (their rule).
+  const themeBtn=$('theme-toggle');
+  function applyTheme(mode){
+    document.documentElement.dataset.theme=mode;
+    themeBtn.textContent=mode==='light'?'Dark mode':'Light mode';
+  }
+  try{const stored=localStorage.getItem('review-theme');if(stored)applyTheme(stored);}catch(e){}
+  themeBtn.onclick=()=>{
+    const next=document.documentElement.dataset.theme==='light'?'dark':'light';
+    applyTheme(next);
+    try{localStorage.setItem('review-theme',next)}catch(e){}
+  };
   $('workflow').innerHTML='<tr><th>gate</th><th>title</th><th>status</th><th>checks</th><th>open</th></tr>'
-    +D.workflow.gates.map(g=>`<tr><td>${esc(g.id)}</td><td>${esc(g.title)}</td><td>${pill(g.status)}</td><td>${g.checks}</td><td>${g.open_checks.length}</td></tr>`).join('');
-  const by_gate={};for(const g of D.workflow.gates)by_gate[g.id]=[];
-  for(const c of D.checks)by_gate[c.gate]=(by_gate[c.gate]||[]).concat(c);
-  $('gates').innerHTML=D.workflow.gates.map(g=>{
-    const rows=(by_gate[g.id]||[]).map(c=>`<tr><td><label><input type="checkbox" data-check="${esc(c.id)}" ${checks_done[c.id]?'checked':''}> ${esc(c.id)}</label></td><td>${pill(c.status)}</td><td>${esc(c.finding||'')}</td></tr>`).join('');
-    return `<div class="gate"><h3>${esc(g.id)} — ${esc(g.title)} ${pill(g.status)}</h3><table>${rows}</table></div>`;
-  }).join('')||'<p class="muted">This policy declares no gates.</p>';
-  for(const box of document.querySelectorAll('input[data-check]'))box.onchange=()=>{checks_done[box.dataset.check]=box.checked;save_checks();};
+    +D.workflow.gates.map(g=>`<tr><td>${esc(g.id)}</td><td>${esc(g.title)}</td><td>${pill(g.status)}</td><td>${g.checks}</td><td>${(g.open_checks||[]).length}</td></tr>`).join('');
   $('findings').innerHTML=D.findings.length?D.findings.map((r,i)=>findings_table(r,i)).join(''):'<p class="muted">No findings report is bound to this review; checks above carry the evidence.</p>';
-  $('downloads').hidden=!D.downloads.length;
   $('missing').innerHTML=D.missing_inputs.map(m=>`<li>${esc(m)}</li>`).join('')||'<li class="muted">nothing declared missing</li>';
   $('history').innerHTML=D.previous_choices?esc(JSON.stringify(D.previous_choices.tasks||[]).slice(0,600)):"none";
   const hashes=D.downloads.map(d=>`${esc(d.role)} <code>${esc(d.path)}</code> sha256 <code>${esc(d.sha256)}</code>`).join('<br>');
@@ -207,13 +252,11 @@ function build(){
     +(hashes?hashes+'<br>':'')
     +'scope: preparation review only — checkbox completion does not close gates, issue a release or approve manufacturing. Downloads are served only byte-identical to the hashes above.';
 }
-
 function findings_table(r,i){
   const rows=r.findings.map(f=>`<tr><td><code>${esc(f.id)}</code></td><td>${esc(f.title||'')}</td><td>${pill(f.status||'open')}</td>
     <td data-review="${esc(r.review_id)}" data-finding="${esc(f.id)}"><button class="assign-ai">assign AI</button> <button class="assign-user">assign me</button> <button class="ignore">ignore…</button></td></tr>`).join('');
   return `<h3><code>${esc(r.review_id.slice(0,12))}</code> · ${r.findings.length} findings</h3><table><tr><th>id</th><th>finding</th><th>status</th><th>reviewer</th></tr>${rows}</table>`;
 }
-
 async function task(review_id,finding_id,owner,expected_revision){
   const meta=await (await fetch('/api/tasks?review='+review_id)).json();
   const response=await fetch('/api/tasks/assign',{method:'POST',headers:{'Content-Type':'application/json','X-Review-Token':meta.csrf_token},
@@ -228,7 +271,7 @@ async function refresh_states(){
       td.querySelectorAll('button').forEach(b=>b.disabled=false);
       if(t&&t.owner!=='unassigned')td.innerHTML=esc(t.owner)+(t.disposition==='ignored'?' · ignored':'');
       else if(t&&t.disposition==='ignored')td.innerHTML='ignored';
-    }catch(e){/* page may be served as file:// without the task API; controls just stay inert */}
+    }catch(e){/* file:// without the task API: controls stay inert */}
   }
 }
 for(const cls of ['assign-ai','assign-user'])document.addEventListener('click',async e=>{
@@ -244,9 +287,12 @@ document.addEventListener('click',async e=>{
     refresh_states();
   }catch(err){alert('Ignore failed: '+err.message);}
 },false);
-
 build();refresh_states();
 })();
+// Reparent the page heading into the sticky review header (adopted module).
 </script>
 <script>/*__BOARD_ASSETS_LINE__*/</script>
+<script>/*__REVIEW_HEADER_LINE__*/</script>
+/*__VIEWS3D_LINE__*/
+/*__PREP_LINE__*/
 </body></html>

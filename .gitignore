@@ -111,3 +111,8 @@ desktop.ini
 .idea/
 .vscode/
 .tools/
+
+# ============================================================
+# Agent scratchpad (per-session working files; nothing here is doctrine)
+# ============================================================
+scratchpad/
