@@ -284,6 +284,19 @@ def make_server(files, port=8770, task_store=None):
                 payload = store.list(review)
                 payload['csrf_token'] = token
                 return self.reply(200, json.dumps(payload).encode(), 'application/json')
+            if key == 'api/finding-work':
+                # Read-only evidence surface (the work ledger, no gate
+                # impact): the frozen measurements for one review, with
+                # 'frozen' honest about open timers.
+                review = parse_qs(request.query).get('review', [''])[0]
+                if review not in files.reviews:
+                    return self.reply(404, b'Unknown review')
+                from .finding_work import WorkStore
+                work = WorkStore(Path(store.path).with_name('finding-work.sqlite3'),
+                                 Path(store.path))
+                payload = work.report(review)
+                payload['frozen'] = not payload['open_intervals']
+                return self.reply(200, json.dumps(payload).encode(), 'application/json')
             if key in files.aliases:
                 return self.reply(302, b'', Location='/' + quote(files.aliases[key], safe='/'))
             record = files.files.get(key)

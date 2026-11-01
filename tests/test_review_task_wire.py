@@ -217,6 +217,29 @@ class TaskWireTests(unittest.TestCase):
         with self.assertRaises(Exception):
             store.assign(grandparent['review_id'], 'endpoint-gap', 'user', 0)
 
+    def test_finding_work_endpoint(self):
+        """The read-only evidence surface: GET /api/finding-work serves the
+        frozen ledger for a review ('frozen' honest about open timers), and
+        the store it reads is the real tasks store."""
+        merged = self.build_page()
+        key = merged['review_id']
+        store = TaskStore(self.root / 'tasks-work.sqlite3')
+        store.register(merged)
+        files = review_server.ReviewFiles(self.root, self.prep / 'review.html')
+        with review_server.make_server(files, 0, store) as srv:
+            port = srv.server_port
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            url = urllib.request.Request(
+                f'http://127.0.0.1:{port}/api/finding-work?review=' + key,
+                headers={'Host': f'127.0.0.1:{port}'})
+            with urllib.request.urlopen(url) as resp:
+                payload = json.loads(resp.read())
+            self.assertEqual(payload['schema_version'], 1)
+            self.assertTrue(payload['frozen'], 'no timers were opened on this review')
+            self.assertEqual(payload['findings'], [])
+            srv.shutdown()
+
     def test_transfer_carries_instructions(self):
         board_sha = 'b' * 64
         first = findings_report(board_sha)

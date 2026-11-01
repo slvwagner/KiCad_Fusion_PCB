@@ -1836,6 +1836,42 @@ node skills/design-review-page/scripts/review_task_flow_check.mjs \
   "http://127.0.0.1:8793/preparations/<prep>/review.html"   # -> PASS + CLEANUP
 ```
 
+## The work ledger counts without stopping — the sibling's one-hour cap was policy, not law
+
+The predecessor's `finding_work.py` carries `LIMIT=3600` — a per-finding,
+persistent one-hour budget where an exhausted budget raises "no further work
+authorized" and only a new user budget re-opens it. Reading its own history
+shows this was never an engineering discovery: the tool's own release note
+records that the *reviewer set the cap explicitly*, it was scoped to their
+batch ("Routing remains excluded until the user changes that scope" —
+hardcoded there as `routing_detour`), and in their measured batch it never
+fired (763 s total). It is a leash, and its owner held it.
+
+Here it is decision, not import: **the ledger counts, nothing stops**
+(2026-11-01). The port (`src/kicad_fusion/review/finding_work.py`) keeps
+every ledger-integrity law and drops the cap: intervals, per-finding
+seconds, outcomes with reason/next-step/evidence; one active interval per
+review; a shared interval charges each member fully while allocated effort
+divides it equally; the frozen report is publishable only when no timer is
+open and honest that pre-ledger work is unmeasured ('unknown'); the
+outbox is durable and idempotent by event id. A budget binds only where
+`budget_seconds` is passed explicitly, and `--excluded-kind` is
+configuration. The check that pins the decision asserts a FOUR-HOUR
+interval accumulates and reports unrefused.
+
+Generalization (this session's standing correction): when adopting a
+constraining rule from a sibling, first ask whether their *user* set it for
+*their* scope. The portable value is usually the mechanism, not the policy
+it encodes.
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m unittest discover -s tests -p "test_review_finding_work.py"
+curl -s "http://127.0.0.1:8793/api/finding-work?review=<merged review id>"
+# -> {"frozen": true, "open_intervals": [], ...} — the read-only surface
+```
+
 Campaign result (all numbers engine-measured): unconnected 23 -> 0 by the
 tool campaign's own copper, no adopted routes (non-silk DRC floor held at
 5 throughout, vias 5 -> 23, segments 31 -> 285, all legal shape after the
