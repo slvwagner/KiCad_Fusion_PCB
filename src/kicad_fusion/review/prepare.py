@@ -217,6 +217,21 @@ def build_preparation(root, context_path, policy, payload, publish=False, runner
                 f['bounds'] = [b[0] - ox, b[1] - oy, b[2] - ox, b[3] - oy]
                 f['bounds_space'] = 'origin'
     alias_names = [a for a in policy.get('page', {}).get('aliases', ('board-review.html',)) if a != 'review.html']
+    kicad_review_doc = None
+    kicad_rec = context_inputs.get('kicad_review')
+    if kicad_rec is not None:
+        from . import kicad_review
+        doc = json.loads(Path(kicad_rec['path']).read_bytes())
+        manifest, prefix = kicad_review.verify_doc(
+            root, doc,
+            board_sha=context['inputs']['board']['sha256'],
+            schematic_sha=context['inputs']['schematic']['sha256'])
+        kicad_review_doc = {'archive': doc['archive'],
+                            'project': manifest['project'],
+                            'identity': doc.get('identity', {}),
+                            'proofs': doc.get('proofs', {}),
+                            'proofed': bool(doc.get('proofs')),
+                            'source_id': doc.get('source_id', context['review_id'])}
     source = dict(review_id=context['review_id'], kind=context['kind'], title=context.get('title'),
                   scope=context.get('scope', ''), fingerprint=payload_manifest['fingerprint'],
                   service='review-server')
@@ -230,7 +245,7 @@ def build_preparation(root, context_path, policy, payload, publish=False, runner
     data = page_mod.payload(root, prep, source, workflow, checks, findings,
                             context.get('missing_inputs', []), downloads,
                             board=board_blob, findings_review=findings_review,
-                            views3d=views3d)
+                            views3d=views3d, kicad_review=kicad_review_doc)
     page_mod.write(root, prep, data, alias_names=alias_names)
     layout = policy.get('page', {}).get('layout', 'combined')
     if layout != 'combined' and 'board-review.html' not in alias_names:

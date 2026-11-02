@@ -391,6 +391,17 @@ class TaskWireTests(unittest.TestCase):
                            ).fetchall()
         self.assertEqual([e[0] for e in edges], [merged['review_id']],
                          'only the primary joins the findings chain')
+        # the measured failure shape of 2026-11-02: the walk created a
+        # SECOND edge (merged -> component) whose query by the OLD test's
+        # WHERE clause never saw it — assert the merged review REMAINS the
+        # chain head: no successor edge may leave it
+        edges = db.execute('SELECT current_review FROM review_successors '
+                           'WHERE previous_review=?',
+                           (merged['review_id'],)).fetchall()
+        self.assertEqual(edges, [],
+                         'the primary must stay the chain head at serve '
+                         'registration; a secondary surface must never '
+                         'become a recorded successor')
 
     def test_transfer_carries_instructions(self):
         board_sha = 'b' * 64

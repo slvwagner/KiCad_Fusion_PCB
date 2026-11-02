@@ -2144,3 +2144,33 @@ execute — a gate nobody can satisfy is the same class of dead wire as the
 ```bash
 PYTHONPATH=src python -m unittest tests.test_review_build
 ```
+
+## A serve restart re-joined the chain: the secondary-surface guard has two doors (2026-11-02)
+
+Measured live: a serve restart (its `make_server` initial registration loop)
+registered the page's SECONDARY review (the component queue, own identity)
+as a successor of the chain parent — the component queue became the findings
+chain's HEAD, every assignment 409'd ("Review state changed in another
+view"), and the repair was a hand-deleted chain edge. The primary-only
+successor law existed at the OTHER registration door (`current()`) but not
+at `make_server`'s initial one; the regression test only queried edges from
+the SOURCE review and was blind to the wrong edge the successor WALK had
+created (merged → component). Both doors now carry the guard, and the test
+asserts — by walking — that the primary REMAINS the head at serve
+registration (the strengthened test was proven to catch the bug when it
+was deliberately re-introduced).
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_review_task_wire
+```
+
+## The instruction channel's edit law (measured 2026-11-02)
+
+Instructions are recorded once and survive ownership changes (an
+instruction-staged row may sit `unassigned`); but an `edit_only` clear
+belongs to the AI owner — a clear under any other owner is a 409. A cleanup
+(or any tool) that must remove a message sitting under a foreign owner
+claims it first: one non-edit-only post with an empty message sets owner
+`ai` and clears; the next pass may then edit or unassign. The review flow
+check's restore carried this law (and hit the 409 twice before it was
+encoded).

@@ -383,7 +383,7 @@ def component_review_const(data, board_blob):
 
 
 def payload(root, prep, source, workflow, checks, findings, missing_inputs, downloads,
-            board=None, findings_review=None, views3d=None):
+            board=None, findings_review=None, views3d=None, kicad_review=None):
     if isinstance(views3d, (list, tuple)):
         views3d = {'views': list(views3d), 'model': None}
     return {
@@ -404,9 +404,39 @@ def payload(root, prep, source, workflow, checks, findings, missing_inputs, down
         'service': source.get('service', 'review-server'),
         'board': board,
         'findings_review': findings_review,
+        'kicad_review': kicad_review,
         'preparation_data': preparation_data(source, workflow, checks, board,
                                              findings_review),
     }
+
+
+def _kicad_review_panel(doc):
+    """The native-launch panel, shown as a plain section (no mode toolbar
+    needed to reach it).  A `live_update_paths` False or absent proofs are
+    stated in the panel text — the page never promises more than the audit
+    measured."""
+    data = json.dumps(doc, ensure_ascii=False).replace('<', r'<')
+    section = (
+        '<section id="kicad-review-panel"><h2>KiCad review</h2>'
+        '<p>Open this design in KiCad 10 as an <strong>editable copy</strong> '
+        'of the reviewed package. Your workspace is never reset on reopening; '
+        'its edits are yours — they are never automatically merged into this '
+        'review or the design it binds.</p>'
+        '<p><button type="button" id="kicad-open">Open KiCad project</button> '
+        '<a href="#downloads">Download the portable project ZIP below</a></p>'
+        '<p id="kicad-status" role="status">KiCad opens in a separate window.</p>'
+        '<p id="kicad-workspace"></p>'
+        '<ul><li>Open the schematic and PCB from the KiCad project manager.</li>'
+        '<li>F8 (update from schematic) only when the status says the update '
+        'identity is verified — an unverified identity can import duplicate '
+        'footprints.</li></ul>'
+        '<p>Existing findings remain open. This is a review project, not a '
+        'manufacturing release.</p></section>')
+    style = ('<style>#kicad-review-panel{padding:16px;border:1px solid var(--line-strong);'
+             'border-radius:8px;background:var(--panel)}'
+             '#kicad-workspace{overflow-wrap:anywhere;user-select:all}</style>')
+    script = '<script>window.KICAD_REVIEW=' + data + ';</script>'
+    return style + section + script
 
 
 def write(root, prep, data, alias_names=()):
@@ -418,6 +448,9 @@ def write(root, prep, data, alias_names=()):
         if template.count(marker) != 1:
             raise ValueError('Review template lost or duplicated a whole-line marker: ' + marker)
     blob = json.dumps(data, separators=(',', ':'), ensure_ascii=False).replace('</', '<\\/')
+    kicad_html = _kicad_review_panel(data['kicad_review']) if data.get('kicad_review') else ''
+    prep_assets = PREP_ASSET_FILES \
+        + (('kicad_review.js',) if data.get('kicad_review') else ())
     board_blob = data.get('board')
     blobs_lines = ''
     if board_blob is not None:
@@ -437,7 +470,7 @@ def write(root, prep, data, alias_names=()):
                   + prep_blob + '</script>\n'
                   + '<script>\n'
                   + component_review_const(data, board_blob)
-                  + '\n'.join(_load(name) for name in PREP_ASSET_FILES)
+                  + '\n'.join(_load(name) for name in prep_assets)
                   + '\n</script>')
     page = (template
             .replace(MODEL_MARKER, 'D = ' + blob + ';')
@@ -445,7 +478,7 @@ def write(root, prep, data, alias_names=()):
             .replace(BOARD_BLOBS_MARKER, blobs_lines)
             .replace(BOARD_ASSETS_MARKER, assets_lines)
             .replace(DOWNLOADS_MARKER, _downloads_html(data['downloads']))
-            .replace(VIEWS3D_MARKER, _views3d_html(data.get('views3d') or {}, data.get('board')))
+            .replace(VIEWS3D_MARKER, kicad_html + _views3d_html(data.get('views3d') or {}, data.get('board')))
             .replace(PREP_MARKER, prep_lines)
             .replace(RELEASE_CSS_MARKER, _load('release_section.css')
                 + '\n' + _load('review_header.css'))

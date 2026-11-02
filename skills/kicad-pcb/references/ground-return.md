@@ -104,3 +104,18 @@ The uploaded schematic, board and library files are unchanged by such a review. 
 reports, previews and documentation are updated. Verification includes shared-via acceptance,
 floating-island rejection, void interpretation, stale cache rejection, and the specific shared-pad
 groups and connector pins the audit was built against.
+
+## Solid connections are bounded, local, and reversible — never global
+
+Making a ground pad's connection solid (thermals off on that pad only) is a
+local strengthening when a pour spoke starves a pad; the bounded contract a
+measured sibling edit ran (2026-11-02, `ground_pad_connection`) generalizes
+as: name the net and the engineering rationale *and* the evidence first;
+scope to exactly the shared package's full reference list (a shared-package
+scope that changed is a refusal — one silent member is the classic way a
+"local" edit goes global); assert every affected pad is explicitly on the
+net; assert the pad's **before-state** is unchanged since the review and not
+already solid; and never touch a global rule to reach the local outcome. In
+KiCad terms this is not the pour's spoke filter — a starved pad is repaired
+at the connection (spoke width on the pad, or a dedicated stitch), while DRC
+stays the judge and rule relaxation stays forbidden.

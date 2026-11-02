@@ -229,7 +229,16 @@ async function restore(ids) {
     for (let pass = 0; pass < 8; pass++) {
       const t = (await read()).find(x => x.id === id);
       if (!t) break;
-      if (t.owner === 'ai' && t.instruction_revision && t.instruction_message) {
+      // an instruction can survive on ANY owner; but the platform law is
+      // edit_only clears need the AI owner. A message sitting under another
+      // owner is first CLAIMED (one post sets owner ai and the message —
+      // here the empty replacement — then the next pass edits it clean).
+      if (t.instruction_message && t.owner !== 'ai') {
+        await post('/api/tasks/instructions', {items: [{
+          finding_id: id, expected_revision: t.revision,
+          expected_instruction_revision: t.instruction_revision}],
+          message: '', edit_only: false});
+      } else if (t.instruction_message) {
         await post('/api/tasks/instructions', {items: [{
           finding_id: id, expected_revision: t.revision,
           expected_instruction_revision: t.instruction_revision}],

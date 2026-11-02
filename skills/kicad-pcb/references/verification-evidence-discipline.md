@@ -118,3 +118,17 @@ Report the blocked condition; never edit the check.
 
 The same applies to the evidence itself: bind every reported number to the bytes it was made
 about, name the command that produced it, and never present a planned change as a measured one.
+
+## A production check closes only on its production artifact
+
+Where a design's truth lives in another tool's output (the Fusion CAM, a
+fab's drill report), the check that closes it must ingest **that**
+artifact and verify against the saved design — a KiCad-side export, a
+browser checkbox or a report the pipeline produced itself can keep a gate
+open at most; it can never be the evidence that closes it. Measured in the
+sibling's USB-slot release work (2026-11-02): the gate stayed explicitly
+open ("keep native Fusion USB production verification explicitly open")
+until the actual Fusion CAM ZIP was ingested and compared — a drill-file
+assertion or a checkbox would have closed it falsely. Same law the
+one-shot/referee rules obey: an unverified clause reports `not_verified`,
+never a pass.

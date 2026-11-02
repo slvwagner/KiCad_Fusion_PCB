@@ -105,3 +105,13 @@ failure a total cannot see.
 When the frame matters, restore it from a copy whose frame is known; when only the content
 matters, record that it is translated and say so — do not call it unchanged without the
 translation-invariant comparison that earns the word.
+
+## Names ride stable IDs across round trips
+
+A Fusion round trip that carries user names must never reassign copper to
+different layer IDs: keep Fusion's display names mapped onto the *stable
+KiCad layer ids* (Edge/FSilkS/BMask … fixed numbering) and reassign no
+objects. If a name survives by relocating the copper, the round trip changed
+the design, not the label — the failure mode every import-name rule above
+exits toward. Measured in the sibling's `kicad_fusion_layer_names` work
+(2026-11-02): names are kept by never touching object layers at all.

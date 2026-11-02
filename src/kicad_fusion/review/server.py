@@ -65,6 +65,7 @@ class ReviewFiles:
 
     def __init__(self, root, page, service='review-server', stale_prefixes=('releases/preparations/',)):
         self.root = Path(root).resolve()
+        self.kicad = None
         self.stale_prefixes = tuple(stale_prefixes)
         self.page = Path(page).resolve()
         self.page.relative_to(self.root)
@@ -98,6 +99,17 @@ class ReviewFiles:
             # Parse by content: any script block that assigns the blob.
             for m in re.finditer(
                     r'<script>((?:(?!</script>).)*?)</script>', text, re.S):
+                # the page-side KiCad package const rides its own script
+                # block; check it BEFORE the tasks short-circuit below
+                kicad = re.search(r'window\.KICAD_REVIEW\s*=\s*(\{.*?\})\s*;',
+                                  m.group(1), re.S)
+                if kicad:
+                    try:
+                        self.kicad = json.loads(kicad.group(1).replace(r'<\/', '</'))
+                    except ValueError as error:
+                        raise ValueError('The page KiCad package failed to '
+                                         'parse; refusing to guess its identity: '
+                                         + str(error))
                 assign = re.search(
                     r'(?:const\s+)(FINDING_REVIEW|COMPONENT_REVIEW)\s*='
                     r'\s*(null|\{.*?\})\s*;', m.group(1), re.S)
@@ -228,11 +240,20 @@ def make_server(files, port=8770, task_store=None):
     initial = provider.snapshot() if hasattr(provider, 'snapshot') else provider
     for report in initial.reviews.values():
         store.register(report)
-        if initial.parent_review:
+        # the successor chain is the FINDINGS chain: only the page's primary
+        # (first parsed) review may join it, never a secondary surface. The
+        # component review registering as head was the measured failure that
+        # 409'd every assignment until the edge was repaired by hand.
+        primary = next(iter(initial.reviews.values()))
+        if initial.parent_review and report is primary:
             store.register_successor_from(initial.parent_review, report)
     registered = set(initial.reviews)
     registration_lock = threading.Lock()
     token = secrets.token_urlsafe(32)
+
+    def kicad_available():
+        from . import kicad_review
+        return kicad_review.executable() is not None
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, code, data, content_type='text/plain; charset=utf-8', **headers):
@@ -295,6 +316,16 @@ def make_server(files, port=8770, task_store=None):
             if key == 'api/model-rotations':
                 return self.get_model_rotations(
                     files, parse_qs(request.query).get('model', [''])[0])
+            if key == 'api/kicad':
+                # snapshot-fresh: a pointer move re-parses the page and its
+                # package binding; a frozen start-time binding would 404 a
+                # perfectly good package
+                if not files.kicad:
+                    return self.reply(404, b'No KiCad package is bound to this review')
+                return self.reply(200, json.dumps(dict(
+                    available=kicad_available(),
+                    archive_sha256=files.kicad['archive']['sha256'],
+                    csrf_token=token)).encode(), 'application/json')
             if key == 'api/tasks':
                 review = parse_qs(request.query).get('review', [''])[0]
                 if review not in files.reviews:
@@ -579,7 +610,8 @@ def make_server(files, port=8770, task_store=None):
                 return self.reply(403, b'Review token required')
             if operation == '/api/model-rotations':
                 return self.post_model_rotations()
-            if operation not in ('/api/tasks/assign', '/api/tasks/disposition', '/api/tasks/instructions'):
+            if operation not in ('/api/tasks/assign', '/api/tasks/disposition',
+                                 '/api/tasks/instructions', '/api/kicad/open'):
                 return self.reply(404, b'Unknown operation')
             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                 return self.reply(415, b'JSON required')
@@ -589,6 +621,15 @@ def make_server(files, port=8770, task_store=None):
                 if not 0 < size <= 65536:
                     raise ValueError('Invalid request size')
                 data = json.loads(self.rfile.read(size))
+                if operation == '/api/kicad/open':
+                    pkg = files.kicad
+                    if not pkg or not isinstance(data, dict) \
+                            or set(data) != {'archive_sha256'} \
+                            or data['archive_sha256'] != pkg['archive']['sha256']:
+                        raise ValueError('Stale or invalid KiCad launch request; reload the review')
+                    from . import kicad_review
+                    result = kicad_review.open_project(files.root, pkg)
+                    return self.reply(200, json.dumps(result).encode(), 'application/json')
                 if not isinstance(data, dict) or not isinstance(data.get('review_id'), str) \
                         or data['review_id'] not in files.reviews:
                     raise ValueError('Unknown current review')
