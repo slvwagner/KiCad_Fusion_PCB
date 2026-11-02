@@ -28,7 +28,7 @@ from .. import io as _io
 from .tasks import TaskStore
 
 KINDS = ('candidate', 'return', 'trial')
-CHECK_MODES = ('fresh_drc', 'fresh_gate', 'reuse_evidence', 'manual')
+CHECK_MODES = ('fresh_drc', 'fresh_gate', 'reuse_evidence', 'fresh_identity', 'manual')
 SOURCE_FIELDS = {'schema_version', 'review_id', 'kind', 'title', 'scope', 'missing_inputs',
                  'inputs', 'evidence_binding', 'policy', 'automation', 'remaining_integration'}
 POLICY_FIELDS = {'schema_version', 'gates', 'checks', 'downloads', 'page', 'pointer',

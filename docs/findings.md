@@ -2127,3 +2127,20 @@ const that matters (the producer writes them in separate blocks).
 ```bash
 PYTHONPATH=src python -m unittest tests.test_review_task_wire
 ```
+
+## A gate with no checkable clause is a permanently pending gate (2026-11-02)
+
+Measured on the trial: gate `G0` "Source and identity" sat `pending` with
+`checks: 0` — the policy defined one check only (DRC, G2), and no check mode
+could verify identity at all, so the workflow never closed and the order
+package's engineering-readiness stayed False forever. The fix generalizes
+the binding proof the pipeline already performs into a check: mode
+`fresh_identity` re-hashes every declared input against its pin at build
+time; any moved copy is a failed row, not a pass. When defining a workflow
+policy, every gate needs at least one check whose mode the runner can
+execute — a gate nobody can satisfy is the same class of dead wire as the
+2026-11-01 registry miss, just slower: it fails by never ending.
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_review_build
+```

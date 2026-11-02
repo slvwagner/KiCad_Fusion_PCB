@@ -133,6 +133,30 @@ class BuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unknown source fields'):
             build_mod.load_source(self.root, src)
 
+    def test_fresh_identity_gate_moves_G0_from_pending(self):
+        # G0 'Source and identity' could previously never leave pending: no
+        # check mode could verify identity. The fresh_identity mode re-hashes
+        # every declared input at build time — the binding proof, as a check.
+        src = self.make_source(extra_checks=[
+            {'id': 'id0', 'gate': 'G0', 'mode': 'fresh_identity',
+             'description': 'declared inputs hash-bound at build'}])
+        result = build_mod.build(self.root, src)
+        status = json.loads((self.root / result['preparation'] / 'gate-status.json').read_bytes())
+        row = next(r for r in status if r['id'] == 'id0')
+        self.assertEqual(row['status'], 'passed')
+        self.assertIn('3 declared input(s) hash-bound', row['finding'])
+
+    def test_fresh_identity_fails_when_a_delivered_copy_moves(self):
+        from kicad_fusion.review.prepare import _identity_check
+        good = self.write('in/board.json', {'board': True})
+        abs_path = str(self.root / 'in/board.json')
+        # the rec names a sha the file no longer carries
+        row = _identity_check(self.root, {'board': {'path': abs_path, 'sha256': '0' * 64}})
+        self.assertEqual(row['status'], 'failed')
+        self.assertIn('no longer hash-bound', row['finding'])
+        row = _identity_check(self.root, {'board': {'path': abs_path, 'sha256': good['sha256']}})
+        self.assertEqual(row['status'], 'passed')
+
     def test_policy_rejects_unknown_check_mode(self):
         self.make_source()
         pol = json.loads(self._files['in/policy.json'].read_bytes())

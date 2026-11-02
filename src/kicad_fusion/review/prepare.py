@@ -6,6 +6,8 @@ explicitly did not), ``review.html`` (the rendered review), alias pages, the
 findings reports the policy named, and a ``manifest.json`` hashing every byte.
 Statuses come only from declared check modes -- ``fresh_drc``/``fresh_gate``
 re-run the KiCad gate, ``reuse_evidence`` binds a declared input JSON,
+``fresh_identity`` re-hashes every declared input against its pin (the
+"Source and identity" gate's check: the binding proof, as a check row),
 ``manual`` stays ``pending``; nothing here can upgrade an unmet policy check
 to ``passed``.
 """
@@ -20,6 +22,31 @@ from . import state as state_mod
 from .tasks import TaskStore
 
 STATUSES = ('passed', 'failed', 'blocked', 'pending', 'not_verified')
+
+
+def _identity_check(root, context_inputs):
+    """Re-hash every declared input against its pin, at build time.
+
+    The 'Source and identity' gate was defined with no check mode that could
+    verify it (measured 2026-11-02: G0 sat pending forever with zero checks),
+    yet identity is the one thing this pipeline already proves, by hash binding.
+    This is that proof as a check row: any delivered copy whose sha256 moved
+    from its record is a failed gate, not a pass."""
+    import hashlib
+    from pathlib import Path as _Path
+    if not context_inputs:
+        raise ValueError('fresh_identity needs declared inputs')
+    moved = []
+    for role in sorted(context_inputs):
+        rec = context_inputs[role]
+        actual = hashlib.sha256(_Path(rec['path']).read_bytes()).hexdigest()
+        if actual != rec['sha256']:
+            moved.append(role)
+    if moved:
+        return {'status': 'failed',
+                'finding': '%d input(s) no longer hash-bound: %s' % (len(moved), ', '.join(moved))}
+    return {'status': 'passed',
+            'finding': '%d declared input(s) hash-bound at build time' % len(context_inputs)}
 
 
 def _evidence_check(root, check, inputs):
@@ -52,6 +79,8 @@ def run_checks(root, context_inputs, policy, runner=None):
             row['finding'] = 'Declared manual; no evidence supplied'
         elif mode == 'reuse_evidence':
             row.update(_evidence_check(root, check, context_inputs))
+        elif mode == 'fresh_identity':
+            row.update(_identity_check(root, context_inputs))
         elif runner is not None:
             row.update(runner(context_inputs, check))
         else:
