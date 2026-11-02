@@ -18,9 +18,12 @@ import json
 import os
 import tempfile
 import time
+import shutil
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
-__all__ = ['write_bytes', 'write_json']
+__all__ = ['write_bytes', 'write_json', 'staging_directory']
 
 _RETRYABLE = (errno.EACCES, errno.EINVAL, errno.EBUSY)
 _ATTEMPTS = 5
@@ -59,3 +62,28 @@ def write_json(path, payload):
     """
     text = json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + '\n'
     write_bytes(path, text.encode('utf-8'))
+
+
+@contextmanager
+def staging_directory(parent, prefix='.stage-'):
+    """Same-volume staging with ordinary inherited project permissions.
+
+    TemporaryDirectory requests private permissions, which survive a Windows
+    rename and can make a published artifact unreadable to other project users.
+    Match the review builder's existing mkdir/stage/rename discipline instead.
+    """
+    parent = Path(parent).resolve()
+    if Path(prefix).name != prefix or '/' in prefix or '\\' in prefix:
+        raise ValueError('Staging prefix must be a filename fragment')
+    parent.mkdir(parents=True, exist_ok=True)
+    stage = parent / (prefix + uuid.uuid4().hex)
+    stage.mkdir()
+    try:
+        yield stage
+    finally:
+        resolved = stage.resolve()
+        resolved.relative_to(parent)
+        if resolved.parent != parent:
+            raise ValueError('Unexpected staging cleanup path')
+        if resolved.exists():
+            shutil.rmtree(resolved)

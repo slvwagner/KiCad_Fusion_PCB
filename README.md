@@ -11,6 +11,12 @@ gate with named clauses, where anything we cannot actually verify is reported as
 
 **Working today:**
 
+- Saved-project exchange: `kfr exchange scan/capture/prepare/verify-copper`,
+  full hierarchical identity auditing/repair with `kfr project-links`, and
+  independently checked assembled STEP exports with `kfr step`. The return
+  adapter creates bounded, hash-bound candidates; native Fusion qualification
+  remains `not_verified`. See [the reusable exchange workflow](docs/exchange.md)
+  for commands, explicit policy inputs and verification scope.
 - `kfr synth sch` — **a spec goes in, a schematic KiCad vouches for comes out.**
   `boards/blink.yaml` names six parts by manufacturer part number and no library
   symbol at all; the resolver finds the symbols, the synthesizer places them and
@@ -121,6 +127,10 @@ KFR_PARITY_CORPUS='<dir with netlist-*.xml>' PYTHONPATH=src python -m unittest t
 ```
 
 ## Layout
+
+External trial projects contain data only. All automation is run from this
+repository; see [data-only project operations](docs/data-only-projects.md) for
+the audit, recoverable script retirement and complete linked-import workflow.
 
 ```
 src/kicad_fusion/

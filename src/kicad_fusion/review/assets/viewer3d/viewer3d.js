@@ -529,7 +529,7 @@ window.startBoard3D = function () {
     tintMask();
     orderLayers();
     shownGroup.traverse(o=>{if(o.isMesh&&!baseMaterials.has(o.material))baseMaterials.set(o.material,{opacity:o.material.opacity,transparent:o.material.transparent,depthWrite:o.material.depthWrite});});
-    window.board3D = {renderer,controls,camera,setXray,xrayState:()=>({enabled:xray,opacity:xrayOpacity}),select: selectRefs,ready:true,selectedRefs:[],groups:()=>shownGroup.getObjectByName('bodies')?.children||[],boardGroups:()=>shownGroup.getObjectByName('board')?.children||[],refreshVisibility:()=>{bodiesOn=window.board3D.groups().some(g=>g.visible);selectRefs(window.board3D.selectedRefs,false);window.dispatchEvent(new Event('board3d-visibility-changed'));},applyRotations};
+    window.board3D = {renderer,controls,camera,scene,setXray,xrayState:()=>({enabled:xray,opacity:xrayOpacity}),select: selectRefs,ready:true,selectedRefs:[],groups:()=>shownGroup.getObjectByName('bodies')?.children||[],boardGroups:()=>shownGroup.getObjectByName('board')?.children||[],refreshVisibility:()=>{bodiesOn=window.board3D.groups().some(g=>g.visible);selectRefs(window.board3D.selectedRefs,false);window.dispatchEvent(new Event('board3d-visibility-changed'));},applyRotations};
     const box = new THREE.Box3().setFromObject(shownGroup);
     const size = box.getSize(new THREE.Vector3());
     center = box.getCenter(new THREE.Vector3());

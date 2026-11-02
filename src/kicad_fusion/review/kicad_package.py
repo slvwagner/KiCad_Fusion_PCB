@@ -29,18 +29,6 @@ def sha_bytes(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def _symbol_uuids(sch_path):
-    """Root-level (not lib_symbols) symbol uuids of one schematic file."""
-    from ..ir.sexpr import parse, children
-    tree = parse(Path(sch_path).read_text(encoding='utf-8'))
-    uuids = set()
-    for node in children(tree, 'symbol'):
-        for child in node:
-            if isinstance(child, list) and child[0] == 'uuid':
-                uuids.add(str(child[1]).strip('"'))
-    return uuids
-
-
 def identity_audit(board_path, project_dir):
     """Whether the board's footprint paths can resolve against the project.
 
@@ -51,28 +39,8 @@ def identity_audit(board_path, project_dir):
     Missing tokens (the measured conversion defect) or symbols absent from
     the project report False with the counts — an audit is a measurement,
     never a pass-by-default."""
-    from ..ir.sexpr import parse, children
-
-    board = parse(Path(board_path).read_text(encoding='utf-8'))
-    fps = children(board, 'footprint')
-    paths = []
-    for fp in fps:
-        tok = next((n for n in fp
-                    if isinstance(n, list) and n[0] == 'path'), None)
-        if tok is not None:
-            paths.append(str(tok[1]).strip('"'))
-    symbols = set()
-    for sch in sorted(Path(project_dir).rglob('*.kicad_sch')):
-        symbols |= _symbol_uuids(sch)
-    unresolved = [p.rsplit('/', 1)[-1] for p in paths if p.rsplit('/', 1)[-1] not in symbols]
-    return {
-        'footprints': len(fps),
-        'path_tokens': len(paths),
-        'symbols': len(symbols),
-        'unresolved': unresolved,
-        'live_update_paths': bool(paths) and not unresolved
-        and len(paths) == len(fps),
-    }
+    from .project_links import audit
+    return audit(board_path, project_dir)
 
 
 def build(root, project_dir, *, out_zip, doc_path, models_dir=None, source_id='',
@@ -117,32 +85,13 @@ def build(root, project_dir, *, out_zip, doc_path, models_dir=None, source_id=''
     if len(pcbs) != 1:
         raise ValueError('The project must carry exactly one board; got %d: %s'
                          % (len(pcbs), ', '.join(pcbs)))
-    # the root schematic: every project is a small sheet tree; the root is
-    # the .kicad_sch no other file names as its sheet file
-    referenced = set()
-    for name in sch_files:
-        from ..ir.sexpr import parse, children
-        tree = parse((project_dir / name).read_text(encoding='utf-8'))
-        for sheet in children(tree, 'sheet'):
-            from ..ir.sexpr import child as _c
-            props = [str(n[1:][0]) for n in sheet
-                     if isinstance(n, list) and n[0] == 'property']
-            for p in props:
-                if p.strip('"').endswith('.kicad_sch'):
-                    referenced.add(p.strip('"'))
-            for atom in sheet:
-                if isinstance(atom, str) and atom.endswith('.kicad_sch'):
-                    referenced.add(atom)
-    roots = [name for name in sch_files
-             if Path(name).name not in referenced]
-    if len(roots) != 1:
-        raise ValueError('The project needs exactly one root schematic not '
-                         'referenced as a sheet file; got %d of %d' % (len(roots), len(sch_files)))
+    from .project_links import _root
+    roots = [_root(project_dir).relative_to(project_dir.resolve()).as_posix()]
     pcb, root_sch = pcbs[0], roots[0]
     board_sha = blob['files'][pcb]
     schematic_sha = blob['files'][root_sch]
     audit = identity_audit(project_dir / pcb, project_dir)
-    blob.update({'project': pro, 'board': pcb, 'schematic': root_sch,
+    blob.update({'source_id': source_id, 'project': pro, 'board': pcb, 'schematic': root_sch,
                  'board_sha256': board_sha, 'schematic_sha256': schematic_sha,
                  'derived_from_schematic_sha256': derived_from_schematic_sha,
                  'identity': audit})

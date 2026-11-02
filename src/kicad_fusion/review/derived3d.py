@@ -36,7 +36,7 @@ import math
 import struct
 from pathlib import Path
 
-from ..ir.sexpr import children, Node
+from ..ir.sexpr import children, Node, value
 
 _GEOM_TOL = 0.1  # duplicate-matching tolerance, mm
 _ROUND = 2       # geometry keys quantise to 0.01 mm
@@ -61,6 +61,8 @@ def _shape_geo(raw, at=None, theta=0.0):
     None for anything this matcher does not key -- unknown shapes are left
     untouched, never approximated.
     """
+    if value(raw, 'layer') != 'Edge.Cuts':
+        return None
     if at is not None:
         fx, fy = at
     else:

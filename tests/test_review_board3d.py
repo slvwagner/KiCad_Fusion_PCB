@@ -65,6 +65,18 @@ class FeatureMeasureTest(unittest.TestCase):
         self.assertEqual(len(self.features['fiducials']), 1)
         self.assertEqual(len(self.features['mounting_holes']), 1)
 
+    def test_catalogued_fiducial_can_be_identified_by_its_preserved_value(self):
+        text=BOARD_TEXT.replace('(footprint "FID"', '(footprint "ProjectFootprints:FP_opaque" (property "Value" "FID")')
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'board.kicad_pcb';path.write_text(text)
+            self.assertEqual(len(features_from_board(path)['fiducials']),1)
+
+    def test_all_mounting_drills_in_one_footprint_are_measured(self):
+        text=BOARD_TEXT.replace('(footprint "MOUNT"', '(footprint "MOUNT" (pad "" np_thru_hole circle (at -2 0) (size 3 3) (drill 3) (layers "*.Cu" "*.Mask"))')
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'board.kicad_pcb';path.write_text(text)
+            self.assertEqual(len(features_from_board(path)['mounting_holes']),2)
+
 
 class DeriveRowEmissionTest(unittest.TestCase):
     """derive() emits the families/sidecar rows: occurrence suffixes for the

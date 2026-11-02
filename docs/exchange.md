@@ -1,0 +1,209 @@
+# Reusing saved KiCad edits and verifying assembled STEP exports
+
+These library and CLI tools generalize the saved-project exchange and mechanical
+export mechanisms recorded in [provenance](../vendor/PROVENANCE.md). They operate
+on explicit inputs and new output paths. They do not update a review pointer,
+publish a release, launch an editor, or overwrite the original CAD.
+
+Set `PYTHONPATH=src` when running from a checkout. In PowerShell:
+
+```powershell
+$env:PYTHONPATH = 'src'
+python -m kicad_fusion.cli exchange --help
+python -m kicad_fusion.cli project-links --help
+python -m kicad_fusion.cli step --help
+```
+
+## Repair and audit schematic-to-PCB identity
+
+The package builder now audits the **complete hierarchical path**, not just the
+last symbol UUID. Wrong root prefixes, wrong sheet paths and duplicate footprint
+paths fail. Repeated instances of one child schematic have distinct paths.
+
+```powershell
+python -m kicad_fusion.cli project-links audit --board project/design.kicad_pcb --project project
+```
+
+Exit `0` means the structural audit passed; `5` means identities do not resolve.
+Neither proves an actual native editor update. To repair a new board copy, first
+export an XML netlist with the configured KiCad engine from the matching root
+schematic, then:
+
+```powershell
+python -m kicad_fusion.cli project-links repair --board project/design.kicad_pcb --project project --netlist evidence/engine.xml --out repaired/design.kicad_pcb
+```
+
+The repair joins references to the engine-exported `sheetpath` and symbol UUID;
+it refuses ambiguous/missing references or paths that disagree with the schematic
+hierarchy. Only footprint path spans change; other board bytes are preserved.
+Keep the matching project/rule files alongside the new board before native use.
+
+The repair exits `6`: structural repair is complete, but native Update PCB and
+post-update netlist/DRC checks are still `not_verified`. Its JSON report records
+input/output hashes and this distinction. In the editor, preserve a copy, run
+Update PCB, and check both footprint identity and pad/net consistency as described
+in [schematic linkage](../skills/kicad-pcb/references/schematic-board-linkage.md).
+
+## Capture saved edits against a verified package
+
+Use the portable ZIP originally given to the editor, containing the package
+builder's `project-manifest.json`. A random ZIP is not an accepted baseline.
+The workspace is the directory containing the extracted project and manifest.
+Save all editors first; unsaved buffers are outside this interface.
+
+To package an existing project as a baseline before editing:
+
+```powershell
+python -m kicad_fusion.review.kicad_package --root . --project project --out-zip baseline.zip --doc baseline.json
+```
+
+Extract that ZIP and edit the extracted project. For a report only:
+
+```powershell
+python -m kicad_fusion.cli exchange scan --archive baseline.zip --workspace editable/design --out evidence/readback.json
+```
+
+For an immutable intake, optionally binding the **original matching** native
+archive for a later return:
+
+```powershell
+python -m kicad_fusion.cli exchange capture --archive baseline.zip --workspace editable/design --source originals/design.f3z --out intakes/edit-001
+```
+
+Capture retains the original baseline ZIP, every saved non-runtime file, the
+native archive when supplied, the semantic delta, and a hash manifest. It checks
+for concurrent changes before publishing the completed intake directory.
+
+Both commands exit `5` when changes/findings are present, including supported
+edits. That means **the report/intake was produced and contains findings**, not
+that capture crashed. An unchanged project exits `0`. Bad inputs or moved hashes
+exit `2`. Output paths must be new.
+
+The comparison understands inline and coded nets, whole-board translations,
+geometry-preserving UUID changes, and semantic numeric formatting. It reports
+unknown files, library changes, schematic changes and project settings explicitly.
+No remembered project-default profile is silently exempted. Runtime files such as
+editor locks, backup folders and local view settings are listed separately.
+
+## Prepare a bounded native return candidate
+
+Create a policy describing the design's **existing** native layer IDs, through-via
+extent, drill minimum and annular-ring minimum. Values below illustrate a
+synthetic two-layer fixture; they are not fabrication defaults:
+
+```json
+{
+  "layers": {"F.Cu": "1", "B.Cu": "16"},
+  "through_via_extent": "1-16",
+  "min_via_drill_mm": 0.2,
+  "min_annular_ring_mm": 0.1
+}
+```
+
+All four fields are required. Read the actual source/project rules; do not lower
+a value to make an edit map. The mapper also reads native via-layer rules where
+present; an unknown rule profile or unsupported padstack blocks the transaction.
+Native constraints themselves are never rewritten.
+The baseline must have matching component-reference coverage and at least two
+matched placements to establish the coordinate frame; ambiguous identities refuse.
+
+```powershell
+python -m kicad_fusion.cli exchange prepare --intake intakes/edit-001 --source originals/design.f3z --policy return-policy.json --out candidates/edit-001
+```
+
+Preparation rechecks the intake, recomputes the plan from captured files, and
+requires the current source archive to equal the captured native baseline. It
+does not trust an edited plan. It writes `preparation.json` and, when there are
+mapped operations with no blockers, `candidate.f3z`.
+
+| Change | Mapping |
+|---|---|
+| Existing component pose | Explicit coordinate/rotation mapping; pad/library/model changes block |
+| Existing component Value | Updated in both native schematic and board; conflicting proposals block |
+| Straight/arc tracks and ordinary through vias | Explicit net/layer mapping and retained native attributes |
+| Symmetric via tenting | Mapped explicitly; unsupported asymmetric states block |
+| Uniform board translation or unchanged-object UUID regeneration | Retained as projection evidence; native bytes stay unchanged when these are the only changes |
+| Zone-fill cache only, Fab Reference/Value position/visibility, DRC-exclusion records | Retained in the saved project/intake as overlays; never native approvals or review dispositions |
+| Other geometry, nets, components, libraries, models, outlines, rules or unknown fields | Explicit reconciliation required; the entire candidate is blocked |
+
+An unsupported edit produces a blocker report and exit `5`, with no candidate
+archive. A prepared candidate exits `6`: native forward conversion, DRC, actual
+editor update, Fusion/cloud synchronization and manufacturing acceptance remain
+`not_verified`. A no-change intake also produces a report at exit `6` and no new
+archive. There is no automatic three-way rebase or partial publication.
+
+Saved KiCad-only overlays remain in the intake's `saved/` tree. This command does
+not rebuild or publish a new linked KiCad review package. Mechanical cache members
+inside a candidate F3Z are preserved, not regenerated. These limits are recorded
+in the preparation report.
+
+After independently forward-converting a candidate to KiCad, compare its routed
+geometry with the saved board:
+
+```powershell
+python -m kicad_fusion.cli exchange verify-copper --saved intakes/edit-001/saved/design.kicad_pcb --converted checked/design.kicad_pcb --source candidates/edit-001/candidate.f3z --policy return-policy.json --out evidence/copper.json
+```
+
+This compares track/via multisets, including width, arcs, padstacks and tenting,
+within the measured converter's 2.1 nm envelope. It is a geometry check, not a DRC
+or connectivity verdict. A pass exits `0` only for that stated scope. Producing
+both inputs with the same transform does not establish independent correctness.
+
+## Export and independently read back an assembled STEP
+
+Set `KFR_KICAD_ROOT` to the pinned installation. OCP is optional and loaded only
+for STEP readback; install it for the interpreter running `kfr`, or point
+`KFR_OCP_BINDINGS` at an existing compatible bindings directory. Missing OCP is
+reported as `not_verified` (exit `6`).
+
+The expectations file declares modelled component references, board bounds and
+cutout probe points in **exported STEP XY millimetres**. With KiCad 10.0.6 and
+origin `(0,0)`, STEP Y is the negative of PCB Y. For the synthetic integration
+fixture:
+
+```json
+{
+  "component_references": ["U1"],
+  "board_bounds_xy_mm": [0, -10, 20, 0],
+  "board_cutout_probe_points_mm": [[3, -3]]
+}
+```
+
+```powershell
+python -m kicad_fusion.cli step export --board project/design.kicad_pcb --expected step-expectations.json --expected-version 10.0.6 --origin 0 0 --out mechanical/export-001
+python -m kicad_fusion.cli step inspect --step mechanical/export-001/assembly.step --expected step-expectations.json --out evidence/step-readback.json
+```
+
+Export discovers and binds every referenced model, the board, matching project
+and rule files, the expectations, tool hashes and engine version. Model references
+must equal the expected reference set; components without models are listed.
+The engine runs with isolated configuration. OpenCascade then checks each expected
+component appears once with nonempty geometry, one PCB body has positive thickness,
+its XY bounds match within 0.002 mm, and each named cutout probe is outside the body.
+The final directory contains `assembly.step` and `verification.json` and appears
+only after successful validation and input-hash rechecks.
+
+These are mechanical export checks, not full shape equivalence, component pose
+qualification, interference analysis or fabrication approval. Bounds do not prove
+an entire curved outline, and point probes do not prove a complete hole profile.
+The export includes pads, mask and silkscreen; it does not request all routed copper.
+
+## Library entry points and regression checks
+
+| Module | Entry points |
+|---|---|
+| `review.project_links` | `audit`, `repair`, `schematic_paths` |
+| `roundtrip.readback` | `inspect`, `compare_board`, `compare_schematic` |
+| `roundtrip.intake` | `capture`, `verify_intake`, `prepare` |
+| `roundtrip.merge` | `plan`, `apply`, `verify_copper_projection` |
+| `fab.step` | `export`, `inspect` |
+
+```powershell
+python -m unittest tests.test_roundtrip_readback tests.test_roundtrip_overlays tests.test_exchange_workflow tests.test_step_verification tests.test_review_kicad_package
+# Requires KFR_KICAD_ROOT and KFR_OCP_BINDINGS:
+python -m unittest tests.test_step_native
+```
+
+The optional native test exports a synthetic modelled board with a cutout, then
+requires the reader to reject a solid-body probe and a missing component. It does
+not qualify a real product or the native Fusion return path.

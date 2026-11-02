@@ -2194,3 +2194,95 @@ endpoint matching after the identity(net) pass leaves pairs unassigned).
 ```bash
 PYTHONPATH=src python -m unittest tests.test_review_transfer
 ```
+
+
+## Generalized exchange: scoped proofs and an engine-checked STEP frame (2026-11-02)
+
+The saved-project exchange is now available through `kfr exchange`, with full
+hierarchical path auditing/repair under `kfr project-links` and independently
+checked assembled exports under `kfr step`. [Usage and scope](exchange.md) names
+all input contracts and remaining unverified stages; [provenance](../vendor/PROVENANCE.md)
+pins the adopted source bytes, including an in-progress via-layer regression.
+
+A wrong root/sheet prefix with the correct final symbol UUID passed the earlier
+suffix-only audit. The full-path regression now rejects it, accepts the repaired
+path, and checks that every other board byte remains unchanged. This is a
+structural identity proof; it does not replace an actual native Update PCB run.
+
+The optional STEP integration test ran against KiCad 10.0.6 and OCP 7.9.3.1 on a
+synthetic board carrying one model and one cutout. Its first run rejected the
+fixture's mistaken expectation that STEP Y equals PCB Y. With origin (0,0), the
+20 by 10 mm board occupies STEP bounds (0,-10,20,0); the PCB cutout probe at (3,3)
+becomes STEP (3,-3). Correcting the expected coordinate frame made the test pass;
+placing a probe in solid material and requesting a missing component still fail.
+Bounds are not whole-outline equivalence, and a probe is not a hole-profile audit.
+
+Re-check:
+
+```powershell
+$env:PYTHONPATH = 'src'
+python -m unittest tests.test_exchange_workflow tests.test_roundtrip_readback tests.test_roundtrip_overlays tests.test_step_verification
+# Set KFR_KICAD_ROOT and KFR_OCP_BINDINGS to run the native check:
+python -m unittest tests.test_step_native
+```
+
+Capture with changed files reports exit 5 while retaining the full intake.
+Supported candidate preparation reports exit 6, with native DRC, forward
+conversion, editor update, Fusion acceptance and manufacturing approval still
+unverified. Unsupported fields block the entire transaction rather than silently
+publishing its supported subset.
+
+
+## Wired source supply annotations must not become implicit KiCad nets (2026-11-02)
+
+A hidden source supply symbol was reused with different instance values. The
+conversion retained its hidden power_in pin, so KiCad joined separate rails by
+the library pin name despite correct explicit wires and labels. Removing only
+that electrical hide flag in the adapter restored all 88 source terminals on
+the measured trial; no pin type or name/number graphic visibility was changed.
+The physical 17-footprint project then passed full hierarchical identity and
+native schematic-parity checks, with zero opens. ERC still reports undeclared
+power drivers; that is separate electrical intent, never a reason to retype pins.
+
+A second instrument distinction: KiCad's PCB-oriented s-expression netlist omits
+schematic-only annotations, while its XML export retains them. Once package-less
+source devices were correctly marked off-board, the former omitted 24 terminals.
+The adapter now checks XML against the complete source multiset instead of
+filtering those terminals out of the expected truth.
+
+Re-check: `python -m unittest tests.test_import_repairs`; run
+`python -m kicad_fusion.emit.linked_import --config <data.json> --out <new-project>`
+with the pinned engine for native evidence. The whole report remains bound to
+its source/model/configuration hashes.
+
+## A relative STEP output path must survive the engine's working directory (2026-11-02)
+
+The first real-project export used a relative output directory while the engine
+ran beside the board. Its output path was consequently interpreted relative to
+that board directory, and the readback correctly failed to find the requested
+STEP. Resolve input/output paths before changing the child working directory.
+The regression covers this explicitly and the repaired real-board export then
+passed independent model/body/cutout readback.
+
+Re-check: `python -m unittest tests.test_step_verification`.
+
+
+## Both findings tables must use the registered merged queue (2026-11-02)
+
+The main board panel worked while the secondary release table repeatedly queried
+an unregistered role-report ID. Its controls now use the merged display review
+identity, retaining the source report ID only as evidence. Assign/Ignore actions
+also read their current revisions; hardcoded zero revisions rejected legitimate
+updates. Re-check: `python -m unittest tests.test_review_secondary_table`.
+
+## Published directories must inherit the project's Windows permissions (2026-11-02)
+
+A STEP export passed native/OCP checks and served correctly, yet another project
+account could not read its verification file. A private TemporaryDirectory ACL
+survived publication by rename. The existing review-builder pattern is the right
+one: create a same-volume staging directory with ordinary inherited permissions,
+then rename its completed child. `io.staging_directory` now supplies this to STEP
+export and saved-project intakes/return candidates. The existing generated STEP
+folder was restored to its parent permissions; every byte/hash stayed unchanged.
+Re-check: `python -m unittest tests.test_step_verification tests.test_exchange_workflow`
+and the optional native STEP test. No CAD rule or verification severity changes.

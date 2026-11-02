@@ -27,6 +27,7 @@ import json
 import os
 import re
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from .. import env
@@ -144,6 +145,34 @@ def attach_footprints(project_dir, components):
         if changed:
             path.write_text(dumps(tree) + '\n', encoding='utf-8')
     return attached
+
+
+def mark_packageless(schematic, project_dir):
+    """Source devices without a package are schematic-only, not missing PCB parts."""
+    source = ET.parse(schematic).getroot().find('drawing/schematic')
+    virtual = set()
+    for part in source.findall('parts/part'):
+        library = next(n for n in source.findall('libraries/library') if n.get('name') == part.get('library'))
+        ds = next(n for n in library.findall('devicesets/deviceset') if n.get('name') == part.get('deviceset'))
+        device = next(n for n in ds.findall('devices/device') if n.get('name', '') == part.get('device', ''))
+        if not device.get('package'):
+            virtual.add(part.get('name'))
+    changed = 0
+    for path in Path(project_dir).rglob('*.kicad_sch'):
+        tree = parse(path.read_text(encoding='utf-8'))
+        count = 0
+        for symbol in children(tree, 'symbol'):
+            if _reference_of(symbol) not in virtual:
+                continue
+            for tag in ('on_board', 'in_bom'):
+                node = child(symbol, tag)
+                if node is None: symbol.append(Node([tag, 'no']))
+                else: node[1] = 'no'
+            count += 1
+        if count:
+            path.write_text(dumps(tree) + '\n', encoding='utf-8')
+            changed += count
+    return changed
 
 
 def _reference_of(symbol):
@@ -359,7 +388,32 @@ def _converter():
         sys.path.insert(0, directory)
     import kicad_schematic_export
     _extend_symbol_graphics(kicad_schematic_export)
+    _explicit_supply_pins(kicad_schematic_export)
     return kicad_schematic_export
+
+
+def _explicit_supply_pins(converter):
+    """Keep wired source supply annotations from becoming implicit named nets.
+
+    A source may reuse one hidden supply symbol with different instance values.
+    Hidden KiCad power_in pins connect by their library pin name, merging those
+    explicitly separate source nets. Only the pin's electrical hide flag is
+    removed; its power_in type and hidden name/number graphics are preserved.
+    """
+    if getattr(converter, '_kfr_explicit_supply_pins', False):
+        return
+    original = converter.pin_lines
+
+    def pin_lines(pin, *args, **kwargs):
+        lines = original(pin, *args, **kwargs)
+        if pin.get('direction') == 'sup':
+            lines = [line.replace(' (hide yes)', '')
+                     if line.lstrip().startswith('(pin power_in ') else line
+                     for line in lines]
+        return lines
+
+    converter.pin_lines = pin_lines
+    converter._kfr_explicit_supply_pins = True
 
 
 def _extend_symbol_graphics(converter):
@@ -466,6 +520,7 @@ def convert_schematic(schematic, outdir, project_name, component_map=None):
     converter.write_root(model, outdir, stats)
     converter.write_drawing_sheet_wrapper(outdir)
     _write_project_file(outdir, project_name)
+    stats['schematic_only_instances'] = mark_packageless(schematic, outdir)
 
     # The vendored validator proves the instance paths and page numbers KiCad
     # needs; a wrong page record makes KiCad silently renumber on open.
@@ -487,17 +542,53 @@ def convert_schematic(schematic, outdir, project_name, component_map=None):
     return report
 
 
-def check_parity(schematic, project_dir, kicad_cli=None, sheets=None):
-    """Compare the converted KiCad netlist against the EAGLE pinref model.
-
-    The oracle for a conversion.  ``kicad_cli`` is passed explicitly rather than
-    relying on the vendored default -- see the module docstring.
-    """
+def sheet_truth(schematic):
+    """Format-neutral source terminal multisets and emitted sheet paths."""
     converter = _converter()
     model = converter.Model(Path(schematic))
-    project_dir = Path(project_dir)
-    if sheets is None:
-        sheets = list(range(1, len(model.sheets) + 1))
+    return [dict(index=index, path=converter.sheet_filename(index, model),
+                 nodes=[(n, ref, pin.replace(' ', '_'))
+                        for n, ref, pin in converter.eagle_pinref_multiset(model, index)])
+            for index in range(1, len(model.sheets) + 1)]
+
+
+def compare_sheet_netlist(expected, netlist):
+    """XML retains schematic-only annotations omitted by KiCad's PCB sexpr netlist."""
+    from collections import Counter
+    from ..verify.parity import parse_netlist
+    parsed = parse_netlist(Path(netlist))
+    actual = Counter()
+    synthetic = 0
+    for node, count in parsed.nodes.items():
+        if node.net.startswith('unconnected-'):
+            synthetic += count
+        else:
+            actual[(node.net.lstrip('/'), node.ref, node.pin.replace(' ', '_'))] += count
+    wanted = Counter(tuple(n) for n in expected)
+    missing, extra = list((wanted-actual).elements()), list((actual-wanted).elements())
+    return dict(eagle_pinrefs=sum(wanted.values()), kicad_nodes=sum(actual.values()),
+                synthesized_unconnected=synthetic, missing=missing, extra=extra,
+                missing_count=len(missing), extra_count=len(extra), ok=not missing and not extra)
+
+
+def check_parity(schematic, project_dir, kicad_cli=None, sheets=None):
+    """Compare all source terminals against engine XML, including annotations."""
+    project_dir = Path(project_dir).resolve()
     cli = Path(kicad_cli) if kicad_cli else env.kicad_cli()
-    errors, report = converter.parity(model, project_dir, sheets, kicad=str(cli))
+    errors, report = [], {}
+    for row in sheet_truth(schematic):
+        if sheets is not None and row['index'] not in sheets:
+            continue
+        sheet = project_dir / row['path']
+        netlist = sheet.with_suffix('.netlist.xml')
+        result = env.run_hidden([str(cli), 'sch', 'export', 'netlist', '--format',
+            'kicadxml', '-o', str(netlist), str(sheet)], timeout=120,
+            kicad_config_home=project_dir / '.engine-profile')
+        if result.returncode:
+            raise LegacyError('Netlist export failed: ' + result.stderr)
+        verdict = compare_sheet_netlist(row['nodes'], netlist)
+        report['sheet-' + str(row['index'])] = verdict
+        if not verdict['ok']:
+            errors.append('sheet %d: %d missing / %d extra terminals' % (
+                row['index'], verdict['missing_count'], verdict['extra_count']))
     return errors, report

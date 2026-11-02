@@ -109,6 +109,15 @@ that caused a non-active status. Rejected work is the most valuable row in it, w
 why the status is inferred rather than hand-kept: a maintained column drifts, and an
 index that is believed while wrong is worse than no index.
 
+## Test projects contain data, not tooling
+
+The repository owns every runnable tool. External trial/test projects contain CAD,
+configuration, models and generated evidence only; do not create or run local
+Python, shell or JavaScript automation there. Generalize a missing capability in
+`src/` and invoke it from this checkout. Preserve historical local scripts in a
+hash-checked archive outside the test project before retiring them. Generated
+review HTML is an output artifact, not an alternative source of tooling.
+
 ## Before changing code
 
 - Run the default suite: `PYTHONPATH=src python -m unittest discover -s tests`

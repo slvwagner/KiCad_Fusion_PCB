@@ -157,7 +157,8 @@ def features_from_board(board_path):
         fx, fy = float(at[1]), float(at[2])
         theta = float(at[3]) if len(at) > 3 else 0.0
         name = str(fp[1]) if len(fp) > 1 else ''
-        is_fid = 'fid' in name.lower()
+        descriptions = [str(p[2]) for p in children(fp, 'property') if p[1] == 'Value']
+        is_fid = 'fid' in (name + ' ' + ' '.join(descriptions)).lower()
         for pad in children(fp, 'pad'):
             layers = pad_layers(pad)
             layers = [l for l in layers if l[:4] in ('F.Cu', 'B.Cu')]
@@ -184,7 +185,7 @@ def features_from_board(board_path):
             if drill_mm >= MOUNTING_HOLE_DRILL_MM:
                 holes.append({'x_mm': ax, 'z_mm': ay,
                               'diameter_mm': drill_mm})
-                break
+                continue
             if is_fid and size is not None and len(size) > 2 \
                     and layers and drill_mm == 0:
                 fiducials.append({
@@ -237,8 +238,7 @@ def derive(board_path, mapping, derived_path):
     board_pivots, board_origins = {}, {}
     occurrences = {}
     for fp in children(tree, 'footprint'):
-        if _first_child(fp, ('model',)) is not None:
-            continue
+        existing_model = _first_child(fp, ('model',))
         name = str(fp[1]) if len(fp) > 1 else ''
         spec = mapping.get(name)
         if spec is None:
@@ -248,7 +248,10 @@ def derive(board_path, mapping, derived_path):
                       Node(['offset', Node(['xyz', *off])]),
                       Node(['scale', Node(['xyz', *scl])]),
                       Node(['rotate', Node(['xyz', *rot])])])
-        fp.append(model)
+        if existing_model is None:
+            fp.append(model)
+        else:
+            existing_model[1] = Q(Path(path).as_posix())
         covered.add(name)
         placed += 1
         ref = _reference(fp)
@@ -345,6 +348,26 @@ def build(root, board_path=None, model_map_path=None, source_name='review-source
     board_sha = sha(board_path)
 
     mapping = load_model_map(root, model_map_path)
+    # Portable projects already carry their own assignments. Resolve and pin
+    # those actual models rather than reporting them missing or reinjecting them.
+    assigned_tree = parse(Path(board_path).read_text(encoding='utf-8'))
+    for fp in children(assigned_tree, 'footprint'):
+        assigned = children(fp, 'model')
+        if not assigned:
+            continue
+        if len(assigned) != 1:
+            raise ValueError('Multi-model footprint needs explicit review support')
+        node = assigned[0]
+        model_path = Path(str(node[1]).replace('${KIPRJMOD}', str(Path(board_path).parent)))
+        if not model_path.is_absolute(): model_path = Path(board_path).parent / model_path
+        model_path = model_path.resolve()
+        if not model_path.is_file(): raise ValueError('Assigned model is missing: ' + str(model_path))
+        def vector(tag, default):
+            item = _first_child(node, (tag,))
+            xyz = _first_child(item, ('xyz',)) if item is not None else None
+            return list(map(float, xyz[1:])) if xyz is not None else default
+        mapping[str(fp[1])] = (model_path, vector('rotate',[0,0,0]),
+                               vector('offset',[0,0,0]), vector('scale',[1,1,1]))
     review = root / 'review'
     review.mkdir(parents=True, exist_ok=True)
     derived = review / 'derived-3d.kicad_pcb'
@@ -374,7 +397,7 @@ def build(root, board_path=None, model_map_path=None, source_name='review-source
         at = _first_child(fp, ('at',))
         layer = _first_child(fp, ('layer',))
         for prop in children(fp, 'property'):
-            if len(prop) > 2 and str(prop[1]) == 'value' and key == ref:
+            if len(prop) > 2 and str(prop[1]) == 'Value' and key == ref:
                 value_of.setdefault(ref, str(prop[2]))
         side = 'B' if layer is not None and str(layer[1]).startswith('B.') else 'top'
         name = str(fp[1]) if len(fp) > 1 else ''
@@ -385,7 +408,7 @@ def build(root, board_path=None, model_map_path=None, source_name='review-source
         placements.append({
             'reference': key, 'family': name, 'value': value_of.get(ref, ''),
             'side': side, 'status': 'modelled' if modelled else 'missing model',
-            'quality': 'exact model (model-map pin)' if modelled else '',
+            'quality': 'assigned model (hash-pinned; qualification separate)' if modelled else '',
             'contact_screen': '', 'position': [round(float(at[1]), 4),
                                                round(float(at[2]), 4)],
             'rotation': float(at[3]) if len(at) > 3 else 0.0,

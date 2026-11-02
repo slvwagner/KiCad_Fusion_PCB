@@ -664,6 +664,8 @@ def build_parser():
                            help='write the board (default: referee-only report)')
     outlining.set_defaults(handler=_fab_outlines)
 
+    from .roundtrip.commands import register
+    register(subcommands)
     return parser
 
 

@@ -100,6 +100,15 @@ waiver mechanism. Run on `blink`.
 fixtures); R2 the new KiCad→EAGLE schematic inverse. Contract is **electrical-content
 equality**, not file equality.
 
+Implemented mechanisms: saved-project semantic readback, immutable intakes,
+bounded native candidate replay and forward-copper comparison. The source layer
+map and via constraints are explicit inputs; unknown edits block the entire
+transaction. Candidate preparation stays exit 6, with native DRC, editor update,
+Fusion/cloud acceptance and manufacturing qualification unverified. This is not
+completion of the universal round-trip phase. Full path auditing/repair and
+independent assembled STEP readback are reusable alongside it. See
+[exchange usage and limits](exchange.md).
+
 **Phase 6 — Scale.** Multi-sheet hierarchy, plane pours, >100 nets, BGA escape, CP-SAT
 placement, 4/6-layer stackups.
 

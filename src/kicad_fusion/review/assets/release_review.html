@@ -255,14 +255,15 @@ function build(){
     +'scope: preparation review only — checkbox completion does not close gates, issue a release or approve manufacturing. Downloads are served only byte-identical to the hashes above.';
 }
 function findings_table(r,i){
+  const taskReviewId=D.findings_review?.review_id||r.review_id;
   const rows=r.findings.map(f=>`<tr><td><code>${esc(f.id)}</code></td><td>${esc(f.title||'')}</td><td>${pill(f.status||'open')}</td>
-    <td data-review="${esc(r.review_id)}" data-finding="${esc(f.id)}"><button class="assign-ai">assign AI</button> <button class="assign-user">assign me</button> <button class="ignore">ignore…</button></td></tr>`).join('');
+    <td data-review="${esc(taskReviewId)}" data-finding="${esc(f.id)}"><button class="assign-ai">assign AI</button> <button class="assign-user">assign me</button> <button class="ignore">ignore…</button></td></tr>`).join('');
   return `<h3><code>${esc(r.review_id.slice(0,12))}</code> · ${r.findings.length} findings</h3><table><tr><th>id</th><th>finding</th><th>status</th><th>reviewer</th></tr>${rows}</table>`;
 }
 async function task(review_id,finding_id,owner,expected_revision){
   const meta=await (await fetch('/api/tasks?review='+review_id)).json();
   const response=await fetch('/api/tasks/assign',{method:'POST',headers:{'Content-Type':'application/json','X-Review-Token':meta.csrf_token},
-    body:JSON.stringify({review_id,finding_id,owner,expected_revision:expected_revision??0})});
+    body:JSON.stringify({review_id,finding_id,owner,expected_revision:expected_revision??meta.tasks.find(t=>t.id===finding_id)?.revision??0})});
   if(!response.ok)throw Error(await response.text());
 }
 async function ask_review(review_id){return (await fetch('/api/tasks?review='+review_id)).json();}
@@ -284,8 +285,9 @@ document.addEventListener('click',async e=>{
   if(!e.target.classList.contains('ignore'))return;const td=e.target.closest('td');
   const reason=prompt('Ignore reason (recorded with the decision):');if(!reason)return;
   try{const meta=await ask_review(td.dataset.review);
-    await fetch('/api/tasks/disposition',{method:'POST',headers:{'Content-Type':'application/json','X-Review-Token':meta.csrf_token},
-      body:JSON.stringify({review_id:td.dataset.review,items:[{finding_id:td.dataset.finding,expected_revision:0}],disposition:'ignored',message:reason})});
+    const result=await fetch('/api/tasks/disposition',{method:'POST',headers:{'Content-Type':'application/json','X-Review-Token':meta.csrf_token},
+      body:JSON.stringify({review_id:td.dataset.review,items:[{finding_id:td.dataset.finding,expected_revision:meta.tasks.find(t=>t.id===td.dataset.finding)?.disposition_revision??0}],disposition:'ignored',message:reason})});
+    if(!result.ok)throw Error(await result.text());
     refresh_states();
   }catch(err){alert('Ignore failed: '+err.message);}
 },false);

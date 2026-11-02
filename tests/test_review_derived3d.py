@@ -19,6 +19,11 @@ def edge_lines(tree_list):
 
 
 class DedupeEdgeCutsTest(unittest.TestCase):
+    def test_matching_silkscreen_circle_is_not_an_outline_duplicate(self):
+        silk='(gr_circle (center 37 -7.5) (end 39.25 -7.5) (layer "F.SilkS"))'
+        tree=self.board([silk],[(0,0,2.25,0)])
+        self.assertEqual(dedupe_edge_cuts(tree),[])
+
     def board(self, extra_shapes, fp_shapes, fp_ref='U$1'):
         lines = ''.join(
             f'(gr_line (start {a} 0) (end {b} -50) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))\n'

@@ -724,3 +724,82 @@ repair tool, not the general router.
 | the sibling's newest `review_choice_transfer.py` (wagniusMotion, adopted 2026-11-02; our port grew from `0d854ff28a971720`-era to the current branch) | `src/kicad_fusion/review/transfer.py` (row 1.10) + 25 tests in `tests/test_review_transfer.py` | — | Route-stability laws ported: geometric normalization of detour evidence (collinear merge, direction-invariant encoding, artifact attributes dropped, 9-decimal noise floor, arcs never equivalence-inferred), the unique-endpoint-pair fallback for multi-branch nets (no broadcast), incomplete evidence strict except the noise floor. Deltas kept: our `stable_key` identity preference and report-declared `equivalence_rules` remain the generalized supersets; the source's hardcoded gap_basis/document_gap fields ride as DEFAULT_EQUIVALENCE_RULES. |
 | the sibling's component_review.html/.js + component_review_groups.js + component_review.py (wagniusMotion, 2026-11-02) | src/kicad_fusion/review/assets/component_review.js (adapted) + component_review_groups.js (verbatim port) + the component_review_const queue synthesis in review/page.py + the section in the template | read-only copies, hashes on 2026-11-02 | Row 1.9. The groups module verbatim (presentation grouping only, task identities per reference). The surface adapted to THIS platform's board rows (reference/value/package/mpn/side/population); the sibling's specification-review columns (sizing screens, orientation, model qualification) exist only where a pipeline measures them — our section renders the honest-empty note instead. The queue-synthesis law adopted: one finding per populated component with the board row attached; assignments/AI/Ignore bind to the registered self-hash identity through the SAME task API. Deltas: the ignore dialog writes through the disposition endpoint's disposition-revision law (measured 409 before it was read); no KiCad mode button (the mode toolbar is row 1.7's producer scope). Suite 904 OK. |
 | the sibling's rendered-model coverage requirement (their 2e079997 "require rendered model coverage" + rendered_model_review, wagniusMotion) | the coverage block surfed in `review/assets/viewer3d/controls.js` (placement rows modelled/missing → the public numbers + the flat-render note) + the coverage dict riding `prepare.py`'s views3d payload | read-only copies, hashes on 2026-11-02 | Row 1.7's coverage law: the honest N/M headline + the missing named per row (family + quality). Deltas: computed client-side from the bound rows (no new fetch); the numbers state "never with lookalikes"; the record's own coverage dict carried verbatim. The rest of their viewer upgrades measured as already-adopted (function-set equality, x-ray/mode-bar/preload/retargeting present) — the remaining producer items (solid Edge.Cuts geometry, selectable fiducials) re-queued as producer scope.
+
+
+## Generalized saved-project exchange and STEP verification (2026-11-02)
+
+Source: `wagniusMotion`, HEAD `a7b44e40bdcab2b8dc74ba681efce29456ecb6e9`.
+Read-only working-tree snapshot: the merge/store and projection-overlay sources
+include uncommitted work, so the file hashes below, not HEAD alone, identify the
+port. No sibling CAD, Git state or review service is modified by the adoption.
+
+| Source under `hardware/tools/` | Destination under `src/kicad_fusion/` unless noted | Source sha256 |
+|---|---|---|
+| `kicad_readback.py` | `roundtrip/readback.py; roundtrip/tokens.py` | `1e27ec5c8140a6ef41a594c938e478beba3c0fa97e443c3c1235c1d8a690c4e6` |
+| `kicad_projection_changes.py` | `roundtrip/overlays.py` | `72042944fbca946bf88a27c4ee418573e4e700259b497b1a82704295e6822c88` |
+| `kicad_fusion_merge.py` | `roundtrip/merge.py; roundtrip/policy.py` | `5f78ecd238cfcb4e1af8b310bf100628f4c11d9f9dc820c4dee2d06e72db1992` |
+| `kicad_readback_store.py` | `roundtrip/intake.py (contract reimplementation)` | `390bbbe3f0b68818ef6df2a7d5a6defd1012261ccadf2f8df16f6397cc1f698a` |
+| `board_step_export.py` | `fab/step.py (contract reimplementation)` | `9d2d20ea72ed34ce81d6777834ad47a649e26785486068e2cdfc47d64ea8e05e` |
+| `verify_board_step.py` | `fab/step_worker.py` | `7bf344dd15c125b05ef9f8d9e84f844073fd59db08181e65a6e53a6462410ca6` |
+| `build_kicad_review_project.py` | `review/project_links.py (path repair law)` | `c2276b82f4b055fc4474ce7f32fe964c084ab7f12f6653b556491348fd0fa9bd` |
+| `test_kicad_readback.py` | `tests/test_roundtrip_readback.py (adapted)` | `01630a81589c0020c4828ce56d63fb68e362f55d2251ed9284d6612b9a7f4ffc` |
+| `test_kicad_return_overlays.py` | `tests/test_roundtrip_overlays.py (adapted)` | `25a474f853eb77bdb94a247af4c455561f2943ac271c3db9b6a0d700ffc4e0dc` |
+
+Adaptations: the existing parser supplies JSON-safe quoted tokens; coded and inline
+net references are resolved before semantic comparison. No remembered project
+defaults are silently excluded. Layer IDs, native via extent, drill and annular
+minimums are explicit policy inputs, never imported board constants. Intakes
+retain saved bytes and the original native archive; candidate preparation rechecks
+both and never advances a review pointer. Unknown changes block the whole merge.
+STEP readback uses optional OCP bindings selected through the environment; export
+inputs/model dependencies and the expectations are hash-bound. Full hierarchical
+path auditing replaces suffix-only auditing; repair writes a new board from
+engine-exported netlist paths. Native editor update, Fusion/cloud acceptance and
+manufacturing qualification are not claimed by these portable mechanisms.
+
+Follow-up during the port: the source working tree grew the independent via-layer
+regression. Adopted `hardware/tools/kicad_via_layers.py` into
+`roundtrip/via_layers.py` (sha256 `6cb2990cd60a49196d774e211ce4b04c23930237488fc2df4fb6f1a28348eeea`),
+and the strict padstack validation from `kicad_fusion_merge.py` (source sha256
+`5f78ecd238cfcb4e1af8b310bf100628f4c11d9f9dc820c4dee2d06e72db1992`).
+The refreshed overlay test source is `f36adfbc12e84092acc93d4a180adb6b543ecd593481892d1071b60887bc1735`.
+Only the unit conversion helper from `fusion_rule_contract.py` is reproduced;
+its source sha256 is `934a16bcbe5c3e4ba8908a2aa84c0e8185ad900d24b13d4f22e75859ca715a70`.
+The native useDiameter profile is checked explicitly; unknown profiles refuse
+rather than assuming the outer diameter also describes the inner ring.
+
+
+## Data-only trial repair and tooling retirement (2026-11-02)
+
+Trial: `E:/Projects/2k-cartridge-trial-20261031`. Its 32 local Python sources
+and 10 cached bytecode files are preserved verbatim in
+`vendor/trial-tooling-20261102.zip`. The embedded manifest identifies each
+original relative path, size and full SHA256; the archive SHA256 is
+`04e0aa9b28ed6e1c0f9a7215e2c8e170cf9ac136048346b3043f08e5aae68658`.
+The archive is historical evidence, never an import path or runnable dependency.
+
+| Retired local capability | Repository path / disposition |
+|---|---|
+| `review/build_views3d.py`, `finalize_board3d.py`, `glb_features.py`, `glb_optimize.py` | `review/board3d.py`, `glb_features.py`, `glb_optimize.py`, `derived3d.py` |
+| `review/body_outlines.py` | `emit/fab_outlines.py` |
+| `review/build_review_findings.py`, `place3/finding_locations.py` | `review/native_evidence.py`; project grouping remains JSON data |
+| `place*/route_nets.py`, bulk/stitch/escape scripts | `autoroute/` APIs; retained routed board is input data |
+| STEP extraction, pose probes, colour probes and routing experiments | Archived diagnostics. Calibrated STEP models, reports and original inputs remain data; no active command imports these scripts |
+
+The footprint-normalization procedure comes from
+`MotionController_teensy_4.1/hardware/tools/link_kicad_project.py`, SHA256
+`9b3e8bb9f7958f14735d41fe384000c172b2e0d8e501afc2519c81c7ebd74dfc`.
+Its catalog operation is generalized in `emit/footprint_library_worker.py`:
+one template per reference, configurable library, environment-selected engine,
+no board save or net rename in the worker. The historical root-UUID-prefixed
+linker is NOT copied; `review/project_links.py` uses the measured root-excluded
+path law. `emit/linked_import.py` composes this with source-terminal parity,
+physical-terminal parity, geometry-preserving circle repairs, fresh fills,
+DRC/ERC and unchanged project bytes.
+
+Converter repair stays in `emit/legacy_sch.py`: hidden supply annotations lose
+only their electrical hide flag, retaining power_in and hidden name/number
+artwork. Package-less source devices become schematic-only. KiCad XML is the
+parity oracle because its PCB-oriented s-expression netlist omits excluded
+annotations (24 terminals in this trial); all 88 source terminals remain checked.
+Frozen converter files were not edited.
