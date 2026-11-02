@@ -99,19 +99,30 @@ class ReviewFiles:
             for m in re.finditer(
                     r'<script>((?:(?!</script>).)*?)</script>', text, re.S):
                 assign = re.search(
-                    r'(?:const\s+)?FINDING_REVIEW\s*=\s*(null|\{.*\})\s*;',
-                    m.group(1), re.S)
+                    r'(?:const\s+)(FINDING_REVIEW|COMPONENT_REVIEW)\s*='
+                    r'\s*(null|\{.*?\})\s*;', m.group(1), re.S)
                 if not assign:
                     continue
-                if assign.group(1) == 'null':
+                if assign.group(2) == 'null':
                     continue
                 try:
-                    report = json.loads(assign.group(1).replace(
+                    report = json.loads(assign.group(2).replace(
                         r'<\/', '</'))
                 except ValueError:
-                    raise ValueError(
-                        'A page FINDING_REVIEW assignment failed to parse; '
-                        'the task API refuses to guess the review identity')
+                    # Strict on the PRIMARY (FINDING_REVIEW): it binds the
+                    # review identities, and guessing there is the dead wire.
+                    # The COMPONENT_REVIEW is a secondary surface the chain
+                    # never binds to -- a malformed one is a dead component
+                    # queue, never a license to brick the whole page parse.
+                    # Measured 2026-11-02: the legacy component const was a
+                    # JS object literal (unquoted keys), and its parse refusal
+                    # aborted every refresh/serve/status of that generation.
+                    if assign.group(1) == 'FINDING_REVIEW':
+                        raise ValueError(
+                            'A page %s assignment failed to parse; '
+                            'the task API refuses to guess the review identity'
+                            % assign.group(1))
+                    continue
                 if report.get('review_id'):
                     self.reviews[report['review_id']] = report
             parser = Links()
@@ -242,11 +253,18 @@ def make_server(files, port=8770, task_store=None):
         def current(self):
             current = provider.snapshot() if hasattr(provider, 'snapshot') else provider
             with registration_lock:
+                # the FIRST parsed review is the page's primary (the merged
+                # findings display); a secondary surface (the component
+                # review) registers as its own identity but is NOT published
+                # onto the findings chain -- it starts and lives its own
+                # history
+                primary = next(iter(current.reviews)) if current.reviews else None
                 for key, report in current.reviews.items():
                     if key not in registered:
                         store.register(report)
-                        if current.parent_review:
-                            store.register_successor_from(current.parent_review, report)
+                        if current.parent_review and key == primary:
+                            store.register_successor_from(current.parent_review,
+                                                          report)
                         registered.add(key)
             return current
 

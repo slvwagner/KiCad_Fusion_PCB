@@ -647,6 +647,23 @@ def build_parser():
                                              '(default: <archive>-packed.f3z)')
     packing.set_defaults(handler=_fusion_pack)
 
+    outlining = subcommands.add_parser(
+        'fab-outlines',
+        help='write each family STEP model\'s plan silhouette as Fab '
+             'body outlines onto a board, behind the pad referee '
+             '(plan-only by default; --apply writes)')
+    outlining.add_argument('--board', type=Path, required=True)
+    outlining.add_argument(
+        '--models', type=Path, required=True,
+        help='the step-models.json family record (path, anchor_ref, '
+             'anchor_side, instances)')
+    outlining.add_argument('--models-dir', type=Path,
+                           help='override the record-resolved models directory')
+    outlining.add_argument('--output', type=Path, help='report path')
+    outlining.add_argument('--apply', action='store_true',
+                           help='write the board (default: referee-only report)')
+    outlining.set_defaults(handler=_fab_outlines)
+
     return parser
 
 
@@ -761,6 +778,23 @@ def _review(args):
             server.serve_forever()
         return 0
     return 2
+
+
+def _fab_outlines(args):
+    """The Fab outline writer, plan-only by default (exit 0/5/2 from the module)."""
+    from .emit import fab_outlines
+    argv = ['--board', str(args.board), '--models', str(args.models)]
+    if args.models_dir:
+        argv += ['--models-dir', str(args.models_dir)]
+    if args.output:
+        argv += ['--output', str(args.output)]
+    if args.apply:
+        argv.append('--apply')
+    try:
+        return fab_outlines.main(argv)
+    except (OSError, ValueError) as error:
+        print(json.dumps({'error': str(error)}), file=sys.stderr)
+        return EXIT_TOOLING
 
 
 def _fusion_pack(args):

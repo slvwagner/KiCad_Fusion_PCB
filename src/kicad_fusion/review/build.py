@@ -258,18 +258,15 @@ def ctx_findings(prep):
 
 
 def page_merged_review(root, prep):
-    """The merged review the prep's page embeds, content-parsed like the
-    server registry.  Assignments and the successor chain live on these
-    pages' merged ids; a page that carries none falls back to the role
-    report (the pre-registry pages)."""
+    """The page's PRIMARY merged review (first parsed = the merged display
+    blob; a secondary surface — the component review — parses too and is
+    its own identity, never the publish target).  Fallback: a page that
+    embeds no review at all returns None (the role report then publishes)."""
     from .server import ReviewFiles
     page = Path(prep) / 'review.html'
     if not page.exists():
         return None
     reviews = ReviewFiles(root, page).reviews
-    if len(reviews) > 1:
-        raise ValueError('the review page carries %d merged reviews; '
-                         'a publish cannot name one' % len(reviews))
     return next(iter(reviews.values()), None)
 
 

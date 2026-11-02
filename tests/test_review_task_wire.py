@@ -102,6 +102,26 @@ class TaskWireTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             review_server.ReviewFiles(self.root, self.prep / 'review.html')
 
+    def test_a_malformed_component_const_never_bricks_the_page(self):
+        # Measured 2026-11-02: the legacy component const was a JS object
+        # literal (unquoted keys, not JSON) and its parse refusal aborted the
+        # whole page parse -- every refresh/serve/status of that generation
+        # died.  The component queue is secondary: a malformed one is skipped,
+        # the primary FINDING_REVIEW still parses and registers.
+        (self.prep / 'review.html').write_text(
+            '<script>\n'
+            'const COMPONENT_REVIEW = {schema_version:1, domain:"components",'
+            ' review_id:"kct-trial-legacy"};\n'
+            '</script>\n'
+            '<script>\n'
+            'const FINDING_REVIEW = ' + json.dumps(self.build_page()) + ';\n'
+            '</script>',
+            encoding='utf-8')
+        files = review_server.ReviewFiles(self.root, self.prep / 'review.html')
+        merged = self.build_page()
+        self.assertIn(merged['review_id'], files.reviews)
+        self.assertNotIn('kct-trial-legacy', files.reviews)
+
     def test_http_round_trip(self):
         merged = self.build_page()
         key = merged['review_id']
@@ -321,6 +341,56 @@ class TaskWireTests(unittest.TestCase):
             self.assertTrue(payload['frozen'], 'no timers were opened on this review')
             self.assertEqual(payload['findings'], [])
             srv.shutdown()
+
+    def test_component_review_registers_and_never_joins_the_chain(self):
+        """The page's component-review surface carries its own registerable
+        identity. Measured 2026-11-02: it carried the SOURCE id (not a
+        self-hash), the store refused every register, and the component
+        panel's /api/tasks calls answered Unknown review forever. And it
+        must NOT be published onto the findings chain: a secondary surface
+        with no findings would otherwise eat the merged review's carried
+        state."""
+        board_sha = 'a' * 64
+        rep = findings_report(board_sha)
+        merged = review_page.merged_findings([rep], board_sha)
+        data = review_page.payload(
+            self.root, self.prep,
+            {'review_id': 'trial-1', 'kind': 'trial', 'title': 'T',
+             'fingerprint': 'f'},
+            {}, [], [], {}, {},
+            board={'board_sha256': board_sha},
+            findings_review=merged)
+        review_page.write(self.root, self.prep, data)
+        files = review_server.ReviewFiles(self.root, self.prep / 'review.html')
+        self.assertEqual(len(files.reviews), 2, 'both surfaces parse')
+        primary = next(iter(files.reviews))
+        self.assertEqual(primary, merged['review_id'],
+                         'the merged display review is the primary')
+        component = review_page.component_review_const({'source': {'review_id': 'trial'}},
+                                                       {'board_sha256': board_sha})
+        self.assertIn('"source_review_id":"trial"', component.replace('\/', '/'))
+
+        store = TaskStore(self.root / 'comp.sqlite3')
+        files.parent_review = rep   # as the pointer's parent record would
+        with review_server.make_server(files, 0, store) as srv:
+            port = srv.server_port
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            for key in files.reviews:
+                url = urllib.request.Request(
+                    'http://127.0.0.1:%d/api/tasks?review=%s' % (port, key),
+                    headers={'Host': '127.0.0.1:%d' % port})
+                with urllib.request.urlopen(url) as resp:
+                    payload = json.loads(resp.read())
+                self.assertEqual(payload['review_id'], key)
+            srv.shutdown()
+        import sqlite3
+        db = sqlite3.connect(self.root / 'comp.sqlite3')
+        edges = db.execute('SELECT current_review FROM review_successors '
+                           'WHERE previous_review=?', (rep['review_id'],)
+                           ).fetchall()
+        self.assertEqual([e[0] for e in edges], [merged['review_id']],
+                         'only the primary joins the findings chain')
 
     def test_transfer_carries_instructions(self):
         board_sha = 'b' * 64

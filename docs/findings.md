@@ -2068,3 +2068,62 @@ caller-owned reports keep their stored bytes.
 ```bash
 PYTHONPATH=src python -m unittest tests.test_review_task_wire
 ```
+
+## Fusion's faceted B-reps refuse sections; the plan shadow does not (2026-11-02)
+
+Measured on the M8 connector's STEP: OCCT plane-sectioning of its
+tessellated B-reps produced 108 degenerate sequences (9 696 points, longest
+0.36 mm over 501) and slab-Common at seven heights fragmented too — there is
+no plane at which a clean outline section exists. The method that worked for
+every family instead: mesh (`BRepMesh_IncrementalMesh`), project every
+triangle's three nodes to x/y, shapely-union — the union of projected
+triangles IS the body's plan silhouette for curved, faceted or prismatic
+geometry, with no polygonization step left to fail. Small solids (pins,
+lands: max plan dim <= 8 mm, min <= 3.5 mm) are not drawn; they are the
+frame *referee* — mapped through the def-frame law onto a board, every one
+must land on its anchor's copper pads within 0.05 mm and at least half the
+pads must be covered, because an x-symmetric pad row cannot prove a frame.
+Thin films (dz <= 0.1 mm) that land off every pad are swept-in fiducial
+plates, not frame errors — tolerated with a count; pins there are never
+tolerated. The instrument lives at
+`src/kicad_fusion/emit/fab_outlines.py`; its fp_text note matters for any
+one-shot reader: a footprint's *reference text* lives on F.Fab in every
+real board, so Fab-graphics detection must look at drawn
+`fp_poly/fp_line/fp_circle/fp_rect`, never at layer-attribute strings.
+
+```bash
+PYTHONPATH=src KFR_OCP_BINDINGS=<the-OCP-bindings-directory> \
+  python -m unittest tests.test_emit_fab_outlines
+```
+
+
+# Fab outlines reconciled: the repo instrument reproduces the trial referee ring-for-ring (2026-11-02)
+
+The generalized lift (`src/kicad_fusion/emit/fab_outlines.py`, run on the
+trial's pre-write board `2K-Cartridge.pre-fabbody.kicad_pcb`) matched the
+trial one-shot's archived record exactly — referee 4/6 (SACC), 10/12 (TE),
+12/12 + 2 foreign films (B10B), 6/6 (B4B) — and after `--apply` on a scratch
+copy, all 10 written `fp_poly` rings matched the live board's
+vertex-for-vertex (0 vertex diffs > 0.011 mm across 10 rings). The lift is
+provenance-clean, not approximate.
+
+## A malformed secondary const never bricks the page — strict on Findings, skip on Component (2026-11-02)
+
+Measured: the legacy component const was a JS object literal (unquoted
+keys, e.g. `{domain:"components", review_id:'kct-trial-…'}`), while the
+registry parses every embedded `const` by content as JSON. The refusal
+that was in place — "the task API refuses to guess the review identity" —
+raised on ANY unparseable blob, and so aborted the whole page parse:
+every refresh, serve and `review status` of that generation died, not
+just the dead component queue. The law now: the PRIMARY
+`FINDING_REVIEW` stays strict (it binds review identities; guessing
+there is the dead wire); a malformed `COMPONENT_REVIEW` — a surface the
+findings chain never binds to — is skipped with no raise, which is
+exactly a dead component queue and must never stop a refresh or the
+chain walk. One more shape to know: the registry takes the FIRST
+assignable const per `<script>` block, so a block must lead with the
+const that matters (the producer writes them in separate blocks).
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_review_task_wire
+```

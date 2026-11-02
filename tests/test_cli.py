@@ -175,5 +175,71 @@ nets:
                 self.assertEqual(cli.main(['resolve', str(self.spec)]), cli.EXIT_TOOLING)
 
 
+BOARD_TEXT = ('(kicad_pcb (version 20240108) (generator test)\n'
+              '(footprint "PKG:C" (layer "F.Cu") (at 57.93 -12.16)\n'
+              '(property "Reference" "J3")\n'
+              '(pad "1" thru_hole circle (at 0 0) (size 1.2 1.2) (drill 0.8)'
+              ' (layers "*.Cu" "*.Mask") (net "SIG"))\n)\n)\n')
+
+
+class FabOutlinesCommandTest(unittest.TestCase):
+    """The Fab-outlines CLI row: exit codes are the contract here too."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.board = self.root / 'b.kicad_pcb'
+        self.board.write_text(BOARD_TEXT, encoding='utf-8')
+        self.models = self.root / 'models.json'
+        self.models.write_text(json.dumps({'X.step': {
+            'path': 'x/X.step', 'sha256': 'f' * 10, 'anchor_ref': 'J3',
+            'anchor_side': 'top', 'instances': ['J3']}}), encoding='utf-8')
+
+    def _referee_pass(self):
+        fake_small = [{'bounds': (-0.25, -0.25, 0.0, 0.25, 0.25, 1.0)}]
+        fake_rings = [[(0.0, 0.0), (4.0, 0.0), (4.0, 4.0)]]
+        from kicad_fusion.emit import fab_outlines
+        return mock.patch.object(fab_outlines, 'small_solids',
+                                 return_value=([], fake_small)), \
+            mock.patch.object(fab_outlines, 'silhouette',
+                              return_value=fake_rings)
+
+    def test_plan_only_exit_0_writes_nothing(self):
+        a, b = self._referee_pass()
+        with a, b:
+            with mock.patch('sys.stdout'):
+                code = cli.main(['fab-outlines', '--board', str(self.board),
+                                 '--models', str(self.models)])
+        self.assertEqual(code, cli.EXIT_OK)
+        self.assertNotIn('fp_poly', self.board.read_text(encoding='utf-8'))
+
+    def test_apply_exit_5_when_the_referee_refuses(self):
+        from kicad_fusion.emit import fab_outlines
+        with mock.patch.object(fab_outlines, 'small_solids',
+                               return_value=([], [{'bounds': (20, 20, 0, 21, 21, 1.0)}])):
+            with mock.patch('sys.stdout'):
+                code = cli.main(['fab-outlines', '--board', str(self.board),
+                                 '--models', str(self.models), '--apply'])
+        self.assertEqual(code, cli.EXIT_FINDINGS)
+        self.assertNotIn('fp_poly', self.board.read_text(encoding='utf-8'))
+
+    def test_apply_exit_0_writes_the_rings(self):
+        a, b = self._referee_pass()
+        with a, b:
+            code = cli.main(['fab-outlines', '--board', str(self.board),
+                             '--models', str(self.models), '--apply',
+                             '--output', str(self.root / 'rec.json')])
+        self.assertEqual(code, cli.EXIT_OK)
+        self.assertIn('fp_poly (pts', self.board.read_text(encoding='utf-8'))
+
+    def test_exit_2_when_the_board_file_is_missing(self):
+        with mock.patch('sys.stderr'), mock.patch('sys.stdout'):
+            code = cli.main(['fab-outlines', '--board',
+                             str(self.root / 'nope.kicad_pcb'),
+                             '--models', str(self.models)])
+        self.assertEqual(code, cli.EXIT_TOOLING)
+
+
 if __name__ == '__main__':
     unittest.main()

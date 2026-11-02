@@ -358,6 +358,30 @@ def preparation_data(source, workflow, checks, board, findings_review):
     }
 
 
+def component_review_const(data, board_blob):
+    """const COMPONENT_REVIEW with a REGISTERABLE identity.
+
+    Measured 2026-11-02: the const carried the SOURCE id ('kct-trial-…',
+    not a self-hash), so the task store refused to register it and the
+    component queue's every /api/tasks call answered "Unknown review"
+    forever — the same shape of dead wire the merged review's parse
+    failure was (2026-11-01).  Identity = the blob's own self-hash (the
+    register law); the source id stays visible as source_review_id.  A
+    component queue without a bound board is meaningless: the const is
+    omitted entirely (the empty board sha failed the register law anyway).
+    """
+    from .tasks import review_id
+    if not isinstance(board_blob, dict) or not board_blob.get('board_sha256'):
+        return ''
+    review = {'schema_version': 1, 'domain': 'components', 'findings': [],
+              'board_sha256': board_blob['board_sha256'],
+              'source_review_id': data['source']['review_id']}
+    review['review_id'] = review_id(review)
+    return ('const COMPONENT_REVIEW = '
+            + json.dumps(review, separators=(',', ':'), ensure_ascii=False)
+            .replace('</', '<\\/') + ';\n')
+
+
 def payload(root, prep, source, workflow, checks, findings, missing_inputs, downloads,
             board=None, findings_review=None, views3d=None):
     if isinstance(views3d, (list, tuple)):
@@ -412,11 +436,7 @@ def write(root, prep, data, alias_names=()):
     prep_lines = ('<script type="application/json" id="preparation-data">'
                   + prep_blob + '</script>\n'
                   + '<script>\n'
-                  + 'const COMPONENT_REVIEW = {schema_version:1, domain:"components", '
-                  + 'review_id:' + json.dumps(data['source']['review_id'])
-                  + ', board_sha256:' + json.dumps(data.get('board', {}).get(
-                      'board_sha256', '') if isinstance(data.get('board'), dict) else '')
-                  + '};\n'
+                  + component_review_const(data, board_blob)
                   + '\n'.join(_load(name) for name in PREP_ASSET_FILES)
                   + '\n</script>')
     page = (template

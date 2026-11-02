@@ -21,6 +21,7 @@ Board-independent.
 | The copper is legal electrically and still too close | [clearance rule classes](references/clearance-rule-classes.md) |
 | A layer shows a number instead of the name the source tool used | [layer names](references/layer-names-and-identity.md) |
 | A board arrives from another tool, or a layout is reworked | [transfer and rework discipline](references/transfer-and-rework-discipline.md) |
+| A converted board draws no component bodies; the STEP models already hold the outlines | [body outlines from STEP models](references/step-body-outlines.md) |
 | The same circuit, twenty times over | [repeated circuit placement](references/repeated-circuit-placement.md) |
 | Text, flags and passive groups on the sheet | [schematic presentation](references/schematic-presentation.md) |
 | Whether a matching sheet is actually finished | [schematic electrical intent](references/schematic-electrical-intent.md) |
