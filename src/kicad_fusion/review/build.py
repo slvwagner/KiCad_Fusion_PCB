@@ -257,19 +257,48 @@ def ctx_findings(prep):
     return [prep / name for name in context.get('findings', [])]
 
 
+def page_merged_review(root, prep):
+    """The merged review the prep's page embeds, content-parsed like the
+    server registry.  Assignments and the successor chain live on these
+    pages' merged ids; a page that carries none falls back to the role
+    report (the pre-registry pages)."""
+    from .server import ReviewFiles
+    page = Path(prep) / 'review.html'
+    if not page.exists():
+        return None
+    reviews = ReviewFiles(root, page).reviews
+    if len(reviews) > 1:
+        raise ValueError('the review page carries %d merged reviews; '
+                         'a publish cannot name one' % len(reviews))
+    return next(iter(reviews.values()), None)
+
+
 def publish_review(root, pointer_path, result, previous, store_path=None):
-    """An unchanged findings identity retains its existing predecessor and choices."""
+    """An unchanged findings identity retains its existing predecessor and choices.
+
+    Measured 2026-11-02: publishing by the findings ROLE report's id hit
+    the chain's already-superseded edge (the role report was a recorded
+    successor generation) and raised Conflict -- the chain, not the
+    pointer's parent id, is the authority, and the pages' merged reviews
+    are what assignments bind to.  So the successor edge starts at the PAGES'
+    merged review (falling back to the role report for pages that embed
+    none) and publishes from the living head, state carried (the
+    register_successor_from law)."""
     if not previous:
         atomic_json(pointer_path, result, expected=previous)
         return
     prior = json.loads(previous)
-    old_findings = ctx_findings(local(root, prior['preparation']))
-    new_findings = ctx_findings(local(root, result['preparation']))
+    old_prep = local(root, prior['preparation'])
+    new_prep = local(root, result['preparation'])
+    old_findings = ctx_findings(old_prep)
+    new_findings = ctx_findings(new_prep)
     old_report = json.loads(old_findings[0].read_bytes()) if old_findings else None
     new_report = json.loads(new_findings[0].read_bytes()) if new_findings else None
-    old_key = old_report.get('review_id') if old_report else None
-    new_key = new_report.get('review_id') if new_report else None
-    if old_key == new_key:
+    old_merged = page_merged_review(root, old_prep)
+    new_merged = page_merged_review(root, new_prep)
+    old_key = (old_merged or old_report or {}).get('review_id')
+    new_key = (new_merged or new_report or {}).get('review_id')
+    if old_key is not None and old_key == new_key:
         result.pop('review_parent', None)
         if parent := prior.get('review_parent'):
             if json.loads(require_record(root, parent).read_bytes()).get('review_id') == new_key:
@@ -277,11 +306,13 @@ def publish_review(root, pointer_path, result, previous, store_path=None):
             result['review_parent'] = parent
         atomic_json(pointer_path, result, expected=previous)
         return
-    if old_findings and new_findings:
+    if old_key is not None and new_key is not None:
         result['review_parent'] = record(root, old_findings[0])
         store = TaskStore(store_path or root / '.tools/review/tasks.sqlite3')
-        store.publish_successor(old_report, new_report,
-                                lambda: atomic_json(pointer_path, result, expected=previous))
+        store.register_successor_from(old_merged or old_report,
+                                      new_merged or new_report,
+                                      lambda: atomic_json(pointer_path, result,
+                                                          expected=previous))
     else:
         atomic_json(pointer_path, result, expected=previous)
 

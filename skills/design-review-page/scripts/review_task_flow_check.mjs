@@ -2,7 +2,7 @@
 // the task API the page wires to, driven through the page's own UI, and
 // each choice must survive a full page reload.
 //
-//   node review_task_flow_check.mjs <http://127.0.0.1:8793/.../review.html>
+//   node review_task_flow_check.mjs <http://127.0.0.1:8770/.../review.html>
 //
 // The served URL is required (a file:// page has no /api/tasks to wire to;
 // running the check against the live serving host is the point).
@@ -17,6 +17,7 @@ import assert from 'node:assert/strict';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const target = process.argv[2];
+const origin = new URL(target).origin;
 assert.ok(target && /^https?:\/\//.test(target),
   'usage: review_task_flow_check.mjs <http URL of review.html>');
 const INSTRUCTIONS = 'Check the pad anchor before shortening.';
@@ -210,16 +211,16 @@ async function restore(ids) {
   if (!ids.length || !reviewId || !token) return null;
   const done = [];
   const post = async (op, body) => {
-    const r = await fetch('http://127.0.0.1:8793' + op, {method: 'POST',
+    const r = await fetch(origin + op, {method: 'POST',
       headers: {'Content-Type': 'application/json',
-        'X-Review-Token': token, 'Origin': 'http://127.0.0.1:8793'},
+        'X-Review-Token': token, 'Origin': origin},
       body: JSON.stringify({review_id: reviewId, ...body})});
     const text = await r.text();
     if (!r.ok) throw Error(`${op} -> ${r.status} ${text.slice(0, 200)}`);
     return JSON.parse(text);
   };
   const read = async () =>
-    (await (await fetch('http://127.0.0.1:8793/api/tasks?review=' +
+    (await (await fetch(origin + '/api/tasks?review=' +
       encodeURIComponent(reviewId))).json()).tasks;
   // Op, refresh, repeat: every save bumps a revision, so each step reads the
   // current state. A cleared instruction (empty message) is done: clearing

@@ -30,6 +30,7 @@ Board-independent.
 | Whether a push/shove is the right tool for what is left | [push, shove and open connections](references/push-shove-and-open-connections.md) |
 | Your clearance model and the engine's DRC disagree | [copper geometry predicates](references/copper-geometry-predicates.md) |
 | The routing workflow end to end: escapes, planes, joins, exchanges, shoves | [routing practice](references/routing-practice.md) |
+| The LoadBoard edit surface: the Delete/Remove law, GetWidth(layer), zone min-thickness vs spokes, import rename suffixes, rotate-before-mirror | [native board editing](references/native-board-editing.md) |
 | Bringing a dense package's pins out to lands and test access | [BGA fanout](../bga-fanout/SKILL.md) |
 | How any of it is proven, and what a waiver may touch | [verification and evidence discipline](references/verification-evidence-discipline.md) |
 | What the pinned KiCad version actually does | [latest and tested](references/latest-and-tested.md) |

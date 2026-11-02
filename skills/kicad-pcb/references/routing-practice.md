@@ -691,6 +691,3 @@ filled-zone clusters; `GetConnectedPads` only gives direct neighbours. A
 zero-length generated span needs a tracks-crossing gate: fail closed on new
 native errors. Ground stitching searched the actual island; new signal
 paths must preserve supply-plane terminal relations after native refill.
-
-For release/re-pick observations and paired checkpoint trials, read
-[the repeated push/pull study](push-pull-research.md).

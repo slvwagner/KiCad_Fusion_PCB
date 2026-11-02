@@ -55,20 +55,74 @@ def merged_findings(reports, board_sha256):
 
     The findings panel consumes a single FINDING_REVIEW blob; role reports
     stay separate evidence in the preparation.  Ids must stay unique across
-    roles -- a clash is a build error, not a rename, because assignment history
-    is keyed by id.
+    roles -- a clash is a build error, not a rename, because assignment
+    history is keyed by id.
+
+    The page's findings contract (their board_findings producer; measured
+    2026-11-02): every finding carries the row/CSV fields with honest nulls
+    — ``gap_mm``/``overlap_mm2`` are null when not measured (an absent key
+    renders as "NaN mm outline gap": ``undefined !== null`` is how their
+    renderer branches) — and the summary renders ``counts`` BY KEY, so the
+    merged report carries the full counts vocabulary: role reports' own
+    counts are merged first, per-kind derivations fill only keys no role
+    provided, and every remaining key is an honest zero.
     """
     findings = []
+    counts = {}
     for report in reports:
         for f in report.get('findings', []):
-            findings.append(f)
+            # normalize a COPY: the role report keeps its own stored
+            # truth (its stored review_id self-hash binds these bytes --
+            # mutating a row here would break every later register)
+            findings.append(dict(f))
+        for key, value in (report.get('counts') or {}).items():
+            counts[key] = counts.get(key, 0) + (value or 0)
     ids = [f['id'] for f in findings]
     if len(ids) != len(set(ids)):
         raise ValueError('Finding ids must be unique across bound reports')
     if not findings:
         return None
+    for f in findings:
+        f.setdefault('gap_mm', None)
+        f.setdefault('overlap_mm2', None)
+    # per-kind derivations (their board_findings counts build), only where a
+    # role report did not already count its own truth
+    by_kind = {}
+    for f in findings:
+        by_kind[f.get('kind', '')] = by_kind.get(f.get('kind', ''), 0) + 1
+    derived = {
+        'body_overlaps': by_kind.get('body_overlap', 0),
+        'uncertain_overlaps': by_kind.get('envelope_overlap', 0),
+        'body_land_overlaps': by_kind.get('body_land_overlap', 0),
+        'proximity': by_kind.get('body_proximity', 0),
+        'model_reviews': by_kind.get('body_model_review', 0),
+        'missing_outlines': by_kind.get('missing_outline', 0),
+        'crowding': by_kind.get('crowding', 0),
+        'circuit_crowding': sum(1 for f in findings
+                                if f.get('kind') == 'crowding'
+                                and (f.get('circuit_context') or {})
+                                .get('move_requires_circuit_review')),
+        'routing_detours': by_kind.get('routing_detour', 0),
+        'generic_net_names': by_kind.get('generic_net_name', 0),
+        'silk_body_outlines': by_kind.get('silk_body_outline', 0),
+        'silk_text_overlaps': by_kind.get('silk_text_overlap', 0),
+        'silk_text_spacing': by_kind.get('silk_text_spacing', 0),
+        'connection_findings': sum(by_kind.get(k, 0) for k in
+                                   ('wire_stub', 'missed_pad', 'pad_anchor',
+                                    'junction_contact')),
+        'native_connection_findings': sum(by_kind.get(k, 0) for k in
+                                          ('native_stub', 'native_open',
+                                           'native_thermal')),
+    }
+    for key, value in derived.items():
+        counts.setdefault(key, value)
+    resolved = sum(1 for f in findings if f.get('status') == 'resolved')
+    counts.setdefault('resolved', resolved)
+    for key in ('resolved', 'missing_outlines'):
+        counts.setdefault(key, 0)
     from .tasks import review_id
     merged = {'schema_version': 1, 'board_sha256': board_sha256, 'findings': findings,
+              'counts': counts,
               'scope': 'Merged display report; per-role reports in this preparation are the evidence.'}
     merged['review_id'] = review_id(merged)
     return merged

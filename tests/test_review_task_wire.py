@@ -72,6 +72,28 @@ class TaskWireTests(unittest.TestCase):
         self.assertIn(merged['review_id'], files.reviews)
         self.assertEqual(files.reviews[merged['review_id']]['findings'][0]['id'],
                          'endpoint-gap')
+        # The page's findings contract (their renderer):
+        # every finding carries the row fields with honest nulls and the
+        # summary's counts vocabulary is complete — a missing key printed
+        # "undefined body overlaps" and a missing gap_mm printed
+        # "NaN mm outline gap" on the served page (measured 2026-11-02).
+        merged_findings = files.reviews[merged['review_id']]['findings']
+        for f in merged_findings:
+            self.assertIn('gap_mm', f)
+            self.assertIn('overlap_mm2', f)
+            self.assertIsNone(f['gap_mm'])
+        counts = files.reviews[merged['review_id']]['counts']
+        for key in ('body_overlaps', 'uncertain_overlaps', 'body_land_overlaps',
+                    'proximity', 'model_reviews', 'resolved', 'crowding',
+                    'circuit_crowding', 'routing_detours', 'connection_findings',
+                    'native_connection_findings', 'generic_net_names',
+                    'silk_body_outlines', 'silk_text_overlaps',
+                    'silk_text_spacing', 'missing_outlines'):
+            self.assertIn(key, counts)
+        # the fixture finding is of a kind their summary does not count:
+        # every key present and honestly zero
+        self.assertTrue(all(v == 0 for v in counts.values()),
+                        'invented or missing counts in the merged report: ' + str(counts))
 
     def test_registry_refuses_unparseable_blob(self):
         (self.prep / 'review.html').write_text(
@@ -181,6 +203,66 @@ class TaskWireTests(unittest.TestCase):
             self.assertEqual(payload['tasks'][0]['owner'], 'user')
             self.assertEqual(payload['tasks'][0]['disposition'], 'ignored')
             srv.shutdown()
+
+    def test_publish_review_walks_pages_not_role_ids(self):
+        """Measured 2026-11-02 (the live 2K-Cartridge refresh): build's
+        publish walked the findings ROLE report's id, an id the chain had
+        already superseded (an earlier generation published role -> merged),
+        so every refresh raised Conflict.  The publish must bind the pages'
+        merged reviews -- what assignments bind to -- and walk from the
+        living head (the chain, not the pointer, names the current review)."""
+        from kicad_fusion.review import build as review_build
+        board_sha = 'e' * 64
+
+        def prep_with(name, role, merged):
+            prep = self.root / 'preparations' / name
+            prep.mkdir(parents=True)
+            data = review_page.payload(
+                self.root, prep,
+                {'review_id': 'trial-1', 'kind': 'trial', 'title': 'T',
+                 'fingerprint': 'f'}, {}, [], [], {}, {},
+                board={'board_sha256': board_sha}, findings_review=merged)
+            review_page.write(self.root, prep, data)
+            (prep / 'findings-findings.json').write_text(
+                json.dumps(role), encoding='utf-8')
+            (prep / 'review-context.json').write_text(
+                json.dumps({'findings': ['findings-findings.json']}), encoding='utf-8')
+            return prep
+
+        role1 = findings_report(board_sha)
+        merged1 = review_page.merged_findings([role1], board_sha)
+        role2 = findings_report(board_sha, title='An open ending (a new delivery)')
+        merged2 = review_page.merged_findings([role2], board_sha)
+        self.assertNotEqual(merged1['review_id'], merged2['review_id'])
+        prep_a = prep_with('PREP-A', role1, merged1)
+        prep_b = prep_with('PREP-B', role2, merged2)
+
+        store_path = self.root / 'chain-builder.sqlite3'
+        store = TaskStore(store_path)
+        store.register(role1)
+        store.register(merged1)
+        # an earlier generation published THE ROLE ID's successor edge,
+        # leaving the role id superseded behind the merged review
+        store.publish_successor(role1, merged1)
+        store.assign(merged1['review_id'], 'endpoint-gap', 'user', 0)
+
+        pointer = self.root / 'pointer.json'
+        pointer.write_text(json.dumps(
+            {'preparation': prep_a.relative_to(self.root).as_posix()}),
+            encoding='utf-8')
+        result = {'preparation': prep_b.relative_to(self.root).as_posix()}
+        review_build.publish_review(self.root, pointer, result,
+                                    pointer.read_bytes(),
+                                    store_path=store_path)
+        # the role id's edge stays; the merged review's new edge carries the
+        # assignment state past both role ids and the old merged review
+        with store.connect() as db:
+            edges = [r[0] for r in db.execute(
+                'SELECT current_review FROM review_successors '
+                'WHERE previous_review=?', (merged1['review_id'],)).fetchall()]
+        self.assertEqual(edges, [merged2['review_id']])
+        tasks = store.list(merged2['review_id'])['tasks']
+        self.assertEqual(tasks[0]['owner'], 'user')
 
     def test_successor_publishes_from_chain_head(self):
         """A page regenerated out of band leaves the pointer's parent one

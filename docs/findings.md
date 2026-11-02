@@ -2031,3 +2031,40 @@ Re-check:
 ```bash
 PYTHONPATH=src python -m unittest discover -s tests -p "test_env_hardening.py"
 ```
+
+## The build's publish walks the pages' merged reviews, from the chain head (2026-11-02)
+
+`kfr review refresh`'s publish (review/build.py `publish_review`) bound the
+findings ROLE report's id; the live 2K-Cartridge refresh then hit the chain's
+already-superseded edge (an earlier generation had published role → merged)
+and raised Conflict on every retry. Two laws, one fix:
+
+- **The pages' merged reviews are the publish target** — assignments bind the
+  merged id, and the chain's nodes carry merged ids from every page that was
+  served. The role report is only the fallback for pages embedding no
+  `FINDING_REVIEW`.
+- **`register_successor_from`, not `publish_successor`, publishes the edge** —
+  the pointer's parent can stand behind recorded successors; walking to the
+  living head is what the server's serve path already does (2026-11-01). The
+  same law now holds on the build path.
+
+The regression test drives the exact measured shape: a store whose role id
+already has a successor edge, a pointer page embedding the merged review, and
+an assignment that must carry past both to the next merged review.
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_review_task_wire
+```
+
+## `merged_findings` normalizes a copy — a role report's stored self-hash binds its bytes
+
+Measured 2026-11-02: the merged report's row normalization (`gap_mm`/
+`overlap_mm2` honest nulls) mutated the input reports' finding rows in place;
+the role report's stored `review_id` (its own self-hash, the register law)
+no longer recomputed, and every later `register(role)` died on "Invalid
+review fingerprint". The merge normalizes a **copy** (`dict(f)` per row) —
+caller-owned reports keep their stored bytes.
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_review_task_wire
+```
