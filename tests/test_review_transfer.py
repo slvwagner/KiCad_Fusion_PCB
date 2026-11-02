@@ -152,3 +152,69 @@ class TransferTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RouteStabilityTests(unittest.TestCase):
+    """Row 1.10 (the newest sibling transfer's route laws, 2026-11-02):
+    serialization is not copper."""
+
+    def _detour(self, net, segments, **extra):
+        f = dict(kind='routing_detour', references=['R1'],
+                 routing={'net': net, 'segments': segments})
+        f.update(extra)
+        return f
+
+    def test_numeric_noise_and_collinear_split_never_reopen_an_ignore(self):
+        old = self._detour('GND', [
+            {'start': [1.0, 2.0], 'end': [3.0, 2.0], 'width_mm': 0.25},
+            {'start': [3.0, 2.0], 'end': [5.0, 2.0], 'width_mm': 0.25},
+        ])
+        # the SAME copper, split differently, one atom drifted at 1e-11 mm,
+        # serialized start-last
+        new = self._detour('GND', [
+            {'start': [5.0 + 1e-11, 2.0], 'end': [3.0, 2.0], 'width_mm': 0.25},
+            {'start': [3.0, 2.0], 'end': [1.0, 2.0], 'width_mm': 0.25},
+        ], route_svg='old-render')
+        from kicad_fusion.review import transfer
+        self.assertTrue(transfer.evidence_equal(old, new))
+
+    def test_changed_geometry_reopens(self):
+        old = self._detour('GND', [
+            {'start': [1.0, 2.0], 'end': [3.0, 2.0], 'width_mm': 0.25}])
+        new = self._detour('GND', [
+            {'start': [1.0, 2.0], 'end': [3.0, 3.0], 'width_mm': 0.25}])
+        from kicad_fusion.review import transfer
+        self.assertFalse(transfer.evidence_equal(old, new))
+
+    def test_unique_endpoint_pair_matches_across_a_multibranch_net(self):
+        branch_a = self._detour('GND', [
+            {'start': [0, 0], 'end': [9, 9], 'width_mm': 0.25}])
+        branch_b = self._detour('GND', [
+            {'start': [1, 1], 'end': [9, 0], 'width_mm': 0.25}])
+        # the same two branches, re-measured on the successor review
+        branch_a2 = self._detour('GND', [
+            {'start': [9, 9], 'end': [0, 0], 'width_mm': 0.25}])
+        branch_new = self._detour('GND', [
+            {'start': [1, 1], 'end': [8, 0], 'width_mm': 0.25}])
+        from kicad_fusion.review import transfer
+        old = {'findings': [dict(branch_a, id='a1'), dict(branch_b, id='b1')]}
+        new = {'findings': [dict(branch_a2, id='a2'), dict(branch_new, id='c2')]}
+        pairs = transfer.mapping(old, new)[2]
+        # branch_a: ambiguous by identity(net), matched by its unique ends;
+        # the moved branch gets NO broadcast of a's decision
+        self.assertEqual(pairs['a1'], 'a2')
+        self.assertNotIn('b1', pairs)
+
+    def test_incomplete_route_evidence_stays_strict(self):
+        from kicad_fusion.review import transfer
+        broken = self._detour('GND', [{'start': [1, 2], 'width_mm': 0.25}])
+        drifted = self._detour('GND', [
+            {'start': [1 + 1e-11, 2], 'width_mm': 0.25}])
+        # round-through still applies to evidence the geometric comparison
+        # could not merge on (the noise floor is global); what strictness
+        # means here: no collinear/direction leniency, only the noise floor
+        self.assertTrue(transfer.evidence_equal(broken, broken))
+        self.assertTrue(transfer.evidence_equal(broken, drifted))
+        self.assertFalse(transfer.evidence_equal(
+            broken,
+            self._detour('GND', [{'start': [1, 2], 'width_mm': 0.5}])))

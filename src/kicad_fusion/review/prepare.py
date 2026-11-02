@@ -150,6 +150,10 @@ def _views3d_files(root, prep, context_inputs, policy, board_sha256):
         raise ValueError('views3d model hash moved: ' + model_rec['path'])
     model = {'sha256': model_rec['sha256'], 'href': ('../' * depth) + model_rec['path'],
              'name': Path(model_rec['path']).name, 'note': model_rec.get('note', '')}
+    # The rendered-coverage numbers ride with the model: the viewer's panel
+    # states honestly how many placements the current model set renders (the
+    # law: a board whose parts did not render is never silently shown done).
+    coverage = doc.get('coverage') or {}
     # The reference -> family map is optional (an older record has none) but,
     # when present, bound like every evidence input: a moved byte cancels the
     # build.  The page embeds it, so the viewer rotates every instance of a
@@ -170,6 +174,7 @@ def _views3d_files(root, prep, context_inputs, policy, board_sha256):
                     'board_pivots': fam_doc.get('board_pivots') or {},
                     'board_origins': fam_doc.get('board_origins') or {}}
     return {'views': views, 'model': model, 'families': families,
+            'coverage': coverage,
             'rows': doc.get('rows') or []}
 
 

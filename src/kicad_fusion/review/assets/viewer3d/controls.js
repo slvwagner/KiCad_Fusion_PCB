@@ -39,7 +39,13 @@
  $('board-view-2d').onclick=()=>switchMode('2d');$('board-view-3d').onclick=()=>switchMode('3d');
  window.addEventListener('board3d-ready',()=>{
   xrayButton.disabled=false;threePanel.replaceChildren();const note=document.createElement('p');note.className='display-selection-help';note.textContent='3D contains board surfaces, holes, pads, fiducials, silkscreen and component models. X-ray makes these surfaces transparent; tracks and copper pours are available in 2D.';threePanel.append(note);
-  const missing=BOARD3D_DATA.rows.filter(r=>r.status==='missing model');if(missing.length){const p=document.createElement('p');p.id='board3d-missing-models';p.textContent='No 3D model: '+missing.map(r=>r.reference+' ('+r.family+')').join(', ');threePanel.append(p);}
+  // The rendered-coverage law, stated in numbers: a board whose parts did
+  // not render is never silently shown done. Placement rows only (feature
+  // rows are board geometry, not models).
+  const placementRows=BOARD3D_DATA.rows.filter(r=>!r.feature_kind);
+  const modelled=placementRows.filter(r=>r.status==='modelled').length,flat=placementRows.length-modelled;
+  if(placementRows.length){const p=document.createElement('p');p.id='board3d-coverage';p.textContent=modelled+'/'+placementRows.length+' placements carry the current model set'+(flat?' — '+flat+' render flat (never with lookalikes):':' — (every instance modelled):');p.style.fontWeight='600';threePanel.append(p);}
+  const missing=BOARD3D_DATA.rows.filter(r=>!r.feature_kind&&r.status==='missing model');if(missing.length){const p=document.createElement('p');p.id='board3d-missing-models';p.textContent=missing.map(r=>r.reference+' ('+(r.family||'?')+' · '+(r.quality||'no family match')+')').join(', ');threePanel.append(p);}
   const lists=[];
   function addList(groups,id,label,labelFor){
    const container=document.createElement('fieldset');threePanel.append(container);const byId=new Map(groups.map(g=>[g.uuid,g]));

@@ -2174,3 +2174,23 @@ claims it first: one non-edit-only post with an empty message sets owner
 `ai` and clears; the next pass may then edit or unassign. The review flow
 check's restore carried this law (and hit the 409 twice before it was
 encoded).
+
+## Serialization is not copper — route evidence compares geometrically (2026-11-02)
+
+Adopted to the review choice transfer (row 1.10, from the source project's
+newest implementation): route-detour evidence is compared after geometric
+normalization — collinear continuations merged, direction emitted
+endpoint-order-invariant, endpoint serialization artifacts (wire index,
+split flags, x/y attributes) dropped, and every finite float rounded at 9
+decimals, since below 1e-8 mm the numbers are serialization noise, far
+under any CAD or manufacturing tolerance. A Ignore decision never reopens
+because an exporter split a collinear segment or drifts an atom. Incomplete
+evidence (segments that cannot parse) keeps the noise floor but gains no
+geometric leniency. And a net with SEVERAL detour branches is matched by a
+unique physical endpoint pair only — never by broadcasting one branch's
+decision to every finding on the same net (the mapping falls back to
+endpoint matching after the identity(net) pass leaves pairs unassigned).
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_review_transfer
+```

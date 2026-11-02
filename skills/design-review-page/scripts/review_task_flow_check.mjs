@@ -10,6 +10,12 @@
 // Asserts through CDP, by content, never by timer. Touched rows are restored
 // at the end — unassigned, active, instructions cleared — so the queue the
 // reviewer opens is as it was found (the ledger keeps the history).
+// PRECONDITION (measured 2026-11-02): the flow needs at least TWO UNASSIGNED
+// rows (one user flow, one AI flow). An instruction-staged reviewer queue
+// (every row owner 'ai') cannot run the check as-is: free two rows with the
+// assign API first (owner unassigned, the row's current revision), run, then
+// re-stage. The check restores to unassigned + instructions cleared — its
+// as-found contract assumes a PRISTINE queue, not a prepared reviewer queue.
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';

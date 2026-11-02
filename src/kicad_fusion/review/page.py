@@ -27,6 +27,61 @@ BOARD_ASSET_FILES = ('board_viewer.js', 'route_lookup.js', 'review_instruction_d
 PREP_ASSET_FILES = ('resizers.js', 'grouping.js', 'board_review_links.js',
                     'preparation_renderer.js')
 PREP_MARKER = '/*__PREP_LINE__*/'
+COMPONENT_MARKER = '/*__COMPONENT_LINE__*/'
+COMPONENT_ASSET_FILES = ('component_review_groups.js', 'component_review.js')
+# Component review surface (row 1.9): selection, grouping, assignment, AI
+# instructions and Ignore/Restore on the registered COMPONENT_REVIEW
+# identity through the SAME task API. Columns carry only fields this
+# platform's board actually measures; the note says so where the sibling's
+# richer specification data does not exist here — invented data would be
+# worse than empty columns.
+COMPONENT_SECTION = (
+    '<style>#component-table{font-size:14px}#component-table th{cursor:pointer;position:sticky;top:0;background:var(--panel)}'
+    '#component-table tr[aria-selected="true"]{outline:2px solid var(--accent);outline-offset:-2px}'
+    '.component-partial{opacity:.72}.component-focused{background:var(--control)}'
+    '.component-group-count{display:block;color:var(--muted);font-size:12px}'
+    '#component-review .toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}'
+    '#component-review details{margin-top:6px}</style>\n'
+    '<section id="component-review"><h2>Component review</h2>'
+    '<p>Matching specifications share one row. Expand a row for its members; the '
+    'task identities stay per reference. Actions affect only selected components.</p>'
+    '<p id="coverage"></p>'
+    '<div class="toolbar">'
+    '<input id="component-search" type="search" placeholder="Search reference, value, footprint, MPN or side" size="48" aria-label="Search components">'
+    '<select id="component-owner" aria-label="Component assignment filter"><option value="all">All assignments</option>'
+    '<option value="user">Assigned to me</option><option value="ai">Assigned to AI</option>'
+    '<option value="unassigned">Unassigned</option></select>'
+    '<select id="component-show" aria-label="Component review state"><option value="all">All review states</option>'
+    '<option value="active">Active</option><option value="ignored">Ignored</option></select>'
+    '<span id="component-row-count"></span></div>'
+    '<p>Click to select; Ctrl/Cmd-click to toggle; Shift-click for a range.</p>'
+    '<div class="toolbar">'
+    '<button id="component-all" type="button">Select visible</button>'
+    '<button id="component-none" type="button">Clear selection</button>'
+    '<span id="component-selected" role="status"></span>'
+    '<button id="component-me" type="button" disabled>Me</button>'
+    '<button id="component-ai" type="button" disabled>AI</button>'
+    '<button id="component-unassign" type="button" disabled>Unassign</button>'
+    '<button id="component-ignore-open" type="button" disabled>Ignore…</button>'
+    '<button id="component-restore" type="button" disabled>Restore active</button></div>'
+    '<p id="component-task-status" role="status">Loading saved component assignments…</p>'
+    '<p id="component-spec-note" hidden class="muted">Specification findings (sizing '
+    'screens, orientation, model qualification) are not measured by this review\'s '
+    'data pipeline — those columns show only what the CAD carries.</p>'
+    '<dialog id="component-ignore-dialog" aria-labelledby="component-ignore-title">'
+    '<form id="component-ignore-form" method="dialog"><h2 id="component-ignore-title">'
+    'Ignore selected components</h2><p>Saving assigns every selected component to Me and records '
+    'the same review message.</p><label for="component-ignore-message">Required reason '
+    '(applies to every selected component)</label>'
+    '<textarea id="component-ignore-message" required maxlength="2000"></textarea>'
+    '<button id="component-ignore-save" type="submit">Save ignore message</button>'
+    '<button id="component-ignore-cancel" type="button">Cancel</button></form></dialog>'
+    '<div class="scroll"><table id="component-table" tabindex="0" aria-label="Component review selection">'
+    '<thead><tr><th data-key="reference">References ↕</th><th data-key="value">Value ↕</th>'
+    '<th data-key="package">Footprint ↕</th><th data-key="mpn">MPN ↕</th>'
+    '<th data-key="side">Side ↕</th><th data-key="population">Population ↕</th>'
+    '<th data-key="owner">Assigned to ↕</th><th data-key="disposition">Review state ↕</th></tr></thead>'
+    '<tbody></tbody></table></div></section>')
 RELEASE_CSS_MARKER = '/*__RELEASE_CSS_LINE__*/'
 RELEASE_CHECKLIST_MARKER = '/*__RELEASE_CHECKLIST__*/'
 REVIEW_HEADER_MARKER = '/*__REVIEW_HEADER_LINE__*/'
@@ -359,23 +414,35 @@ def preparation_data(source, workflow, checks, board, findings_review):
 
 
 def component_review_const(data, board_blob):
-    """const COMPONENT_REVIEW with a REGISTERABLE identity.
+    """const COMPONENT_REVIEW with a REGISTERABLE identity AND its queue.
 
     Measured 2026-11-02: the const carried the SOURCE id ('kct-trial-…',
     not a self-hash), so the task store refused to register it and the
     component queue's every /api/tasks call answered "Unknown review"
     forever — the same shape of dead wire the merged review's parse
     failure was (2026-11-01).  Identity = the blob's own self-hash (the
-    register law); the source id stays visible as source_review_id.  A
-    component queue without a bound board is meaningless: the const is
-    omitted entirely (the empty board sha failed the register law anyway).
+    register law); the source id stays visible as source_review_id.
+
+    And the queue needs rows: the sibling's law is one synthesized finding
+    per populated component (``component-<ref>``, kind component_review,
+    carrying the board row) so assignments/ignores/instructions have task
+    identities to bind — an empty-const component page could parse, register,
+    and still not list a single task.  Component rows carry exactly what
+    this platform's board measures; no invented specification fields.
     """
     from .tasks import review_id
     if not isinstance(board_blob, dict) or not board_blob.get('board_sha256'):
         return ''
-    review = {'schema_version': 1, 'domain': 'components', 'findings': [],
+    rows = sorted(board_blob.get('components') or [], key=lambda r: r['reference'])
+    review = {'schema_version': 1, 'domain': 'components',
               'board_sha256': board_blob['board_sha256'],
-              'source_review_id': data['source']['review_id']}
+              'source_review_id': data['source']['review_id'],
+              'findings': [{'id': 'component-' + r['reference'],
+                            'title': r['reference'],
+                            'kind': 'component_review', 'status': 'current',
+                            'severity': 'review',
+                            'references': [r['reference']], 'side': r['side'],
+                            'component': r} for r in rows if r.get('reference')]}
     review['review_id'] = review_id(review)
     return ('const COMPONENT_REVIEW = '
             + json.dumps(review, separators=(',', ':'), ensure_ascii=False)
@@ -444,7 +511,7 @@ def write(root, prep, data, alias_names=()):
     for marker in (MODEL_MARKER, GUARD_MARKER, DOWNLOADS_MARKER, VIEWS3D_MARKER,
                    BOARD_CSS_MARKER, BOARD_BLOBS_MARKER, BOARD_ASSETS_MARKER,
                    PREP_MARKER, RELEASE_CSS_MARKER, RELEASE_CHECKLIST_MARKER,
-                   REVIEW_HEADER_MARKER):
+                   REVIEW_HEADER_MARKER, COMPONENT_MARKER):
         if template.count(marker) != 1:
             raise ValueError('Review template lost or duplicated a whole-line marker: ' + marker)
     blob = json.dumps(data, separators=(',', ':'), ensure_ascii=False).replace('</', '<\\/')
@@ -460,7 +527,10 @@ def write(root, prep, data, alias_names=()):
                if data.get('findings_review') else 'null') + ';'
     assets_lines = ''
     if board_blob is not None:
-        assets_lines = '\n'.join(_load(name) for name in BOARD_ASSET_FILES)
+        assets_lines = '\n'.join(_load(name) for name in BOARD_ASSET_FILES + COMPONENT_ASSET_FILES)
+    # the component surface lives on DATA.components and the registered
+    # COMPONENT_REVIEW queue; with no board there is nothing to review
+    component_html = COMPONENT_SECTION if board_blob is not None else ''
     css_lines = '\n'.join(_load(name) for name in BOARD_CSS_FILES)
     # The release section always renders: its data is the preparation blob
     # (context/checks/rows), independent of whether a board is bound.
@@ -480,13 +550,15 @@ def write(root, prep, data, alias_names=()):
             .replace(DOWNLOADS_MARKER, _downloads_html(data['downloads']))
             .replace(VIEWS3D_MARKER, kicad_html + _views3d_html(data.get('views3d') or {}, data.get('board')))
             .replace(PREP_MARKER, prep_lines)
+            .replace(COMPONENT_MARKER, component_html)
             .replace(RELEASE_CSS_MARKER, _load('release_section.css')
                 + '\n' + _load('review_header.css'))
             .replace(RELEASE_CHECKLIST_MARKER, _load('release_checklist.html'))
             .replace(REVIEW_HEADER_MARKER, _load('review_header.js')))
     for marker in (MODEL_MARKER, BOARD_CSS_MARKER, BOARD_BLOBS_MARKER,
                    BOARD_ASSETS_MARKER, DOWNLOADS_MARKER, VIEWS3D_MARKER,
-                   PREP_MARKER, RELEASE_CSS_MARKER, RELEASE_CHECKLIST_MARKER, REVIEW_HEADER_MARKER):
+                   PREP_MARKER, RELEASE_CSS_MARKER, RELEASE_CHECKLIST_MARKER, REVIEW_HEADER_MARKER,
+                   COMPONENT_MARKER):
         if page.count(marker):
             raise ValueError('A template marker survived substitution: ' + marker)
     guard = _load('download_guard.js')

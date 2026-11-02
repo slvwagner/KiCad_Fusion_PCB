@@ -21,6 +21,18 @@ parity needs:
   parity is never close-out. Missing coverage is its own finding (the models
   nobody checked), not silence.
 
+## Rendered-model coverage is stated in numbers, never silent
+
+The review's 3D evidence carries its own coverage record, and the page
+surfaces it in public numbers: **N/M placements carry the current model
+set**, with the flat-rendering remainder named — reference, family,
+match quality — one by one. The wording carries the discipline with it:
+a part without its model **renders flat, never with lookalikes** — a
+substitute model that merely resembles the part is the lookalike trap,
+and it is forbidden even when it would make the view look complete.
+Coverage gaps are inputs (the recorded "missing 2D/3D body" class), not
+page bugs; the honest number tells the reviewer where the work is.
+
 ## Qualify the variant, then the copper
 
 A qualified drawing for one package variant does not qualify another
