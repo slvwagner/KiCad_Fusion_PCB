@@ -44,7 +44,7 @@ def identity_audit(board_path, project_dir):
 
 
 def build(root, project_dir, *, out_zip, doc_path, models_dir=None, source_id='',
-          derived_from_schematic_sha=None):
+          derived_from_schematic_sha=None, fusion_source=None):
     """(doc, archive record): copy -> manifest -> zip -> linking document.
 
     The outputs must be new; nothing under the source project is touched."""
@@ -71,6 +71,13 @@ def build(root, project_dir, *, out_zip, doc_path, models_dir=None, source_id=''
     pro_candidates = [rel for rel in copies if rel.endswith('.kicad_pro')]
     prefix = (pro_candidates[0] if pro_candidates else 'project').rsplit('.', 1)[0] + '/'
     blob = {'schema_version': 1, 'files': {}}
+    fusion_pin = None
+    if fusion_source is not None:
+        from ..ir.fusion import FusionArchive
+        fusion_source=Path(fusion_source)
+        fusion_pin=sha_bytes(fusion_source.read_bytes())
+        with FusionArchive(fusion_source) as native:
+            blob.update(fusion_board_sha256=sha_bytes(native.board_bytes()),fusion_schematic_sha256=sha_bytes(native.schematic_bytes()))
     # every member rides one prefix dir; the manifest law looks for
     # '<prefix>/project-manifest.json' exactly
     with zipfile.ZipFile(out_zip, 'w', zipfile.ZIP_DEFLATED) as z:
@@ -78,6 +85,8 @@ def build(root, project_dir, *, out_zip, doc_path, models_dir=None, source_id=''
             data = path.read_bytes()
             z.writestr(prefix + rel, data)
             blob['files'][rel] = sha_bytes(data)
+    if fusion_source is not None and sha_bytes(fusion_source.read_bytes())!=fusion_pin:
+        raise ValueError('Native source changed while packaging')
     # resolve the entrypoints from the copies
     pcbs = [name for name in blob['files'] if name.endswith('.kicad_pcb')]
     sch_files = [name for name in blob['files'] if name.endswith('.kicad_sch')]
@@ -122,6 +131,7 @@ def main(argv=None):
     ap.add_argument('--doc', required=True, help='the linking document, root-relative')
     ap.add_argument('--models-dir', help='a family model directory to carry alongside')
     ap.add_argument('--source-id', default='')
+    ap.add_argument('--fusion-source', help='Native source archive to bind in package ancestry; does not itself prove equivalence')
     ap.add_argument('--root', default='.', help='everything root-relative mounts here')
     ap.add_argument('--source-schematic',
                     help='the pre-conversion schematic truth; its sha rides as '
@@ -138,7 +148,8 @@ def main(argv=None):
                            doc_path=args.doc,
                            models_dir=args.models_dir,
                            derived_from_schematic_sha=derived,
-                           source_id=args.source_id)
+                           source_id=args.source_id,
+                           fusion_source=(root/args.fusion_source).resolve() if args.fusion_source else None)
     except (OSError, ValueError, AssertionError) as error:
         print(json.dumps({'error': str(error)}))
         return 2

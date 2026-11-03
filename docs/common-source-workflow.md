@@ -1,0 +1,119 @@
+# Common-source readback workflow
+
+`roundtrip/workflow.py` provides one scripted transaction path for saved KiCad
+files and returned Fusion archives. It adapts the reference workflow into the
+shared library. The existing review delivery pointer is the only published
+selection; there is no second independently advancing CAD pointer.
+
+## Current implementation scope
+
+Implemented: baseline-bound immutable intake in both directions; retained blocked
+Fusion edits; source/workspace/tool/profile checks; shared native reverse mapping;
+scripted candidate preparation; matching output/evidence verification; compare-before-
+publish through the existing review builder; configured review-service controls.
+
+The native producer recipe is a required integration, not an automatically invented
+converter. The predecessor's full F3Z/FLBR/linked-project/PDF/3D/review producers
+have not yet all been generalized. An empty recipe produces an explicitly unverified
+candidate (exit 6), never an applied source. Tests of publication use synthetic
+validators and do not qualify actual CAD conversion or manufacturing.
+
+## Local profile
+
+Place `common-workflow.json` in a project root served by the shared review service:
+
+```json
+{
+  "schema_version": 1,
+  "pointer": "releases/current-review.json",
+  "storage": "common",
+  "roles": {"design": "design", "library": "library", "kicad": "package"},
+  "policy": {
+    "layers": {"F.Cu": "1", "B.Cu": "16"},
+    "through_via_extent": "1-16",
+    "min_via_drill_mm": 0.2,
+    "min_annular_ring_mm": 0.1
+  },
+  "recipe": [],
+  "recipe_inputs": [],
+  "timeout_seconds": 600
+}
+```
+
+The layer/rule numbers above describe a synthetic test only. Use the design's
+existing declared rules. `roles` maps the common assets to the selected review
+source's input roles. The portable project manifest must bind exact
+`fusion_board_sha256` and `fusion_schematic_sha256` values. The packaging CLI's
+`--fusion-source` records that ancestry; recording hashes alone does not prove
+conversion equivalence. A generated candidate also needs the validation below.
+
+Run from the shared package environment:
+
+```text
+python -m kicad_fusion.roundtrip.workflow --root PROJECT scan-kicad WORKSPACE
+python -m kicad_fusion.roundtrip.workflow --root PROJECT scan-fusion RETURN.f3z
+python -m kicad_fusion.roundtrip.workflow --root PROJECT prepare INTAKE_ID
+python -m kicad_fusion.roundtrip.workflow --root PROJECT publish INTAKE_ID
+```
+
+All paths are confined to the configured root. `--config` selects another local
+profile. Captures use unique identities and preserve exact bytes. Unsupported
+Fusion edits remain in the intake and block preparation. A changed source or new
+saved workspace edit requires a new intake/reconciliation; no automatic rebase.
+
+## Script recipe contract
+
+`recipe` is a list of argv lists, executed without a shell. Values can reference
+`{python}`, `{root}`, `{candidate}`, `{output}`, `{intake}` and `{revision}`. Braces
+that are literal arguments must be doubled. Executable tooling belongs in the
+shared package; projects contain configuration and generated artifacts. Pin any
+additional recipe inputs as root-relative `{path, sha256}` records. Do not put
+credentials in recipe arguments. Logs, elapsed times, exit codes, timeout failures
+and partial outputs are retained. A failed output directory is never overwritten.
+
+The recipe must produce `review-source.json` and `validation.json` in `{output}`.
+The former uses the standard shared review-source contract and includes design,
+library and package roles. Its Fusion documents must exactly match the mapped
+candidate; its library must equal the unchanged parent library. Unsupported library
+changes require a separate qualified mapping, not a bypass. Board/schematic review
+inputs must identify the matching native or packaged KiCad documents.
+
+`validation.json` contains:
+
+- `inputs`: exact SHA256 values for `design`, `library`, `kicad` outputs.
+- `checks`: `forward_geometry`, `terminal_parity`, `library_parity`,
+  `rules_preserved`, `drc_regression`, `native_drc`, `native_erc`.
+- Each check has `status` and a hash-pinned root-relative `evidence` record.
+  The first five require `passed`; DRC/ERC may report `findings`, which must remain
+  visible in the built review. `not_verified` is never accepted as a pass.
+
+These reports must come from real native checks in a production recipe. The
+workflow verifies their identity and completeness, not the truth of a substituted
+fake validator. The synthetic regression fixture deliberately supplies fake
+validation and is labelled accordingly. Native Fusion acceptance and manufacturing
+approval remain separate from updating the engineering common source.
+
+The workflow builds the complete review without publishing, rechecks ancestry and
+workspace hashes, and records its outputs. Apply rechecks evidence/tool hashes and
+uses the existing build lock and atomic reviewer-state-preserving publisher.
+Original CAD, workspace and preceding immutable deliveries remain available.
+
+## Review integration and remaining parity
+
+With a valid local profile the existing service dispatches Scan, Prepare and Apply
+to this workflow. Unconfigured reviews retain readback-only behavior. Fusion intake
+is script-driven; no arbitrary-path upload/command endpoint was added.
+
+Still required: a complete generalized native producer recipe, all reference
+projection/save mappings, older-workspace reconciliation, and the predecessor's
+detached persistent worker/recovery integration. Current service jobs use threads;
+completed immutable intakes survive restart, but an interrupted job is not resumed.
+Do not characterize these differences as complete reference parity.
+
+Verification: `python -m unittest tests.test_common_workflow -v` exercises both
+intake directions, paired ancestry, preservation, stale source/workspace/profile
+refusal, failed recipe retention, altered evidence, duplicate identities, annotation
+movement and the configured service's scan/prepare/publish chain. All CAD and
+publication tests use isolated synthetic roots. A read-only ancestry check against
+a real paired source is recorded in the calling project's evidence, not hard-coded
+into this package.

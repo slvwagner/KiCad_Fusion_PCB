@@ -396,3 +396,7 @@ Verification: 989 unit tests (73 environment-dependent skips), three focused
 saved-file intake tests, and actual browser scan + all three intake downloads.
 `test_complete_review.mjs URL --readback` requires an isolated extracted workspace;
 it creates retained intake artifacts and must not be run against a user's workspace.
+
+### Generalized common-source transactions
+
+See [common-source workflow](common-source-workflow.md) for implemented two-way intake, scripted preparation, atomic publication and review-service integration. The native artifact recipe, remaining projection mappings and detached persistent workers are still required; synthetic validator tests do not qualify those stages.

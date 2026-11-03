@@ -857,3 +857,15 @@ events share the explicit task-store database.
 - `review/work_report.py`: merged `hardware/tools/finding_work_report.py` from the reference sibling; source SHA256 `20d83ff12f15d8337ed1a14559348e9a33881771ead4702106bad69934ffd415`. Budget is explicit positive finite report data; removed local viewer URL. Frozen measurements remain separate from live timing policy.
 
 - `review/assets/kicad_readback_ui.js`: merged sibling `hardware/tools/kicad_readback_ui.js`, SHA256 `c4d91542e3464a875ecce1f1738deb424923c04b8d588e715c2cb8222fb7ed96`. Retains explicit scan/prepare/apply controls and polling; capability reasons shown. Shared saved-file intake is connected; common-source prepare/apply remains disabled pending a qualified binding/adapter.
+
+- `roundtrip/fusion_return.py`: scoped native comparison from `wagniusMotion/hardware/tools/fusion_routing_return.py`, SHA256 `0b92414233f1edba8ccfd6a3da96d4b4d1fcb85f6698393be5042418db62bd20`. Project-specific source paths and publication removed; shared canonical XML and JSON encoding used.
+
+## Generalized common-source workflow
+
+`roundtrip/workflow.py` adapts the predecessor capture/prepare/publish protocol into the existing shared delivery pointer. Product paths, revision labels, native artifact producers and electrical checks become a local recipe contract, not hard-coded components. The workflow does not claim the product-specific producers have all been ported. Source working-tree pins:
+
+- `wagniusMotion/hardware/tools/kicad_roundtrip.py`: `d02e04514277054d9d5d40a7970cca7a6595ac81a8b5b7420250917c0db36633`.
+- `wagniusMotion/hardware/tools/kicad_readback_store.py`: `36e28325e36b8967b345078799f1b7db85441b603ea5dcc65dcd19cfc83276ef`.
+- `wagniusMotion/hardware/tools/kicad_readback_jobs.py`: `02e72fb84a3f853de577e5b11774ff2478028e2c9be4a0a52e5be92550b024e7`.
+
+Fusion comparison also rejects duplicate references/nets and independent annotation movement; these are additional preservation guards rather than silently accepted projection changes.
