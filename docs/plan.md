@@ -327,3 +327,15 @@ actions. It renders a dedicated work-outcomes panel and optional component
 decision groups using the same component focus event. Gate evidence remains
 intact; work completion never means manufacturing approval. Frozen fixed-budget
 reports are refused; the shared finding-work ledger retains its own policy.
+
+### Complete review fixtures
+
+`python -m kicad_fusion.review.fixture config.json --build` stages a new review
+from a source contract, including hash-bound nested GLB/family/package assets.
+Configuration supplies source_root, target_root, review_id and optional
+extra_inputs/extra_downloads. Task state and generated pages are not copied.
+The template presents design packages, 3D models, original inputs and evidence
+in separate full-width download sections. Test the complete experience with
+`node tests/browser/test_complete_review.mjs <isolated-served-url>`: real meshes,
+2D/3D switching and actual ZIP/STEP/GLB/F3Z browser downloads are required.
+Set `KFR_KICAD_ROOT` on the server for the native project launch control.

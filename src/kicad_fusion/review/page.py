@@ -143,32 +143,32 @@ def _esc(s):
 
 
 def _downloads_html(downloads):
-    """Downloads in the sibling's two-band structure.
-
-    The primary design files (board, schematic) sit in the green-bordered
-    fusion-files band; everything else rides the standalone-downloads card as
-    .review-download rows.  Every link stays the hash-guarded literal
-    <a download data-sha256>href</a> the crawl binds -- only the container
-    markup differs from a flat list."""
+    """Expose usable CAD packages/models separately from reports and original sources."""
     if not downloads:
-        return '<p class="muted">none declared</p>'
-    primary = [d for d in downloads if d['role'] in ('board', 'schematic')]
-    other = [d for d in downloads if d['role'] not in ('board', 'schematic')]
-    def link(d):
-        return (f'<a download data-sha256="{_esc(d["sha256"])}" href="{_esc(d["href"])}">'
-                f'{_esc(d["name"])}</a>')
-    rows = []
-    if primary:
-        rows.append('<section id="fusion-files"><h2>Fusion files</h2>'
-                    + ''.join(link(d) for d in primary)
-                    + '<p class="muted">The design archives this review binds; byte-identical downloads.</p></section>')
-    if other:
-        rows.append('<section id="standalone-downloads"><h2>Other downloads</h2><div class="download-cards">'
-                    + ''.join(f'<div class="review-download">{link(d)}'
-                              f'<code>{_esc(d["sha256"][:16])}…</code></div>'
-                              for d in other)
-                    + '</div></section>')
-    return ''.join(rows) or '<p class="muted">none declared</p>'
+        return '<p class="muted">No files declared for this review.</p>'
+    names={'kicad_package':'KiCad project package', 'board_project':'KiCad board and project',
+           'board_step':'3D assembly — STEP', 'model_glb':'Interactive 3D model — GLB',
+           'fusion_source_archive':'Original Fusion source — F3Z',
+           'fusion_source_board':'Original Fusion source — board'}
+    groups=[('fusion-files','Design files',[]),('model-downloads','3D models',[]),
+            ('original-source-downloads','Original source files',[]),
+            ('standalone-downloads','Reports and evidence',[])]
+    for d in downloads:
+        role=d['role'];suffix=Path(d['name']).suffix.lower()
+        index=2 if role.startswith('fusion_source_') else 1 if suffix in ('.step','.stp','.glb','.gltf') else 0 if role in ('board','schematic','kicad_package','board_project','project') or suffix in ('.kicad_pcb','.kicad_sch','.kicad_pro','.f3z','.flbr','.brd','.sch') else 3
+        groups[index][2].append(d)
+    rows=[]
+    for id_,title,items in groups:
+        if not items:continue
+        links=[]
+        for d in items:
+            label=names.get(d['role'],d['role'].replace('_',' ').capitalize())
+            links.append(f'<div class="review-download"><strong>{_esc(label)}</strong><br>'
+                         f'<a download data-sha256="{_esc(d["sha256"])}" href="{_esc(d["href"])}">'
+                         f'{_esc(d["name"])}</a><code>{_esc(d["sha256"][:16])}…</code></div>')
+        note='<p>Original input before native repairs; this is not a regenerated current Fusion upload.</p>' if id_=='original-source-downloads' else ''
+        rows.append(f'<section id="{id_}"><h2>{title}</h2>{note}<div class="download-cards">'+''.join(links)+'</div></section>')
+    return ''.join(rows)
 
 
 def downloads_with_href(root, prep, downloads):

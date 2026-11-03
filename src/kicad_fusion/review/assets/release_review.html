@@ -178,6 +178,16 @@ body>main{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,1fr);gap
   <div class="finding-actions"><button id="ignore-cancel" type="button">Cancel</button><button id="ignore-confirm" type="submit">Ignore</button></div>
 </form></dialog>
 
+<section id="downloads" class="full-review-downloads">
+  <h2>Downloads</h2>
+  /*__DOWNLOADS_LINE__*/
+</section>
+<style>
+#downloads{scroll-margin-top:calc(var(--review-header-height,54px) + 12px);margin:24px 0}
+#downloads .download-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:16px}
+#downloads .review-download{min-width:0;overflow-wrap:anywhere;padding:12px;border:1px solid var(--line);border-radius:6px}
+#downloads section{margin:16px 0}#downloads code{overflow-wrap:anywhere}
+</style>
 <section id="work-update" style="margin:20px 0;padding:20px;background:var(--panel);border:1px solid var(--line);border-radius:10px">
   <h2>Work update</h2>
   <div class="work-table" style="overflow:auto"><table id="workflow"></table></div>
@@ -185,15 +195,13 @@ body>main{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,1fr);gap
 </section>
 <section id="release-checklist">/*__RELEASE_CHECKLIST__*/
 </section>
-<div class="cols">
+<div id="review-details">
   <section>
 /*__COMPONENT_LINE__*/
     <h2>Open findings</h2><div id="findings"></div>
     <h2 style="margin-top:18px">Reviewer choices carried across publications</h2><div id="history" class="muted"></div>
   </section>
-  <section id="downloads">
-    /*__DOWNLOADS_LINE__*/
-  </section>
+
 </div>
 <footer id="footer"></footer>
 <script>/*__GUARD_LINE__*/</script>

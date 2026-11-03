@@ -1,0 +1,96 @@
+// Complete review: real 3D geometry and real browser CAD/model downloads.
+//
+//   node test_complete_review.mjs <isolated-served-url>
+//
+// Modeled on skills/design-review-page/scripts/review_browser_check.mjs: a
+// throwaway profile under .tools/release-review-browser (never the user's), a
+// content-condition wait, and Runtime.exceptionThrown collected as failure.
+// Opt-in: run via `KFR_BROWSER_TESTS=1 python -m unittest tests.test_review_browser`.
+import fs from 'node:fs';
+import path from 'node:path';
+import {spawn} from 'node:child_process';
+import assert from 'node:assert/strict';
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const opt = (flag, dflt = null) => {
+  const i = process.argv.indexOf(flag);
+  return i > -1 ? Number(process.argv[i + 1]) : dflt;
+};
+const url = process.argv[2];
+assert.ok(url && url.startsWith('http://127.0.0.1:'), 'expected a loopback review URL');
+const expect = {gates: opt('--gates'), checks: opt('--checks'), downloads: opt('--downloads'), viewer: opt('--viewer')};
+
+const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const folder = path.resolve('.tools/release-review-browser');
+fs.mkdirSync(folder, {recursive: true});
+const profile = fs.mkdtempSync(path.join(folder, 'profile-'));
+
+const chrome = spawn(CHROME, [
+  '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+  '--disable-background-networking', '--disable-component-update',
+  '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank',
+], {windowsHide: true, stdio: ['ignore', 'ignore', 'pipe']});
+
+let stderr = '';
+chrome.stderr.on('data', b => { stderr = (stderr + b).slice(-2000); });
+let socket;
+try {
+  const active = path.join(profile, 'DevToolsActivePort');
+  for (let i = 0; i < 100 && !fs.existsSync(active); i++) await sleep(50);
+  assert.ok(fs.existsSync(active), stderr);
+  const port = fs.readFileSync(active, 'utf8').split('\n')[0];
+  const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  socket = new WebSocket(pages.find(p => p.type === 'page').webSocketDebuggerUrl);
+  await new Promise((res, rej) => { socket.onopen = res; socket.onerror = rej; });
+  let seq = 0;
+  const pending = new Map();
+  const errors = [];
+  const send = (method, params = {}) => new Promise((res, rej) => {
+    const id = ++seq;
+    pending.set(id, {resolve: res, reject: rej, t: setTimeout(() => rej(new Error('timeout ' + method)), 15000)});
+    socket.send(JSON.stringify({id, method, params}));
+  });
+  socket.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.id) {
+      const p = pending.get(m.id);
+      if (p) { clearTimeout(p.t); pending.delete(m.id); m.error ? p.reject(m.error) : p.resolve(m.result); }
+    } else if (m.method === 'Runtime.exceptionThrown') {
+      errors.push(m.params.exceptionDetails.text);
+    }
+  };
+  await send('Runtime.enable');
+  const evaluate=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
+  const until=async (fn,label)=>{for(let i=0;i<300;i++){const r=await fn();if(r)return r;await sleep(100);}throw Error('Timeout: '+label);};
+  await send('Page.enable');await send('Runtime.enable');
+  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+  await send('Page.navigate',{url});
+  await until(()=>evaluate(`Boolean(window.boardView&&document.getElementById('board-view-3d'))`),'3D controls');
+  await evaluate(`window.boardView.set('3d')`);
+  const meshes=await until(()=>evaluate(`(()=>{let n=0;const v=window.board3D;const g=v?.model??v?.scene;g?.traverse(o=>{if(o.isMesh&&o.geometry?.attributes?.position?.count>0)n++;});return n;})()`),'loaded model geometry');
+  assert.ok(meshes>0);
+  assert.ok(await evaluate(`Boolean(document.getElementById('kicad-open'))`),'native project action missing');
+  await evaluate(`window.boardView.set('2d')`);assert.equal(await evaluate(`window.boardView.mode()`),'2d');
+  await evaluate(`window.boardView.set('3d')`);assert.equal(await evaluate(`window.boardView.mode()`),'3d');
+  const downloads=path.resolve(folder,'downloads-'+Date.now());fs.mkdirSync(downloads,{recursive:true});
+  await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
+  const files=await evaluate(`Array.from(document.querySelectorAll('a[download][data-sha256]'),a=>({href:a.href,sha256:a.dataset.sha256,name:a.textContent.trim()}))`);
+  const checked=[];
+  for(const ext of ['.zip','.step','.glb','.f3z']) {
+    const item=files.find(x=>new URL(x.href).pathname.toLowerCase().endsWith(ext));
+    assert.ok(item,'Missing downloadable '+ext);
+    const previous=new Set(fs.readdirSync(downloads));
+    await evaluate(`Array.from(document.querySelectorAll('a[download][data-sha256]')).find(a=>a.href===${JSON.stringify(item.href)}).click()`);
+    const name=await until(async()=>fs.readdirSync(downloads).find(n=>!previous.has(n)&&!n.endsWith('.crdownload')&&!n.endsWith('.tmp')),'browser download '+ext);
+    const bytes=fs.readFileSync(path.join(downloads,name));
+    const digest=(await import('node:crypto')).createHash('sha256').update(bytes).digest('hex');
+    assert.equal(digest,item.sha256,'Downloaded bytes differ: '+name);
+    checked.push({name,bytes:bytes.length,sha256:digest});
+  }
+  await evaluate(`(document.getElementById('review-downloads')||document.getElementById('downloads')).scrollIntoView({block:'start'})`);
+  const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+  fs.writeFileSync(path.join(folder,'complete-downloads.png'),Buffer.from(shot.data,'base64'));
+  assert.deepEqual(errors,[]);
+  const result={passed:true,meshes,actual_browser_downloads:checked,native_project_action_present:true};
+  fs.writeFileSync(path.join(folder,'complete-review-check.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result,null,2));
+} finally {try{socket?.close();}catch{}chrome.kill('SIGKILL');}
