@@ -75,6 +75,14 @@ try {
       await sleep(500);
     }
   }
+  // Optional page controls to press before capture (comma-separated element
+  // ids, e.g. SHOT_CLICK=layers-all to show routed copper, which the viewer
+  // hides by default).  The page's own buttons only; nothing is injected.
+  for (const id of (process.env.SHOT_CLICK || '').split(',').filter(Boolean)) {
+    if (!await evaluate(`(b=>{if(!b)return false;b.click();return true})(document.getElementById(${JSON.stringify(id)}))`))
+      throw Error('no control with id ' + id);
+    await sleep(400);
+  }
   const shot = await send('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false});
   fs.writeFileSync(out, Buffer.from(shot.data, 'base64'));
   console.log(JSON.stringify({mode, out, errors}));

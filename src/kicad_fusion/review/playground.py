@@ -17,6 +17,7 @@ review, so a playground cannot invent a weaker verdict.
 
 import hashlib
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -148,10 +149,214 @@ def _policy(board_view=True):
     }
 
 
+def _publish(root, review_project, review_board, review_schematic, *, review_id,
+             title, scope, findings_report, config, evidence_dir,
+             source_schematic_sha=None):
+    """Package, bind and publish one review revision of a playground.
+
+    Shared by :func:`derive` and :func:`rebind`, so a re-bound playground is
+    built by exactly the path that built the first one.  Every revision gets
+    its own ``evidence_dir``: an earlier revision's package and findings are
+    the bytes its delivery was bound to, and are never overwritten.
+    """
+    from . import board3d, build as review_build, checks, kicad_package, prepare as review_prepare
+
+    evidence = root / evidence_dir
+    evidence.mkdir(parents=True, exist_ok=True)
+    package_doc, _package_audit = kicad_package.build(
+        root, review_project,
+        out_zip=evidence_dir + '/kicad_package.zip',
+        doc_path=evidence_dir + '/kicad-review.json',
+        source_id=review_id,
+        derived_from_schematic_sha=source_schematic_sha)
+
+    board_rel = review_board.relative_to(root).as_posix()
+    schematic_rel = review_schematic.relative_to(root).as_posix()
+    findings_rel = evidence_dir + '/findings.json'
+    _write_json(root / findings_rel, findings_report)
+
+    policy = _policy()
+    if config.get('no_3d'):
+        policy['page'].pop('views3d_role', None)
+    _write_json(root / 'review-policy.json', policy)
+
+    inputs = {
+        'board': {'path': board_rel, 'sha256': sha(review_board)},
+        'schematic': {'path': schematic_rel, 'sha256': sha(review_schematic)},
+        'kicad_package': {'path': package_doc['archive']['path'],
+                          'sha256': package_doc['archive']['sha256']},
+        'kicad_review': {'path': evidence_dir + '/kicad-review.json',
+                         'sha256': sha(root / evidence_dir / 'kicad-review.json')},
+        'findings': {'path': findings_rel,
+                     'sha256': sha(root / findings_rel)},
+    }
+    contract = {
+        'schema_version': 1, 'review_id': review_id, 'kind': 'trial',
+        'title': title, 'scope': scope, 'missing_inputs': [],
+        'inputs': inputs,
+        'evidence_binding': {'board_sha256': inputs['board']['sha256'],
+                             'schematic_sha256': inputs['schematic']['sha256']},
+        'policy': {'path': 'review-policy.json',
+                   'sha256': sha(root / 'review-policy.json')},
+    }
+    _write_json(root / 'review-source.json', contract)
+
+    views3d = None
+    if not config.get('no_3d'):
+        try:
+            record = board3d.build(root, board_path=str(review_board),
+                                   source_name='review-source.json')
+            views3d = {'rows': len(record['rows']),
+                       'model': record.get('model')}
+        except Exception as error:  # no 3D models is a state, not a dead page
+            views3d = {'error': str(error)}
+            _write_json(evidence / 'views3d-error.json', {'error': str(error)})
+            policy['page'].pop('views3d_role', None)
+            _write_json(root / 'review-policy.json', policy)
+            contract = json.loads((root / 'review-source.json').read_text(encoding='utf-8'))
+            contract['policy']['sha256'] = sha(root / 'review-policy.json')
+            _write_json(root / 'review-source.json', contract)
+
+    result = review_build.build(
+        root, 'review-source.json',
+        publish=not config.get('no_publish', False),
+        prepare=lambda r, c, p, pl, publish=False: review_prepare.build_preparation(
+            r, c, p, pl, publish=publish, runner=checks.kicad_runner))
+    return inputs, views3d, result
+
+
+_NET_IN_ITEM = re.compile(r'\[([^\]]+)\]')
+
+
+def open_connection_findings(drc, board_sha, scope, origin=(0.0, 0.0)):
+    """A findings envelope listing every open connection of a DRC report.
+
+    One finding per ``unconnected_items`` row, anchored at the engine's own
+    item positions (rings on the page).  The page draws in the board view's
+    frame -- board millimetres shifted by the blob's ``origin``
+    (``boarddata.board_view_blob``) -- so positions are shifted by the same
+    ``origin``; raw engine coordinates land off the board (measured: every
+    ring drawn below the outline on the first routed review).  A zone item carries no usable
+    position -- the engine reports the zone's anchor, not the island -- so a
+    zone-to-zone row is listed without a location rather than drawn at a
+    made-up point.  The list is the engine's, and its cap is reported.
+    """
+    findings = []
+    rows = drc.get('unconnected_items') or []
+    for index, row in enumerate(rows, 1):
+        items = row.get('items') or []
+        names = [i.get('description', '') for i in items]
+        nets = sorted({n for d in names for n in _NET_IN_ITEM.findall(d)})
+        located = [i for i in items if not i.get('description', '').startswith('Zone ')]
+        finding = {
+            'id': 'open-%02d-%s' % (index, _slug(' '.join(nets)) or 'net'),
+            'title': 'Open connection: ' + (', '.join(nets) or 'unnamed net'),
+            'kind': 'unconnected',
+            'severity': 'error',
+            'status': 'open',
+            'references': names,
+            'description': ' -> '.join(names) + ('' if located else
+                ' (zone island: the engine reports no position for the island)'),
+            'score': None,
+        }
+        if located:
+            points = [(round(i['pos']['x'] - origin[0], 4), round(i['pos']['y'] - origin[1], 4),
+                       i.get('description', '')[:60]) for i in located]
+            xs = [p[0] for p in points]
+            ys = [p[1] for p in points]
+            finding['location'] = {
+                'side': 'top', 'both_faces': True,
+                'bounds': [min(xs) - 1, min(ys) - 1, max(xs) + 1, max(ys) + 1],
+                'markers': [{'x': x, 'y': y, 'label': label} for x, y, label in points],
+            }
+        findings.append(finding)
+    report = {'schema_version': 1, 'board_sha256': board_sha,
+              'engine': 'KiCad ' + str(drc.get('kicad_version') or '(version not reported)'),
+              'findings': findings, 'input_hashes': {}, 'scope': scope,
+              'list_capped': len(rows) >= 499}
+    from .tasks import review_id
+    report['review_id'] = review_id(report)
+    return report
+
+
+def rebind(config):
+    """Re-publish an existing playground against a project inside it.
+
+    The routing stage writes its accepted board into a project directory in
+    the playground (``project-routed/``); this binds the review to that
+    project as a new revision -- its own evidence directory, a fresh engine
+    DRC on the exact review board, the open connections as findings -- and
+    publishes through the same :func:`_publish` path as :func:`derive`.
+    Earlier revisions' evidence and deliveries are left as they are.
+    """
+    from ..fab import gate
+    root = Path(config['root']).resolve()
+    manifest_path = root / 'playground.json'
+    if not manifest_path.is_file():
+        raise ValueError('Not a playground (no playground.json): ' + str(root))
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    project = (root / config['rebind']).resolve()
+    if root not in project.parents:
+        raise ValueError('The rebound project must live inside the playground')
+    board, schematic, _pro = project_entrypoints(project)
+    stage = _slug(project.name)
+    # Each rebind is its own revision directory: an earlier revision's
+    # evidence is what its delivery was bound to and is never overwritten.
+    number = len(manifest.get('revisions') or []) + 1
+    evidence_dir = 'evidence/%s-r%d' % (stage, number)
+    if (root / evidence_dir).exists():
+        raise ValueError('Revision evidence already exists: ' + evidence_dir)
+    (root / evidence_dir).mkdir(parents=True)
+    drc_path = root / evidence_dir / 'drc.json'
+    gate.run_drc(board, drc_path, refill_zones=True)
+    if not drc_path.is_file():
+        raise ValueError('DRC wrote no report for ' + str(board))
+    drc = json.loads(drc_path.read_text(encoding='utf-8'))
+    routing = None
+    if config.get('routing'):
+        routing_path = (root / config['routing']).resolve()
+        routing_doc = json.loads(routing_path.read_text(encoding='utf-8'))
+        if (routing_doc.get('output') or {}).get('sha256') != sha(board):
+            raise ValueError('The routing report does not name the rebound board')
+        routing = {'path': routing_path.relative_to(root).as_posix(),
+                   'sha256': sha(routing_path), 'verdict': routing_doc.get('verdict')}
+    opens = len(drc.get('unconnected_items') or [])
+    review_id = config.get('review_id') or manifest['review_id']
+    title = config.get('title') or (board.stem + ' — routed review playground')
+    scope = config.get('scope') or (
+        'Routed revision of the playground: the general router re-routed the stripped '
+        'board under the two-truths gate. %d open connection(s) remain and are listed '
+        'as findings; routing is not complete and nothing here is fabrication-ready.'
+        % opens)
+    from .boarddata import board_view_blob
+    origin = board_view_blob(board)['origin']
+    findings = open_connection_findings(drc, sha(board), scope, origin=origin)
+    inputs, views3d, result = _publish(
+        root, project, board, schematic, review_id=review_id, title=title,
+        scope=scope, findings_report=findings, config=config,
+        evidence_dir=evidence_dir)
+    tooling = scan_tooling(root)
+    if tooling:
+        raise ValueError('The playground must hold data only; tooling files found: '
+                         + ', '.join(tooling))
+    revision = {'stage': stage, 'board': inputs['board'], 'schematic': inputs['schematic'],
+                'kicad_package': inputs['kicad_package'], 'routing': routing,
+                'drc': {'path': drc_path.relative_to(root).as_posix(), 'sha256': sha(drc_path),
+                        'unconnected': opens,
+                        'violations': len(drc.get('violations') or [])},
+                'views3d': views3d, 'review': result}
+    manifest.setdefault('revisions', []).append(revision)
+    manifest.update(board=inputs['board'], schematic=inputs['schematic'],
+                    kicad_package=inputs['kicad_package'], views3d=views3d, review=result,
+                    tooling_files=tooling,
+                    data_files=sum(1 for p in root.rglob('*') if p.is_file()))
+    _write_json(manifest_path, manifest)
+    return revision
+
+
 def derive(config):
     """Build a data-only playground; return its provenance and review result."""
     from ..autoroute import boards as autoroute_boards
-    from . import board3d, build as review_build, checks, kicad_package, prepare as review_prepare
 
     root = _empty_root(config['root'])
     project_input = config.get('project')
@@ -230,69 +435,12 @@ def derive(config):
         review_schematic = destination
         source_schematic_sha = sha(destination)
 
-    evidence = root / 'evidence'
-    evidence.mkdir(parents=True, exist_ok=True)
-    package_doc, package_audit = kicad_package.build(
-        root, review_project,
-        out_zip='evidence/kicad_package.zip',
-        doc_path='evidence/kicad-review.json',
-        source_id=review_id,
-        derived_from_schematic_sha=source_schematic_sha)
-
-    board_rel = review_board.relative_to(root).as_posix()
-    schematic_rel = review_schematic.relative_to(root).as_posix()
-    findings_rel = 'evidence/findings.json'
-    _write_json(root / findings_rel,
-                _findings_report(sha(review_board), scope))
-
-    policy = _policy()
-    if config.get('no_3d'):
-        policy['page'].pop('views3d_role', None)
-    _write_json(root / 'review-policy.json', policy)
-
-    inputs = {
-        'board': {'path': board_rel, 'sha256': sha(review_board)},
-        'schematic': {'path': schematic_rel, 'sha256': sha(review_schematic)},
-        'kicad_package': {'path': package_doc['archive']['path'],
-                          'sha256': package_doc['archive']['sha256']},
-        'kicad_review': {'path': 'evidence/kicad-review.json',
-                         'sha256': sha(root / 'evidence/kicad-review.json')},
-        'findings': {'path': findings_rel,
-                     'sha256': sha(root / findings_rel)},
-    }
-    contract = {
-        'schema_version': 1, 'review_id': review_id, 'kind': 'trial',
-        'title': title, 'scope': scope, 'missing_inputs': [],
-        'inputs': inputs,
-        'evidence_binding': {'board_sha256': inputs['board']['sha256'],
-                             'schematic_sha256': inputs['schematic']['sha256']},
-        'policy': {'path': 'review-policy.json',
-                   'sha256': sha(root / 'review-policy.json')},
-    }
-    _write_json(root / 'review-source.json', contract)
-
-    views3d = None
-    if not config.get('no_3d'):
-        try:
-            record = board3d.build(root, board_path=str(review_board),
-                                   source_name='review-source.json')
-            views3d = {'rows': len(record['rows']),
-                       'model': record.get('model')}
-        except Exception as error:  # no 3D models is a state, not a dead page
-            views3d = {'error': str(error)}
-            _write_json(root / 'evidence' / 'views3d-error.json',
-                        {'error': str(error)})
-            policy['page'].pop('views3d_role', None)
-            _write_json(root / 'review-policy.json', policy)
-            contract = json.loads((root / 'review-source.json').read_text(encoding='utf-8'))
-            contract['policy']['sha256'] = sha(root / 'review-policy.json')
-            _write_json(root / 'review-source.json', contract)
-
-    result = review_build.build(
-        root, 'review-source.json',
-        publish=not config.get('no_publish', False),
-        prepare=lambda r, c, p, pl, publish=False: review_prepare.build_preparation(
-            r, c, p, pl, publish=publish, runner=checks.kicad_runner))
+    inputs, views3d, result = _publish(
+        root, review_project, review_board, review_schematic,
+        review_id=review_id, title=title, scope=scope,
+        findings_report=_findings_report(sha(review_board), scope),
+        config=config, evidence_dir='evidence',
+        source_schematic_sha=source_schematic_sha)
 
     tooling = scan_tooling(root)
     if tooling:

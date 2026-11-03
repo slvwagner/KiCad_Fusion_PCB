@@ -1,0 +1,245 @@
+"""One general-router pass over a board, accepted only by the two-truths gate.
+
+The repository-side form of the routing driver the predecessor trial ran as a
+local script (archived, hash-pinned: ``vendor/trial-tooling-20261102.zip``,
+``files/place3/freeroute_bulk.py``; see ``vendor/PROVENANCE.md``).  Its
+measured procedure is kept step for step; what it baked in as one board's
+knowledge is now read from the board's own project or taken as the caller's
+routing profile:
+
+1. baseline: the engine's uncapped unconnected count and the non-silk DRC
+   objects, both on the *refilled* input (a stale fill lies about joins);
+2. DSN export, proved against the board (``boards.export_dsn``);
+3. optional power class: the profile's power nets get their own DSN class,
+   *widened* from the board's floor (``dsn.widen_class`` refuses to narrow);
+4. rule-data repair (``dsn_keepouts.patch_dsn``): edge clearance as inflated
+   keepouts and an outline band, ground-pad spoke rings;
+5. Freerouting headless (``freerouting.run``);
+6. session width floor (Freerouting necks below its class width);
+7. import with refill, then dangling-copper cleanup to a fixpoint;
+8. the gate: unconnected strictly falls, non-silk DRC objects stay at the
+   baseline, no net's copper clusters open.  Refused copper is kept aside
+   and the input is never overwritten.
+
+Rules come from the board's ``.kicad_pro`` (the Default class, the board's
+minimum rules); nothing here declares a clearance, width or via.  The
+profile can only add copper (a wider power class), never relax a rule.
+
+What an accepted pass proves is the gate's three clauses on the engine's own
+measures -- not fabrication readiness, not route quality, not that the
+remaining opens are unroutable.
+"""
+
+import hashlib
+import json
+import math
+import shutil
+from pathlib import Path
+
+from . import AutorouteError, boards, dsn, dsn_keepouts, freerouting, maze
+
+PROFILE_KEYS = {
+    'power_nets', 'power_width_mm', 'ground_nets', 'ring_margin_mm',
+    'passes', 'job_timeout', 'threads', 'cleanup_rounds', 'note',
+}
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def load_profile(path):
+    """Read a routing profile; unknown keys fail closed (a typo is not a no-op)."""
+    profile = json.loads(Path(path).read_text(encoding='utf-8'))
+    unknown = set(profile) - PROFILE_KEYS
+    if unknown:
+        raise AutorouteError('unknown routing-profile keys: ' + ', '.join(sorted(unknown)))
+    return profile
+
+
+def project_rules(board_path):
+    """The board's own rules from its ``.kicad_pro``, in millimetres."""
+    pro = Path(board_path).with_suffix('.kicad_pro')
+    if not pro.is_file():
+        raise AutorouteError('the board has no sibling project file: ' + str(pro))
+    doc = json.loads(pro.read_text(encoding='utf-8'))
+    rules = doc['board']['design_settings']['rules']
+    classes = {c['name']: c for c in doc['net_settings']['classes']}
+    if 'Default' not in classes:
+        raise AutorouteError('the project declares no Default netclass')
+    default = classes['Default']
+    return {
+        'project': {'path': str(pro), 'sha256': sha(pro)},
+        'track_width': float(default['track_width']),
+        'clearance': max(float(default['clearance']), float(rules['min_clearance'])),
+        'edge_clearance': float(rules['min_copper_edge_clearance']),
+        'hole_clearance': float(rules['min_hole_clearance']),
+        'hole_to_hole': float(rules['min_hole_to_hole']),
+        'via_diameter': float(default['via_diameter']),
+        'via_drill': float(default['via_drill']),
+    }
+
+
+def spoke_corridor(board_path, ground_nets, clearance):
+    """The ring a ground pad's thermal spokes need, read from its pours.
+
+    A spoke crosses the pour's ``thermal_gap`` and must land in fill at
+    least ``min_thickness`` wide, and foreign copper keeps ``clearance``
+    from both.  A router keepout ring smaller than that lets routed copper
+    into the gap the spokes run through (measured on a routed pass: a 0.4 mm
+    ring under a 0.5 mm thermal gap starved two GND pads' spokes).  The
+    largest corridor over the ground pours wins; no pour means no rings.
+    """
+    import re
+    text = Path(board_path).read_text(encoding='utf-8')
+    corridors = []
+    for match in re.finditer(r'\n\t\(zone\s', text):
+        end = text.find('\n\t(', match.end())
+        block = text[match.start():end if end > 0 else len(text)]
+        net = re.search(r'\(net "([^"]*)"\)', block)
+        gap = re.search(r'\(thermal_gap ([0-9.]+)\)', block)
+        thick = re.search(r'\(min_thickness ([0-9.]+)\)', block)
+        if net and net.group(1) in ground_nets and gap and thick:
+            corridors.append(float(gap.group(1)) + float(thick.group(1)) + clearance)
+    margin = max(corridors) if corridors else 0.0
+    return {'margin_mm': round(margin, 4), 'pours': len(corridors),
+            'law': 'thermal_gap + min_thickness + clearance'}
+
+
+def non_silk(report):
+    """Violation objects that are not silkscreen findings."""
+    return sum(1 for v in report.get('violations') or []
+               if not str(v.get('type', '')).startswith('silk'))
+
+
+def _drc(board_path, out):
+    from ..fab import gate
+    gate.run_drc(board_path, out, refill_zones=True)
+    if not Path(out).is_file():
+        raise AutorouteError('DRC wrote no report for ' + str(board_path))
+    return json.loads(Path(out).read_text(encoding='utf-8'))
+
+
+def route(board_path, work, out_board, profile):
+    """Run one routed pass; return ``(exit_code, report)``.
+
+    ``work`` receives every intermediate (DSN, session, candidate, DRC
+    reports, ``campaign.json``).  ``out_board`` is written only on accept,
+    with the input's project file beside it.  Exit 0 = accepted and complete,
+    5 = accepted with opens remaining or refused (the report says which).
+    """
+    board_path, work, out_board = Path(board_path), Path(work), Path(out_board)
+    if out_board.resolve() == board_path.resolve():
+        raise AutorouteError('the routed board must not overwrite its input')
+    work.mkdir(parents=True, exist_ok=True)
+    rules = project_rules(board_path)
+    power = sorted(profile.get('power_nets') or [])
+    power_width = float(profile.get('power_width_mm') or rules['track_width'])
+    ground = list(profile.get('ground_nets') or ['GND'])
+
+    # The input stays untouched: the baseline is measured on a refilled copy
+    # that carries the project's libraries, so library findings are the
+    # board's, not the work directory's (a bare board+project copy reads as
+    # one lib_footprint_issues per footprint).
+    from ..review.playground import copy_electronics
+    copy_electronics(board_path.parent, work / 'input')
+    base = work / 'input' / board_path.name
+    candidate_dir = work / 'candidate'
+    copy_electronics(board_path.parent, candidate_dir)
+    report = {'schema_version': 1, 'input': {'path': str(board_path), 'sha256': sha(board_path)},
+              'rules': rules, 'profile': profile}
+    base_verdict = boards.verify(base)
+    base_drc = _drc(base, work / 'baseline-drc.json')
+    baseline = {'unconnected': base_verdict['unconnected'], 'non_silk': non_silk(base_drc),
+                'drc_objects': len(base_drc.get('violations') or [])}
+    report['baseline'] = baseline
+    if baseline['unconnected'] == 0:
+        report['verdict'] = 'nothing_to_route'
+        return 0, _finish(work, report)
+
+    dsn_path = work / 'route.dsn'
+    report['export'] = boards.export_dsn(base, dsn_path)
+    text = dsn_path.read_text(encoding='utf-8')
+    if power:
+        missing = sorted(set(power) - set(_dsn_nets(text)))
+        if missing:
+            raise AutorouteError('power nets absent from the DSN: ' + ', '.join(missing))
+        text, split = dsn.split_classes(text, lambda n: 'power' if n in power else 'signal',
+                                        class_names={'power': 'Power', 'signal': 'Default'})
+        text, floor = dsn.widen_class(text, 'Power', power_width * 1000)
+        dsn_path.write_text(text, encoding='utf-8')
+        report['classes'] = {'split': split, 'power_width_um': power_width * 1000,
+                             'default_width_um': floor}
+
+    clearance_um = dsn_keepouts.structure_clearance(text)
+    inflate = math.ceil(rules['edge_clearance'] * 1000 - clearance_um) + 10
+    profiles = {
+        name: maze.Profile(track_width=width, clearance=rules['clearance'],
+                           hole_clearance=rules['hole_clearance'],
+                           drill_clearance=rules['hole_to_hole'],
+                           via_drill=rules['via_drill'], via_diameter=rules['via_diameter'])
+        for name, width in (('Default', rules['track_width']), ('Power', power_width))}
+    corridor = spoke_corridor(base, ground, rules['clearance'])
+    ring_mm = float(profile['ring_margin_mm']) if 'ring_margin_mm' in profile         else corridor['margin_mm']
+    report['spoke_corridor'] = dict(corridor, used_mm=ring_mm)
+    report['patch'] = dsn_keepouts.patch_dsn(
+        dsn_path, base, inflate_units=inflate,
+        ring_margin_um=ring_mm * 1000,
+        ground_nets=tuple(ground), profiles=profiles,
+        class_of={n: 'Power' for n in power})
+    report['dsn'] = {'path': dsn_path.name, 'sha256': sha(dsn_path)}
+
+    ses = work / 'route.ses'
+    extra = ['--router.result_json=' + str(work / 'freerouting-result.json'),
+             '--router.job_timeout=' + str(profile.get('job_timeout', '00:10:00'))]
+    report['router'] = freerouting.run(dsn_path, ses, max_passes=int(profile.get('passes', 8)),
+                                       threads=int(profile.get('threads', 0)), extra_args=extra)
+    report['width_floor'] = {k: v for k, v in
+                             dsn_keepouts.floor_session_widths(ses, dsn_path).items()}
+    report['session'] = {'path': ses.name, 'sha256': sha(ses)}
+
+    candidate = candidate_dir / board_path.name
+    report['import'] = boards.import_ses(base, ses, candidate)
+    cleanup = []
+    for _ in range(int(profile.get('cleanup_rounds', 8))):
+        cleaned = boards.clean_dangling_round(candidate, candidate)
+        if cleaned['findings'] == 0:
+            break
+        cleanup.append(cleaned)
+    else:
+        raise AutorouteError('dangling cleanup did not converge')
+    report['cleanup'] = cleanup
+
+    verdict = boards.verify(candidate)
+    cand_drc = _drc(candidate, work / 'candidate-drc.json')
+    gate = {'unconnected': verdict['unconnected'], 'non_silk': non_silk(cand_drc),
+            'drc_objects': len(cand_drc.get('violations') or [])}
+    clusters = boards.clusters_differ(boards.net_clusters(base), boards.net_clusters(candidate))
+    report['candidate'] = {'path': candidate.name, 'sha256': sha(candidate), **gate}
+    report['clusters'] = clusters
+    report['stats'] = boards._run_worker('stats', candidate)
+    clauses = {
+        'unconnected_falls': gate['unconnected'] < baseline['unconnected'],
+        'non_silk_held': gate['non_silk'] <= baseline['non_silk'],
+        'no_net_opened': not clusters['opened'] and not clusters['only_before'],
+    }
+    report['clauses'] = clauses
+    if not all(clauses.values()):
+        report['verdict'] = 'refused'
+        return 5, _finish(work, report)
+
+    out_board.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(candidate, out_board)
+    report['output'] = {'path': str(out_board), 'sha256': sha(out_board)}
+    report['verdict'] = 'accepted_complete' if gate['unconnected'] == 0 else 'accepted_partial'
+    return (0 if gate['unconnected'] == 0 else 5), _finish(work, report)
+
+
+def _dsn_nets(text):
+    return [m.group(1) or m.group(2) for m in dsn.NET_WITH_PINS.finditer(text)]
+
+
+def _finish(work, report):
+    path = Path(work) / 'campaign.json'
+    path.write_text(json.dumps(report, indent=2, default=str) + '\n', encoding='utf-8')
+    return report

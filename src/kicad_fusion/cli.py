@@ -657,7 +657,26 @@ def build_parser():
                      help='build and verify without moving the review pointer')
     sub.add_argument('--no-3d', action='store_true',
                      help='skip the engine 3D export and its views3d record')
+    sub.add_argument('--rebind',
+                     help='re-publish an existing playground against this project '
+                          'directory inside it (e.g. project-routed)')
+    sub.add_argument('--routing',
+                     help='with --rebind: the campaign.json that produced the board '
+                          '(playground-relative; must name the board by hash)')
     sub.set_defaults(handler=_review_playground)
+
+    autorouting = subcommands.add_parser(
+        'autoroute',
+        help='route a placed board with the general router; accepted only by '
+             'the two-truths gate (exit 0 complete, 5 partial or refused)')
+    autorouting.add_argument('board', type=Path, help='the placed .kicad_pcb (not modified)')
+    autorouting.add_argument('--profile', type=Path, required=True,
+                             help='routing profile JSON (power nets, passes; never a rule)')
+    autorouting.add_argument('--work', type=Path, required=True,
+                             help='directory for the DSN, session, candidate and campaign.json')
+    autorouting.add_argument('--out', type=Path, required=True,
+                             help='the routed board, written only on accept')
+    autorouting.set_defaults(handler=_autoroute)
 
     packing = subcommands.add_parser(
         'fusion-pack',
@@ -707,6 +726,19 @@ def _review_board3d(args):
 
 def _review_playground(args):
     from .review import playground
+    if args.rebind:
+        try:
+            result = playground.rebind({
+                'root': args.root, 'rebind': args.rebind, 'routing': args.routing,
+                'review_id': args.review_id, 'title': args.title, 'scope': args.scope,
+                'no_publish': args.no_publish, 'no_3d': args.no_3d,
+            })
+        except (OSError, ValueError, RuntimeError) as error:
+            print(json.dumps({'error': str(error)}), file=sys.stderr)
+            return 2
+        print(json.dumps(result, indent=2))
+        # Published, but open connections are findings: 5, never 0.
+        return EXIT_FINDINGS if result['drc']['unconnected'] else EXIT_OK
     try:
         result = playground.derive({
             'root': args.root, 'project': args.project,
@@ -720,6 +752,20 @@ def _review_playground(args):
         return 2
     print(json.dumps(result, indent=2))
     return 0
+
+
+def _autoroute(args):
+    from .autoroute import AutorouteError, campaign
+    try:
+        code, report = campaign.route(args.board, args.work, args.out,
+                                      campaign.load_profile(args.profile))
+    except (AutorouteError, OSError, ValueError, KeyError) as error:
+        print(json.dumps({'error': str(error)}), file=sys.stderr)
+        return EXIT_TOOLING
+    print(json.dumps({key: report.get(key) for key in
+                      ('verdict', 'baseline', 'candidate', 'clauses', 'output')},
+                     indent=2))
+    return code
 
 
 def _review(args):

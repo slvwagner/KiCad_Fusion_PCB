@@ -11,8 +11,9 @@ gate's job, not this module's.
 The maze (:mod:`autoroute.maze`) is the short-link/escape search the
 package also carries; broad open worklists belong here.
 
-The jar is an external, hash-recorded asset; see vendor/PROVENANCE.md for
-where it was taken from.  It is invoked read-only, headless:
+The jar and its Java runtime are external assets this checkout fetches
+from their official releases and re-hashes before every run
+(``toolchain.json``, :mod:`kicad_fusion.toolchain`).  Invoked read-only, headless:
 ``java -jar <jar> -de <dsn> -do <ses> -mp <passes> ...`` — the DSN's own
 net classes and clearances are the router's rules, so no rule lives here
 (the no-relaxed-rule law: rules are never re-declared by a tool call).
@@ -28,15 +29,32 @@ from . import AutorouteError
 
 
 def default_assets():
-    """jar + java paths from the environment; their recorded home and
-    sha256 live in vendor/PROVENANCE.md, not here."""
-    jar = os.environ.get('KFR_FREEROUTING_JAR')
-    java = os.environ.get('KFR_FREEROUTING_JAVA')
-    if not jar or not java:
-        raise AutorouteError(
-            'the router needs KFR_FREEROUTING_JAR and KFR_FREEROUTING_JAVA '
-            'in the environment (the asset record: vendor/PROVENANCE.md)')
-    return Path(jar), Path(java)
+    """jar + java, hash-checked against ``toolchain.json`` before use.
+
+    The default is this checkout's own install (``kicad_fusion.toolchain``:
+    official upstream releases under ``.tools/toolchain/``).
+    ``KFR_FREEROUTING_JAR`` / ``KFR_FREEROUTING_JAVA`` may point elsewhere,
+    but only at bytes identical to the record -- a path into another
+    project's checkout whose file later changes is refused, not run.
+    """
+    from .. import toolchain
+    resolved = []
+    for name, variable in (('freerouting_jar', 'KFR_FREEROUTING_JAR'),
+                           ('java', 'KFR_FREEROUTING_JAVA')):
+        try:
+            override = os.environ.get(variable)
+            if override:
+                asset = toolchain._record()[name]
+                want = asset.get('install_sha256') or asset['sha256']
+                if not Path(override).is_file() or toolchain.sha(override) != want:
+                    raise toolchain.ToolchainError(
+                        '%s does not match the recorded %s (toolchain.json)' % (variable, name))
+                resolved.append(Path(override))
+            else:
+                resolved.append(toolchain.resolve(name))
+        except (toolchain.ToolchainError, OSError, KeyError) as error:
+            raise AutorouteError(str(error)) from error
+    return tuple(resolved)
 
 
 _HEADLESS_FLAGS = ('--gui.enabled=false', '--api_server.enabled=false',

@@ -706,6 +706,13 @@ route their general boards through Freerouting's headless CLI (their
 their own routing lessons record maze/solver work as the escape/local
 repair tool, not the general router.
 
+**Superseded 2026-11-03:** the two sibling-checkout rows below are history,
+not a dependency. This checkout now fetches both tools from their official
+releases into `.tools/toolchain/` and re-hashes them before every run
+(`toolchain.json`, `python -m kicad_fusion.toolchain fetch|verify`). The
+sibling jar's sha256 prefix matches the official release asset in full
+(`f6f51bb0…5de3c7`); the sibling JRE was never hashed and is not used.
+
 | asset | here | sha256-16 | use |
 | --- | --- | --- | --- |
 | `wagniusMotion/.tools/freerouting/freerouting-2.5.0.jar` (their recorded copy of Freerouting v2.5.0) | read-only tool binary, path via `KFR_FREEROUTING_JAR` | f6f51bb02245e8e7 | headless routes: `-de <verified dsn> -do <ses> -mp <passes>` |
@@ -784,6 +791,7 @@ The archive is historical evidence, never an import path or runnable dependency.
 | `review/body_outlines.py` | `emit/fab_outlines.py` |
 | `review/build_review_findings.py`, `place3/finding_locations.py` | `review/native_evidence.py`; project grouping remains JSON data |
 | `place*/route_nets.py`, bulk/stitch/escape scripts | `autoroute/` APIs; retained routed board is input data |
+| `place3/freeroute_bulk.py` (SHA256 `4188032817b9a29c4e5176d17558206531f0f4deda62a7ec00c365cadb53e9a1`) | `autoroute/campaign.py` + `kfr autoroute`: the same step order and two-truths gate; its hardcoded clearances, via shape, power-net table and jar/JRE paths became project-file reads, a routing-profile JSON and environment variables; its fixed 0.4 mm ground-ring margin became the pour-derived spoke corridor (thermal_gap + min_thickness + clearance) |
 | STEP extraction, pose probes, colour probes and routing experiments | Archived diagnostics. Calibrated STEP models, reports and original inputs remain data; no active command imports these scripts |
 
 The footprint-normalization procedure comes from

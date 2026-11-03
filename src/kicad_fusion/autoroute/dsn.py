@@ -156,3 +156,34 @@ def split_classes(text, rank, class_names=None, allow_degenerate=False):
         raise AutorouteError('content between class blocks would be lost')
     out = text[:start].rstrip(' \t') + '\n' + '\n'.join(lines) + text[end:]
     return out, stats
+
+
+def widen_class(text, label, width):
+    """Raise one DSN class's ``(rule (width ...))`` to ``width`` -- widening only.
+
+    A routing profile may ask the router for wider copper than the board's
+    floor (a power rail), never for narrower: a narrower class would be a
+    relaxed rule handed to the router behind the board's back, so it raises.
+    Clearance and via are left exactly as exported.  ``width`` is in DSN
+    units.  Returns ``(new_text, previous_width)``.
+    """
+    at = 0
+    while True:
+        at = text.find('(class ', at)
+        if at < 0:
+            raise AutorouteError('no DSN class named ' + label)
+        end = matching_paren(text, at)
+        name, _ = read_token(text, at + len('(class '))
+        if name == label:
+            break
+        at = end
+    block = text[at:end]
+    match = re.search(r'\(width\s+([0-9.]+)\)', block)
+    if match is None:
+        raise AutorouteError('class %s carries no (width ...) rule' % label)
+    previous = float(match.group(1))
+    if width < previous:
+        raise AutorouteError('class %s would narrow from %s to %s; a routing '
+                             'profile may only widen' % (label, previous, width))
+    block = block[:match.start(1)] + ('%g' % width) + block[match.end(1):]
+    return text[:at] + block + text[end:], previous

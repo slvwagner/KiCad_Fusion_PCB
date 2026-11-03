@@ -199,22 +199,34 @@ def clusters_differ(before, after):
     }
 
 
-def strip_copper(board_path, out):
-    """Delete every track, via and copper pour -- the bare board a route starts from.
+def strip_copper(board_path, out, keep_pours=False):
+    """Delete every track and via -- and every copper pour unless
+    ``keep_pours`` -- leaving the bare board a route starts from.
 
     Pads, footprint geometry, board art and rule areas (keepouts) are left in
     place: pads carry the netlist the router must satisfy, and a keepout is a
-    constraint rather than copper.  The returned ``before``/``after`` census and
-    unconnected count are the engine's own measurement, so "the board is bare"
-    is evidenced rather than asserted.
+    constraint rather than copper.  ``keep_pours`` keeps the pour outlines
+    unfilled: the pour plan is design intent that precedes routing, and only
+    a refill against rebuilt connectivity may claim what it joins.
 
-    ``out`` must differ from ``board_path``: the source board is the bound
-    input of the trial and is never overwritten.
+    ``after`` is measured, not asserted: a second engine process reads the
+    saved board back (``stats``), so "the board is bare" is the engine's own
+    census of the written file.  ``out`` must differ from ``board_path``: the
+    source board is the bound input of the trial and is never overwritten.
     """
     board_path, out = str(board_path), str(out)
-    if Path(board_path) == Path(out):
+    if Path(board_path).resolve() == Path(out).resolve():
         raise AutorouteError('strip_copper refuses to overwrite its input')
-    return _run_worker('strip-copper', board_path, out)
+    report = _run_worker('strip-copper', board_path, out,
+                         'keep-pours' if keep_pours else 'all')
+    stats = _run_worker('stats', out)
+    report['after'] = {key: stats[key] for key in
+                       ('tracks', 'vias', 'zones', 'netted_pads', 'footprints', 'pads')}
+    report['unconnected'] = stats['unconnected']
+    if report['after']['tracks'] or report['after']['vias']:
+        raise AutorouteError('strip_copper wrote a board that still carries '
+                             'routed copper: %s' % report['after'])
+    return report
 
 
 def clean_dangling_round(board_path, out, kinds=('track_dangling', 'via_dangling'),

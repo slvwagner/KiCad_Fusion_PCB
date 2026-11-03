@@ -163,46 +163,53 @@ def op_clusters(args):
 
 
 def op_strip_copper(args):
-    """Remove routed copper and copper pours; keep pads, keepouts and board art.
+    """Remove routed copper (and, unless kept, copper pours); keep pads,
+    keepouts and board art.
 
     Tracks and vias are the *answer* a routing pass must produce, so a bare
     trial starts by deleting them.  Rule areas (keepouts) are constraints, not
-    copper, and stay.  The before/after census is returned so the caller can
-    prove what was removed instead of assuming it; the input is never written.
+    copper, and stay.  ``keep-pours`` keeps the pour *definitions* -- the pour
+    plan, which precedes any route manifest (``docs/findings.md``: rebuild
+    the pour before routing) -- with their stale fills dropped, so only a
+    refill against rebuilt connectivity can claim a join.
+
+    This op reports only what it removed, counted from its snapshot.  The
+    state of the saved board is *measured* by the caller in a fresh process
+    (``boards.strip_copper``): the engine cannot reload a board after a save
+    in one process, and its emptied containers stop being iterable.
     """
-    import pcbnew
-    board_path, out = args
+    board_path, out, mode = args
+    if mode not in ('all', 'keep-pours'):
+        raise SystemExit3('strip-copper mode must be all or keep-pours: ' + mode)
     board = _load(board_path)
     before = _census(board)
-    netted_pads = sum(1 for fp in board.GetFootprints()
-                      for pad in fp.Pads() if pad.GetNetCode() > 0)
+    before['zones'] = len(list(board.Zones()))
     # Remove from the snapshot, and do not re-read the engine's containers
     # afterwards: once the last item is gone their SWIG wrapper stops being
-    # iterable.  The counts below are from the snapshot, which is a stronger
-    # record of what was removed anyway.
+    # iterable.
     doomed_tracks = list(board.GetTracks())
     for item in doomed_tracks:
         board.Remove(item)
-    zones = list(board.Zones())
-    removed_zones = 0
-    kept_rule_areas = 0
-    for zone in zones:
+    removed_zones = kept_rule_areas = kept_pours = 0
+    for zone in list(board.Zones()):
         if hasattr(zone, 'GetIsRuleArea') and zone.GetIsRuleArea():
             kept_rule_areas += 1
             continue
+        if mode == 'keep-pours':
+            zone.UnFill()
+            kept_pours += 1
+            continue
         board.Remove(zone)
         removed_zones += 1
-    board.BuildConnectivity()
-    after = {'tracks': 0, 'vias': 0, 'zones': kept_rule_areas,
-             'netted_pads': netted_pads}
     board.Save(out)
     return {
+        'mode': mode,
         'before': before,
-        'after': after,
-        'removed_tracks': len(doomed_tracks),
+        'removed_tracks': sum(1 for t in doomed_tracks if t.GetClass() == 'PCB_TRACK'),
+        'removed_vias': sum(1 for t in doomed_tracks if t.GetClass() == 'PCB_VIA'),
         'removed_zones': removed_zones,
+        'kept_pours': kept_pours,
         'kept_rule_areas': kept_rule_areas,
-        'unconnected': board.GetConnectivity().GetUnconnectedCount(False),
         'out': out,
     }
 

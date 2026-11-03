@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "note": "External routing tools, owned by this checkout: fetched from the official upstream release into .tools/toolchain/ and hash-checked before every run. Never taken from another project's checkout.",
+  "assets": {
+    "freerouting_jar": {
+      "version": "2.5.0",
+      "url": "https://github.com/freerouting/freerouting/releases/download/v2.5.0/freerouting-2.5.0.jar",
+      "sha256": "f6f51bb02245e8e717f9359bd260cc9c5c0b1bc0acc8b7cb2cd5b8ffeb5de3c7",
+      "install": "freerouting-2.5.0/freerouting-2.5.0.jar"
+    },
+    "java": {
+      "version": "Temurin 25.0.5+8 JRE, windows x64",
+      "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5%2B8/OpenJDK25U-jre_x64_windows_hotspot_25.0.5_8.zip",
+      "sha256": "da78d54a2fcdbba1e92d5e3f07dd30236f96297891c4a21a781c3f38f5c0beae",
+      "unpack": "temurin-jre-25.0.5_8",
+      "install": "temurin-jre-25.0.5_8/jdk-25.0.5+8-jre/bin/java.exe",
+      "install_sha256": "f961fb8db73c7c546821bc6d30fdaa8ce2458da460a5e75e2c39189cd107e6ba"
+    }
+  }
+}
