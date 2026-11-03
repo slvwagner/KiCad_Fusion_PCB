@@ -109,6 +109,36 @@ PYTHONPATH=src python -m kicad_fusion.cli review playground \
     [--fusion <archive.f3z>] [--strip-copper] [--no-publish]
 ```
 
+### Routing a placed board
+
+Every pass below is gated (opens strictly fall or stay, no new non-silkscreen
+DRC object, no net's copper splits), never writes its input, and takes
+`--publish-root <playground>` to republish the review when it writes a board.
+Tools are fetched and hash-checked by `python -m kicad_fusion.toolchain fetch`;
+KiCad's own push-and-shove router is built once with
+`python -m kicad_fusion.autoroute.pns build` (WSL, pinned KiCad source).
+
+```bash
+kfr() { PYTHONPATH=src python -m kicad_fusion.cli "$@"; }
+
+kfr route-board <board> --profile <profile.json> --work <dir>   # the whole chain in one command
+kfr autoroute <board> --profile <profile.json> --work <dir> --out <board>  # one general-router pass
+kfr pns-links <board> --profile <p> --work <dir> --out <board>  # KiCad's router, link by link
+kfr pns-ripup <board> --net <net> --profile <p> --work <dir> --out <board>  # rip one blocker
+kfr stitch-islands <board> --net GND --work <dir> --out <board> # contact vias for pour islands
+kfr pns-shorten <board> --profile <p> --work <dir> --out <board> # re-route detours, vias allowed
+kfr remove-loops <board> --work <dir> --out <board>             # delete redundant loop branches
+
+# Look before you judge (skills/kicad-pcb/references/see-the-route.md)
+python -m kicad_fusion.review.snapshot <board> <out.svg> both && node tests/browser/svg_to_png.mjs <out.svg> <out.png>
+python -m kicad_fusion.verify.route_quality <board> [<reference-board>]
+```
+
+The routing profile (JSON) carries preferences, never board rules: power nets
+and width, ground nets, pass schedule, and `autoroute_settings` with layer
+directions named `top`/`bottom`. Measured results and pitfalls behind these
+commands are in [`docs/findings.md`](docs/findings.md).
+
 Exit codes are the interface:
 
 | Code | Meaning |

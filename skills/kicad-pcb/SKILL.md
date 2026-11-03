@@ -30,6 +30,7 @@ Board-independent.
 | What makes a footprint and a symbol the same object | [schematic to board linkage](references/schematic-board-linkage.md) |
 | An escaped-from search, or a review handed to someone else | [constrained routing checkpoints](references/constrained-routing-checkpoints.md) |
 | An incoming board, or a routing change to judge | [route quality review](references/route-quality-review.md) |
+| Which routing tool fits this board, judged by looking at rendered candidates | [see the route](references/see-the-route.md) |
 | Whether a push/shove is the right tool for what is left | [push, shove and open connections](references/push-shove-and-open-connections.md) |
 | Your clearance model and the engine's DRC disagree | [copper geometry predicates](references/copper-geometry-predicates.md) |
 | The routing workflow end to end: escapes, planes, joins, exchanges, shoves | [routing practice](references/routing-practice.md) |
