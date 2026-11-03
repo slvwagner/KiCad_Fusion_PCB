@@ -19,3 +19,6 @@
 @media(max-width:1299px){#review-header{flex-wrap:wrap;gap:6px}#review-header h1{flex:1 0 100%;white-space:normal;font-size:15px}#review-header #review-navigation{margin-left:auto;flex-wrap:wrap}}
 @media(max-width:700px){#review-header{padding:8px}#review-header h1{font-size:13px}#review-header #review-navigation{flex:1 0 100%;margin:0;gap:4px}#review-header #review-navigation a{font-size:11px;padding:6px}#review-header #artwork-notes summary,#review-header #theme-toggle{font-size:11px;padding:6px}}
 @media print{#review-header{position:static;display:block;border:0;box-shadow:none}#review-header h1{white-space:normal}#review-header #review-navigation,#review-header #theme-toggle,#review-header #artwork-notes{display:none}}
+
+#review-header #kicad-open{flex:none;font-size:12px;line-height:1.4;white-space:nowrap;padding:7px 8px;border:1px solid var(--accent);border-radius:5px;background:var(--control);color:var(--text)}
+#review-header #kicad-open:disabled{opacity:.55}

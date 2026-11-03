@@ -69,7 +69,31 @@ try {
   await evaluate(`window.boardView.set('3d')`);
   const meshes=await until(()=>evaluate(`(()=>{let n=0;const v=window.board3D;const g=v?.model??v?.scene;g?.traverse(o=>{if(o.isMesh&&o.geometry?.attributes?.position?.count>0)n++;});return n;})()`),'loaded model geometry');
   assert.ok(meshes>0);
-  assert.ok(await evaluate(`Boolean(document.getElementById('kicad-open'))`),'native project action missing');
+  assert.ok(await evaluate(`Boolean(document.querySelector('#review-header #kicad-open'))`),'sticky native project action missing');
+  const nav=await evaluate(`Array.from(document.querySelectorAll('#review-navigation a[href^="#"]'),a=>({href:a.getAttribute('href'),exists:!!document.getElementById(a.hash.slice(1))}))`);
+  assert.ok(nav.every(a=>a.exists),'Broken header anchors: '+JSON.stringify(nav));
+  await evaluate(`document.querySelector('#review-navigation a[href="#downloads"]').click()`);
+  await until(()=>evaluate(`(()=>{const section=document.getElementById('downloads').getBoundingClientRect(),header=document.getElementById('review-header').getBoundingClientRect();return location.hash==='#downloads'&&section.top>=header.bottom-2&&section.top<header.bottom+60;})()`),'Downloads header click and visible heading');
+  // Intercept only the launch request: verify the actual click's package identity
+  // without opening a desktop window as a browser-test side effect.
+  let launchRequest=null,launchError=null;
+  const previousMessage=socket.onmessage;
+  socket.onmessage=event=>{
+    const message=JSON.parse(event.data);
+    if(message.method==='Fetch.requestPaused') {
+      try {launchRequest=JSON.parse(message.params.request.postData);}catch(error){launchError=error;}
+      send('Fetch.fulfillRequest',{requestId:message.params.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify({opened:true,project:'isolated-browser-launch-stub',pid:0})).toString('base64')}).catch(error=>launchError=error);
+    } else previousMessage(event);
+  };
+  await send('Fetch.enable',{patterns:[{urlPattern:'*/api/kicad/open',requestStage:'Request'}]});
+  await until(()=>evaluate(`!document.getElementById('kicad-open').disabled`),'KiCad availability');
+  const expectedArchive=await evaluate('window.KICAD_REVIEW.archive.sha256');
+  await evaluate(`document.querySelector('#review-header #kicad-open').click()`);
+  await until(async()=>launchRequest||launchError,'native launch request');
+  assert.equal(launchError,null);assert.equal(launchRequest.archive_sha256,expectedArchive);
+  await until(()=>evaluate(`document.getElementById('kicad-workspace').textContent==='isolated-browser-launch-stub'`),'launch callback');
+  await send('Fetch.disable');socket.onmessage=previousMessage;
+
   await evaluate(`window.boardView.set('2d')`);assert.equal(await evaluate(`window.boardView.mode()`),'2d');
   await evaluate(`window.boardView.set('3d')`);assert.equal(await evaluate(`window.boardView.mode()`),'3d');
   const downloads=path.resolve(folder,'downloads-'+Date.now());fs.mkdirSync(downloads,{recursive:true});
@@ -91,6 +115,6 @@ try {
   const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
   fs.writeFileSync(path.join(folder,'complete-downloads.png'),Buffer.from(shot.data,'base64'));
   assert.deepEqual(errors,[]);
-  const result={passed:true,meshes,actual_browser_downloads:checked,native_project_action_present:true};
+  const result={passed:true,meshes,actual_browser_downloads:checked,native_project_action_present:true,sticky_download_navigation_verified:true,launch_package_identity_verified:true,desktop_launch_suppressed:true};
   fs.writeFileSync(path.join(folder,'complete-review-check.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result,null,2));
 } finally {try{socket?.close();}catch{}chrome.kill('SIGKILL');}

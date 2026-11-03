@@ -339,3 +339,12 @@ in separate full-width download sections. Test the complete experience with
 `node tests/browser/test_complete_review.mjs <isolated-served-url>`: real meshes,
 2D/3D switching and actual ZIP/STEP/GLB/F3Z browser downloads are required.
 Set `KFR_KICAD_ROOT` on the server for the native project launch control.
+
+### Sticky review actions
+
+Downloads targets the actual `#downloads` section. The one existing package-bound
+KiCad button is moved into the sticky header without duplicating launch handlers.
+The complete browser check now clicks navigation, checks heading visibility and
+intercepts the launch POST to verify its archive hash without opening a desktop
+window. Native package/extraction/launch behavior remains covered by injected
+launcher tests. All sticky navigation anchors must resolve.

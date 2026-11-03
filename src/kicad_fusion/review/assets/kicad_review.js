@@ -4,6 +4,15 @@
 'use strict';
 (() => {
   if (!window.KICAD_REVIEW) return;
+  // One authoritative launch control; keep its identity and handlers when
+  // placing it in the sticky header after the package panel is parsed.
+  const launchButton = document.getElementById('kicad-open');
+  const header = document.getElementById('review-header');
+  if (header && launchButton) {
+    launchButton.title = 'Open the exact project package bound to this review in an editable workspace';
+    launchButton.setAttribute('aria-describedby', 'kicad-status');
+    header.insertBefore(launchButton, document.getElementById('review-navigation'));
+  }
   let token = null, busy = false;
   const status = () => document.getElementById('kicad-status');
   async function availability() {
@@ -53,6 +62,7 @@
       document.getElementById('kicad-workspace').textContent = data.project;
     } catch (e) {
       status().textContent = e.message;
+      status().scrollIntoView({block: 'center'});
     } finally {
       busy = false; button.disabled = false;
       availability().catch(() => {});
