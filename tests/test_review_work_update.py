@@ -29,9 +29,9 @@ class WorkUpdateTests(unittest.TestCase):
         data=self.data();data['items'][0]['next_step']=''
         with self.assertRaises(ValueError):self.validate(data)
         with self.assertRaises(ValueError):work_update.validate_findings(self.data(),{'findings':[]})
-    def test_project_specific_time_budget_is_not_imported(self):
+    def test_malformed_time_budget_is_rejected(self):
         data=self.data();data['finding_work']={'limit_seconds':3600}
-        with self.assertRaisesRegex(ValueError,'fixed-budget'):self.validate(data)
+        with self.assertRaises(ValueError):self.validate(data)
 
 class ComponentDecisionTests(unittest.TestCase):
     def fixture(self):
@@ -51,3 +51,31 @@ class ComponentDecisionTests(unittest.TestCase):
         with self.assertRaises(ValueError):c.render(data,[])
         data['items'][0]['component_decision']['checks'][0]['status']='verified'
         with self.assertRaises(ValueError):c.render(data,[row])
+
+class FindingWorkReportTests(unittest.TestCase):
+    def report(self,limit=120):
+        return dict(schema_version=1,limit_seconds=limit,allocated_effort_seconds=30,
+                    intervals=[dict(ended='2026-11-03T00:01:00Z')],
+                    findings=[dict(finding='f',seconds=60,allocated=30,
+                                   remaining_seconds=max(0,limit-60),status='pending',
+                                   reason='<measured>',next_step='Inspect',evidence=['measurement'])])
+    def test_configurable_budget_and_escaped_render(self):
+        from kicad_fusion.review import work_report as w
+        for limit in (30,120,3600):
+            report=self.report(limit);w.validate(report);page=w.render(report)
+            self.assertIn(w.duration(limit)+' maximum each',page)
+            self.assertIn('&lt;measured&gt;',page)
+            self.assertNotIn('one-hour',page)
+    def test_invalid_budget_and_unclosed_intervals(self):
+        from kicad_fusion.review import work_report as w
+        for limit in (0,-1,True,float('nan'),float('inf'),'3600'):
+            report=self.report();report['limit_seconds']=limit
+            with self.assertRaises(ValueError):w.validate(report)
+        report=self.report();report['intervals'][0]['ended']=None
+        with self.assertRaises(ValueError):w.validate(report)
+        report=self.report();report['findings'][0]['remaining_seconds']=999
+        with self.assertRaises(ValueError):w.validate(report)
+    def test_outcome_integration(self):
+        data=WorkUpdateTests().data();data['finding_work']=self.report()
+        WorkUpdateTests().validate(data)
+        self.assertIn('id="finding-work-times"',work_update.render(data))

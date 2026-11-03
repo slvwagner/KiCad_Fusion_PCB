@@ -20,8 +20,8 @@ def validate(data,source_id,binding):
         if not isinstance(item.get('references',[]),list) or not isinstance(item.get('finding_ids',[]),list):raise ValueError('Work references must be lists')
     from .component_decisions import validate as validate_decisions
     validate_decisions(data)
-    if data.get("finding_work") is not None:
-        raise ValueError("Use the shared finding-work ledger; fixed-budget report imports are unsupported")
+    from .work_report import validate as validate_work_report
+    validate_work_report(data.get("finding_work"))
     return data
 
 def load(root,path,source_id,binding):
@@ -41,7 +41,8 @@ def render(data, components=()):
     if not data:return ''
     from .component_decisions import render as render_decisions
     decisions=render_decisions(data,components)
-    work_times=""
+    from .work_report import render as render_work_report
+    work_times=render_work_report(data.get("finding_work"))
     e=lambda s:html.escape(str(s),quote=True)
     rows=[]
     for item in data['items']:

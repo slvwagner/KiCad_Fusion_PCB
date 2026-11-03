@@ -853,3 +853,5 @@ events share the explicit task-store database.
 | `wagniusMotion/hardware/tools/review_checklist.py` | `48e9c6dd212b5251542c43c69fde20e5f882a40e72f60456935e5684c3a0e02e` | `review/checklist.py` |
 | `wagniusMotion/hardware/tools/review_checklist_sync.js` | `d89b869bd5c9d116fc353f81b32850e05d366c8976ede0ab6531204d42eb0322` | `review/assets/review_checklist_sync.js` |
 | `wagniusMotion/hardware/tools/review_activity.py` | `85d3e6d5a46a9aed4fdca500ca9c1ea61439a37127dc7280658df68c5b0ec400` | `review/activity.py` |
+
+- `review/work_report.py`: merged `hardware/tools/finding_work_report.py` from the reference sibling; source SHA256 `20d83ff12f15d8337ed1a14559348e9a33881771ead4702106bad69934ffd415`. Budget is explicit positive finite report data; removed local viewer URL. Frozen measurements remain separate from live timing policy.

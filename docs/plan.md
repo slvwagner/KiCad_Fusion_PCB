@@ -374,3 +374,5 @@ watermark/receipt integration remains separate work.
 
 Run `node tests/browser/test_checklist_sync.mjs <isolated-url>` for reload,
 merge, conflict and history coverage; test values are restored.
+
+Per-finding frozen work measurements are restored in optional work outcomes. `finding_work.limit_seconds` is explicit configurable report data; no one-hour execution policy is imposed. Invalid/unclosed reports are refused.
