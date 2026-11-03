@@ -68,6 +68,7 @@ def import_board(brd_path, output, cli=None):
     # written beside the output: a board that imports oddly is otherwise very hard
     # to tell apart from a board KiCad mis-read.
     staged = output.with_name(output.stem + '.import-source.brd')
+    output.parent.mkdir(parents=True, exist_ok=True)
     io.write_bytes(staged, normalized)
 
     cli = Path(cli) if cli else env.kicad_cli()
@@ -111,6 +112,7 @@ def import_board(brd_path, output, cli=None):
     # before the board is declared loadable -- an import that only loads
     # because the pours are missing has not passed the check that counts.
     pour_report = pours.rebuild(staged, output)
+    from ..cli import _board_load_problem
     problem = _board_load_problem(output)
     if problem:
         raise BoardImportError(

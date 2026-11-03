@@ -117,3 +117,20 @@ movement and the configured service's scan/prepare/publish chain. All CAD and
 publication tests use isolated synthetic roots. A read-only ancestry check against
 a real paired source is recorded in the calling project's evidence, not hard-coded
 into this package.
+
+## Verified routing-only Fusion bundle
+
+`python -m kicad_fusion.roundtrip.routing_bundle` reuses the native container writer
+and shared reverse mapping for a reviewed board with unchanged native component
+poses, pad/net identities, schematic/library caches and pour definitions. Its
+`--review-root` path freshly imports the generated native board through KiCad,
+compares all tracks/vias and pad multisets, checks schematic canonical equality,
+pairs the KiCad manifest with exact native hashes, and publishes through the
+existing review pointer. It removes original-source cards from current downloads.
+Original archives and previous snapshots remain intact. Run with `--help` for the
+explicit source/board/policy/output/report arguments; output paths must be new.
+
+This scoped path does not replace the full common-workflow producer recipe. It
+preserves native source models and reports their mechanical cache as requiring
+synchronization. Computed pour caches are removed for native refill. Fusion
+application acceptance and manufacturing qualification remain separate checks.

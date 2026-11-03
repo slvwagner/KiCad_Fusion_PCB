@@ -146,7 +146,7 @@ def _downloads_html(downloads):
     """Expose usable CAD packages/models separately from reports and original sources."""
     if not downloads:
         return '<p class="muted">No files declared for this review.</p>'
-    names={'kicad_package':'KiCad project package', 'board_project':'KiCad board and project',
+    names={'fusion_bundle':'Current Fusion design — F3Z bundle', 'fusion_routing_verification':'Fusion/KiCad routing verification', 'kicad_package':'KiCad project package', 'board_project':'KiCad board and project',
            'board_step':'3D assembly — STEP', 'model_glb':'Interactive 3D model — GLB',
            'fusion_source_archive':'Original Fusion source — F3Z',
            'fusion_source_board':'Original Fusion source — board'}
