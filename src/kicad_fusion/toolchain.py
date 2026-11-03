@@ -62,6 +62,8 @@ def fetch():
     home = _home()
     done = {}
     for name, asset in _record().items():
+        if asset.get('scope') == 'wsl':
+            continue          # built and hash-checked inside WSL (autoroute.pns)
         target = home / asset['install']
         if target.is_file():
             done[name] = str(resolve(name))
@@ -93,7 +95,7 @@ def main(argv=None):
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         return 2
     try:
-        result = fetch() if argv == ['fetch'] else {n: str(resolve(n)) for n in _record()}
+        result = fetch() if argv == ['fetch'] else {n: str(resolve(n)) for n, a in _record().items() if a.get('scope') != 'wsl'}
     except (ToolchainError, OSError, KeyError) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         return 2

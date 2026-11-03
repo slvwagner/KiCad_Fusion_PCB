@@ -61,7 +61,8 @@ try {
     if (await evaluate('!!window.boardView')) break;
     await sleep(100);
   }
-  if (!await evaluate('!!window.boardView')) throw Error('the page has no board view');
+  if (!await evaluate('!!window.boardView'))
+    throw Error('the page has no board view; page errors: ' + JSON.stringify(errors));
   if (mode !== '2d') {
     await evaluate(`document.getElementById('board-view-${mode}')?.click()`);
     if (mode === '3d') {

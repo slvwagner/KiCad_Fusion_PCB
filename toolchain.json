@@ -15,6 +15,18 @@
       "unpack": "temurin-jre-25.0.5_8",
       "install": "temurin-jre-25.0.5_8/jdk-25.0.5+8-jre/bin/java.exe",
       "install_sha256": "f961fb8db73c7c546821bc6d30fdaa8ce2458da460a5e75e2c39189cd107e6ba"
+    },
+    "kicad_source": {
+      "scope": "wsl",
+      "version": "KiCad 10.0.6 source, for the native push-and-shove adapter (native/pns)",
+      "url": "https://codeload.github.com/KiCad/kicad-source-mirror/tar.gz/refs/tags/10.0.6",
+      "sha256": "8b236345688d4f2a3d37a9ba8ab4efb4ce6651da40f40b835966df40fd17014c"
+    },
+    "pns_route_probe": {
+      "scope": "wsl",
+      "version": "native/pns adapter built against kicad_source by autoroute.pns build (Ubuntu-24.04)",
+      "install": "/home/slvwagner/.cache/kfr-pns-10.0.6/build/qa/tools/pns/pns_route_probe",
+      "sha256": "311768f6f4d84342148415766ee5c618cd8773597c4b365c883bcfc43d6ba831"
     }
   }
 }

@@ -176,6 +176,15 @@ def net_clusters(board_path):
     return _run_worker('clusters', board_path)['clusters']
 
 
+def cluster_members(board_path):
+    """net name -> list of pad groups (``"REF.N"`` labels) the engine sees joined.
+
+    Same walk as :func:`net_clusters`; the groups say *which* pads are apart,
+    so a link pass can aim at a pad in another group instead of guessing.
+    """
+    return _run_worker('clusters', board_path, 'members')['members']
+
+
 def clusters_differ(before, after):
     """Compare two :func:`net_clusters` maps, symmetrically.
 

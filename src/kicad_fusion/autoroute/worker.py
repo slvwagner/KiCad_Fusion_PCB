@@ -133,17 +133,24 @@ def op_clusters(args):
             if pad.GetNetCode() > 0:
                 pads_by_net[str(pad.GetNetname())].append(pad)
 
-    out = {}
+    want_members = len(args) > 1 and args[1] == 'members'
+    label = lambda p: '%s.%s' % (p.GetParentFootprint().GetReference(), p.GetNumber())
+    pad_keys = {p.m_Uuid.AsString(): p for pads in pads_by_net.values() for p in pads}
+    out, members = {}, {}
     for net, pads in pads_by_net.items():
         if len(pads) < 2:
             out[net] = 1 if pads else 0
+            members[net] = [[label(p)] for p in pads]
             continue
         seen, count = set(), 0
+        members[net] = []
         for pad in pads:
             key = pad.m_Uuid.AsString()
             if key in seen:
                 continue
             count += 1
+            group = [label(pad)]
+            members[net].append(group)
             stack = [pad]
             seen.add(key)
             while stack:
@@ -158,7 +165,11 @@ def op_clusters(args):
                     if other_key not in seen:
                         seen.add(other_key)
                         stack.append(other)
+                        if other_key in pad_keys:
+                            group.append(label(pad_keys[other_key]))
         out[net] = count
+    if want_members:
+        return {'clusters': out, 'members': members}
     return {'clusters': out}
 
 
@@ -184,12 +195,16 @@ def op_strip_copper(args):
     board = _load(board_path)
     before = _census(board)
     before['zones'] = len(list(board.Zones()))
-    # Remove from the snapshot, and do not re-read the engine's containers
-    # afterwards: once the last item is gone their SWIG wrapper stops being
-    # iterable.
+    # Delete from a snapshot, counted *before* deleting: a deleted item's
+    # wrapper is a dangling shell, and ``Remove`` calls the GUI-dependent
+    # IsActionRunning() (skills/kicad-pcb/references/native-board-editing.md:
+    # "Delete, do not Remove").  Do not re-read the emptied containers either:
+    # once the last item is gone their SWIG wrapper stops being iterable.
     doomed_tracks = list(board.GetTracks())
+    removed_tracks = sum(1 for t in doomed_tracks if t.GetClass() == 'PCB_TRACK')
+    removed_vias = sum(1 for t in doomed_tracks if t.GetClass() == 'PCB_VIA')
     for item in doomed_tracks:
-        board.Remove(item)
+        board.Delete(item)
     removed_zones = kept_rule_areas = kept_pours = 0
     for zone in list(board.Zones()):
         if hasattr(zone, 'GetIsRuleArea') and zone.GetIsRuleArea():
@@ -199,14 +214,14 @@ def op_strip_copper(args):
             zone.UnFill()
             kept_pours += 1
             continue
-        board.Remove(zone)
+        board.Delete(zone)
         removed_zones += 1
     board.Save(out)
     return {
         'mode': mode,
         'before': before,
-        'removed_tracks': sum(1 for t in doomed_tracks if t.GetClass() == 'PCB_TRACK'),
-        'removed_vias': sum(1 for t in doomed_tracks if t.GetClass() == 'PCB_VIA'),
+        'removed_tracks': removed_tracks,
+        'removed_vias': removed_vias,
         'removed_zones': removed_zones,
         'kept_pours': kept_pours,
         'kept_rule_areas': kept_rule_areas,
@@ -222,10 +237,11 @@ def op_clean_dangling(args):
     board = pcbnew.LoadBoard(board_path)
     doomed = [t for t in board.GetTracks() if t.m_Uuid.AsString() in uuids]
     vias = sum(1 for t in doomed if t.GetClass() == 'PCB_VIA')
+    removed = len(doomed)
     for item in doomed:
-        board.Remove(item)
+        board.Delete(item)       # Delete, not Remove (native-board-editing.md)
     board.Save(out)
-    return {'removed': len(doomed), 'removed_vias': vias, 'out': out}
+    return {'removed': removed, 'removed_vias': vias, 'out': out}
 
 
 def op_widen(args):
@@ -355,6 +371,23 @@ def op_contact_via_sites(args):
     return {'net': net, 'sites': sites}
 
 
+def op_delete_nets(args):
+    """Delete every track and via of the named nets and save to ``out``.
+
+    The rip-up half of a rip-and-reroute move; pads, pours and every other
+    net stay.  Counted before deleting (a deleted wrapper is a dangling shell).
+    """
+    board_path, out, nets_json = args
+    nets = set(json.loads(nets_json))
+    board = _load(board_path)
+    doomed = [t for t in board.GetTracks() if str(t.GetNetname()) in nets]
+    counts = collections.Counter(str(t.GetNetname()) for t in doomed)
+    for item in doomed:
+        board.Delete(item)
+    board.Save(out)
+    return {'out': out, 'deleted': dict(counts)}
+
+
 def op_add_via(args):
     """Add one through via of ``net`` at (x, y) mm and save to ``out``."""
     import pcbnew
@@ -377,6 +410,7 @@ def op_add_via(args):
 
 OPS = {
     'contact-via-sites': op_contact_via_sites, 'add-via': op_add_via,
+    'delete-nets': op_delete_nets,
     'stats': op_stats, 'export': op_export, 'import': op_import,
     'unconnected': op_unconnected, 'verify': op_verify, 'clusters': op_clusters,
     'clean-dangling': op_clean_dangling, 'widen': op_widen,

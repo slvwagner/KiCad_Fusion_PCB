@@ -341,6 +341,100 @@ def open_connection_findings(drc, board_sha, scope, board=None):
     return report
 
 
+def route_quality_findings(board):
+    """Detours and redundant loops of a routed board as review findings.
+
+    From :mod:`kicad_fusion.verify.route_quality`, in the page's own formats:
+    ``routing_detour`` (the sibling's contract the page already renders) and
+    ``redundant_loop`` (same-net copper closing a cycle).  Advisory: the
+    detour reference ignores obstacles, and nothing here is a verified repair.
+    Geometry is shifted into the 2D view's frame like every other finding.
+    """
+    from ..verify import copper, route_quality
+    from .boarddata import LAYER_COLORS, board_view_blob, layer_label
+    origin = board_view_blob(board)['origin']
+    report = route_quality.analyze(copper.read_copper(board))
+    shift = lambda p: (round(p[0] - origin[0], 4), round(p[1] - origin[1], 4))
+    findings = []
+    for row in report['detours']:
+        # Top-level ``bounds`` are authored in board coordinates (the page
+        # projects them once, review/prepare.py); ``route_svg`` is drawn in
+        # the view frame directly, so only the artwork is shifted here.
+        pts = [p for s in row['segments'] for p in (s['start'], s['end'])]
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        art = ''.join('<path d="M %.3f %.3f L %.3f %.3f" fill="none" stroke="%s" '
+                      'stroke-width="%.3f" stroke-linecap="round"/>'
+                      % (*shift(s['start']), *shift(s['end']),
+                         LAYER_COLORS.get(s['layer'], '#ffffff'), max(s['width_mm'], 0.24))
+                      for s in row['segments'])
+        digest = hashlib.sha256(json.dumps(row['segments'], sort_keys=True).encode()).hexdigest()[:16]
+        findings.append({
+            'id': 'routing_detour-%s-%s' % (_slug(row['net']), digest),
+            'title': row['net'], 'kind': 'routing_detour', 'severity': 'review',
+            'status': 'open', 'advisory': True, 'references': row['references'],
+            'side': 'top', 'both_faces': True, 'score': None,
+            'description': '%.1f mm route against a %.1f mm obstacle-free 45-degree reference '
+                           '(%s). Review prompt only; no shorter legal route is verified.'
+                           % (row['length_mm'], row['reference_length_mm'],
+                              ' / '.join(layer_label(l) for l in row['layers'])),
+            'bounds': [min(xs) - 1, min(ys) - 1, max(xs) + 1, max(ys) + 1],
+            'route_svg': art,
+            # The page iterates these on every finding (the sibling's detour
+            # contract carries them empty); missing, they stop the board view.
+            'bodies': [], 'overlap_svg': '', 'overlap_mm2': None, 'gap_mm': None,
+            'routing': dict(row, policy='specialist_review', segments=None),
+        })
+    for index, loop in enumerate(report['loops'], 1):
+        x, y = shift(loop['at'])
+        findings.append({
+            'id': 'redundant_loop-%02d-%s' % (index, _slug(loop['net'])),
+            'title': 'Redundant copper loop: ' + loop['net'], 'kind': 'redundant_loop',
+            'severity': 'review', 'status': 'open', 'references': [], 'score': None,
+            'description': 'Same-net copper closes a cycle on %s: two copper paths join the '
+                           'same points (typically a new route laid beside an old stub). '
+                           'Removing one branch must keep the net connected.'
+                           % layer_label(loop['layer']),
+            'location': {'side': 'top', 'both_faces': True,
+                         'bounds': [x - 3, y - 3, x + 3, y + 3],
+                         'markers': [{'x': x, 'y': y, 'r': 1.4, 'label': loop['net']}]},
+        })
+    return findings, report['totals']
+
+
+PASS_REPORTS = ('campaign.json', 'staged.json', 'stitch.json', 'links.json', 'pns.json',
+                'ripup.json')
+
+
+def promote(root, board, work):
+    """Publish a routing pass's output board to the playground's review, in one step.
+
+    The board (with its project and libraries, from its own directory) is
+    copied into a new ``project-<pass>`` directory inside the playground and
+    :func:`rebind` publishes it with the pass report as its routing record.
+    Called by every routing command given ``--publish-root``, so a page
+    update is part of the pass, not a manual step.  Returns the revision.
+    """
+    root, board, work = Path(root).resolve(), Path(board).resolve(), Path(work).resolve()
+    report = next((work / name for name in PASS_REPORTS if (work / name).is_file()), None)
+    if report is None:
+        raise ValueError('No pass report in ' + str(work))
+    stage = 'project-' + _slug(work.name)
+    target = root / stage
+    if target.exists():
+        existing = target / board.name
+        if not existing.is_file() or sha(existing) != sha(board):
+            raise ValueError('The playground already has a different board in ' + stage)
+    else:
+        source_dir = board.parent
+        # The pass writes its accepted board beside the project it was judged
+        # with; fall back to the pass input when the output stands alone.
+        if not (source_dir / board.with_suffix('.kicad_pro').name).is_file():
+            source_dir = work / 'input'
+        copy_electronics(source_dir, target)
+        shutil.copyfile(board, target / board.name)
+    return rebind({'root': str(root), 'rebind': stage, 'routing': str(report)})
+
+
 def rebind(config):
     """Re-publish an existing playground against a project inside it.
 
@@ -364,7 +458,11 @@ def rebind(config):
     stage = _slug(project.name)
     # Each rebind is its own revision directory: an earlier revision's
     # evidence is what its delivery was bound to and is never overwritten.
-    number = len(manifest.get('revisions') or []) + 1
+    # Next free number: a failed publish leaves its evidence directory (kept as
+    # the record of the attempt) without a manifest entry.
+    taken = [int(m.group(1)) for p in (root / 'evidence').glob('*-r*')
+             for m in [re.search(r'-r(\d+)$', p.name)] if m]
+    number = max([len(manifest.get('revisions') or [])] + taken) + 1
     evidence_dir = 'evidence/%s-r%d' % (stage, number)
     if (root / evidence_dir).exists():
         raise ValueError('Revision evidence already exists: ' + evidence_dir)
@@ -380,17 +478,32 @@ def rebind(config):
         routing_doc = json.loads(routing_path.read_text(encoding='utf-8'))
         if (routing_doc.get('output') or {}).get('sha256') != sha(board):
             raise ValueError('The routing report does not name the rebound board')
-        routing = {'path': routing_path.relative_to(root).as_posix(),
+        routing = {'path': (routing_path.relative_to(root).as_posix()
+                            if root in routing_path.parents else str(routing_path)),
                    'sha256': sha(routing_path), 'verdict': routing_doc.get('verdict')}
     opens = len(drc.get('unconnected_items') or [])
     review_id = config.get('review_id') or manifest['review_id']
     title = config.get('title') or (board.stem + ' — routed review playground')
+    # The default scope follows the measured state, never a fixed sentence.
+    silk = sum(1 for v in drc.get('violations') or [] if str(v.get('type', '')).startswith('silk'))
+    other = len(drc.get('violations') or []) - silk
+    state = ('Routing complete: 0 open connections.' if not opens else
+             '%d open connection(s) remain and are listed as findings; routing is not complete.'
+             % opens)
     scope = config.get('scope') or (
-        'Routed revision of the playground: the general router re-routed the stripped '
-        'board under the two-truths gate. %d open connection(s) remain and are listed '
-        'as findings; routing is not complete and nothing here is fabrication-ready.'
-        % opens)
+        'Routed revision of the playground, every routing step gated. %s Native DRC: %d '
+        'silkscreen and %d other finding(s). Route-quality findings (detours against a '
+        '45-degree reference, redundant loops) are advisory. Nothing here is '
+        'fabrication-ready.' % (state, silk, other))
     findings = open_connection_findings(drc, sha(board), scope, board=board)
+    # Route quality rides with the opens: a connected board can still carry
+    # detours and redundant copper, and the reviewer should see both.
+    quality, quality_totals = route_quality_findings(board)
+    findings['findings'].extend(quality)
+    findings['route_quality'] = quality_totals
+    findings.pop('review_id', None)
+    from .tasks import review_id as _review_id
+    findings['review_id'] = _review_id(findings)
     inputs, views3d, result = _publish(
         root, project, board, schematic, review_id=review_id, title=title,
         scope=scope, findings_report=findings, config=config,

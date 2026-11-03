@@ -22,8 +22,10 @@ import shutil
 from pathlib import Path
 
 from . import AutorouteError, boards, campaign
+from .. import telemetry
 
 
+@telemetry.routing_pass('autoroute.contact_via_stitch')
 def stitch(board_path, work, out_board, net='GND', max_vias=8):
     """Gate-accept contact vias for ``net``'s islands; return ``(code, report)``.
 

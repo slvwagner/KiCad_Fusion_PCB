@@ -1,0 +1,49 @@
+"""Route quality: detours against the 45-degree reference, and redundant loops."""
+
+import unittest
+
+from kicad_fusion.verify import route_quality
+
+
+def wire(net, a, b, layer='B.Cu', width=0.2):
+    return {'kind': 'wire', 'net': net, 'layer': layer, 'width': width, 'start': a, 'end': b}
+
+
+def pad(net, ref, x, y, layer='B.Cu'):
+    return {'kind': 'pad', 'net': net, 'x': x, 'y': y, 'w': 1.0, 'h': 1.0, 'pad_shape': 'rect',
+            'degrees': 0.0, 'drill': 0.0, 'reference': ref, 'name': '1', 'layer': layer,
+            'layers': [layer]}
+
+
+class RouteQualityTests(unittest.TestCase):
+    def test_a_straight_route_has_no_excess(self):
+        objs = [pad('S', 'A', 0, 0), pad('S', 'B', 10, 0), wire('S', (0, 0), (10, 0))]
+        report = route_quality.analyze(objs)
+        self.assertEqual(report['totals']['notable_detours'], 0)
+        self.assertAlmostEqual(report['totals']['excess_mm_total'], 0.0)
+
+    def test_a_long_way_round_is_a_detour(self):
+        objs = [pad('S', 'A', 0, 0), pad('S', 'B', 10, 0),
+                wire('S', (0, 0), (0, 10)), wire('S', (0, 10), (10, 10)), wire('S', (10, 10), (10, 0))]
+        report = route_quality.analyze(objs)
+        self.assertEqual(report['totals']['notable_detours'], 1)
+        detour = report['detours'][0]
+        self.assertAlmostEqual(detour['length_mm'], 30.0)
+        self.assertAlmostEqual(detour['reference_length_mm'], 10.0)
+
+    def test_a_route_laid_beside_an_old_stub_is_a_redundant_loop(self):
+        # Two copper paths between the same pads: the second closes a cycle.
+        objs = [pad('P', 'A', 0, 0), pad('P', 'B', 10, 0), wire('P', (0, 0), (10, 0)),
+                wire('P', (0, 0), (0, 2)), wire('P', (0, 2), (10, 2)), wire('P', (10, 2), (10, 0))]
+        report = route_quality.analyze(objs)
+        self.assertEqual(report['totals']['redundant_loops'], 1)
+        self.assertEqual(report['loops'][0]['net'], 'P')
+
+    def test_ground_is_skipped(self):
+        objs = [pad('GND', 'A', 0, 0), pad('GND', 'B', 10, 0),
+                wire('GND', (0, 0), (0, 10)), wire('GND', (0, 10), (10, 10)), wire('GND', (10, 10), (10, 0))]
+        self.assertEqual(route_quality.analyze(objs)['totals']['paths'], 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

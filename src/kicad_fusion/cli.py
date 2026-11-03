@@ -676,6 +676,8 @@ def build_parser():
                              help='directory for the DSN, session, candidate and campaign.json')
     autorouting.add_argument('--out', type=Path, required=True,
                              help='the routed board, written only on accept')
+    autorouting.add_argument('--publish-root', type=Path,
+                    help='a review playground: publish the pass output there when it writes a board')
     autorouting.set_defaults(handler=_autoroute)
 
     stitching = subcommands.add_parser(
@@ -688,7 +690,58 @@ def build_parser():
                            help='directory for every trial board, DRC and stitch.json')
     stitching.add_argument('--out', type=Path, required=True,
                            help='the stitched board, written only if a via is kept')
+    stitching.add_argument('--publish-root', type=Path,
+                    help='a review playground: publish the pass output there when it writes a board')
     stitching.set_defaults(handler=_stitch_islands)
+
+    linking = subcommands.add_parser(
+        'close-links',
+        help='close the remaining open links with the short-link maze, each gated '
+             '(exit 0 no opens left, 5 otherwise)')
+    linking.add_argument('board', type=Path, help='the routed .kicad_pcb (not modified)')
+    linking.add_argument('--profile', type=Path, required=True,
+                         help='routing profile JSON (power nets and width)')
+    linking.add_argument('--work', type=Path, required=True,
+                         help='directory for every trial board, DRC and links.json')
+    linking.add_argument('--out', type=Path, required=True,
+                         help='the linked board, written only if a link is kept')
+    linking.add_argument('--max-seconds', type=float, default=300.0,
+                         help='search budget per attempt (default 300)')
+    linking.add_argument('--publish-root', type=Path,
+                    help='a review playground: publish the pass output there when it writes a board')
+    linking.set_defaults(handler=_close_links)
+
+    native = subcommands.add_parser(
+        'pns-links',
+        help='close open pad-to-pad links with KiCad\'s own push-and-shove router '
+             '(native adapter in WSL), each gated (exit 0 no opens left, 5 otherwise)')
+    native.add_argument('board', type=Path, help='the routed .kicad_pcb (not modified)')
+    native.add_argument('--profile', type=Path, required=True,
+                        help='routing profile JSON (power/ground nets and width)')
+    native.add_argument('--work', type=Path, required=True,
+                        help='directory for every request, candidate, DRC and pns.json')
+    native.add_argument('--out', type=Path, required=True,
+                        help='the routed board, written only if a link is kept')
+    native.add_argument('--distro', default='Ubuntu-24.04', help='the WSL distribution')
+    native.add_argument('--publish-root', type=Path,
+                    help='a review playground: publish the pass output there when it writes a board')
+    native.set_defaults(handler=_pns_links)
+
+    ripping = subcommands.add_parser(
+        'pns-ripup',
+        help='close one stubborn link by ripping one blocking net and re-routing it '
+             'with KiCad\'s router; kept only if the final board beats the original')
+    ripping.add_argument('board', type=Path, help='the routed .kicad_pcb (not modified)')
+    ripping.add_argument('--net', required=True, help='the open net to close')
+    ripping.add_argument('--profile', type=Path, required=True, help='routing profile JSON')
+    ripping.add_argument('--work', type=Path, required=True, help='work directory')
+    ripping.add_argument('--out', type=Path, required=True,
+                         help='the routed board, written only on an accepted rip-up')
+    ripping.add_argument('--max-blockers', type=int, default=6)
+    ripping.add_argument('--distro', default='Ubuntu-24.04', help='the WSL distribution')
+    ripping.add_argument('--publish-root', type=Path,
+                    help='a review playground: publish the pass output there when it writes a board')
+    ripping.set_defaults(handler=_pns_ripup)
 
     packing = subcommands.add_parser(
         'fusion-pack',
@@ -766,17 +819,33 @@ def _review_playground(args):
     return 0
 
 
+def _publish_pass(args, report):
+    """Republish the playground review when a pass wrote a board (--publish-root)."""
+    if not getattr(args, 'publish_root', None) or not (report or {}).get('output'):
+        return
+    from .review import playground
+    revision = playground.promote(args.publish_root, report['output']['path'], args.work)
+    print(json.dumps({'published': revision['review']['review_page'],
+                      'unconnected': revision['drc']['unconnected']}))
+
+
 def _autoroute(args):
     from .autoroute import AutorouteError, campaign
     try:
-        code, report = campaign.route(args.board, args.work, args.out,
-                                      campaign.load_profile(args.profile))
+        profile = campaign.load_profile(args.profile)
+        if profile.get('stages'):
+            code, report = campaign.route_staged(args.board, args.work, args.out, profile)
+            print(json.dumps(report, indent=2))
+            _publish_pass(args, report)
+            return code
+        code, report = campaign.route(args.board, args.work, args.out, profile)
     except (AutorouteError, OSError, ValueError, KeyError) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         return EXIT_TOOLING
     print(json.dumps({key: report.get(key) for key in
                       ('verdict', 'baseline', 'candidate', 'clauses', 'output')},
                      indent=2))
+    _publish_pass(args, report)
     return code
 
 
@@ -789,6 +858,60 @@ def _stitch_islands(args):
         return EXIT_TOOLING
     print(json.dumps({key: report.get(key) for key in
                       ('verdict', 'baseline', 'final', 'kept_vias', 'output')}, indent=2))
+    _publish_pass(args, report)
+    return code
+
+
+def _close_links(args):
+    from .autoroute import AutorouteError, campaign, links
+    try:
+        code, report = links.close(args.board, args.work, args.out,
+                                   campaign.load_profile(args.profile),
+                                   max_seconds=args.max_seconds)
+    except (AutorouteError, OSError, ValueError, KeyError) as error:
+        print(json.dumps({'error': str(error)}), file=sys.stderr)
+        return EXIT_TOOLING
+    print(json.dumps({key: report.get(key) for key in
+                      ('verdict', 'baseline', 'final', 'kept_links', 'output')}, indent=2))
+    for link in report['links']:
+        print(link['net'], 'accepted' if link.get('accepted') else 'not closed',
+              [t['result'] for t in link['tries']])
+    _publish_pass(args, report)
+    return code
+
+
+def _pns_links(args):
+    from .autoroute import AutorouteError, campaign, pns
+    try:
+        code, report = pns.close(args.board, args.work, args.out,
+                                 campaign.load_profile(args.profile), distro=args.distro)
+    except (AutorouteError, OSError, ValueError, KeyError) as error:
+        print(json.dumps({'error': str(error)}), file=sys.stderr)
+        return EXIT_TOOLING
+    print(json.dumps({key: report.get(key) for key in
+                      ('verdict', 'baseline', 'final', 'kept_links', 'output')}, indent=2))
+    for link in report['links']:
+        print(link['net'], 'accepted' if link['accepted'] else 'not closed',
+              [(t['layer'], t['mode'], t['exit'], t.get('failure')) for t in link['tries']])
+    _publish_pass(args, report)
+    return code
+
+
+def _pns_ripup(args):
+    from .autoroute import AutorouteError, campaign, pns
+    try:
+        code, report = pns.rip_and_route(args.board, args.work, args.out,
+                                         campaign.load_profile(args.profile), args.net,
+                                         distro=args.distro, max_blockers=args.max_blockers)
+    except (AutorouteError, OSError, ValueError, KeyError) as error:
+        print(json.dumps({'error': str(error)}), file=sys.stderr)
+        return EXIT_TOOLING
+    print(json.dumps({key: report.get(key) for key in
+                      ('verdict', 'baseline', 'final', 'blockers', 'output')}, indent=2))
+    for attempt in report['attempts']:
+        print(attempt['blocker'], 'accepted' if attempt.get('accepted') else 'refused',
+              attempt.get('after'), attempt['links'])
+    _publish_pass(args, report)
     return code
 
 

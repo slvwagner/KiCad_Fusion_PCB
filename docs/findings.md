@@ -2286,3 +2286,84 @@ export and saved-project intakes/return candidates. The existing generated STEP
 folder was restored to its parent permissions; every byte/hash stayed unchanged.
 Re-check: `python -m unittest tests.test_step_verification tests.test_exchange_workflow`
 and the optional native STEP test. No CAD rule or verification severity changes.
+
+## A general-router pass on a stripped board: what moved the count (2026-11-03)
+
+Measured on a 2-layer, 17-connector board stripped to bare (pour outlines kept,
+GND on both faces), all numbers engine-measured on the refilled board:
+
+- **The router's ground ring must clear the pour's thermal gap.** A 0.4 mm
+  spoke ring under a 0.5 mm `thermal_gap` let routes into the spoke corridor:
+  two GND pads came back `starved_thermal` and the gate refused the pass
+  (32 -> 7 opens, non-silk 0 -> 2). Deriving the ring from the pours
+  (`thermal_gap + min_thickness + clearance` = 0.805 mm,
+  `autoroute.campaign.spoke_corridor`) gave 32 -> 10 with non-silk held at 0.
+- **Repeated passes converge, then stall:** 32 -> 10 -> 6 -> 5 with 8, 20 and
+  50 router passes. The last open of a poured net was a 17.6 mm^2 B.Cu island
+  touching one SMD ground pad; one gated contact via closed it
+  (`kfr stitch-islands`, 5 -> 4); the other five islands' vias were refused.
+- **Doctrine's priority staging was worse here:** encoder pairs first closed 11
+  of 12, then analog 2 of 4, motor 1, supply partly, ground 0 -- 13 opens,
+  against 5 for one unstaged pass. Order is board-dependent; measure it.
+- **A human route of the same placement closed all opens** by putting the
+  signals on the face of the SMD connectors (B.Cu, one via each near the
+  through-hole connector) and power mostly on F.Cu; the tool's pass put an
+  83 mm signal run on F.Cu through the corridor the last three nets needed.
+  Layer assignment per net class is the next lever, not more passes.
+- **The short-link maze closed none of the last four** (three candidates did
+  not lower the engine count; one exhausted its budget).
+
+Re-check: `kfr autoroute <bare board> --profile <profile> --work <dir> --out <board>`
+twice, with a fixed `ring_margin_mm: 0.4` and without it; compare `campaign.json`
+`clauses` and `candidate-drc.json` types.
+
+## Closing the last links: what moved a stalled board from 4 opens to 0 (2026-11-03)
+
+Measured on the same 2-layer board as the section above (single Freerouting
+pass + repeated passes stalled at 5; one contact via made it 4).  Each item
+below is what changed the engine count; every step was gated (opens strictly
+fall, non-silk DRC held, no net's clusters open).
+
+- **The general router and the maze are the wrong tools for the last links.**
+  Freerouting stalled (50 passes: 6 -> 5), the short-link maze closed none of
+  four in 29 min.  KiCad's own push-and-shove router (``native/pns``, built
+  from pinned 10.0.6 source, ``kfr pns-links``) closed three.  It already
+  existed, measured, in the sibling checkout -- the cost of not looking there
+  first was most of the session.
+- **A closed link that cuts a pour is not a refusal, it is half a move.**  The
+  +24V and two encoder links connected, but their bottom (B.Cu) copper split
+  the GND pour into stranded pieces, so the count did not fall and the gate
+  refused them.  Route + gated contact-via re-stitch, judged as one move,
+  accepted them (4 -> 3, 3 -> 1).
+- **Escape vias must be placed on legal sites.**  20 of 24 straight-line escape
+  vias were refused "Via waypoint blocked"; snapping each to the nearest site
+  the maze model's exact ``via_clear`` accepts made the escapes routable.
+  (Even then, "blocked" can mean the *leg* to the via is blocked.)
+- **Through-hole ends may start on either face.**  The human route left the
+  through-hole connector on top (F.Cu) and dropped to bottom (B.Cu) with one
+  via; allowing that start face is what the two closed encoder links used.
+- **The last link needed space, not search.**  DT3_MOT-U failed 44 native
+  attempts; ripping one blocker (the net with copper in the straight corridor),
+  routing the target first and re-routing the ripped net closed it
+  (``kfr pns-ripup``; the first blocker tried, +5V, came back with 3 opens and
+  was refused).  Freerouting's own rip-up on an unprotected DSN gave up in 2 s.
+- **Aim at another connected group, not the nearest pad.**  For a pad-to-track
+  open, the nearest same-net pad was already in the source's group (the route
+  joined nothing); ``boards.cluster_members`` names the groups.
+- **Connectivity gates pass bad copper.**  The complete board carried 332 mm
+  of excess over a 45-degree reference, 7 notable detours and one redundant
+  +24V loop (a native route laid beside an old stub), against 60 mm, 0 and 0
+  in the human route of the same placement (``verify/route_quality.py``).
+- **Review-page contract facts:** top-level ``bounds`` are authored in board
+  coordinates (``review/prepare.py`` projects them once, and now re-hashes the
+  merged review afterwards -- before, any finding with top-level bounds failed
+  registration "Invalid review fingerprint"); every finding needs a ``bodies``
+  list, or the board view does not start.
+
+Re-check:
+
+```bash
+python -m kicad_fusion.verify.route_quality <routed.kicad_pcb> <reference.kicad_pcb>
+kfr pns-links <board> --profile <profile> --work <dir> --out <board> --publish-root <playground>
+kfr pns-ripup <board> --net <net> --profile <profile> --work <dir> --out <board>
+```

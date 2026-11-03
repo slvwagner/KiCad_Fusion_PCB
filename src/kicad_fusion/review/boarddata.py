@@ -487,6 +487,38 @@ def _shape_svg(form, cls='', style=''):
     return '<polygon%s points="%s"/>' % (a, ' '.join('%.3f,%.3f' % p for p in form[1]))
 
 
+FACE_NAMES = {'F.Cu': 'Top', 'B.Cu': 'Bottom'}
+
+
+def layer_user_names(root):
+    """``{canonical: user name}`` from the board's ``(layers ...)`` block.
+
+    The user name is a display label, the canonical name is the identity
+    (skills/kicad-pcb/references/layer-names-and-identity.md).
+    """
+    names = {}
+    for block in children(root, 'layers'):
+        for entry in block[1:]:
+            if isinstance(entry, list) and len(entry) >= 4 and isinstance(entry[1], str) \
+                    and isinstance(entry[3], str) and entry[3] != entry[1]:
+                names[entry[1]] = entry[3]
+    return names
+
+
+def layer_label(layer, user_names=None):
+    """A copper layer as the reader sees it: ``Top (F.Cu)``, ``Bottom (B.Cu)``.
+
+    Outer layers are always named by board face; an inner layer shows the
+    board's own user name when it has one.  The canonical name stays in
+    brackets so the label remains traceable to the file.
+    """
+    face = FACE_NAMES.get(layer)
+    if face:
+        return '%s (%s)' % (face, layer)
+    user = (user_names or {}).get(layer)
+    return '%s (%s)' % (user, layer) if user else layer
+
+
 def pad_marks(board, wanted, origin):
     """Real land shapes of named pads, in the 2D view's frame.
 
@@ -669,6 +701,7 @@ def board_view_blob(board):
         vias_drill.append((x, y, dr / 2, size / 2,
                            tuple(f for f, want in (('top', 'F.Cu'), ('bottom', 'B.Cu'))
                                  if want in vl or '*.Cu' in ' '.join(vl))))
+    user_names = layer_user_names(root)
     routes = []
     for layer in [l for l in COPPER if l in by_layer or l in vias_by_layer]:
         color = LAYER_COLORS.get(layer, '#9aaaba')
@@ -679,7 +712,8 @@ def board_view_blob(board):
                           % (d, color, w))
         for x, y, r in vias_by_layer.get(layer, []):
             chunks.append('<circle cx="%.3f" cy="%.3f" r="%.3f" fill="%s"/>' % (x, y, r, color))
-        routes.append({'id': 'copper-' + layer, 'layer': layer, 'label': layer,
+        routes.append({'id': 'copper-' + layer, 'layer': layer,
+                       'label': layer_label(layer, user_names),
                        'svg': ''.join(chunks)})
 
     pours = []
@@ -701,7 +735,8 @@ def board_view_blob(board):
         if not d:
             continue
         color = '#2f6f4f' if net == 'GND' else POUR_PALETTE[sum(net.encode()) % len(POUR_PALETTE)]
-        pours.append({'id': 'pour-%d' % i, 'net': net, 'layer': layer, 'label': layer,
+        pours.append({'id': 'pour-%d' % i, 'net': net, 'layer': layer,
+                      'label': layer_label(layer, user_names),
                       'color': color,
                       'svg': '<path d="%s" fill="%s" fill-rule="evenodd"/>' % (d, color),
                       'shapes': n_polys})

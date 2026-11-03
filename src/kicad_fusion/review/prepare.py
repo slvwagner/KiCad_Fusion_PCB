@@ -221,6 +221,12 @@ def build_preparation(root, context_path, policy, payload, publish=False, runner
             if b and f.get('bounds_space') != 'origin':
                 f['bounds'] = [b[0] - ox, b[1] - oy, b[2] - ox, b[3] - oy]
                 f['bounds_space'] = 'origin'
+        # The projection changed the merged review's bytes, so its self-hash
+        # must be recomputed: the task store validates review_id against the
+        # content (measured: a routing_detour with top-level bounds made the
+        # successor registration fail "Invalid review fingerprint").
+        from .tasks import review_id as _review_id
+        findings_review['review_id'] = _review_id(findings_review)
     alias_names = [a for a in policy.get('page', {}).get('aliases', ('board-review.html',)) if a != 'review.html']
     kicad_review_doc = None
     kicad_rec = context_inputs.get('kicad_review')

@@ -33,14 +33,17 @@ remaining opens are unroutable.
 import hashlib
 import json
 import math
+import re
 import shutil
 from pathlib import Path
 
 from . import AutorouteError, boards, dsn, dsn_keepouts, freerouting, maze
+from .. import telemetry
 
 PROFILE_KEYS = {
     'power_nets', 'power_width_mm', 'ground_nets', 'ring_margin_mm',
     'passes', 'job_timeout', 'threads', 'cleanup_rounds', 'note',
+    'stage_nets', 'stages', 'protect_existing',
 }
 
 
@@ -120,6 +123,7 @@ def _drc(board_path, out):
     return json.loads(Path(out).read_text(encoding='utf-8'))
 
 
+@telemetry.routing_pass('autoroute.freerouting_pass')
 def route(board_path, work, out_board, profile):
     """Run one routed pass; return ``(exit_code, report)``.
 
@@ -170,6 +174,23 @@ def route(board_path, work, out_board, profile):
         dsn_path.write_text(text, encoding='utf-8')
         report['classes'] = {'split': split, 'power_width_um': power_width * 1000,
                              'default_width_um': floor}
+
+    # Existing copper is always protected (dsn.stage_by_pins: the optimizer
+    # otherwise rewrites wires it was not asked to route -- measured, one
+    # staged run closed 8 connections and opened 8 others).  A stage keeps
+    # only its own nets' pins; every other pad stays an obstacle.
+    patterns = profile.get('stage_nets')
+    keep = (lambda n: any(re.fullmatch(p, n) for p in patterns)) if patterns else (lambda n: True)
+    # ``protect_existing: false`` is the rip-up mode: the router may move
+    # existing wires to fit the open links.  Only the gate makes that safe --
+    # no net may open and no non-silk DRC object may appear.
+    text, staged = dsn.stage_by_pins(text, keep,
+                                     protect_existing=profile.get('protect_existing', True))
+    if patterns and not staged['kept']:
+        raise AutorouteError('the stage selects no net: ' + ', '.join(patterns))
+    dsn_path.write_text(text, encoding='utf-8')
+    report['stage'] = {'nets': staged['kept'] if patterns else 'all',
+                       'protected_wires': staged['protected']}
 
     clearance_um = dsn_keepouts.structure_clearance(text)
     inflate = math.ceil(rules['edge_clearance'] * 1000 - clearance_um) + 10
@@ -233,6 +254,54 @@ def route(board_path, work, out_board, profile):
     report['output'] = {'path': str(out_board), 'sha256': sha(out_board)}
     report['verdict'] = 'accepted_complete' if gate['unconnected'] == 0 else 'accepted_partial'
     return (0 if gate['unconnected'] == 0 else 5), _finish(work, report)
+
+
+@telemetry.routing_pass('autoroute.staged')
+def route_staged(board_path, work, out_board, profile):
+    """Route in priority stages; return ``(exit_code, report)``.
+
+    ``profile['stages']`` is an ordered list of ``{'name', 'nets': [regex]}``
+    -- the doctrine's order (``skills/pcb-route-repair``: encoder pairs, then
+    other signals, then power; a net laid first keeps the corridor).  Each
+    stage is one :func:`route` pass restricted to its nets, with all earlier
+    copper protected, judged by the same gate.  A refused stage leaves the
+    board as it was and the next stage continues from it; the report names
+    every stage's verdict.
+    """
+    stages = profile.get('stages')
+    if not stages:
+        raise AutorouteError('a staged profile needs a non-empty "stages" list')
+    base = {k: v for k, v in profile.items() if k not in ('stages', 'stage_nets')}
+    current = Path(board_path)
+    work = Path(work)
+    rows = []
+    for index, stage in enumerate(stages, 1):
+        sub = dict(base, stage_nets=list(stage['nets']))
+        stage_work = work / ('stage-%d-%s' % (index, re.sub(r'[^a-z0-9]+', '-', stage['name'].lower())))
+        code, report = route(current, stage_work, stage_work / 'accepted' / current.name, sub)
+        rows.append({'stage': stage['name'], 'verdict': report.get('verdict'),
+                     'baseline': report.get('baseline'),
+                     'candidate': {k: (report.get('candidate') or {}).get(k)
+                                   for k in ('unconnected', 'non_silk')}})
+        if report.get('verdict', '').startswith('accepted'):
+            # The candidate directory carries the board with its project and
+            # libraries, so the next stage measures it by the design's rules.
+            current = stage_work / 'candidate' / current.name
+        if report.get('verdict') == 'nothing_to_route':
+            break
+    final = {'schema_version': 1, 'input': {'path': str(board_path), 'sha256': sha(board_path)},
+             'stages': rows}
+    if current != Path(board_path):
+        Path(out_board).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(current, out_board)
+        final['output'] = {'path': str(out_board), 'sha256': sha(out_board)}
+    remaining = boards.unconnected_count(current)
+    final['unconnected'] = remaining
+    final['verdict'] = 'complete' if remaining == 0 else 'partial'
+    work.mkdir(parents=True, exist_ok=True)
+    (work / 'staged.json').write_text(json.dumps(final, indent=2, default=str) + '\n',
+                                      encoding='utf-8')
+    return (0 if remaining == 0 else 5), final
 
 
 def _dsn_nets(text):
