@@ -318,3 +318,12 @@ implementation has been removed. Undeclared electrical/model specifications
 remain unverified. Source provenance is recorded in `vendor/PROVENANCE.md`.
 Browser action coverage: `node tests/browser/test_component_actions.mjs <isolated-review-url>`
 (the fixture must contain an untouched component; touched task state is restored).
+
+### Shared work outcomes
+
+An optional `page.work_update_role` selects a declared, hash-bound input with
+source/board/schematic identity, recorded outcomes, remaining work and next
+actions. It renders a dedicated work-outcomes panel and optional component
+decision groups using the same component focus event. Gate evidence remains
+intact; work completion never means manufacturing approval. Frozen fixed-budget
+reports are refused; the shared finding-work ledger retains its own policy.

@@ -521,6 +521,14 @@ def write(root, prep, data, alias_names=()):
         raise ValueError('Guard marker substituted more than once or not at all')
     if '<iframe' in page.lower():
         raise ValueError('The combined page must never embed another page')
+    if data.get('work_update'):
+        from .work_update import render as render_work
+        section = render_work(data['work_update'], (data.get('preparation_data') or {}).get('rows', []))
+        anchor = '<section id="work-update"'
+        if page.count(anchor) != 1:
+            raise ValueError('Work-update evidence section contract changed')
+        page = page.replace(anchor, section + anchor, 1)
+        page = page.replace('href="#work-update"', 'href="#work-outcomes"')
     out = prep / 'review.html'
     out.write_text(page, encoding='utf-8')
     for alias in alias_names:

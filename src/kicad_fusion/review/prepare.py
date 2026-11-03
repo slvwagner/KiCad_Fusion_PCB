@@ -251,6 +251,17 @@ def build_preparation(root, context_path, policy, payload, publish=False, runner
                             context.get('missing_inputs', []), downloads,
                             board=board_blob, findings_review=findings_review,
                             views3d=views3d, kicad_review=kicad_review_doc)
+    work_role = policy.get('page', {}).get('work_update_role')
+    if work_role:
+        from . import work_update
+        rec = context_inputs.get(work_role)
+        if rec is None:
+            raise ValueError('Work-update role is not a declared input')
+        update = work_update.load(root, Path(rec['path']), context['review_id'],
+                                  {'board_sha256': board_sha,
+                                   'schematic_sha256': context['inputs']['schematic']['sha256']})
+        work_update.validate_findings(update, findings_review or {'findings': []})
+        data['work_update'] = update
     page_mod.write(root, prep, data, alias_names=alias_names)
     layout = policy.get('page', {}).get('layout', 'combined')
     if layout != 'combined' and 'board-review.html' not in alias_names:

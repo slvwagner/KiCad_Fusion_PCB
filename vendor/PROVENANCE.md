@@ -817,3 +817,16 @@ message editing and scoped component focus share the existing task API.
 | `wagniusMotion/hardware/tools/component_review.html` | `5fe134c1d33164c9bf06811385eb7f466bae947fcb7f2dd4574ba875cb0ef7dd` | merged into `review/assets/component_review.html` |
 | `wagniusMotion/hardware/tools/component_review.js` | `18d14ed8bb157ee31733b6611556f5779e344c48b2be33b65ef13e5334624b23` | merged into `review/assets/component_review.js` |
 | `wagniusMotion/hardware/tools/component_review_groups.js` | `ad861403b06e4116693da203b30224580ade538a0a0a0212c20d9ec627ce51f5` | merged into `review/assets/component_review_groups.js` |
+
+## Work outcomes and component decisions, 2026-11-03
+
+Merged optional, source-bound work outcomes and component decision groups into
+the shared preparation pipeline. Existing gate/findings evidence stays intact;
+work outcomes cannot approve a release or waive failures. The predecessor
+one-hour timing-report contract is deliberately excluded: the shared finding-work
+ledger owns timing without that project-specific stop policy.
+
+| Source | SHA256 | Destination |
+| --- | --- | --- |
+| `wagniusMotion/hardware/tools/review_work_update.py` | `6c77d17787a0b6df2bd0251f44ed92ae214c71f1f9dcb1ef2a61e4191c4708b2` | `review/work_update.py` |
+| `wagniusMotion/hardware/tools/component_decisions.py` | `93c2f1bbb7e219852edc939e7bfa4084d2d948d621146a379b4e2c29951abe77` | `review/component_decisions.py` |

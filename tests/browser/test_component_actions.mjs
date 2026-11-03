@@ -1,11 +1,11 @@
 // Component actions on an isolated served fixture. Restores touched component state.
 //
-//   node test_release_review_browser.mjs <served-url> [--gates N] [--checks N] [--downloads N]
+//   node test_component_actions.mjs <isolated-served-url> [--work]
 //
 // Modeled on skills/design-review-page/scripts/review_browser_check.mjs: a
 // throwaway profile under .tools/release-review-browser (never the user's), a
 // content-condition wait, and Runtime.exceptionThrown collected as failure.
-// Opt-in: run via `KFR_BROWSER_TESTS=1 python -m unittest tests.test_review_browser`.
+// Run only on disposable fixtures; user queues are not test data.
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
@@ -63,6 +63,7 @@ try {
   const evaluate=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
   const until=async fn=>{for(let i=0;i<160;i++){const r=await fn();if(r)return r;await sleep(50);}throw Error('component state timeout');};
   await send('Page.enable');await send('Runtime.enable');
+  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
   const open=async()=>{await send('Page.navigate',{url});await until(()=>evaluate(`document.getElementById('component-task-status')?.textContent.includes('saved locally')`));};
   await open();
   const review=await evaluate('COMPONENT_REVIEW.review_id');
@@ -92,6 +93,20 @@ try {
     await until(async()=> (await state()).disposition==='active');await select();await click('component-unassign');await until(async()=> (await state()).owner==='unassigned');
     await evaluate(`document.getElementById('component-table').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}));document.getElementById('component-table').dispatchEvent(new KeyboardEvent('keydown',{key:'m',bubbles:true}));`);
     await until(async()=> (await state()).owner==='user');
+    await evaluate(`document.getElementById('component-review').scrollIntoView({block:'start'})`);
+    let shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+    fs.writeFileSync(path.join(folder,'components.png'),Buffer.from(shot.data,'base64'));
+    if(process.argv.includes('--work')) {
+      assert.ok(await evaluate(`document.querySelectorAll('#work-outcomes [data-work-item]').length>0`));
+      assert.ok(await evaluate(`Boolean(document.getElementById('workflow'))`));
+      await evaluate(`document.getElementById('work-outcomes').scrollIntoView({block:'start'})`);
+      shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+      fs.writeFileSync(path.join(folder,'work-outcomes.png'),Buffer.from(shot.data,'base64'));
+      if(await evaluate(`Boolean(document.querySelector('#work-outcomes [data-work-finding]'))`)){
+        await evaluate(`document.querySelector('#work-outcomes [data-work-finding]').click()`);
+        assert.ok(await evaluate(`selectedFindings.size>0`));
+      }
+    }
     assert.deepEqual(errors,[]);
     console.log('PASS component assignment, keyboard action, edited instructions and ignore messages, reload persistence and restore');
   } finally {
