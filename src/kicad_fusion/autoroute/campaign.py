@@ -43,7 +43,7 @@ from .. import telemetry
 PROFILE_KEYS = {
     'power_nets', 'power_width_mm', 'ground_nets', 'ring_margin_mm',
     'passes', 'job_timeout', 'threads', 'cleanup_rounds', 'note',
-    'stage_nets', 'stages', 'protect_existing',
+    'stage_nets', 'stages', 'protect_existing', 'autoroute_settings', 'pass_schedule',
 }
 
 
@@ -208,6 +208,8 @@ def route(board_path, work, out_board, profile):
         ring_margin_um=ring_mm * 1000,
         ground_nets=tuple(ground), profiles=profiles,
         class_of={n: 'Power' for n in power})
+    if profile.get('autoroute_settings'):
+        report['autoroute_settings'] = add_autoroute_settings(dsn_path, profile['autoroute_settings'])
     report['dsn'] = {'path': dsn_path.name, 'sha256': sha(dsn_path)}
 
     ses = work / 'route.ses'
@@ -302,6 +304,60 @@ def route_staged(board_path, work, out_board, profile):
     (work / 'staged.json').write_text(json.dumps(final, indent=2, default=str) + '\n',
                                       encoding='utf-8')
     return (0 if remaining == 0 else 5), final
+
+
+def add_autoroute_settings(dsn_path, settings):
+    """Write Freerouting's own ``(autoroute_settings ...)`` into the DSN structure.
+
+    Freerouting 2.5 picks layer directions from the board's aspect ratio when
+    none are given (a board wider than tall gets the top layer horizontal,
+    the bottom vertical, plus a cross-direction penalty) -- which pulls long
+    horizontal runs onto the top layer.  ``settings`` sets them explicitly:
+    ``{'layers': {'bottom': 'horizontal', 'top': 'vertical'},
+    'preferred_cost': 1.0, 'against_cost': 2.0, 'via_costs': 50}``.  These are
+    router preferences, never board rules.  Returns what was written.
+    """
+    text = Path(dsn_path).read_text(encoding='utf-8')
+    at = text.find('(structure')
+    if at < 0:
+        raise AutorouteError('the DSN has no (structure ...) block')
+    # Position is load-bearing, both ways measured on Freerouting 2.5:
+    # - before the (layer ...) blocks, a layer_rule names an unread layer and
+    #   the run terminates (exit 1, no session);
+    # - after a (plane ...) block, Structure.java reads autoroute_settings only
+    #   while no layer structure exists yet, and otherwise neither reads nor
+    #   skips it -- the scanner runs off inside it and the rest of the file is
+    #   lost (0 pins, 1 net, nothing routed).
+    # So: after the last layer, before the boundary (KiCad writes layers,
+    # boundary, planes, keepouts in that order).
+    insert_at = text.find('(boundary', at)
+    if insert_at < 0:
+        raise AutorouteError('the DSN structure has no (boundary ...) to insert before')
+    end_of_line = text.rfind('\n', at, insert_at) + 1
+    # The phase switches must be explicit: with this block present and no
+    # (autoroute on), Freerouting 2.5 completed without routing a single wire
+    # (measured).  The values match the control run's own settings snapshot:
+    # fanout on, autoroute on, optimizer (postroute) off.
+    rows = ['    (autoroute_settings', '      (fanout on)', '      (autoroute on)',
+            '      (postroute off)', '      (vias on)']
+    for key in ('via_costs', 'plane_via_costs', 'start_ripup_costs'):
+        if key in settings:
+            rows.append('      (%s %g)' % (key, float(settings[key])))
+    pref, against = float(settings.get('preferred_cost', 1.0)), float(settings.get('against_cost', 2.0))
+    faces = {'top': 'F.Cu', 'bottom': 'B.Cu'}    # profiles speak top/bottom
+    for name, direction in (settings.get('layers') or {}).items():
+        layer = faces.get(str(name).lower(), name)
+        if direction not in ('horizontal', 'vertical'):
+            raise AutorouteError('preferred direction must be horizontal or vertical: ' + direction)
+        rows.append('      (layer_rule %s (active on) (preferred_direction %s) '
+                    '(preferred_direction_trace_costs %g) '
+                    '(against_preferred_direction_trace_costs %g))' % (layer, direction, pref, against))
+    rows.append('    )')
+    block = '\n'.join(rows) + '\n'
+    text = text[:end_of_line] + block + text[end_of_line:]
+    dsn_keepouts.assert_balanced(text)
+    Path(dsn_path).write_text(text, encoding='utf-8')
+    return {'rows': rows[1:-1]}
 
 
 def _dsn_nets(text):

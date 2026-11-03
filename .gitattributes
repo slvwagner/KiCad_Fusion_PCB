@@ -76,3 +76,6 @@ tests/fixtures/**  -text
 *.pdf   binary
 *.png   binary
 *.jpg   binary
+
+# Ported native adapter: byte-identical to its provenance hash on every checkout.
+native/** -text

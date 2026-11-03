@@ -72,6 +72,26 @@ def copy_electronics(source, target):
     return copied
 
 
+def copy_board_project(source_board, target):
+    """Copy a board's electronics, keeping only *its own* board/project files.
+
+    A working folder can carry other boards' project files (measured: a
+    strip step's temporary ``stripped.kicad_pro`` beside the real one), and
+    a review project must carry exactly one.  Libraries, symbols, models and
+    sheets travel as :func:`copy_electronics` copies them; other-stem
+    ``.kicad_pcb`` / ``.kicad_pro`` / ``.kicad_prl`` files do not.
+    """
+    copied = copy_electronics(Path(source_board).parent, target)
+    stem = Path(source_board).stem
+    for name in list(copied):
+        path = Path(target) / name
+        if path.parent == Path(target) and path.suffix in ('.kicad_pcb', '.kicad_pro', '.kicad_prl') \
+                and path.stem != stem:
+            path.unlink()
+            copied.remove(name)
+    return copied
+
+
 def project_entrypoints(project):
     """(board, root schematic, project file) from a KiCad project directory."""
     project = Path(project).resolve()
@@ -402,7 +422,7 @@ def route_quality_findings(board):
 
 
 PASS_REPORTS = ('campaign.json', 'staged.json', 'stitch.json', 'links.json', 'pns.json',
-                'ripup.json')
+                'ripup.json', 'shorten.json', 'loops.json')
 
 
 def promote(root, board, work):
@@ -425,12 +445,12 @@ def promote(root, board, work):
         if not existing.is_file() or sha(existing) != sha(board):
             raise ValueError('The playground already has a different board in ' + stage)
     else:
-        source_dir = board.parent
+        source = board
         # The pass writes its accepted board beside the project it was judged
         # with; fall back to the pass input when the output stands alone.
-        if not (source_dir / board.with_suffix('.kicad_pro').name).is_file():
-            source_dir = work / 'input'
-        copy_electronics(source_dir, target)
+        if not board.with_suffix('.kicad_pro').is_file():
+            source = work / 'input' / board.name
+        copy_board_project(source, target)
         shutil.copyfile(board, target / board.name)
     return rebind({'root': str(root), 'rebind': stage, 'routing': str(report)})
 

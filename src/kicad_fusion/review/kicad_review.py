@@ -179,6 +179,10 @@ def open_project(root, doc, *, launch=None):
         env = os.environ.copy()
         env.update(dict(KICAD_CONFIG_HOME=str(root / '.tools/kicad-learning/config'),
                         KICAD_DOCUMENTS_HOME=str(root / '.tools/kicad-learning/documents')))
+        # English in the private profile only (env.english_kicad_config); the
+        # user's own KiCad and Windows language stay as they are.
+        from .. import env as kicad_env
+        kicad_env.english_kicad_config(root / '.tools/kicad-learning/config')
         child = launch([str(exe), str(project)], cwd=str(project.parent), env=env)
     return dict(opened=True, project=str(project), pid=child.pid,
                 editable_copy=True, live_update_paths=doc['identity']['live_update_paths'])

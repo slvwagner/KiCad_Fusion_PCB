@@ -1,0 +1,97 @@
+"""The whole routing chain as one command: bare board in, gated board out.
+
+Each step is an existing gated pass; this module only orders them, carries
+the accepted board (with its project and libraries) from step to step, and
+republishes the review after every accepted step when given a playground:
+
+1. general-router passes on a growing pass schedule, stopping when a pass
+   no longer lowers the opens (``campaign.route``);
+2. contact vias for stranded pour islands (``contact_via.stitch``);
+3. KiCad's own push-and-shove router for each remaining link
+   (``pns.close``);
+4. one rip-up per net still open (``pns.rip_and_route``);
+5. route quality: redundant loops removed (``loops.remove``) and detours
+   re-routed shorter with vias (``pns.shorten``).
+
+Nothing here judges a board: every step carries its own gate, and a step
+that does not improve leaves the board as it was.  The measured order and
+its reasons are in ``docs/findings.md`` (2026-11-03 sections).
+"""
+
+import json
+import shutil
+from pathlib import Path
+
+from . import boards, campaign, contact_via, loops, pns
+
+
+def _carry(previous, produced, folder):
+    """The accepted board beside a copy of its project and libraries."""
+    from ..review.playground import copy_board_project
+    folder = Path(folder)
+    copy_board_project(previous, folder)
+    target = folder / Path(previous).name
+    shutil.copyfile(produced, target)
+    return target
+
+
+def run(board, work, profile, publish_root=None, distro=pns.DEFAULT_DISTRO, log=print):
+    """Route ``board`` through the chain; return the summary dict."""
+    from ..review import playground
+    work = Path(work)
+    work.mkdir(parents=True, exist_ok=True)
+    current = Path(board)
+    steps = []
+
+    def step(name, fn, *args, **kwargs):
+        nonlocal current
+        folder = work / ('%02d-%s' % (len(steps) + 1, name))
+        out = folder / 'accepted' / current.name
+        _code, report = fn(current, folder, out, *args, **kwargs)
+        accepted = bool(report.get('output'))
+        if accepted:
+            current = _carry(current, report['output']['path'], folder / 'board')
+            if publish_root:
+                playground.promote(publish_root, current, folder)
+        opens = boards.unconnected_count(current)
+        steps.append({'step': name, 'verdict': report.get('verdict'), 'accepted': accepted,
+                      'opens': opens})
+        log(json.dumps(steps[-1]))
+        return accepted, opens
+
+    opens = boards.unconnected_count(current)
+    for passes in profile.get('pass_schedule', [8, 20, 50]):
+        if not opens:
+            break
+        accepted, after = step('freerouting-%d' % passes, campaign.route,
+                               dict(profile, passes=passes))
+        if not accepted or after >= opens:
+            opens = after
+            break
+        opens = after
+    ground = (profile.get('ground_nets') or ['GND'])[0]
+    if opens:
+        _, opens = step('stitch', contact_via.stitch, net=ground)
+    if opens:
+        _, opens = step('native-links', pns.close, profile, distro=distro)
+    if opens:
+        from ..fab import gate
+        report_path = work / 'open-nets-drc.json'
+        gate.run_drc(current, report_path, refill_zones=True)
+        rows = json.loads(report_path.read_text(encoding='utf-8')).get('unconnected_items') or []
+        nets = sorted({n for row in rows for n in pns._PAD.findall(json.dumps(row))
+                       for n in [n[1]]})
+        for net in nets:
+            if not opens:
+                break
+            try:
+                _, opens = step('ripup-' + net.replace('+', 'p').replace('/', '-'),
+                                pns.rip_and_route, profile, net, distro=distro)
+            except Exception as error:      # a net with no pad pair: listed, not fatal
+                steps.append({'step': 'ripup-' + net, 'error': str(error)})
+    step('remove-loops', loops.remove)
+    step('shorten', pns.shorten, profile, distro=distro)
+    summary = {'schema_version': 1, 'input': str(board), 'output': str(current),
+               'opens': boards.unconnected_count(current), 'steps': steps}
+    (work / 'pipeline.json').write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
+    return summary

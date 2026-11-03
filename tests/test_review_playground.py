@@ -74,3 +74,17 @@ class PlaygroundBoundaryTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class BoardProjectCopyTests(unittest.TestCase):
+    def test_only_the_boards_own_project_files_travel(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / 'src'
+            src.mkdir()
+            for name in ('b.kicad_pcb', 'b.kicad_pro', 'stripped.kicad_pro', 'stripped.kicad_prl',
+                         'fp-lib-table', 'b.kicad_sch'):
+                (src / name).write_text('x', encoding='utf-8')
+            dst = Path(tmp) / 'dst'
+            copied = playground.copy_board_project(src / 'b.kicad_pcb', dst)
+            self.assertEqual(sorted(copied), ['b.kicad_pcb', 'b.kicad_pro', 'b.kicad_sch', 'fp-lib-table'])
+            self.assertFalse((dst / 'stripped.kicad_pro').exists())

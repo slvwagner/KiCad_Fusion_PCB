@@ -176,7 +176,8 @@ def routing_pass(name):
     return wrap
 
 
-_REPORTS = ('campaign.json', 'staged.json', 'stitch.json', 'links.json', 'pns.json', 'ripup.json')
+_REPORTS = ('campaign.json', 'staged.json', 'stitch.json', 'links.json', 'pns.json', 'ripup.json',
+            'shorten.json', 'loops.json')
 
 
 def _at(seconds):

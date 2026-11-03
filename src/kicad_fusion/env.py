@@ -37,6 +37,35 @@ class ConfigError(RuntimeError):
     """Raised when the environment does not describe a usable KiCad install."""
 
 
+def english_kicad_config(config_home, version=None):
+    """Select English in a *private* KiCad configuration; return its path.
+
+    KiCad's ``system.language = "Default"`` follows the Windows locale, so a
+    German desktop opens KiCad -- and words its reports -- in German.  The
+    sibling project's method (``vendor/PROVENANCE.md``) sets the language
+    only in the private ``KICAD_CONFIG_HOME`` its processes use; the user's
+    own KiCad and Windows language settings are never touched.  Other
+    settings in the private file are preserved.
+    """
+    import json
+    if version is None:
+        try:
+            version = '.'.join(kicad_version().split('.')[:2])
+        except Exception:
+            # No resolvable install here: use the profile folder KiCad created.
+            found = sorted(p.name for p in Path(config_home).glob('[0-9]*.[0-9]*') if p.is_dir())
+            if not found:
+                return None    # nothing to configure; a display setting never fails a run
+            version = found[-1]
+    common = Path(config_home) / version / 'kicad_common.json'
+    common.parent.mkdir(parents=True, exist_ok=True)
+    settings = json.loads(common.read_text(encoding='utf-8')) if common.is_file() else {}
+    if settings.get('system', {}).get('language') != 'English':
+        settings.setdefault('system', {})['language'] = 'English'
+        common.write_text(json.dumps(settings, indent=2) + '\n', encoding='utf-8')
+    return common
+
+
 def run_hidden(command, *, timeout=None, check=False, cwd=None, text=True,
                capture_output=True, crash_dialogs_suppressed=False,
                kicad_config_home=None, extra_env=None):
@@ -81,6 +110,7 @@ def run_hidden(command, *, timeout=None, check=False, cwd=None, text=True,
         if kicad_config_home is not None:
             child_env['KICAD_CONFIG_HOME'] = str(Path(kicad_config_home) / 'config')
             child_env['KICAD_DOCUMENTS_HOME'] = str(Path(kicad_config_home) / 'documents')
+            english_kicad_config(Path(kicad_config_home) / 'config')
         if extra_env is not None:
             child_env.update({str(k): str(v) for k, v in extra_env.items()})
     with _maybe_suppressed(crash_dialogs_suppressed):

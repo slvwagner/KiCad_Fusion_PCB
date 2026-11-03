@@ -2367,3 +2367,80 @@ python -m kicad_fusion.verify.route_quality <routed.kicad_pcb> <reference.kicad_
 kfr pns-links <board> --profile <profile> --work <dir> --out <board> --publish-root <playground>
 kfr pns-ripup <board> --net <net> --profile <profile> --work <dir> --out <board>
 ```
+
+## Detours are fixed with a via; loops with one gated branch delete (2026-11-03)
+
+Measured on the complete (0-open) board of the two sections above, every step
+gated (opens unchanged, non-silk DRC held, no net's clusters opened, no new
+loop, net strictly shorter):
+
+- **Re-routing one detoured net with vias allowed shortens it a lot.**  Rip
+  the net, let KiCad's router try every variant (direct both ways, via
+  escapes on snapped legal sites, through-hole ends on either face), keep the
+  *shortest* gated candidate (``kfr pns-shorten``): DT3_ENC_B- 184 -> 89 mm,
+  DT3_MOT-W 99 -> 60, DT3_ENC_REF+ 103 -> 78, DT1_ENC_B+ 147 -> 121 -> 98
+  (second pass).  The first successful variant is usually not the shortest;
+  ranking all candidates by length is what made the difference.
+- **Shoving moves the detour, it does not remove it.**  Total excess fell
+  332 -> 259 mm, but the detour count stayed at 7: shoved neighbours (here a
+  2K_B pressure signal, 22.8 mm reference -> 42.7 mm) became new detours.  A
+  shorten pass must re-measure the whole board, not just the net it touched.
+- **A redundant loop is removed by deleting one branch, longest first.**  The
+  +24V double trace was two 4.4 mm branches between the same nodes; deleting
+  one kept the net connected (by construction) and the gate accepted it
+  (``kfr remove-loops``, loops 1 -> 0).  Branches under 1 mm inside a pad are
+  graph artefacts, not copper loops, and are skipped.
+- **Most detour sections end on a via or junction, not a pad**, so pad-to-pad
+  section re-routing rarely applies; a multi-pad net is ripped whole and its
+  pad pairs re-linked (this net first), kept only if it got shorter.
+- **Intermediate boards are not checkpoints.**  A ripped board (temporarily
+  open) or a candidate that is later refused must not emit
+  ``checkpoint.verified``, or the progress KPI reads a regression; nested
+  calls use the undecorated functions (``fn.__wrapped__``).
+- **Do not edit the package while a publish runs.**  The review build hashes
+  every file under ``src/kicad_fusion`` and refuses to publish if one changes
+  mid-build ("Tool changed during build") -- an integrity guard, not a bug.
+
+Re-check:
+
+```bash
+kfr pns-shorten <board> --profile <profile> --work <dir> --out <board> --publish-root <playground>
+kfr remove-loops <board> --work <dir> --out <board> --publish-root <playground>
+python -m kicad_fusion.verify.route_quality <board-before> <board-after>
+```
+
+## Freerouting's layer directions decide the copper quality (2026-11-03)
+
+Freerouting 2.5 picks per-layer preferred directions from the board's aspect
+ratio when none are given: a board wider than tall gets the top layer
+horizontal and the bottom vertical, with a cross-direction penalty -- which
+pulls long horizontal runs onto the top.  Measured, same bare board, same
+single pass, only the directions changed (``autoroute_settings`` in the
+profile: bottom horizontal, top vertical, costs 1/2, via cost 50):
+
+| | defaults | bottom horizontal, top vertical |
+|---|---|---|
+| opens after the pass | 32 -> 10 | 32 -> 12 |
+| excess over the 45-degree reference | 261 mm | 78 mm |
+| notable detours | 4 | 1 |
+| vias | 11 | 8 |
+
+A third of the excess for two more opens; the human route of the same board
+put its signals on the bottom too.
+
+Writing the setting into the DSN is fragile in two measured ways
+(``campaign.add_autoroute_settings`` defends both):
+
+- the ``(autoroute_settings ...)`` block must come **after** the
+  ``(layer ...)`` blocks (a ``layer_rule`` names a layer; before them the run
+  terminates, exit 1, no session) and **before** any ``(plane ...)`` block:
+  ``Structure.java`` (v2.5.0, lines ~1009-1014) reads it only while no layer
+  structure exists yet and otherwise neither reads nor skips it -- the scanner
+  runs off inside it and the rest of the file is lost (0 pins, 1 net, nothing
+  routed, exit 0);
+- the phase switches must be explicit (``fanout``/``autoroute``/
+  ``postroute``): with the block present and no ``(autoroute on)`` the router
+  completed without routing a single wire.
+
+Check what the router actually used in ``freerouting-result.json``
+``settings_snapshot.layers`` -- not in the DSN you wrote.

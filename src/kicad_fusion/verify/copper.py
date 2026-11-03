@@ -107,9 +107,11 @@ def copper(tree):
         (start, _), (end, _) = _xy_at(track, 'start'), _xy_at(track, 'end')
         if start == end:
             continue
+        uuid = sexpr.value(track, 'uuid')
         expanded.append(dict(kind=WIRE, net=_net_name(track, net_table=table),
                              layer=str(sexpr.value(track, 'layer', 'F.Cu')),
-                             width=width, start=start, end=end))
+                             width=width, start=start, end=end,
+                             uuid=str(uuid) if uuid is not None else None))
     for arc in sexpr.children(tree, 'arc'):
         arcs += 1
         if first_arc is None:

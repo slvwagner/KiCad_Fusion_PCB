@@ -39,6 +39,18 @@ class RouteQualityTests(unittest.TestCase):
         self.assertEqual(report['totals']['redundant_loops'], 1)
         self.assertEqual(report['loops'][0]['net'], 'P')
 
+    def test_a_loop_splits_into_removable_branches_with_their_segments(self):
+        objs = [pad('P', 'A', 0, 0), pad('P', 'B', 10, 0),
+                dict(wire('P', (0, 0), (10, 0)), uuid='direct'),
+                dict(wire('P', (0, 0), (0, 2)), uuid='u1'),
+                dict(wire('P', (0, 2), (10, 2)), uuid='u2'),
+                dict(wire('P', (10, 2), (10, 0)), uuid='u3')]
+        loops = route_quality.loop_branches(objs, 'P')
+        self.assertEqual(len(loops), 1)
+        branches = loops[0]['branches']
+        self.assertEqual([sorted(b['uuids']) for b in branches], [['u1', 'u2', 'u3'], ['direct']])
+        self.assertAlmostEqual(branches[0]['length_mm'], 14.0)
+
     def test_ground_is_skipped(self):
         objs = [pad('GND', 'A', 0, 0), pad('GND', 'B', 10, 0),
                 wire('GND', (0, 0), (0, 10)), wire('GND', (0, 10), (10, 10)), wire('GND', (10, 10), (10, 0))]

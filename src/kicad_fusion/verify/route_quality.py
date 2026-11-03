@@ -108,7 +108,7 @@ def net_graph(objects, net):
         for a, z in zip(ordered, ordered[1:]):
             add(_key(row['w']['layer'], a), _key(row['w']['layer'], z), wire=True,
                 layer=row['w']['layer'], width=row['w']['width'], length=math.dist(a, z),
-                start=a, end=z)
+                start=a, end=z, uuid=row['w'].get('uuid'))
     for a, z in sorted(set(links)):
         add(a, z, wire=False, layer=None, width=None, length=0.0)
     return {'edges': edges, 'adj': adj, 'anchors': anchors, 'vias': via_nodes}
@@ -175,8 +175,11 @@ def _describe(model, net, nodes, steps):
             'detour_ratio': round(length / ref, 3) if ref > EPS else None,
             'layers': sorted({s['layer'] for s in segs}), 'via_count': len(set(nodes) & model['vias']),
             'corners': corners, 'references': refs,
+            # Pad labels at the path's two ends (None where it ends on a via or
+            # junction): a pad-to-pad section can be re-routed on its own.
+            'ends': [n[1] if n[0] == 'pad' else None for n in (nodes[0], nodes[-1])],
             'segments': [{'start': list(s['start']), 'end': list(s['end']), 'layer': s['layer'],
-                          'width_mm': s['width']} for s in segs]}
+                          'width_mm': s['width'], 'uuid': s.get('uuid')} for s in segs]}
 
 
 def _loops(model):
@@ -255,3 +258,79 @@ def _cli():
 
 if __name__ == '__main__':
     raise SystemExit(_cli())
+
+
+def loop_branches(objects, net):
+    """Each redundant loop of ``net`` as its removable branches.
+
+    A loop is the cycle a closing edge makes with the rest of the graph; it
+    is cut into branches between fixed nodes (pads, vias, junctions).  Every
+    branch lists its segment ``uuids`` and length -- deleting any single
+    branch of a cycle keeps the net connected by construction; which branch
+    to delete is the caller's (gated) choice.
+    """
+    from collections import deque
+    model = net_graph(objects, net)
+    edges, adj = model['edges'], model['adj']
+    parent, closing = {}, []
+
+    def find(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    for idx, e in enumerate(edges):
+        ra, rz = find(e['a']), find(e['z'])
+        if ra == rz:
+            closing.append(idx)
+        else:
+            parent[ra] = rz
+    loops = []
+    for c in closing:
+        start, goal = edges[c]['a'], edges[c]['z']
+        prev = {start: None}
+        queue = deque([start])
+        while queue and goal not in prev:
+            node = queue.popleft()
+            for idx in adj[node]:
+                if idx == c:
+                    continue
+                e = edges[idx]
+                other = e['z'] if e['a'] == node else e['a']
+                if other not in prev:
+                    prev[other] = (node, idx)
+                    queue.append(other)
+        if goal not in prev:
+            continue
+        cycle, node = [c], goal
+        while prev[node] is not None:
+            node, idx = prev[node]
+            cycle.append(idx)
+        cycle_nodes = {n for i in cycle for n in (edges[i]['a'], edges[i]['z'])}
+        def fixed(node):
+            return node[0] in ('pad', 'via') or len(adj[node]) > 2
+        # Walk the cycle into branches between fixed nodes.
+        branches, seen = [], set()
+        for i in cycle:
+            if i in seen:
+                continue
+            branch, frontier = [i], [edges[i]['a'], edges[i]['z']]
+            seen.add(i)
+            while frontier:
+                node = frontier.pop()
+                if fixed(node):
+                    continue
+                for j in adj[node]:
+                    if j in cycle and j not in seen:
+                        seen.add(j)
+                        branch.append(j)
+                        frontier.extend([edges[j]['a'], edges[j]['z']])
+            wires = [edges[j] for j in branch if edges[j]['wire']]
+            if wires:
+                branches.append({'uuids': [w['uuid'] for w in wires if w.get('uuid')],
+                                 'length_mm': round(sum(w['length'] for w in wires), 3),
+                                 'layer': wires[0]['layer']})
+        loops.append({'net': net, 'nodes': len(cycle_nodes), 'branches':
+                      sorted(branches, key=lambda b: -b['length_mm'])})
+    return loops

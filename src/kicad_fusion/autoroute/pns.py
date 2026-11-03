@@ -206,7 +206,8 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
                         # The stitched board is measured beside its own project
                         # and libraries, like every other candidate.
                         copy_electronics(trial_dir, stitched.parent)
-                        _code, stitch = contact_via.stitch(trial, trial_dir / 'stitch', stitched,
+                        # Undecorated: a candidate is not a verified checkpoint yet.
+                        _code, stitch = contact_via.stitch.__wrapped__(trial, trial_dir / 'stitch', stitched,
                                                            net=sorted(ground)[0])
                         entry['stitch'] = {'kept_vias': stitch['kept_vias'],
                                            'verdict': stitch['verdict']}
@@ -250,6 +251,154 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
     return (0 if not state['unconnected'] else 5), report
 
 
+@telemetry.routing_pass('autoroute.pns_shorten')
+def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DISTRO,
+            min_saving_mm=1.0):
+    """Re-route detoured two-pad nets shorter, vias allowed; keep only real gains.
+
+    For each notable detour (``verify.route_quality``) on a two-pad net,
+    worst first: rip that net, let KiCad's router try every request variant
+    (direct both ways, via escapes on snapped legal sites, through-hole ends
+    on either face), and rank the candidates by the net's new length.  The
+    shortest candidate that passes the gate is kept -- opens unchanged, no new
+    non-silk DRC object, no net with more clusters, no new redundant loop, and
+    at least ``min_saving_mm`` shorter.  The input is never written.
+    """
+    from ..review.playground import copy_electronics
+    from ..verify import copper, route_quality
+    from . import maze
+    board_path, work, out_board = Path(board_path), Path(work), Path(out_board)
+    rules = campaign.project_rules(board_path)
+    power = set(profile.get('power_nets') or [])
+    ground = set(profile.get('ground_nets') or ['GND'])
+    power_width = float(profile.get('power_width_mm') or rules['track_width'])
+    work.mkdir(parents=True, exist_ok=True)
+    current = work / 'input' / board_path.name
+    copy_electronics(board_path.parent, current.parent)
+    state, _drc = _measure(current)
+    quality = route_quality.analyze(copper.read_copper(current))
+    report = {'schema_version': 1, 'input': {'path': str(board_path),
+              'sha256': campaign.sha(board_path)}, 'baseline': state,
+              'quality_before': quality['totals'], 'nets': []}
+    targets = [d['net'] for d in quality['detours']]
+    targets = [n for n in dict.fromkeys(targets) if nets is None or n in nets]
+    maze_profiles = {name: maze.Profile(width_mm, rules['clearance'], rules['hole_clearance'],
+                                        rules['hole_to_hole'], rules['via_drill'],
+                                        rules['via_diameter'])
+                     for name, width_mm in (('Default', rules['track_width']),
+                                            ('Power', power_width))}
+    attempt_no = 0
+    for net in targets:
+        pads = [p for p in _board_pads(current) if p[1] == net]
+        entry = {'net': net, 'pads': [p[0] for p in pads], 'candidates': []}
+        if len(pads) != 2:
+            # A multi-pad net: rip all of it and let the gated link pass
+            # reconnect its pad pairs (this net first); keep the result only
+            # when the whole board passes the gate and the net got shorter.
+            before_len = route_quality.analyze(copper.read_copper(current))['per_net'][net]['length_mm']
+            entry['length_before_mm'] = before_len
+            tag = re.sub(r'[^A-Za-z0-9]+', '-', net).strip('-')
+            ripped = work / ('rip-' + tag) / board_path.name
+            copy_electronics(current.parent, ripped.parent)
+            boards._run_worker('delete-nets', current, ripped, json.dumps([net]))
+            _code, routed = close.__wrapped__(ripped, work / ('relink-' + tag),
+                                              work / ('relink-' + tag) / 'out' / board_path.name,
+                                              profile, distro=distro, priority=(net,))
+            if routed.get('output'):
+                trial = work / ('judged-' + tag) / board_path.name
+                copy_electronics(ripped.parent, trial.parent)
+                shutil.copyfile(routed['output']['path'], trial)
+                q = route_quality.analyze(copper.read_copper(trial))
+                length = q['per_net'].get(net, {}).get('length_mm', float('inf'))
+                after, _ = _measure(trial)
+                clusters = boards.clusters_differ(boards.net_clusters(current),
+                                                  boards.net_clusters(trial))
+                clauses = {'opens_not_increased': after['unconnected'] <= state['unconnected'],
+                           'non_silk_held': after['non_silk'] <= state['non_silk'],
+                           'no_net_opened': not clusters['opened'] and not clusters['only_before'],
+                           'shorter': length <= before_len - min_saving_mm,
+                           'no_new_loop': q['totals']['redundant_loops']
+                           <= quality['totals']['redundant_loops']}
+                entry['clauses'] = clauses
+                if all(clauses.values()):
+                    current, state = trial, after
+                    entry.update(accepted=True, length_after_mm=length, mode='relink')
+            entry.setdefault('accepted', False)
+            report['nets'].append(entry)
+            continue
+        before_len = route_quality.analyze(copper.read_copper(current))['per_net'][net]['length_mm']
+        entry['length_before_mm'] = before_len
+        tag = re.sub(r'[^A-Za-z0-9]+', '-', net).strip('-')
+        ripped = work / ('rip-' + tag) / board_path.name
+        copy_electronics(current.parent, ripped.parent)
+        boards._run_worker('delete-nets', current, ripped, json.dumps([net]))
+        (ra, _n, _x, _y, la), (rb, *_rest) = pads[0], pads[1]
+        layers_b = pads[1][4]
+        row = {'net': net, 'from': dict(zip(('reference', 'pad'), ra.rsplit('.', 1))),
+               'to': dict(zip(('reference', 'pad'), rb.rsplit('.', 1))),
+               'layers': [l for l in ('B.Cu', 'F.Cu') if _on(la, l) and _on(layers_b, l)]}
+        snap = _via_snapper(ripped, {'profiles': maze_profiles,
+                                     'class_of': {n: 'Power' for n in power}})
+        width = power_width if net in power else rules['track_width']
+        movable = sorted(n for n in _track_nets(ripped) if n not in ground and n != net)
+        found = []
+        for variant in _variants(row, _board_pads(ripped), snap=snap):
+            for mode in ('walkaround', 'shove'):
+                attempt_no += 1
+                trial_dir = work / ('try-%03d' % attempt_no)
+                copy_electronics(ripped.parent, trial_dir)
+                trial = trial_dir / ('candidate-' + board_path.name)
+                shutil.copyfile(ripped.with_suffix('.kicad_pro'), trial.with_suffix('.kicad_pro'))
+                request = trial_dir / 'request.json'
+                request.write_text(json.dumps(dict(
+                    variant, width_nm=int(round(width * 1e6)), movable_nets=movable, mode=mode,
+                    via_diameter_nm=int(round(rules['via_diameter'] * 1e6)),
+                    via_drill_nm=int(round(rules['via_drill'] * 1e6))), indent=2), encoding='utf-8')
+                code, _run = route(trial_dir / board_path.name, request, trial,
+                                   trial_dir / 'run.json', distro)
+                if code == 0:
+                    q = route_quality.analyze(copper.read_copper(trial))
+                    found.append((q['per_net'][net]['length_mm'], q['totals']['redundant_loops'],
+                                  str(trial), variant, mode))
+        found.sort(key=lambda c: c[0])
+        entry['candidates'] = [{'length_mm': c[0], 'mode': c[4],
+                                'transitions': len(c[3].get('transitions', []))} for c in found[:8]]
+        for length, loops, trial, variant, mode in found:
+            if length > before_len - min_saving_mm:
+                break                          # sorted: nothing shorter follows
+            if loops > quality['totals']['redundant_loops']:
+                continue
+            trial = Path(trial)
+            after, _ = _measure(trial)
+            clusters = boards.clusters_differ(boards.net_clusters(current),
+                                              boards.net_clusters(trial))
+            clauses = {'opens_not_increased': after['unconnected'] <= state['unconnected'],
+                       'non_silk_held': after['non_silk'] <= state['non_silk'],
+                       'no_net_opened': not clusters['opened'] and not clusters['only_before'],
+                       'shorter': True}
+            if all(clauses.values()):
+                nxt = work / ('accepted-' + tag)
+                copy_electronics(current.parent, nxt)
+                shutil.copyfile(trial, nxt / board_path.name)
+                current, state = nxt / board_path.name, after
+                entry.update(accepted=True, length_after_mm=length, mode=mode,
+                             vias_in_request=len(variant.get('transitions', [])))
+                break
+        entry.setdefault('accepted', False)
+        report['nets'].append(entry)
+    report['final'] = state
+    report['quality_after'] = route_quality.analyze(copper.read_copper(current))['totals']
+    report['kept_links'] = sum(1 for e in report['nets'] if e.get('accepted'))
+    if report['kept_links']:
+        out_board.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(current, out_board)
+        report['output'] = {'path': str(out_board), 'sha256': campaign.sha(out_board)}
+    report['verdict'] = 'improved' if report['kept_links'] else 'no_detour_shortened'
+    (work / 'shorten.json').write_text(json.dumps(report, indent=2, default=str) + '\n',
+                                       encoding='utf-8')
+    return 0, report
+
+
 @telemetry.routing_pass('autoroute.pns_ripup')
 def rip_and_route(board_path, work, out_board, profile, net, distro=DEFAULT_DISTRO,
                   band_mm=3.0, max_blockers=6):
@@ -289,8 +438,10 @@ def rip_and_route(board_path, work, out_board, profile, net, distro=DEFAULT_DIST
         ripped = trial_root / 'ripped' / board_path.name
         copy_electronics(start.parent, ripped.parent)
         deleted = boards._run_worker('delete-nets', start, ripped, json.dumps([blocker]))
-        _code, routed = close(ripped, trial_root / 'route', trial_root / 'out' / board_path.name,
-                              profile, distro=distro, priority=(net,))
+        # Undecorated: a ripped intermediate board is not a verified checkpoint.
+        _code, routed = close.__wrapped__(ripped, trial_root / 'route',
+                                          trial_root / 'out' / board_path.name,
+                                          profile, distro=distro, priority=(net,))
         attempt = {'blocker': blocker, 'inside_mm': inside_mm, 'deleted': deleted['deleted'],
                    'links': [(l['net'], l['accepted']) for l in routed['links']]}
         if routed.get('output'):

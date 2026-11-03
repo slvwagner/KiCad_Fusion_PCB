@@ -727,6 +727,44 @@ def build_parser():
                     help='a review playground: publish the pass output there when it writes a board')
     native.set_defaults(handler=_pns_links)
 
+    shortening = subcommands.add_parser(
+        'pns-shorten',
+        help='re-route detoured two-pad nets shorter with the native KiCad router (vias allowed); '
+             'keeps only gated, shorter results')
+    shortening.add_argument('board', type=Path, help='the routed .kicad_pcb (not modified)')
+    shortening.add_argument('--profile', type=Path, required=True, help='routing profile JSON')
+    shortening.add_argument('--work', type=Path, required=True, help='work directory')
+    shortening.add_argument('--out', type=Path, required=True,
+                            help='the shortened board, written only if a net got shorter')
+    shortening.add_argument('--net', action='append', help='limit to these nets (repeatable)')
+    shortening.add_argument('--distro', default='Ubuntu-24.04', help='the WSL distribution')
+    shortening.add_argument('--publish-root', type=Path,
+                    help='a review playground: publish the pass output there when it writes a board')
+    shortening.set_defaults(handler=_pns_shorten)
+
+    unlooping = subcommands.add_parser(
+        'remove-loops',
+        help='delete redundant same-net copper loops, one gated branch at a time')
+    unlooping.add_argument('board', type=Path, help='the routed .kicad_pcb (not modified)')
+    unlooping.add_argument('--work', type=Path, required=True, help='work directory')
+    unlooping.add_argument('--out', type=Path, required=True,
+                           help='the cleaned board, written only if a loop was removed')
+    unlooping.add_argument('--publish-root', type=Path,
+                    help='a review playground: publish the pass output there when it writes a board')
+    unlooping.set_defaults(handler=_remove_loops)
+
+    piping = subcommands.add_parser(
+        'route-board',
+        help='the whole gated routing chain in one command: general-router passes, '
+             'pour stitching, native links, rip-up, loop removal and detour shortening')
+    piping.add_argument('board', type=Path, help='the placed (or bare) .kicad_pcb (not modified)')
+    piping.add_argument('--profile', type=Path, required=True, help='routing profile JSON')
+    piping.add_argument('--work', type=Path, required=True, help='work directory for all steps')
+    piping.add_argument('--publish-root', type=Path,
+                        help='a review playground: republish after every accepted step')
+    piping.add_argument('--distro', default='Ubuntu-24.04', help='the WSL distribution')
+    piping.set_defaults(handler=_route_board)
+
     ripping = subcommands.add_parser(
         'pns-ripup',
         help='close one stubborn link by ripping one blocking net and re-routing it '
@@ -895,6 +933,49 @@ def _pns_links(args):
               [(t['layer'], t['mode'], t['exit'], t.get('failure')) for t in link['tries']])
     _publish_pass(args, report)
     return code
+
+
+def _pns_shorten(args):
+    from .autoroute import AutorouteError, campaign, pns
+    try:
+        code, report = pns.shorten(args.board, args.work, args.out,
+                                   campaign.load_profile(args.profile), nets=args.net,
+                                   distro=args.distro)
+    except (AutorouteError, OSError, ValueError, KeyError) as error:
+        print(json.dumps({'error': str(error)}), file=sys.stderr)
+        return EXIT_TOOLING
+    print(json.dumps({key: report.get(key) for key in
+                      ('verdict', 'quality_before', 'quality_after', 'final', 'output')}, indent=2))
+    for net in report['nets']:
+        print(net['net'], 'shortened %.1f -> %.1f mm' % (net['length_before_mm'], net['length_after_mm'])
+              if net.get('accepted') else 'kept (%s)' % net.get('skipped', 'no shorter gated route'))
+    _publish_pass(args, report)
+    return code
+
+
+def _remove_loops(args):
+    from .autoroute import AutorouteError, loops
+    try:
+        code, report = loops.remove(args.board, args.work, args.out)
+    except (AutorouteError, OSError, ValueError, KeyError) as error:
+        print(json.dumps({'error': str(error)}), file=sys.stderr)
+        return EXIT_TOOLING
+    print(json.dumps({key: report.get(key) for key in
+                      ('verdict', 'loops_before', 'loops_after', 'final', 'output')}, indent=2))
+    _publish_pass(args, report)
+    return code
+
+
+def _route_board(args):
+    from .autoroute import AutorouteError, campaign, pipeline
+    try:
+        summary = pipeline.run(args.board, args.work, campaign.load_profile(args.profile),
+                               publish_root=args.publish_root, distro=args.distro)
+    except (AutorouteError, OSError, ValueError, KeyError) as error:
+        print(json.dumps({'error': str(error)}), file=sys.stderr)
+        return EXIT_TOOLING
+    print(json.dumps({'opens': summary['opens'], 'output': summary['output']}, indent=2))
+    return EXIT_OK if summary['opens'] == 0 else EXIT_FINDINGS
 
 
 def _pns_ripup(args):
