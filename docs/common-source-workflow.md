@@ -134,3 +134,34 @@ This scoped path does not replace the full common-workflow producer recipe. It
 preserves native source models and reports their mechanical cache as requiring
 synchronization. Computed pour caches are removed for native refill. Fusion
 application acceptance and manufacturing qualification remain separate checks.
+
+## F8 export preparation
+
+`python -m kicad_fusion.review.f8_project --package BASELINE.zip --native CURRENT.f3z
+--output NEW_DIRECTORY --observed-project IMMUTABLE_SAVED_PROJECT --review-root ROOT`
+(one command line) prepares and publishes an isolated corrected projection.
+
+Only SMD support lands absent from the native device mapping, native contactrefs,
+and exported schematic pins, and carrying no PCB net, become unnumbered. Both board
+and per-reference local footprint templates change together. `pad-projection.json`
+retains native names and exact pad UUIDs inside the portable archive. Existing
+mappings survive repeated preparation and are revalidated; electrical pads cannot
+be erased through this path. Native Fusion data remains unchanged.
+
+Fresh native netlists supply sheet and pin metadata. Single-unit pin ordering can
+be retained from native-observed F8 output only when schematic/library file hashes,
+component paths and complete pin sets match. No arbitrary sort order is presented
+as KiCad's native order. Multi-unit metadata needs the qualified unit adapter and
+is refused by this scoped preparer.
+
+Publication checks complete board equivalence after removing only declared metadata
+and reversible support-pad aliases, then runs fresh native DRC/ERC and schematic
+parity. It requires zero opens/parity issues and unchanged DRC finding-class counts.
+Geometric review/3D assets are reused only with the explicit equivalence proof.
+A changed evidence fingerprint gets a new review identity; previous user workspaces
+and reports remain unchanged. An actual native GUI F8-and-save retest is still
+required before `native_f8_verified` may become true.
+
+Saved-project comparison now compensates absolute-coordinate zones nested under
+footprints when the entire outline proves a global translation. Footprint-local
+pads/text are not shifted; an independent zone or pad edit remains a finding.

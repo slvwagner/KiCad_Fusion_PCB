@@ -58,7 +58,7 @@ def build(root, project_dir, *, out_zip, doc_path, models_dir=None, source_id=''
     copies = {}
     for path in sorted(project_dir.rglob('*')):
         if path.is_file() and (path.suffix.lower() in PROJECT_SUFFIXES
-                               or path.name in PROJECT_TABLES):
+                               or path.name in PROJECT_TABLES or path.name == 'pad-projection.json'):
             copies[path.relative_to(project_dir).as_posix()] = path
     if not any(name.endswith('.kicad_pcb') for name in copies) \
             or not any(name.endswith('.kicad_sch') for name in copies):

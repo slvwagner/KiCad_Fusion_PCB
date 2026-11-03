@@ -71,13 +71,25 @@ def build(source,board,policy,output):
                 fusion_application_acceptance='not_verified',manufacturing_approved=False)
 
 
-def verify_pad_projection(before,after):
+def verify_pad_projection(before,after,projection=None):
+    aliases={(r['reference'],r['native_pad']) for r in (projection or {}).get('pads',[])}
     def pads(text):
-        board=semantic_board(text)
-        return {props(x['node']).get('Reference'):Counter(encoded(canonical(['pad',*p[1:4],*[c for c in p[4:] if isinstance(c,list) and c[0] in {'at','size','drill','layers','net','roundrect_rratio'}]])) for p in children(x['node'],'pad')) for x in board['items'].values() if x['node'][0]=='footprint'}
+        board=semantic_board(text);out={}
+        for item in board['items'].values():
+            fp=item['node']
+            if fp[0]!='footprint':continue
+            ref=props(fp).get('Reference');rows=[]
+            for p in children(fp,'pad'):
+                p=copy.deepcopy(p)
+                if (ref,atom(p[1])) in aliases:
+                    if child(p,'net'):raise ValueError('Pad projection cannot erase an electrical net')
+                    p[1]='""'
+                rows.append(encoded(canonical(['pad',*p[1:4],*[c for c in p[4:] if isinstance(c,list) and c[0] in {'at','size','drill','layers','net','roundrect_rratio'}]])))
+            out[ref]=Counter(rows)
+        return out
     left,right=pads(before),pads(after)
     if left!=right:raise ValueError('Forward conversion differs in component pads, sizes, holes, layers or net membership')
-    return dict(passed=True,components=len(left),pads=sum(sum(p.values()) for p in left.values()))
+    return dict(passed=True,components=len(left),pads=sum(sum(p.values()) for p in left.values()),declared_support_pad_aliases=len(aliases))
 
 
 def publish_review_bundle(root,output,report_path):
@@ -99,7 +111,8 @@ def publish_review_bundle(root,output,report_path):
     forward=directory/'verification/current.kicad_pcb'
     import_report=import_board(native,forward)
     proof=verify_copper_projection(reviewed.read_text(encoding='utf-8-sig'),forward.read_text(encoding='utf-8-sig'),docs['brd'],report['policy'])
-    proof['pad_geometry']=verify_pad_projection(reviewed.read_text(encoding='utf-8-sig'),forward.read_text(encoding='utf-8-sig'))
+    projection=json.loads(delivery.require_record(root,cfg['inputs']['pad_projection']).read_bytes()) if 'pad_projection' in cfg['inputs'] else None
+    proof['pad_geometry']=verify_pad_projection(reviewed.read_text(encoding='utf-8-sig'),forward.read_text(encoding='utf-8-sig'),projection)
     proof.update(reviewed_board_sha256=delivery.sha(reviewed),bundle_sha256=delivery.sha(output),forward_board_sha256=delivery.sha(forward),schematic_canonical_match=True)
     proof_path=directory/'verified-routing.json';proof_path.write_text(json.dumps(proof,indent=2)+'\n')
     # Keep every saved KiCad byte; only the ancestry manifest is enriched.

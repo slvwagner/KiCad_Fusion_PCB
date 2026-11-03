@@ -137,6 +137,9 @@ def unshift_board(board,delta):
         if item[0]=='footprint':
             at=child(item,'at')
             if at:point(at)
+            # Footprint rule-area polygons are serialized in board coordinates.
+            # Pads/text remain footprint-local and must not be shifted here.
+            for zone in children(item,'zone'):nested(zone)
         else:nested(item)
     # Parse-free equivalent of semantic_board, retaining raw nodes for adapters.
     result=copy.deepcopy(board);result['tree']=tree
