@@ -262,6 +262,7 @@ def build_preparation(root, context_path, policy, payload, publish=False, runner
                                    'schematic_sha256': context['inputs']['schematic']['sha256']})
         work_update.validate_findings(update, findings_review or {'findings': []})
         data['work_update'] = update
+    data['checklist_context'] = review_context
     page_mod.write(root, prep, data, alias_names=alias_names)
     layout = policy.get('page', {}).get('layout', 'combined')
     if layout != 'combined' and 'board-review.html' not in alias_names:

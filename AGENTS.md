@@ -142,3 +142,12 @@ not stage files you were not asked to include.
 This rule belongs *here* rather than in a skill: `AGENTS.md` is read first and skills
 are loaded on demand, so a rule kept only in a skill is one an agent may never see. That
 is exactly how the commit rule came to be broken.
+
+## Reference review feature preservation
+
+The selected reference review is a behavioral contract, not only a visual theme.
+Preserve usable controls in their expected panels and port UI, backend, data and
+tests together. Do not drop, relocate away, or simplify features without discussing
+the change with the user. Keep unimplemented and unverified capabilities explicit
+in the parity ledger; a matching button count does not establish parity. Fixture
+boards contain data, while reusable behavior belongs in this shared library.

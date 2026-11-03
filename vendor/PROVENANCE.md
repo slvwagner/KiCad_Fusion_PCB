@@ -838,3 +838,18 @@ Merged the missing 2D/3D/KiCad switch from `wagniusMotion/hardware/tools/board3d
 coverage reporting is retained; native panel visibility and pressed states now
 follow the selected mode. Selecting KiCad mode never launches an application;
 opening remains a separate package-bound user action.
+
+## Durable checklist and review activity, 2026-11-03
+
+Merged the reference checklist store, three-way draft/conflict synchronization
+and activity reader into the shared server. The checklist schema comes from
+the shared renderer, not a named product. Publication-specific helper/CLI paths
+are omitted from this first shared module; activity GET is read-only and reports
+the latest 200 events with the full total. Task, checklist and native-launch
+events share the explicit task-store database.
+
+| Source | SHA256 | Destination |
+| --- | --- | --- |
+| `wagniusMotion/hardware/tools/review_checklist.py` | `48e9c6dd212b5251542c43c69fde20e5f882a40e72f60456935e5684c3a0e02e` | `review/checklist.py` |
+| `wagniusMotion/hardware/tools/review_checklist_sync.js` | `d89b869bd5c9d116fc353f81b32850e05d366c8976ede0ab6531204d42eb0322` | `review/assets/review_checklist_sync.js` |
+| `wagniusMotion/hardware/tools/review_activity.py` | `85d3e6d5a46a9aed4fdca500ca9c1ea61439a37127dc7280658df68c5b0ec400` | `review/activity.py` |

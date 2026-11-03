@@ -66,6 +66,7 @@ class ReviewFiles:
     def __init__(self, root, page, service='review-server', stale_prefixes=('releases/preparations/',)):
         self.root = Path(root).resolve()
         self.kicad = None
+        self.checklist = None
         self.stale_prefixes = tuple(stale_prefixes)
         self.page = Path(page).resolve()
         self.page.relative_to(self.root)
@@ -89,6 +90,9 @@ class ReviewFiles:
             if path.suffix.lower() not in ('.html', '.htm'):
                 continue
             text = data.decode('utf-8')
+            checklist_match = re.search(r'window\.REVIEW_CHECKLIST_CONFIG\s*=\s*(\{.*?\});', text, re.S)
+            if checklist_match and path == self.page:
+                self.checklist = json.loads(checklist_match.group(1))
             # The findings report is embedded per page contract. A mismatch
             # here silenced the whole task API: the former pattern pinned the
             # exact bytes '<script>const FINDING_REVIEW=..;' while the page
@@ -236,6 +240,8 @@ def make_server(files, port=8770, task_store=None):
     if task_store is None:
         raise ValueError('An explicit TaskStore path is required; a shared queue is never implicit')
     store = task_store
+    from .checklist import ChecklistStore
+    checklist_store = ChecklistStore(store.path)
     provider = files
     initial = provider.snapshot() if hasattr(provider, 'snapshot') else provider
     for report in initial.reviews.values():
@@ -316,6 +322,13 @@ def make_server(files, port=8770, task_store=None):
             if key == 'api/model-rotations':
                 return self.get_model_rotations(
                     files, parse_qs(request.query).get('model', [''])[0])
+            if key == 'api/review-checklist':
+                if not files.checklist:
+                    return self.reply(404, b'No bound checklist')
+                return self.reply(200, json.dumps(dict(checklist_store.get(files.checklist), descriptor=files.checklist, csrf_token=token)).encode(), 'application/json')
+            if key == 'api/review-activity':
+                from .activity import read
+                return self.reply(200, json.dumps(read(store.path, list(files.reviews.values()), mode='history', limit=200)).encode(), 'application/json')
             if key == 'api/kicad':
                 # snapshot-fresh: a pointer move re-parses the page and its
                 # package binding; a frozen start-time binding would 404 a
@@ -508,6 +521,7 @@ def make_server(files, port=8770, task_store=None):
             row_id = data['scope'] + ':' + data['item']
             hit = next((r for r in rows if r.get('scope') == data['scope']
                         and r.get('item') == data['item']), None)
+            previous = dict(hit) if hit else None
             revision = (hit or {}).get('revision', 0)
             if data['expected_revision'] != revision:
                 return self.reply(409, json.dumps(
@@ -539,6 +553,8 @@ def make_server(files, port=8770, task_store=None):
                 log.write(json.dumps({'received_at': received_at, 'row_id': row_id,
                                       'revision': updated['revision'], 'angle': updated['angle'],
                                       'pivot': updated['pivot']}) + '\n')
+            checklist_store.action(files.checklist or {}, 'model_rotation',
+                                   {'before': previous, 'after': updated, 'model_sha256': data['model_sha256']})
             return self.reply(200, json.dumps(
                 self._model_rotations_payload(files, data['model_sha256'])).encode(),
                 'application/json')
@@ -611,7 +627,7 @@ def make_server(files, port=8770, task_store=None):
             if operation == '/api/model-rotations':
                 return self.post_model_rotations()
             if operation not in ('/api/tasks/assign', '/api/tasks/disposition',
-                                 '/api/tasks/instructions', '/api/kicad/open'):
+                                 '/api/tasks/instructions', '/api/kicad/open', '/api/review-checklist'):
                 return self.reply(404, b'Unknown operation')
             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                 return self.reply(415, b'JSON required')
@@ -621,6 +637,11 @@ def make_server(files, port=8770, task_store=None):
                 if not 0 < size <= 65536:
                     raise ValueError('Invalid request size')
                 data = json.loads(self.rfile.read(size))
+                if operation == '/api/review-checklist':
+                    if not files.checklist:
+                        raise ValueError('No bound checklist')
+                    result = checklist_store.save(files.checklist, data, current=lambda: self.current().checklist)
+                    return self.reply(200, json.dumps(result).encode(), 'application/json')
                 if operation == '/api/kicad/open':
                     pkg = files.kicad
                     if not pkg or not isinstance(data, dict) \
@@ -628,7 +649,7 @@ def make_server(files, port=8770, task_store=None):
                             or data['archive_sha256'] != pkg['archive']['sha256']:
                         raise ValueError('Stale or invalid KiCad launch request; reload the review')
                     from . import kicad_review
-                    result = kicad_review.open_project(files.root, pkg)
+                    result = checklist_store.run_action(files.checklist or {}, 'open_project', data, lambda: kicad_review.open_project(files.root, pkg))
                     return self.reply(200, json.dumps(result).encode(), 'application/json')
                 if not isinstance(data, dict) or not isinstance(data.get('review_id'), str) \
                         or data['review_id'] not in files.reviews:

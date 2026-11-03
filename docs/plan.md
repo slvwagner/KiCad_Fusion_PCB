@@ -359,3 +359,18 @@ Remaining reference gaps include native workspace/readback/prepare/apply web
 controls, server-backed checklist/activity synchronization, and complete report
 producer integration. Do not equate matching visible buttons with behavioral
 parity. Native apply requires backend identity/proof/backup contracts first.
+
+### Reference launch control and durable communication
+
+The native project launch control stays inside the KiCad panel; a header
+shortcut forwards to that same action. Both controls are covered by an exact
+package-hash browser check with desktop launch intercepted. The checklist
+and reviewer notes now synchronize to the explicit SQLite task store with
+optimistic revisions, disjoint-edit merging and visible conflict resolution.
+Activity includes task decisions, checklist edits, native launch attempts and
+new model adjustments. Existing history is never synthesized. The current
+activity endpoint returns the latest 200 events and total count. Publication
+watermark/receipt integration remains separate work.
+
+Run `node tests/browser/test_checklist_sync.mjs <isolated-url>` for reload,
+merge, conflict and history coverage; test values are restored.

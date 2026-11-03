@@ -529,6 +529,9 @@ def write(root, prep, data, alias_names=()):
             raise ValueError('Work-update evidence section contract changed')
         page = page.replace(anchor, section + anchor, 1)
         page = page.replace('href="#work-update"', 'href="#work-outcomes"')
+    if data.get('checklist_context'):
+        from .checklist import attach as attach_checklist
+        page = attach_checklist(page, {'context': data['checklist_context']})
     out = prep / 'review.html'
     out.write_text(page, encoding='utf-8')
     for alias in alias_names:
