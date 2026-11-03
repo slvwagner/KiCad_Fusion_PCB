@@ -830,3 +830,11 @@ ledger owns timing without that project-specific stop policy.
 | --- | --- | --- |
 | `wagniusMotion/hardware/tools/review_work_update.py` | `6c77d17787a0b6df2bd0251f44ed92ae214c71f1f9dcb1ef2a61e4191c4708b2` | `review/work_update.py` |
 | `wagniusMotion/hardware/tools/component_decisions.py` | `93c2f1bbb7e219852edc939e7bfa4084d2d948d621146a379b4e2c29951abe77` | `review/component_decisions.py` |
+
+## Native-project view parity, 2026-11-03
+
+Merged the missing 2D/3D/KiCad switch from `wagniusMotion/hardware/tools/board3d_controls.js`
+(SHA256 `d4bf15038789e244a818cef27095d8c7b5f7c43bcd48555c3cd3c95ecd86f232`). The shared
+coverage reporting is retained; native panel visibility and pressed states now
+follow the selected mode. Selecting KiCad mode never launches an application;
+opening remains a separate package-bound user action.

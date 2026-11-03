@@ -96,6 +96,15 @@ try {
 
   await evaluate(`window.boardView.set('2d')`);assert.equal(await evaluate(`window.boardView.mode()`),'2d');
   await evaluate(`window.boardView.set('3d')`);assert.equal(await evaluate(`window.boardView.mode()`),'3d');
+  assert.ok(await evaluate(`Boolean(document.getElementById('board-view-kicad'))`),'KiCad view mode missing');
+  await evaluate(`window.__automaticNativeLaunches=0;const previous=window.fetch;window.fetch=(input,...args)=>{if(String(input).endsWith('/api/kicad/open'))window.__automaticNativeLaunches++;return previous(input,...args);};document.getElementById('board-view-kicad').click()`);
+  assert.equal(await evaluate('window.boardView.mode()'),'kicad');
+  assert.ok(await evaluate(`!document.getElementById('kicad-review-panel').hidden&&document.getElementById('views3d-live').hidden&&document.querySelector('#board-column .stage').hidden`),'KiCad panel visibility');
+  assert.equal(await evaluate(`document.getElementById('board-view-kicad').getAttribute('aria-pressed')`),'true');
+  await evaluate(`window.boardView.set('invalid-mode')`);assert.equal(await evaluate('window.boardView.mode()'),'kicad');
+  await evaluate(`document.getElementById('board-view-2d').click()`);assert.equal(await evaluate('window.boardView.mode()'),'2d');
+  assert.ok(await evaluate(`document.getElementById('kicad-review-panel').hidden&&!document.querySelector('#board-column .stage').hidden`));
+  assert.equal(await evaluate('window.__automaticNativeLaunches'),0,'Mode switching must not launch native applications');
   const downloads=path.resolve(folder,'downloads-'+Date.now());fs.mkdirSync(downloads,{recursive:true});
   await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
   const files=await evaluate(`Array.from(document.querySelectorAll('a[download][data-sha256]'),a=>({href:a.href,sha256:a.dataset.sha256,name:a.textContent.trim()}))`);

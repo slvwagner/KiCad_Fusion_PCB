@@ -1,12 +1,13 @@
 /* Adopted from the sibling review implementation (board3d_controls.js),
-   verbatim; it builds the 2D/3D mode bar, the mode switch, the retry/status
+   with merged native-project mode; it builds the 2D/3D/KiCad mode bar, the mode switch, the retry/status
    chips, the 3D x-ray controls and the sidebar 3D visibility lists, and
    drives this build's viewer through the same window.board3D contract.
    Source and deltas are recorded in vendor/PROVENANCE.md. */
 /* Current-board 3D view and source-bound model review, sharing the existing review selection. */
 (()=>{
  const column=$('board-column'),stage=column.querySelector('.stage');
- const mode=document.createElement('div');mode.id='board-view-mode';mode.setAttribute('role','group');mode.setAttribute('aria-label','Board view');mode.innerHTML='<button id="board-view-2d" type="button" aria-pressed="true">2D</button> <button id="board-view-3d" type="button" aria-pressed="false">3D</button>';stage.before(mode);
+ const mode=document.createElement('div');mode.id='board-view-mode';mode.setAttribute('role','group');mode.setAttribute('aria-label','Board view');mode.innerHTML='<button id="board-view-2d" type="button" aria-pressed="true">2D</button> <button id="board-view-3d" type="button" aria-pressed="false">3D</button>';stage.before(mode);if(window.KICAD_REVIEW){const b=document.createElement('button');b.id='board-view-kicad';b.type='button';b.textContent='KiCad';b.setAttribute('aria-pressed','false');mode.append(b);}
+ const nativePanel=$('kicad-review-panel');if(nativePanel){mode.after(nativePanel);nativePanel.hidden=true;}
  const host=$('views3d-live');mode.after(host);host.hidden=true;const cameraButtons=$('views3d-live-buttons');mode.append(cameraButtons);cameraButtons.hidden=true;let viewMode='2d',started=false,lastVisibleSelection=null,switchRequest=0;
  const dataStatus=document.createElement('span');dataStatus.id='board3d-data-status';dataStatus.setAttribute('role','status');dataStatus.style.fontSize='12px';dataStatus.textContent='3D data queued';mode.append(dataStatus);
  const retry=document.createElement('button');retry.id='board3d-data-retry';retry.type='button';retry.textContent='Retry 3D load';retry.hidden=true;mode.append(retry);
@@ -27,7 +28,8 @@
  const refs=()=>selected?[selected]:chosenFinding?[...new Set([...selectedFindings].flatMap(id=>{const f=findingById.get(id);return f.kind==='routing_detour'?detourReferences(f):(f.references||[])}))]:[];
  const sync=(focus=false)=>{if(window.board3D?.ready){const current=refs();window.board3D.select(current,focus&&viewMode==='3d',side);if(viewMode==='3d')lastVisibleSelection=JSON.stringify(current)}};
  function switchMode(next){
-  if(next===viewMode)return;const request=++switchRequest;viewMode=next;cameraButtons.hidden=next!=='3d';stage.hidden=next==='3d';host.hidden=next!=='3d';$('board-view-2d').setAttribute('aria-pressed',String(next==='2d'));$('board-view-3d').setAttribute('aria-pressed',String(next==='3d'));
+  if(!['2d','3d',...(nativePanel?['kicad']:[])].includes(next))return;if(next===viewMode)return;const request=++switchRequest;viewMode=next;cameraButtons.hidden=next!=='3d';stage.hidden=next!=='2d';host.hidden=next!=='3d';$('board-view-2d').setAttribute('aria-pressed',String(next==='2d'));$('board-view-3d').setAttribute('aria-pressed',String(next==='3d'));
+  if(nativePanel){nativePanel.hidden=next!=='kicad';$('board-view-kicad').setAttribute('aria-pressed',String(next==='kicad'));displayToggle.hidden=next==='kicad';dataStatus.hidden=next==='kicad';}
   const is3D=next==='3d';$('layer-card').hidden=is3D;$('pour-card').hidden=is3D;threePanel.hidden=!is3D;heading.textContent=displayToggle.textContent=is3D?'Layers & components':'Layers & pours';
   if(is3D){if(!started){
    dataStatus.textContent='Opening 3D…';const canvas=$('views3d-canvas');canvas.style.height='70vh';canvas.style.background='#0b1117';let hint=$('board3d-starting');if(!hint){hint=document.createElement('p');hint.id='board3d-starting';hint.setAttribute('role','status');hint.textContent='Preparing 3D view…';canvas.append(hint);}
@@ -36,7 +38,7 @@
   }else sync(false)}else {if(!started){$('board3d-starting')?.remove();dataStatus.textContent=board3DModel.state().phase==='downloaded'?'3D data ready':'3D data loading…';}updateView();}
   window.dispatchEvent(new Event('resize'));window.dispatchEvent(new Event('board-view-mode-changed'));
  }
- $('board-view-2d').onclick=()=>switchMode('2d');$('board-view-3d').onclick=()=>switchMode('3d');
+ $('board-view-2d').onclick=()=>switchMode('2d');$('board-view-3d').onclick=()=>switchMode('3d');if(nativePanel)$('board-view-kicad').onclick=()=>switchMode('kicad');
  window.addEventListener('board3d-ready',()=>{
   xrayButton.disabled=false;threePanel.replaceChildren();const note=document.createElement('p');note.className='display-selection-help';note.textContent='3D contains board surfaces, holes, pads, fiducials, silkscreen and component models. X-ray makes these surfaces transparent; tracks and copper pours are available in 2D.';threePanel.append(note);
   // The rendered-coverage law, stated in numbers: a board whose parts did

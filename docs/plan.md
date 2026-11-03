@@ -348,3 +348,14 @@ The complete browser check now clicks navigation, checks heading visibility and
 intercepts the launch POST to verify its archive hash without opening a desktop
 window. Native package/extraction/launch behavior remains covered by injected
 launcher tests. All sticky navigation anchors must resolve.
+
+### Reference review parity audit
+
+The view switch includes 2D, 3D and native-project modes when a verified package
+is bound. Mode selection is separate from native launch. The reusable read-only
+audit script is `tests/browser/audit_review_features.mjs <active-url> <output.json>`.
+It records controls, downloads and resolved page identity; inactive links fail.
+Remaining reference gaps include native workspace/readback/prepare/apply web
+controls, server-backed checklist/activity synchronization, and complete report
+producer integration. Do not equate matching visible buttons with behavioral
+parity. Native apply requires backend identity/proof/backup contracts first.
