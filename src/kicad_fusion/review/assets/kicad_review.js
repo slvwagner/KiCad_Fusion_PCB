@@ -4,14 +4,20 @@
 'use strict';
 (() => {
   if (!window.KICAD_REVIEW) return;
-  // One authoritative launch control; keep its identity and handlers when
-  // placing it in the sticky header after the package panel is parsed.
+  // Keep the reference panel's launch button in place. The sticky shortcut
+  // forwards to that same guarded action; it is not another launch path.
   const launchButton = document.getElementById('kicad-open');
   const header = document.getElementById('review-header');
   if (header && launchButton) {
-    launchButton.title = 'Open the exact project package bound to this review in an editable workspace';
-    launchButton.setAttribute('aria-describedby', 'kicad-status');
-    header.insertBefore(launchButton, document.getElementById('review-navigation'));
+    const shortcut = document.createElement('button');
+    shortcut.id = 'kicad-open-header'; shortcut.type = 'button';
+    shortcut.textContent = 'Open KiCad project'; shortcut.disabled = true;
+    shortcut.setAttribute('aria-describedby', 'kicad-status');
+    shortcut.onclick = () => { window.boardView?.set('kicad'); launchButton.click(); };
+    header.insertBefore(shortcut, document.getElementById('review-navigation'));
+    const sync = () => shortcut.disabled = launchButton.disabled;
+    new MutationObserver(sync).observe(launchButton, {attributes: true, attributeFilter: ['disabled']});
+    sync();
   }
   let token = null, busy = false;
   const status = () => document.getElementById('kicad-status');
@@ -28,7 +34,7 @@
       throw Error('This KiCad package has been superseded; reload the review.');
     token = data.csrf_token;
     const button = document.getElementById('kicad-open');
-    button.disabled = !data.available;
+    button.disabled = busy || !data.available;
     if (!data.available) {
       status().textContent = 'KiCad 10 was not found. Download and extract the complete project ZIP.';
       return;
