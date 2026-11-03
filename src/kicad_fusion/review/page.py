@@ -15,6 +15,7 @@ MODEL_MARKER = '/*__MODEL_LINE__*/'
 GUARD_MARKER = '/*__GUARD_LINE__*/'
 DOWNLOADS_MARKER = '/*__DOWNLOADS_LINE__*/'
 VIEWS3D_MARKER = '/*__VIEWS3D_LINE__*/'
+KICAD_MARKER = '/*__KICAD_LINE__*/'
 BOARD_CSS_MARKER = '/*__BOARD_CSS_LINE__*/'
 BOARD_BLOBS_MARKER = '/*__BOARD_BLOBS_LINE__*/'
 BOARD_ASSETS_MARKER = '/*__BOARD_ASSETS_LINE__*/'
@@ -477,9 +478,10 @@ def _kicad_review_panel(doc):
 def write(root, prep, data, alias_names=()):
     template = _load('release_review.html')
     for marker in (MODEL_MARKER, GUARD_MARKER, DOWNLOADS_MARKER, VIEWS3D_MARKER,
-                   BOARD_CSS_MARKER, BOARD_BLOBS_MARKER, BOARD_ASSETS_MARKER,
-                   PREP_MARKER, RELEASE_CSS_MARKER, RELEASE_CHECKLIST_MARKER,
-                   REVIEW_HEADER_MARKER, COMPONENT_MARKER):
+                   KICAD_MARKER, BOARD_CSS_MARKER, BOARD_BLOBS_MARKER,
+                   BOARD_ASSETS_MARKER, PREP_MARKER, RELEASE_CSS_MARKER,
+                   RELEASE_CHECKLIST_MARKER, REVIEW_HEADER_MARKER,
+                   COMPONENT_MARKER):
         if template.count(marker) != 1:
             raise ValueError('Review template lost or duplicated a whole-line marker: ' + marker)
     blob = json.dumps(data, separators=(',', ':'), ensure_ascii=False).replace('</', '<\\/')
@@ -516,7 +518,8 @@ def write(root, prep, data, alias_names=()):
             .replace(BOARD_BLOBS_MARKER, blobs_lines)
             .replace(BOARD_ASSETS_MARKER, assets_lines)
             .replace(DOWNLOADS_MARKER, _downloads_html(data['downloads']))
-            .replace(VIEWS3D_MARKER, kicad_html + _views3d_html(data.get('views3d') or {}, data.get('board')))
+            .replace(KICAD_MARKER, kicad_html)
+            .replace(VIEWS3D_MARKER, _views3d_html(data.get('views3d') or {}, data.get('board')))
             .replace(PREP_MARKER, prep_lines)
             .replace(COMPONENT_MARKER, component_html)
             .replace(RELEASE_CSS_MARKER, _load('release_section.css')
@@ -525,7 +528,8 @@ def write(root, prep, data, alias_names=()):
             .replace(REVIEW_HEADER_MARKER, _load('review_header.js')))
     for marker in (MODEL_MARKER, BOARD_CSS_MARKER, BOARD_BLOBS_MARKER,
                    BOARD_ASSETS_MARKER, DOWNLOADS_MARKER, VIEWS3D_MARKER,
-                   PREP_MARKER, RELEASE_CSS_MARKER, RELEASE_CHECKLIST_MARKER, REVIEW_HEADER_MARKER,
+                   KICAD_MARKER, PREP_MARKER, RELEASE_CSS_MARKER,
+                   RELEASE_CHECKLIST_MARKER, REVIEW_HEADER_MARKER,
                    COMPONENT_MARKER):
         if page.count(marker):
             raise ValueError('A template marker survived substitution: ' + marker)

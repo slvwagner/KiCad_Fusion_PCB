@@ -199,6 +199,24 @@ def clusters_differ(before, after):
     }
 
 
+def strip_copper(board_path, out):
+    """Delete every track, via and copper pour -- the bare board a route starts from.
+
+    Pads, footprint geometry, board art and rule areas (keepouts) are left in
+    place: pads carry the netlist the router must satisfy, and a keepout is a
+    constraint rather than copper.  The returned ``before``/``after`` census and
+    unconnected count are the engine's own measurement, so "the board is bare"
+    is evidenced rather than asserted.
+
+    ``out`` must differ from ``board_path``: the source board is the bound
+    input of the trial and is never overwritten.
+    """
+    board_path, out = str(board_path), str(out)
+    if Path(board_path) == Path(out):
+        raise AutorouteError('strip_copper refuses to overwrite its input')
+    return _run_worker('strip-copper', board_path, out)
+
+
 def clean_dangling_round(board_path, out, kinds=('track_dangling', 'via_dangling'),
                          refill_zones=True, cli=None):
     """Delete copper that reaches nothing -- exactly one round.

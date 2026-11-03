@@ -63,6 +63,22 @@ class PageTests(unittest.TestCase):
         self.assertEqual(rows[0]['href'], '../../deliveries/x/board.json')
         self.assertEqual(rows[0]['name'], 'board.json')
 
+    def test_kicad_panel_precedes_the_controls_that_read_it(self):
+        # The board controls build the KiCad mode button only when
+        # window.KICAD_REVIEW already exists.  The panel and its data are
+        # therefore inserted before the controls module, never after it.
+        data = dict(DATA, board={},
+                    views3d={'views': [], 'model': {'href': '../../models/board.glb',
+                                                    'sha256': 'b' * 64,
+                                                    'name': 'board.glb', 'note': 'test'}},
+                    kicad_review={'archive': {'path': 'pkg.zip', 'sha256': 'a' * 64},
+                                  'project': 'x.kicad_pro'})
+        text = page_mod.write(self.root, self.prep, data).read_text()
+        controls = text.index("const column=$('board-column')")
+        self.assertLess(text.index('id="kicad-review-panel"'), controls)
+        self.assertLess(text.index('window.KICAD_REVIEW='), controls)
+        self.assertIn("if(window.KICAD_REVIEW)", text)  # the mode button's guard
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

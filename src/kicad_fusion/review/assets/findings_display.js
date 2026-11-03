@@ -350,7 +350,7 @@ function updateAssignmentPanel(message){
     $('assignment-state').textContent=message||(assignmentBusy?'Saving selected assignments…':!assignmentReady?'Open the hosted review to use shared assignments.':!count?'Select findings to assign them.':!enabled?'Corrected history cannot be assigned.':count+' selected · '+(owners.size===1?ownerLabel([...owners][0]):'Mixed owners'));
 }
 async function loadAssignments(){
-    if(location.protocol!=='http:'||!FINDING_REVIEW.review_id){updateAssignmentPanel();return;}
+    if(location.protocol!=='http:'||!FINDING_REVIEW||!FINDING_REVIEW.review_id){updateAssignmentPanel();return;}
     try{
         const response=await fetch('/api/tasks?review='+encodeURIComponent(FINDING_REVIEW.review_id),{cache:'no-store'});
         if(!response.ok)throw Error('Shared assignments unavailable');const data=await response.json();
@@ -429,7 +429,7 @@ document.addEventListener('keydown',event=>{
     event.preventDefault();button.click();
 });
 
-$('export-tasks').onclick=()=>{const data={review_id:FINDING_REVIEW.review_id,board_sha256:FINDING_REVIEW.board_sha256,tasks:[...assignedTasks.values()],exported_at:new Date().toISOString(),automatic_execution:false,manufacturing_approved:false};const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='board-review-tasks-'+FINDING_REVIEW.review_id.slice(0,12)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+if(!FINDING_REVIEW){$('export-tasks').disabled=true;}else{$('export-tasks').onclick=()=>{const data={review_id:FINDING_REVIEW.review_id,board_sha256:FINDING_REVIEW.board_sha256,tasks:[...assignedTasks.values()],exported_at:new Date().toISOString(),automatic_execution:false,manufacturing_approved:false};const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='board-review-tasks-'+FINDING_REVIEW.review_id.slice(0,12)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};}
 loadAssignments();setInterval(()=>{if(!document.hidden&&!assignmentBusy)loadAssignments();},10000);
 
 // A changed CAD source does not silently inherit assignments or approvals.
@@ -441,4 +441,4 @@ function renderReviewHistory(previous){
  const note=document.createElement('p');note.textContent='Owners follow matched findings. Ignore decisions carry only when the finding evidence is unchanged. Other decisions remain recorded here.';history.append(note);
  const list=document.createElement('ul');for(const task of previous.tasks){const li=document.createElement('li');li.textContent=task.title+' — '+ownerLabel(task.owner)+' — '+task.current_status+(task.disposition==='ignored'?' — Previous ignore message: '+(task.ignore_message||'No message recorded'):'');if(task.instruction_message)li.textContent+=' — AI instructions: '+task.instruction_message;list.append(li);}history.append(list);
 }
-renderReviewHistory(FINDING_REVIEW.previous_assignments);
+renderReviewHistory(FINDING_REVIEW?FINDING_REVIEW.previous_assignments:null);

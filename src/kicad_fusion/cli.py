@@ -636,6 +636,29 @@ def build_parser():
                      help='the model map JSON (default: review/model-map.json)')
     sub.set_defaults(handler=_review_board3d)
 
+    sub = review_kinds.add_parser(
+        'playground',
+        help='derive a data-only review playground from a KiCad/Fusion project')
+    sub.add_argument('--root', required=True,
+                     help='a new or empty playground directory (data only)')
+    sub.add_argument('--project',
+                     help='the KiCad project directory to derive from '
+                          '(omit when --fusion is the only input)')
+    sub.add_argument('--fusion',
+                     help='the Fusion archive to bind as provenance (copied, not edited)')
+    sub.add_argument('--schematic',
+                     help='an optional source schematic override (project-relative or absolute)')
+    sub.add_argument('--strip-copper', action='store_true',
+                     help='derive a bare review board by removing tracks, vias and pours')
+    sub.add_argument('--review-id', help='the review identity (default: project name)')
+    sub.add_argument('--title', help='the review title')
+    sub.add_argument('--scope', help='the review scope note')
+    sub.add_argument('--no-publish', action='store_true',
+                     help='build and verify without moving the review pointer')
+    sub.add_argument('--no-3d', action='store_true',
+                     help='skip the engine 3D export and its views3d record')
+    sub.set_defaults(handler=_review_playground)
+
     packing = subcommands.add_parser(
         'fusion-pack',
         help='write a Fusion archive back, replacing only the schematic/board '
@@ -682,6 +705,23 @@ def _review_board3d(args):
     return 0
 
 
+def _review_playground(args):
+    from .review import playground
+    try:
+        result = playground.derive({
+            'root': args.root, 'project': args.project,
+            'fusion': args.fusion, 'schematic': args.schematic,
+            'strip_copper': args.strip_copper, 'review_id': args.review_id,
+            'title': args.title, 'scope': args.scope,
+            'no_publish': args.no_publish, 'no_3d': args.no_3d,
+        })
+    except (OSError, ValueError, RuntimeError) as error:
+        print(json.dumps({'error': str(error)}), file=sys.stderr)
+        return 2
+    print(json.dumps(result, indent=2))
+    return 0
+
+
 def _review(args):
     from .review import build as review_build
     from .review import prepare as review_prepare
@@ -700,34 +740,12 @@ def _review(args):
     pointer_path = review_build.local(root, policy['pointer'])
 
     if args.review_kind == 'refresh':
-        def runner(inputs, check):
-            mode = check.get('mode', 'manual')
-            board = Path(inputs['board']['path'])
-            if mode == 'fresh_drc':
-                import tempfile
-                with tempfile.TemporaryDirectory() as tmp:
-                    report = Path(tmp) / 'drc.json'
-                    code, out, err = gate.run_drc(board, report, refill_zones=True)
-                    if not report.is_file():
-                        raise ValueError('DRC report could not be written: ' + err.strip())
-                    counts = gate.parse_drc_report(report)
-                verdict = {'status': 'passed', 'finding': ''}
-                if counts['objects'] or counts['unconnected']:
-                    verdict = {'status': 'failed',
-                               'finding': f"{counts['unconnected']} unconnected, {counts['objects']} violation objects"}
-                return verdict
-            if mode == 'fresh_gate':
-                spec_rec = inputs.get('spec')
-                if spec_rec is None:
-                    raise ValueError('fresh_gate checks need a declared spec input role')
-                manifest, code = gate.run_gate(Path(spec_rec['path']))
-                status = 'passed' if code == 0 else ('not_verified' if code == 6 else 'failed')
-                return {'status': status, 'finding': '' if status == 'passed' else f'gate exit {code}'}
-            raise ValueError('No runner for check mode: ' + str(mode))
+        from .review import checks as review_checks
         try:
             result = review_build.build(root, args.source, publish=not args.prepare_only,
                                         prepare=lambda r, c, p, pl, publish=False: review_prepare.build_preparation(
-                                            r, c, p, pl, publish=publish, runner=runner))
+                                            r, c, p, pl, publish=publish,
+                                            runner=review_checks.kicad_runner))
         except (OSError, ValueError) as error:
             print(json.dumps({'error': str(error)}), file=sys.stderr)
             return 2

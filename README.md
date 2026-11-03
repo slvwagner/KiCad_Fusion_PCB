@@ -100,6 +100,13 @@ PYTHONPATH=src python -m kicad_fusion.cli route boards/blink.yaml --outdir <dir>
 
 # The fabrication gate: prove a design is fabrication-ready, or say it is not
 PYTHONPATH=src python -m kicad_fusion.cli gate fab <spec.yaml> --outdir <dir>
+
+# Derive a data-only review playground from an electronics project, and
+# optionally strip every track, via and pour for a routing trial.  The target
+# holds inputs and generated evidence only; the tooling stays in this checkout.
+PYTHONPATH=src python -m kicad_fusion.cli review playground \
+    --root <new-playground> --project <kicad-project> \
+    [--fusion <archive.f3z>] [--strip-copper] [--no-publish]
 ```
 
 Exit codes are the interface:

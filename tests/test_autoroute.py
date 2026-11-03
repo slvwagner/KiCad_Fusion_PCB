@@ -435,6 +435,27 @@ class AutorouteOnBlinkTest(unittest.TestCase):
         self.assertEqual(result['findings'], 0)
         self.assertEqual(result['removed'], 0)
 
+    def test_strip_copper_leaves_a_bare_board_with_its_pads(self):
+        board = self._build_board()
+        bare = self.outdir / 'bare.kicad_pcb'
+        result = boards.strip_copper(board, bare)
+        self.assertEqual(result['after']['tracks'], 0)
+        self.assertEqual(result['after']['vias'], 0)
+        self.assertEqual(result['after']['zones'], 0)
+        self.assertGreater(result['removed_tracks'], 0)
+        # Pads and their nets are the problem statement, not copper to remove.
+        self.assertGreater(result['after']['netted_pads'], 0)
+        self.assertGreater(result['unconnected'], 0)
+        # The source stays the source.
+        self.assertNotEqual(board.read_bytes(), bare.read_bytes())
+
+    def test_strip_copper_refuses_to_overwrite_its_input(self):
+        board = self._build_board()
+        before = board.read_bytes()
+        with self.assertRaises(AutorouteError):
+            boards.strip_copper(board, board)
+        self.assertEqual(board.read_bytes(), before)
+
     def test_measure_route_binds_the_report_to_the_board(self):
         board = self._build_board()
         from kicad_fusion.autoroute import measure

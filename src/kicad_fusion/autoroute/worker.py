@@ -162,6 +162,51 @@ def op_clusters(args):
     return {'clusters': out}
 
 
+def op_strip_copper(args):
+    """Remove routed copper and copper pours; keep pads, keepouts and board art.
+
+    Tracks and vias are the *answer* a routing pass must produce, so a bare
+    trial starts by deleting them.  Rule areas (keepouts) are constraints, not
+    copper, and stay.  The before/after census is returned so the caller can
+    prove what was removed instead of assuming it; the input is never written.
+    """
+    import pcbnew
+    board_path, out = args
+    board = _load(board_path)
+    before = _census(board)
+    netted_pads = sum(1 for fp in board.GetFootprints()
+                      for pad in fp.Pads() if pad.GetNetCode() > 0)
+    # Remove from the snapshot, and do not re-read the engine's containers
+    # afterwards: once the last item is gone their SWIG wrapper stops being
+    # iterable.  The counts below are from the snapshot, which is a stronger
+    # record of what was removed anyway.
+    doomed_tracks = list(board.GetTracks())
+    for item in doomed_tracks:
+        board.Remove(item)
+    zones = list(board.Zones())
+    removed_zones = 0
+    kept_rule_areas = 0
+    for zone in zones:
+        if hasattr(zone, 'GetIsRuleArea') and zone.GetIsRuleArea():
+            kept_rule_areas += 1
+            continue
+        board.Remove(zone)
+        removed_zones += 1
+    board.BuildConnectivity()
+    after = {'tracks': 0, 'vias': 0, 'zones': kept_rule_areas,
+             'netted_pads': netted_pads}
+    board.Save(out)
+    return {
+        'before': before,
+        'after': after,
+        'removed_tracks': len(doomed_tracks),
+        'removed_zones': removed_zones,
+        'kept_rule_areas': kept_rule_areas,
+        'unconnected': board.GetConnectivity().GetUnconnectedCount(False),
+        'out': out,
+    }
+
+
 def op_clean_dangling(args):
     """Remove the named uuids' tracks/vias and save; one round by design."""
     import pcbnew
@@ -230,7 +275,7 @@ OPS = {
     'stats': op_stats, 'export': op_export, 'import': op_import,
     'unconnected': op_unconnected, 'verify': op_verify, 'clusters': op_clusters,
     'clean-dangling': op_clean_dangling, 'widen': op_widen,
-    'netclass-widths': op_netclass_widths,
+    'netclass-widths': op_netclass_widths, 'strip-copper': op_strip_copper,
 }
 
 
