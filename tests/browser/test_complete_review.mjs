@@ -138,6 +138,7 @@ try {
       const response=await fetch(item.href);assert.equal(response.status,200);
       assert.ok((await response.arrayBuffer()).byteLength>0);
     }
+    await evaluate(`document.getElementById('kicad-review-panel').scrollIntoView({block:'start'})`);
     const screenshot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
     fs.writeFileSync(path.join(folder,'native-readback.png'),Buffer.from(screenshot.data,'base64'));
   }

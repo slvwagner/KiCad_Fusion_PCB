@@ -447,12 +447,14 @@ def _kicad_review_panel(doc):
         '<a href="#downloads">Download the portable project ZIP below</a></p>'
         '<p id="kicad-status" role="status">KiCad opens in a separate window.</p>'
         '<p id="kicad-workspace"></p>'
+        '<section id="kicad-readback"><h3>KiCad changes and common-source return</h3>'
+        '<p>Save both editors first. Unsaved changes cannot be read. Unmapped or conflicting edits are preserved and block application.</p>'
         '<label>Saved workspace <select id="kicad-workspaces"></select></label>'
         '<p><button type="button" id="kicad-scan" disabled>Read saved changes</button> '
         '<button type="button" id="kicad-prepare" disabled>Prepare and validate</button> '
         '<button type="button" id="kicad-publish" disabled>Apply to common source</button></p>'
         '<p id="kicad-job-status" role="status">Preparation and apply require a matched common source and qualified adapter.</p>'
-        '<p id="kicad-readback-summary"></p><div id="kicad-readback-findings"></div><div id="kicad-readback-downloads"></div>'
+        '<p id="kicad-readback-summary"></p><div id="kicad-readback-findings"></div><div id="kicad-readback-downloads"></div></section>'
 
         '<ul><li>Open the schematic and PCB from the KiCad project manager.</li>'
         '<li>F8 (update from schematic) only when the status says the update '
@@ -462,7 +464,12 @@ def _kicad_review_panel(doc):
         'manufacturing release.</p></section>')
     style = ('<style>#kicad-review-panel{padding:16px;border:1px solid var(--line-strong);'
              'border-radius:8px;background:var(--panel)}'
-             '#kicad-workspace{overflow-wrap:anywhere;user-select:all}</style>')
+             '#kicad-workspace{overflow-wrap:anywhere;user-select:all}'
+             '#kicad-readback{border-top:1px solid var(--line-strong);margin-top:20px}'
+             '#kicad-readback details{padding:8px;border-bottom:1px solid var(--line-strong)}'
+             '#kicad-readback pre{white-space:pre-wrap;max-height:260px;overflow:auto}'
+             '#kicad-readback button{margin:4px}#kicad-readback-downloads a{display:inline-block;margin:8px}'
+             '#kicad-review-panel{scroll-margin-top:70px}</style>')
     script = '<script>window.KICAD_REVIEW=' + data + ';</script>'
     return style + section + script
 
