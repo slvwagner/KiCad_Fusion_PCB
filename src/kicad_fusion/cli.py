@@ -678,6 +678,18 @@ def build_parser():
                              help='the routed board, written only on accept')
     autorouting.set_defaults(handler=_autoroute)
 
+    stitching = subcommands.add_parser(
+        'stitch-islands',
+        help='join a net\'s stranded fill islands with contact vias, each gated '
+             '(exit 0 no opens left, 5 otherwise)')
+    stitching.add_argument('board', type=Path, help='the routed .kicad_pcb (not modified)')
+    stitching.add_argument('--net', default='GND', help='the poured net (default: GND)')
+    stitching.add_argument('--work', type=Path, required=True,
+                           help='directory for every trial board, DRC and stitch.json')
+    stitching.add_argument('--out', type=Path, required=True,
+                           help='the stitched board, written only if a via is kept')
+    stitching.set_defaults(handler=_stitch_islands)
+
     packing = subcommands.add_parser(
         'fusion-pack',
         help='write a Fusion archive back, replacing only the schematic/board '
@@ -765,6 +777,18 @@ def _autoroute(args):
     print(json.dumps({key: report.get(key) for key in
                       ('verdict', 'baseline', 'candidate', 'clauses', 'output')},
                      indent=2))
+    return code
+
+
+def _stitch_islands(args):
+    from .autoroute import AutorouteError, contact_via
+    try:
+        code, report = contact_via.stitch(args.board, args.work, args.out, net=args.net)
+    except (AutorouteError, OSError, ValueError, KeyError) as error:
+        print(json.dumps({'error': str(error)}), file=sys.stderr)
+        return EXIT_TOOLING
+    print(json.dumps({key: report.get(key) for key in
+                      ('verdict', 'baseline', 'final', 'kept_vias', 'output')}, indent=2))
     return code
 
 

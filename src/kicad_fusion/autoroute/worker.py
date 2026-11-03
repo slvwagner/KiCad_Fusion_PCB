@@ -278,7 +278,105 @@ class SystemExit3(Exception):
     """Message-carrying failure; translated to exit 3 in main."""
 
 
+def op_contact_via_sites(args):
+    """Best contact-via site per fill island of one net, on the refilled board.
+
+    A via whose land lies wholly inside an island's fill on one copper layer
+    and inside the same net's fill on the other joins the two by contact --
+    no track, so no corridor to collide (``docs/findings.md``: a fenced
+    same-net fill island is repaired by one contact via).  The fills already
+    keep their clearance from foreign copper and the board edge, so a land
+    inside both fills inherits those; the drill is checked here against every
+    other hole (``hole_to_hole``).  Sites are sampled on a grid; the margin
+    is how far the land could grow and stay inside both fills.  Read-only.
+    """
+    import math
+    import pcbnew
+    board_path, net, via_d, drill, hole_to_hole = args
+    via_r = float(via_d) * 5e5
+    drill_r = float(drill) * 5e5
+    gap = float(hole_to_hole) * 1e6
+    board = _load(board_path)
+    board.BuildConnectivity()
+    pcbnew.ZONE_FILLER(board).Fill(board.Zones())
+    board.BuildConnectivity()
+    fills = {}
+    for zone in board.Zones():
+        if zone.GetNetname() != net or (hasattr(zone, 'GetIsRuleArea') and zone.GetIsRuleArea()):
+            continue
+        for layer in zone.GetLayerSet().CuStack():
+            fills.setdefault(layer, []).append(zone.GetFilledPolysList(layer))
+    holes = [(p.GetPosition(), max(p.GetDrillSize().x, p.GetDrillSize().y) / 2)
+             for fp in board.GetFootprints() for p in fp.Pads() if p.GetDrillSize().x > 0]
+    holes += [(t.GetPosition(), t.GetDrillValue() / 2)
+              for t in board.GetTracks() if t.GetClass() == 'PCB_VIA']
+    ring = [(math.cos(k * math.pi / 8), math.sin(k * math.pi / 8)) for k in range(16)]
+
+    def inside(polys, x, y, r):
+        pts = [pcbnew.VECTOR2I(int(x), int(y))] + \
+              [pcbnew.VECTOR2I(int(x + r * c), int(y + r * s)) for c, s in ring]
+        return any(all(poly.Contains(p) for p in pts) for poly in polys)
+
+    sites = []
+    for layer, island_sets in fills.items():
+        others = [o for other, polys in fills.items() if other != layer for o in polys]
+        if not others:
+            continue
+        for zi, polys in enumerate(island_sets):
+            for index in range(polys.OutlineCount()):
+                outline = polys.Outline(index)
+                island = pcbnew.SHAPE_POLY_SET(); island.AddOutline(outline)
+                for h in range(polys.HoleCount(index)):
+                    island.AddHole(polys.Hole(index, h))
+                box = outline.BBox()
+                area = outline.Area() / 1e12
+                step = int(max(1e5, math.sqrt(max(area, 1)) * 1e6 / 60))
+                best = None
+                for x in range(int(box.GetLeft()), int(box.GetRight()), step):
+                    for y in range(int(box.GetTop()), int(box.GetBottom()), step):
+                        if not inside([island], x, y, via_r) or not inside(others, x, y, via_r):
+                            continue
+                        if any(math.hypot(x - c.x, y - c.y) - r - drill_r < gap for c, r in holes):
+                            continue
+                        margin = 0
+                        while margin < 2e6 and inside([island], x, y, via_r + margin + 5e4) \
+                                and inside(others, x, y, via_r + margin + 5e4):
+                            margin += 5e4
+                        if best is None or margin > best[2]:
+                            best = (x, y, margin)
+                if best:
+                    sites.append({'layer': board.GetLayerName(layer), 'island': index,
+                                  'area_mm2': round(area, 2), 'x': best[0] / 1e6,
+                                  'y': best[1] / 1e6, 'margin_mm': best[2] / 1e6})
+                else:
+                    sites.append({'layer': board.GetLayerName(layer), 'island': index,
+                                  'area_mm2': round(area, 2), 'x': None, 'y': None,
+                                  'margin_mm': None})
+    return {'net': net, 'sites': sites}
+
+
+def op_add_via(args):
+    """Add one through via of ``net`` at (x, y) mm and save to ``out``."""
+    import pcbnew
+    board_path, out, net, x, y, via_d, drill = args
+    board = _load(board_path)
+    item = board.FindNet(net)
+    if item is None:
+        raise SystemExit3('no net named ' + net)
+    via = pcbnew.PCB_VIA(board)
+    via.SetPosition(pcbnew.VECTOR2I(int(float(x) * 1e6), int(float(y) * 1e6)))
+    via.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu)
+    via.SetViaType(pcbnew.VIATYPE_THROUGH)
+    via.SetWidth(int(float(via_d) * 1e6))
+    via.SetDrill(int(float(drill) * 1e6))
+    via.SetNet(item)
+    board.Add(via)
+    board.Save(out)
+    return {'out': out, 'via': [float(x), float(y)], 'net': net}
+
+
 OPS = {
+    'contact-via-sites': op_contact_via_sites, 'add-via': op_add_via,
     'stats': op_stats, 'export': op_export, 'import': op_import,
     'unconnected': op_unconnected, 'verify': op_verify, 'clusters': op_clusters,
     'clean-dangling': op_clean_dangling, 'widen': op_widen,

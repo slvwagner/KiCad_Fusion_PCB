@@ -482,7 +482,44 @@ def _shape_svg(form, cls='', style=''):
         rot = ' transform="rotate(%.2f %.3f %.3f)"' % (-deg, cx, cy) if deg else ''
         return '<rect%s x="%.3f" y="%.3f" width="%.3f" height="%.3f" rx="%.3f"%s/>' \
             % (a, cx - w / 2, cy - h / 2, w, h, rx, rot)
-    return '<polygon%s points="%s"/>' % (a, ' '.join('%.3f,%.3f' % shift(p) for p in form[1]))
+    # Forms arrive already shifted into the view frame (_shift_form); the
+    # earlier ``shift(p)`` here named nothing and raised on any polygon pad.
+    return '<polygon%s points="%s"/>' % (a, ' '.join('%.3f,%.3f' % p for p in form[1]))
+
+
+def pad_marks(board, wanted, origin):
+    """Real land shapes of named pads, in the 2D view's frame.
+
+    ``wanted`` is a set of ``(reference, pad_number)``; ``origin`` is the
+    blob's ``origin``.  Returns ``{(ref, pad): {'center': [x, y], 'svg': str,
+    'faces': [...]}}`` for every pad found -- the same placement math the
+    view draws its lands with, so a mark sits exactly on the drawn pad.
+    """
+    root = sexpr_parse(Path(board).read_text(encoding='utf-8')) \
+        if isinstance(board, (str, Path)) else board
+    x0, y0 = origin
+    marks = {}
+    for fp in children(root, 'footprint'):
+        ref = next((str(p[2]) for p in children(fp, 'property')
+                    if len(p) > 2 and str(p[1]) in ('Reference', 'reference')), None)
+        at = _child(fp, 'at')
+        fx, fy, frot = _num(at, 1), _num(at, 2), _num(at, 3)
+        for pad in children(fp, 'pad'):
+            key = (ref, str(pad[1]) if len(pad) > 1 else '')
+            if key not in wanted:
+                continue
+            pat = _child(pad, 'at', [None, 0, 0, 0])
+            size = _child(pad, 'size', [None, .6, .6])
+            w, h = _num(size, 1, .6) or .6, _num(size, 2, .6) or .6
+            pxy = _board_pt(fx, fy, frot, _num(pat, 1), _num(pat, 2))
+            layers = [str(x) for x in (_child(pad, 'layers') or [None])[1:]]
+            faces = [f for f, cu in (('top', 'F.Cu'), ('bottom', 'B.Cu'))
+                     if cu in layers or '*.Cu' in layers]
+            svg = ''.join(_shape_svg(_shift_form(_place_form(form, pxy, _num(pat, 3) + frot), x0, y0))
+                          for form in _pad_shapes(pad, w, h))
+            marks[key] = {'center': [round(pxy[0] - x0, 4), round(pxy[1] - y0, 4)],
+                          'svg': svg, 'faces': faces}
+    return marks
 
 
 def board_view_blob(board):

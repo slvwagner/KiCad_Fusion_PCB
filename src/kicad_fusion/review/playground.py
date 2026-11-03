@@ -16,6 +16,7 @@ review, so a playground cannot invent a weaker verdict.
 """
 
 import hashlib
+import math
 import json
 import re
 import shutil
@@ -228,47 +229,108 @@ def _publish(root, review_project, review_board, review_schematic, *, review_id,
 _NET_IN_ITEM = re.compile(r'\[([^\]]+)\]')
 
 
-def open_connection_findings(drc, board_sha, scope, origin=(0.0, 0.0)):
-    """A findings envelope listing every open connection of a DRC report.
+# KiCad writes "PTH pad 6 [...] of J4" and "Pad 6 [...] of J1 on B.Cu".
+_PAD_IN_ITEM = re.compile(r'\bpad (\S+) \[[^\]]*\] of (\S+)', re.IGNORECASE)
+_LAYER_IN_ITEM = re.compile(r'\bon ([FB])\.Cu\b')
+# The page's connection legend: gold = diagnostic line between points (not a
+# route), red = inspected endpoints, blue = the pads; bodies are drawn dashed.
+_AIR_WIRE = '#ffd17b'
+_END = '#ff5d7a'
+_PAD = '#80baff'
 
-    One finding per ``unconnected_items`` row, anchored at the engine's own
-    item positions (rings on the page).  The page draws in the board view's
-    frame -- board millimetres shifted by the blob's ``origin``
-    (``boarddata.board_view_blob``) -- so positions are shifted by the same
-    ``origin``; raw engine coordinates land off the board (measured: every
-    ring drawn below the outline on the first routed review).  A zone item carries no usable
-    position -- the engine reports the zone's anchor, not the island -- so a
-    zone-to-zone row is listed without a location rather than drawn at a
+
+def open_connection_findings(drc, board_sha, scope, board=None):
+    """A ``native_open`` findings envelope for every open connection of a DRC report.
+
+    One finding per ``unconnected_items`` row, drawn the way the page draws
+    connection findings: each pad marked with its real land shape
+    (``lands``), each component it belongs to outlined (``bodies``), and a
+    straight gold air-wire between the two ends (``route_svg``) -- a
+    diagnostic line, never a route to apply.  Geometry is in the 2D view's
+    frame (board millimetres shifted by the blob's ``origin``); raw engine
+    coordinates land off the board.  A zone item carries no usable position
+    -- the engine reports the zone's anchor, not the island -- so a
+    zone-to-zone row is listed without geometry rather than drawn at a
     made-up point.  The list is the engine's, and its cap is reported.
     """
-    findings = []
+    from .boarddata import board_view_blob, pad_marks
     rows = drc.get('unconnected_items') or []
+    blob = board_view_blob(board) if board is not None else None
+    origin = blob['origin'] if blob else (0.0, 0.0)
+    components = {c['reference']: c for c in (blob or {}).get('components', [])}
+    wanted = {(m.group(2), m.group(1)) for row in rows for i in row.get('items') or []
+              for m in [_PAD_IN_ITEM.search(i.get('description', ''))] if m}
+    marks = pad_marks(board, wanted, origin) if board is not None else {}
+    findings = []
     for index, row in enumerate(rows, 1):
         items = row.get('items') or []
         names = [i.get('description', '') for i in items]
         nets = sorted({n for d in names for n in _NET_IN_ITEM.findall(d)})
-        located = [i for i in items if not i.get('description', '').startswith('Zone ')]
+        ends, lands, refs, layers = [], [], [], set()
+        for item in items:
+            text = item.get('description', '')
+            if text.startswith('Zone '):
+                continue
+            pad = _PAD_IN_ITEM.search(text)
+            mark = marks.get((pad.group(2), pad.group(1))) if pad else None
+            if mark:
+                ends.append(tuple(mark['center']))
+                lands.append({'reference': pad.group(2), 'pad': pad.group(1),
+                              'svg': '<g fill="%s" fill-opacity=".35" stroke="%s" '
+                                     'stroke-width=".12">%s</g>' % (_PAD, _PAD, mark['svg'])})
+                refs.append(pad.group(2))
+                layers.update({'top': 'F.Cu', 'bottom': 'B.Cu'}[f] for f in mark['faces'])
+            else:
+                ends.append((round(item['pos']['x'] - origin[0], 4),
+                             round(item['pos']['y'] - origin[1], 4)))
+            layer = _LAYER_IN_ITEM.search(text)
+            if layer:
+                layers.add(layer.group(1) + '.Cu')
+        refs = sorted(set(refs), key=refs.index)
         finding = {
             'id': 'open-%02d-%s' % (index, _slug(' '.join(nets)) or 'net'),
             'title': 'Open connection: ' + (', '.join(nets) or 'unnamed net'),
-            'kind': 'unconnected',
+            'kind': 'native_open',
             'severity': 'error',
             'status': 'open',
-            'references': names,
-            'description': ' -> '.join(names) + ('' if located else
+            'references': refs,
+            'description': ' -> '.join(names) + ('' if ends else
                 ' (zone island: the engine reports no position for the island)'),
             'score': None,
         }
-        if located:
-            points = [(round(i['pos']['x'] - origin[0], 4), round(i['pos']['y'] - origin[1], 4),
-                       i.get('description', '')[:60]) for i in located]
-            xs = [p[0] for p in points]
-            ys = [p[1] for p in points]
-            finding['location'] = {
-                'side': 'top', 'both_faces': True,
-                'bounds': [min(xs) - 1, min(ys) - 1, max(xs) + 1, max(ys) + 1],
-                'markers': [{'x': x, 'y': y, 'label': label} for x, y, label in points],
-            }
+        if ends:
+            bodies = []
+            boxes = [p for p in ends]
+            for ref in refs:
+                comp = components.get(ref)
+                if not comp:
+                    continue
+                b = comp['bounds']
+                boxes += [(b[0], b[1]), (b[2], b[3])]
+                bodies.append({'reference': ref, 'svg':
+                    '<rect x="%.3f" y="%.3f" width="%.3f" height="%.3f" fill="none" '
+                    'stroke="%s" stroke-width=".18" stroke-dasharray=".6 .35"/>'
+                    % (b[0] - .3, b[1] - .3, b[2] - b[0] + .6, b[3] - b[1] + .6, _PAD)})
+            line = ''
+            if len(ends) == 2:
+                (x1, y1), (x2, y2) = ends
+                line = ('<line x1="%.3f" y1="%.3f" x2="%.3f" y2="%.3f" stroke="%s" '
+                        'stroke-width=".3" stroke-dasharray="1 .6" stroke-linecap="round"/>'
+                        % (x1, y1, x2, y2, _AIR_WIRE))
+            dots = ''.join('<circle cx="%.3f" cy="%.3f" r=".35" fill="%s"/>' % (x, y, _END)
+                           for x, y in ends)
+            xs = [p[0] for p in boxes]
+            ys = [p[1] for p in boxes]
+            finding.update({
+                'location': {'side': 'top', 'both_faces': True,
+                             'bounds': [min(xs) - 1, min(ys) - 1, max(xs) + 1, max(ys) + 1]},
+                'connection': {'layers': sorted(layers) or ['copper'],
+                               'air_wire_mm': round(math.dist(*ends), 3) if len(ends) == 2 else None,
+                               'endpoints': [list(p) for p in ends]},
+                'route_svg': line + dots,
+                'lands': lands,
+                'bodies': bodies,
+            })
         findings.append(finding)
     report = {'schema_version': 1, 'board_sha256': board_sha,
               'engine': 'KiCad ' + str(drc.get('kicad_version') or '(version not reported)'),
@@ -328,9 +390,7 @@ def rebind(config):
         'board under the two-truths gate. %d open connection(s) remain and are listed '
         'as findings; routing is not complete and nothing here is fabrication-ready.'
         % opens)
-    from .boarddata import board_view_blob
-    origin = board_view_blob(board)['origin']
-    findings = open_connection_findings(drc, sha(board), scope, origin=origin)
+    findings = open_connection_findings(drc, sha(board), scope, board=board)
     inputs, views3d, result = _publish(
         root, project, board, schematic, review_id=review_id, title=title,
         scope=scope, findings_report=findings, config=config,

@@ -792,6 +792,7 @@ The archive is historical evidence, never an import path or runnable dependency.
 | `review/build_review_findings.py`, `place3/finding_locations.py` | `review/native_evidence.py`; project grouping remains JSON data |
 | `place*/route_nets.py`, bulk/stitch/escape scripts | `autoroute/` APIs; retained routed board is input data |
 | `place3/freeroute_bulk.py` (SHA256 `4188032817b9a29c4e5176d17558206531f0f4deda62a7ec00c365cadb53e9a1`) | `autoroute/campaign.py` + `kfr autoroute`: the same step order and two-truths gate; its hardcoded clearances, via shape, power-net table and jar/JRE paths became project-file reads, a routing-profile JSON and environment variables; its fixed 0.4 mm ground-ring margin became the pour-derived spoke corridor (thermal_gap + min_thickness + clearance) |
+| `place3/stitch_via.py` (SHA256 `366073d24e4e0da0fa9e91b95243382a28929607c460f7737ba98c707b7ee8fb`) | `autoroute/contact_via.py` + `kfr stitch-islands`: the one-contact-via island law, gated like a routing pass; its hardcoded island coordinates, via shape, clearances and shapely site model became the engine's own refilled fills, the project rules and a per-island best-margin site search (`worker.op_contact_via_sites`) |
 | STEP extraction, pose probes, colour probes and routing experiments | Archived diagnostics. Calibrated STEP models, reports and original inputs remain data; no active command imports these scripts |
 
 The footprint-normalization procedure comes from
