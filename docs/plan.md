@@ -308,3 +308,13 @@ not merely be written down.
 The one exception is `vendor/`: a frozen, hash-bound provenance vault whose whole
 purpose is to record where its code came from. See [`AGENTS.md`](../AGENTS.md).
 
+
+### Shared component review consolidation (2026-11-03)
+
+The richer component review is now the single maintained surface: keyboard
+selection/actions, grouped circuit details, editable AI instructions and Ignore
+messages, scoped focus, and persistent tasks. The duplicate release-checklist
+implementation has been removed. Undeclared electrical/model specifications
+remain unverified. Source provenance is recorded in `vendor/PROVENANCE.md`.
+Browser action coverage: `node tests/browser/test_component_actions.mjs <isolated-review-url>`
+(the fixture must contain an untouched component; touched task state is restored).

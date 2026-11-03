@@ -35,53 +35,7 @@ COMPONENT_ASSET_FILES = ('component_review_groups.js', 'component_review.js')
 # platform's board actually measures; the note says so where the sibling's
 # richer specification data does not exist here — invented data would be
 # worse than empty columns.
-COMPONENT_SECTION = (
-    '<style>#component-table{font-size:14px}#component-table th{cursor:pointer;position:sticky;top:0;background:var(--panel)}'
-    '#component-table tr[aria-selected="true"]{outline:2px solid var(--accent);outline-offset:-2px}'
-    '.component-partial{opacity:.72}.component-focused{background:var(--control)}'
-    '.component-group-count{display:block;color:var(--muted);font-size:12px}'
-    '#component-review .toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}'
-    '#component-review details{margin-top:6px}</style>\n'
-    '<section id="component-review"><h2>Component review</h2>'
-    '<p>Matching specifications share one row. Expand a row for its members; the '
-    'task identities stay per reference. Actions affect only selected components.</p>'
-    '<p id="coverage"></p>'
-    '<div class="toolbar">'
-    '<input id="component-search" type="search" placeholder="Search reference, value, footprint, MPN or side" size="48" aria-label="Search components">'
-    '<select id="component-owner" aria-label="Component assignment filter"><option value="all">All assignments</option>'
-    '<option value="user">Assigned to me</option><option value="ai">Assigned to AI</option>'
-    '<option value="unassigned">Unassigned</option></select>'
-    '<select id="component-show" aria-label="Component review state"><option value="all">All review states</option>'
-    '<option value="active">Active</option><option value="ignored">Ignored</option></select>'
-    '<span id="component-row-count"></span></div>'
-    '<p>Click to select; Ctrl/Cmd-click to toggle; Shift-click for a range.</p>'
-    '<div class="toolbar">'
-    '<button id="component-all" type="button">Select visible</button>'
-    '<button id="component-none" type="button">Clear selection</button>'
-    '<span id="component-selected" role="status"></span>'
-    '<button id="component-me" type="button" disabled>Me</button>'
-    '<button id="component-ai" type="button" disabled>AI</button>'
-    '<button id="component-unassign" type="button" disabled>Unassign</button>'
-    '<button id="component-ignore-open" type="button" disabled>Ignore…</button>'
-    '<button id="component-restore" type="button" disabled>Restore active</button></div>'
-    '<p id="component-task-status" role="status">Loading saved component assignments…</p>'
-    '<p id="component-spec-note" hidden class="muted">Specification findings (sizing '
-    'screens, orientation, model qualification) are not measured by this review\'s '
-    'data pipeline — those columns show only what the CAD carries.</p>'
-    '<dialog id="component-ignore-dialog" aria-labelledby="component-ignore-title">'
-    '<form id="component-ignore-form" method="dialog"><h2 id="component-ignore-title">'
-    'Ignore selected components</h2><p>Saving assigns every selected component to Me and records '
-    'the same review message.</p><label for="component-ignore-message">Required reason '
-    '(applies to every selected component)</label>'
-    '<textarea id="component-ignore-message" required maxlength="2000"></textarea>'
-    '<button id="component-ignore-save" type="submit">Save ignore message</button>'
-    '<button id="component-ignore-cancel" type="button">Cancel</button></form></dialog>'
-    '<div class="scroll"><table id="component-table" tabindex="0" aria-label="Component review selection">'
-    '<thead><tr><th data-key="reference">References ↕</th><th data-key="value">Value ↕</th>'
-    '<th data-key="package">Footprint ↕</th><th data-key="mpn">MPN ↕</th>'
-    '<th data-key="side">Side ↕</th><th data-key="population">Population ↕</th>'
-    '<th data-key="owner">Assigned to ↕</th><th data-key="disposition">Review state ↕</th></tr></thead>'
-    '<tbody></tbody></table></div></section>')
+COMPONENT_SECTION = '<style>#component-table{font-size:14px}#component-table th{cursor:pointer;position:sticky;top:0;background:var(--panel)}#component-table tr[aria-selected="true"]{outline:2px solid var(--accent);outline-offset:-2px}.component-partial{opacity:.72}.component-focused{background:var(--control)}.component-group-count{display:block;color:var(--muted);font-size:12px}#component-review .toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}#component-review details{margin-top:6px}</style>\n' + (ASSETS / 'component_review.html').read_text(encoding='utf-8')
 RELEASE_CSS_MARKER = '/*__RELEASE_CSS_LINE__*/'
 RELEASE_CHECKLIST_MARKER = '/*__RELEASE_CHECKLIST__*/'
 REVIEW_HEADER_MARKER = '/*__REVIEW_HEADER_LINE__*/'
@@ -374,10 +328,10 @@ def preparation_data(source, workflow, checks, board, findings_review):
             'side': c.get('side', ''), 'value': c.get('value', '') or c.get('type', ''),
             'package': c.get('package', ''), 'mpn': c.get('mpn', '') or '',
             # Release aspects this build does not measure: declared, not faked.
-            'population': '', 'open_items': [], 'sizing_screen': False,
+            'population': c.get('population', ''), 'open_items': sorted({f.get('title', '') for f in (findings_review or {}).get('findings', []) if f.get('status') != 'resolved' and ref in f.get('references', [])}), 'sizing_screen': False,
             'orientation': '', 'target_pad': '', 'marking_faces': '',
             'tolerance': '', 'power': '', 'voltage': '',
-            'specification_review': '', 'review_notes': '',
+            'specification_review': 'Electrical sizing and model qualification not evaluated by this data pipeline.', 'review_notes': '',
             'x': c.get('x', ''), 'y': c.get('y', ''),
             'rotation': c.get('rotation', ''), 'nets': c.get('nets', ''),
             'circuit_role': c.get('kind', ''),

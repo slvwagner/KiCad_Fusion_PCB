@@ -803,3 +803,17 @@ artwork. Package-less source devices become schematic-only. KiCad XML is the
 parity oracle because its PCB-oriented s-expression netlist omits excluded
 annotations (24 terminals in this trial); all 88 source terminals remain checked.
 Frozen converter files were not edited.
+
+## Component review consolidation, 2026-11-03
+
+The richer component UI is merged into the shared renderer; the duplicate
+release-checklist implementation is removed. Canonical component IDs remain,
+initialization waits for the registered task identity, and rows come from the
+shared evidence adapter. Keyboard selection, AI instruction editing, ignore
+message editing and scoped component focus share the existing task API.
+
+| Source | SHA256 | Destination |
+| --- | --- | --- |
+| `wagniusMotion/hardware/tools/component_review.html` | `5fe134c1d33164c9bf06811385eb7f466bae947fcb7f2dd4574ba875cb0ef7dd` | merged into `review/assets/component_review.html` |
+| `wagniusMotion/hardware/tools/component_review.js` | `18d14ed8bb157ee31733b6611556f5779e344c48b2be33b65ef13e5334624b23` | merged into `review/assets/component_review.js` |
+| `wagniusMotion/hardware/tools/component_review_groups.js` | `ad861403b06e4116693da203b30224580ade538a0a0a0212c20d9ec627ce51f5` | merged into `review/assets/component_review_groups.js` |

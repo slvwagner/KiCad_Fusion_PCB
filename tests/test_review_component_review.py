@@ -48,6 +48,16 @@ class ComponentSurfaceTests(unittest.TestCase):
         import shutil
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    def test_single_component_surface_has_rich_edit_controls(self):
+        files = page_with_components(self.tmp, COMPONENTS)
+        text = (self.tmp / 'prep/review.html').read_text(encoding='utf-8')
+        self.assertEqual(text.count('id="component-review"'), 1)
+        self.assertNotIn('id="prep-components"', text)
+        for name in ('component-edit-instructions', 'component-edit-ignore', 'component-filter'):
+            self.assertIn('id="' + name + '"', text)
+        self.assertIn('review-components-focus', text)
+        self.assertIn('ArrowDown', text)
+
     def test_the_queue_is_one_task_per_populated_component(self):
         files = page_with_components(self.tmp, COMPONENTS)
         comp = next(v for v in files.reviews.values()
