@@ -66,6 +66,7 @@
       if (!response.ok) throw Error(data.error || 'KiCad could not be opened.');
       status().textContent = 'KiCad opened. Your workspace edits will be retained.';
       document.getElementById('kicad-workspace').textContent = data.project;
+      window.dispatchEvent(new Event('kicad-workspace-opened'));
     } catch (e) {
       status().textContent = e.message;
       status().scrollIntoView({block: 'center'});

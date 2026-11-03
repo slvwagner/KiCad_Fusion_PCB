@@ -855,3 +855,5 @@ events share the explicit task-store database.
 | `wagniusMotion/hardware/tools/review_activity.py` | `85d3e6d5a46a9aed4fdca500ca9c1ea61439a37127dc7280658df68c5b0ec400` | `review/activity.py` |
 
 - `review/work_report.py`: merged `hardware/tools/finding_work_report.py` from the reference sibling; source SHA256 `20d83ff12f15d8337ed1a14559348e9a33881771ead4702106bad69934ffd415`. Budget is explicit positive finite report data; removed local viewer URL. Frozen measurements remain separate from live timing policy.
+
+- `review/assets/kicad_readback_ui.js`: merged sibling `hardware/tools/kicad_readback_ui.js`, SHA256 `c4d91542e3464a875ecce1f1738deb424923c04b8d588e715c2cb8222fb7ed96`. Retains explicit scan/prepare/apply controls and polling; capability reasons shown. Shared saved-file intake is connected; common-source prepare/apply remains disabled pending a qualified binding/adapter.

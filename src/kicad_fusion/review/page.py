@@ -447,6 +447,13 @@ def _kicad_review_panel(doc):
         '<a href="#downloads">Download the portable project ZIP below</a></p>'
         '<p id="kicad-status" role="status">KiCad opens in a separate window.</p>'
         '<p id="kicad-workspace"></p>'
+        '<label>Saved workspace <select id="kicad-workspaces"></select></label>'
+        '<p><button type="button" id="kicad-scan" disabled>Read saved changes</button> '
+        '<button type="button" id="kicad-prepare" disabled>Prepare and validate</button> '
+        '<button type="button" id="kicad-publish" disabled>Apply to common source</button></p>'
+        '<p id="kicad-job-status" role="status">Preparation and apply require a matched common source and qualified adapter.</p>'
+        '<p id="kicad-readback-summary"></p><div id="kicad-readback-findings"></div><div id="kicad-readback-downloads"></div>'
+
         '<ul><li>Open the schematic and PCB from the KiCad project manager.</li>'
         '<li>F8 (update from schematic) only when the status says the update '
         'identity is verified — an unverified identity can import duplicate '
@@ -471,7 +478,7 @@ def write(root, prep, data, alias_names=()):
     blob = json.dumps(data, separators=(',', ':'), ensure_ascii=False).replace('</', '<\\/')
     kicad_html = _kicad_review_panel(data['kicad_review']) if data.get('kicad_review') else ''
     prep_assets = PREP_ASSET_FILES \
-        + (('kicad_review.js',) if data.get('kicad_review') else ())
+        + (('kicad_review.js','kicad_readback_ui.js') if data.get('kicad_review') else ())
     board_blob = data.get('board')
     blobs_lines = ''
     if board_blob is not None:

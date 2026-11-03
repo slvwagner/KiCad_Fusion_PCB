@@ -343,7 +343,8 @@ Set `KFR_KICAD_ROOT` on the server for the native project launch control.
 ### Sticky review actions
 
 Downloads targets the actual `#downloads` section. The one existing package-bound
-KiCad button is moved into the sticky header without duplicating launch handlers.
+KiCad button stays in the native panel, with a sticky header shortcut forwarding
+to its guarded handler.
 The complete browser check now clicks navigation, checks heading visibility and
 intercepts the launch POST to verify its archive hash without opening a desktop
 window. Native package/extraction/launch behavior remains covered by injected
@@ -355,9 +356,9 @@ The view switch includes 2D, 3D and native-project modes when a verified package
 is bound. Mode selection is separate from native launch. The reusable read-only
 audit script is `tests/browser/audit_review_features.mjs <active-url> <output.json>`.
 It records controls, downloads and resolved page identity; inactive links fail.
-Remaining reference gaps include native workspace/readback/prepare/apply web
-controls, server-backed checklist/activity synchronization, and complete report
-producer integration. Do not equate matching visible buttons with behavioral
+Workspace/readback and checklist/activity synchronization have now been merged.
+Remaining reference gaps include qualified prepare/apply, publication receipts,
+and complete report producer integration. Do not equate matching visible buttons with behavioral
 parity. Native apply requires backend identity/proof/backup contracts first.
 
 ### Reference launch control and durable communication
@@ -376,3 +377,22 @@ Run `node tests/browser/test_checklist_sync.mjs <isolated-url>` for reload,
 merge, conflict and history coverage; test values are restored.
 
 Per-finding frozen work measurements are restored in optional work outcomes. `finding_work.limit_seconds` is explicit configurable report data; no one-hour execution policy is imposed. Invalid/unclosed reports are refused.
+
+### Explicit saved-file readback
+
+The reference workspace selector, Read saved changes, progress/results and intake
+downloads now use the shared loss-aware roundtrip capture. Captures are immutable,
+rechecked on download, and survive service restart. No desktop save is forced.
+A worker thread keeps requests responsive; an interrupted worker is reported as
+unavailable, never complete, and its captured files remain on disk. Current-package
+workspaces are supported; older ones remain visible but need their bound review.
+
+Prepare and validate / Apply to common source remain visibly disabled with an
+explanation. A generic qualified source adapter has not yet been merged. An original
+Fusion input predating native repairs is not a matching common source. Keep this
+required workflow open; never enable it merely because the UI controls exist.
+
+Verification: 989 unit tests (73 environment-dependent skips), three focused
+saved-file intake tests, and actual browser scan + all three intake downloads.
+`test_complete_review.mjs URL --readback` requires an isolated extracted workspace;
+it creates retained intake artifacts and must not be run against a user's workspace.

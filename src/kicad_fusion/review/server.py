@@ -256,6 +256,8 @@ def make_server(files, port=8770, task_store=None):
     registered = set(initial.reviews)
     registration_lock = threading.Lock()
     token = secrets.token_urlsafe(32)
+    from .readback_service import ReadbackService
+    readback_service = ReadbackService(initial.root)
 
     def kicad_available():
         from . import kicad_review
@@ -329,6 +331,18 @@ def make_server(files, port=8770, task_store=None):
             if key == 'api/review-activity':
                 from .activity import read
                 return self.reply(200, json.dumps(read(store.path, list(files.reviews.values()), mode='history', limit=200)).encode(), 'application/json')
+            if key in ('api/kicad/workspaces','api/kicad/readback','api/kicad/job','api/kicad/download'):
+                try:
+                    query=parse_qs(request.query);identity=query.get('id',[''])[0]
+                    if key.endswith('/workspaces'):result=readback_service.workspaces(files.kicad)
+                    elif key.endswith('/readback'):result=readback_service.read(files.kicad,identity)
+                    elif key.endswith('/job'):result=readback_service.job(identity)
+                    else:
+                        path=readback_service.download(files.kicad,identity,query.get('role',[''])[0])
+                        return self.reply(200,path.read_bytes(),'application/octet-stream',Content_Disposition='attachment; filename="'+path.name+'"')
+                    return self.reply(200,json.dumps(result).encode(),'application/json')
+                except (ValueError,OSError,KeyError,TypeError) as error:
+                    return self.reply(400,json.dumps({'error':str(error)}).encode(),'application/json')
             if key == 'api/kicad':
                 # snapshot-fresh: a pointer move re-parses the page and its
                 # package binding; a frozen start-time binding would 404 a
@@ -627,7 +641,7 @@ def make_server(files, port=8770, task_store=None):
             if operation == '/api/model-rotations':
                 return self.post_model_rotations()
             if operation not in ('/api/tasks/assign', '/api/tasks/disposition',
-                                 '/api/tasks/instructions', '/api/kicad/open', '/api/review-checklist'):
+                                 '/api/tasks/instructions', '/api/kicad/open', '/api/kicad/job', '/api/review-checklist'):
                 return self.reply(404, b'Unknown operation')
             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                 return self.reply(415, b'JSON required')
@@ -642,6 +656,9 @@ def make_server(files, port=8770, task_store=None):
                         raise ValueError('No bound checklist')
                     result = checklist_store.save(files.checklist, data, current=lambda: self.current().checklist)
                     return self.reply(200, json.dumps(result).encode(), 'application/json')
+                if operation == '/api/kicad/job':
+                    result=checklist_store.run_action(files.checklist or {}, 'kicad_readback', data, lambda: readback_service.start(files.kicad,data))
+                    return self.reply(200,json.dumps(result).encode(),'application/json')
                 if operation == '/api/kicad/open':
                     pkg = files.kicad
                     if not pkg or not isinstance(data, dict) \

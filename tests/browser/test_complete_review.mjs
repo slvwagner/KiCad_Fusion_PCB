@@ -126,6 +126,21 @@ try {
     assert.equal(digest,item.sha256,'Downloaded bytes differ: '+name);
     checked.push({name,bytes:bytes.length,sha256:digest});
   }
+  if(process.argv.includes('--readback')) {
+    await evaluate(`window.boardView.set('kicad')`);
+    await until(()=>evaluate(`document.getElementById('kicad-workspaces').options.length>0&&!document.getElementById('kicad-scan').disabled`),'saved workspace selector');
+    assert.ok(await evaluate(`document.getElementById('kicad-prepare').disabled&&document.getElementById('kicad-publish').disabled`),'unqualified apply must stay disabled');
+    await evaluate(`document.getElementById('kicad-scan').click()`);
+    await until(()=>evaluate(`document.getElementById('kicad-job-status').textContent.startsWith('Saved changes captured.')`),'immutable saved-file capture');
+    const links=await evaluate(`Array.from(document.querySelectorAll('#kicad-readback-downloads a'),a=>({href:a.href,label:a.textContent}))`);
+    assert.equal(links.length,3);
+    for(const item of links) {
+      const response=await fetch(item.href);assert.equal(response.status,200);
+      assert.ok((await response.arrayBuffer()).byteLength>0);
+    }
+    const screenshot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+    fs.writeFileSync(path.join(folder,'native-readback.png'),Buffer.from(screenshot.data,'base64'));
+  }
   await evaluate(`(document.getElementById('review-downloads')||document.getElementById('downloads')).scrollIntoView({block:'start'})`);
   const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
   fs.writeFileSync(path.join(folder,'complete-downloads.png'),Buffer.from(shot.data,'base64'));
