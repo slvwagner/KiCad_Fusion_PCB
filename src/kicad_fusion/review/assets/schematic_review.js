@@ -6,7 +6,6 @@
  const key='schematic-notes-v1:'+doc.revision;
  let notes=[],selected=0,box,initial,location=null,drag=null,texts=[],readSize=1,viewMode='read',focusLabel=null;
  const stage=el('sch-stage'),overview=el('sch-overview');
- const themeKey='kfr-schematic-theme-v1';
  // Map KiCad plot colors explicitly. Original styles remain intact for light mode.
  const darkPalette={'#000000':'#e6edf3','#0f0f0f':'#e6edf3','#f5f4ef':'#0d1117',
   '#009600':'#3fb950','#008000':'#3fb950','#840000':'#ff7b72','#a90000':'#ff9b91',
@@ -25,11 +24,15 @@
    }
   }
  }
- function setTheme(dark,save=false){
+ function syncPageTheme(){
+  const dark=document.documentElement.dataset.theme!=='light';
   stage.dataset.dark=String(dark);el('sch-dark').checked=dark;
-  if(save){try{localStorage.setItem(themeKey,dark?'dark':'light');}catch{/* Display still works without storage. */}}
  }
- try{setTheme(localStorage.getItem(themeKey)!=='light');}catch{setTheme(true);}
+ // The page owns the persisted preference; old drawing-only preferences no
+ // longer override it. Observe initial restoration as well as either control.
+ new MutationObserver(syncPageTheme).observe(document.documentElement,
+  {attributes:true,attributeFilter:['data-theme']});
+ syncPageTheme();
  const feedback=text=>{el('sch-feedback').textContent=text;};
  try{const stored=JSON.parse(localStorage.getItem(key)||'[]');if(Array.isArray(stored))notes=stored;}catch{feedback('Browser storage unavailable. Export notes before closing.');}
  const ns='http://www.w3.org/2000/svg';
@@ -110,6 +113,7 @@
   const first=texts.filter(t=>/^[A-Z]{1,4}\d+[A-Z]?$/.test(t.text)).sort((a,b)=>a.y-b.y||a.x-b.x)[0];
   readAt(first?{x:first.x+20,y:first.y+15}:null);markers();
   location=null;el('sch-location').textContent='Enable “Mark a note location”, then click the sheet.';
+  window.dispatchEvent(new CustomEvent('schematic-sheet-changed',{detail:{sheet:selected}}));
  }
  function list(){el('sch-notes').replaceChildren();notes.forEach((note,i)=>{
   const li=document.createElement('li'),button=document.createElement('button');button.type='button';button.textContent=note.text;
@@ -120,7 +124,10 @@
  select.onchange=showSheet;el('sch-fit').onclick=fit;el('sch-read').onclick=()=>readAt();
  el('sch-jump').onchange=()=>{const value=el('sch-jump').value;if(value!=='')focus(texts[Number(value)]);};
  el('sch-search').oninput=search;
- el('sch-dark').onchange=()=>setTheme(el('sch-dark').checked,true);
+ el('sch-dark').onchange=()=>{
+  if(el('sch-dark').checked!==(document.documentElement.dataset.theme!=='light'))el('theme-toggle').click();
+  syncPageTheme();
+ };
  el('sch-clear-text').onchange=()=>{stage.dataset.clearText=String(el('sch-clear-text').checked);};
  function expand(value){el('schematic-review').classList.toggle('sch-expanded',value);el('sch-expand').textContent=value?'Exit expanded view':'Expand';el('sch-expand').setAttribute('aria-pressed',String(value));}
  el('sch-expand').onclick=()=>expand(!el('schematic-review').classList.contains('sch-expanded'));
@@ -163,5 +170,21 @@
  for(const row of doc.capabilities){const tr=document.createElement('tr');for(const value of [row.feature,row.status]){const td=document.createElement('td');td.textContent=value;tr.append(td);}el('sch-capabilities').querySelector('tbody').append(tr);}
  el('sch-binding').textContent=`KiCad ${doc.engine} · schematic ${doc.schematic_sha256.slice(0,12)} · review ${doc.revision.slice(0,12)}`;
  const nav=el('review-navigation'),link=document.createElement('a');link.href='#schematic-review';link.textContent='Schematic review';nav.prepend(link);
+ window.schematicView={
+  sheet:()=>selected,
+  refresh:()=>{if(box)update();},
+  navigate(location){
+   if(location.sheet!==selected){select.value=String(location.sheet);showSheet();}
+   readAt({x:location.x,y:location.y});
+  },
+  markLocations(locations){
+   canvas.querySelector('[data-issue-markers]')?.remove();const group=document.createElementNS(ns,'g');group.dataset.issueMarkers='true';
+   for(const p of locations.filter(p=>p.sheet===selected)){
+    const circle=document.createElementNS(ns,'circle');
+    for(const [key,value] of Object.entries({cx:p.x,cy:p.y,r:2,fill:'none',stroke:'#ffb52e','stroke-width':2,'vector-effect':'non-scaling-stroke'}))circle.setAttribute(key,value);
+    const title=document.createElementNS(ns,'title');title.textContent=p.reference||'Component anchor';circle.append(title);group.append(circle);
+   }canvas.append(group);
+  }
+ };
  showSheet();list();
 })();

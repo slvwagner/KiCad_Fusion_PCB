@@ -357,6 +357,9 @@ def build_preparation(root, context_path, policy, payload, publish=False, runner
             raise ValueError('Schematic review role is not a declared input')
         data['schematic_review'] = schematic_review.load(
             root, rec['path'], context['inputs']['schematic']['sha256'])
+        from . import schematic_workspace
+        schematic_workspace.write(root, prep, data)
+        data['schematic_workspace_href'] = 'schematic-review.html'
     page_mod.write(root, prep, data, alias_names=alias_names)
     layout = policy.get('page', {}).get('layout', 'combined')
     if layout != 'combined' and 'board-review.html' not in alias_names:

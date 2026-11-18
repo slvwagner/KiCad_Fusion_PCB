@@ -1,0 +1,36 @@
+.schematic-workspace-page{padding:0 8px}
+.schematic-workspace-page #schematic-review{padding:0;border:0;margin:0}
+.schematic-workspace-page #schematic-review>h2{display:none}
+.schematic-workspace-page #sch-workspace{display:grid;margin:0;min-width:0}
+.schematic-workspace-page #review-navigation{display:flex}
+.schematic-workspace-page #display-sidebar{top:calc(var(--review-header-height,56px) + 8px);max-height:calc(100vh - var(--review-header-height,56px) - 20px)}
+.schematic-workspace-page #sch-toolbar{margin:0 0 6px;min-height:38px;gap:5px}
+.schematic-workspace-page #sch-canvas{height:calc(100vh - var(--review-header-height,56px) - 94px);min-height:400px}
+.schematic-workspace-page #sch-stage{min-width:0}
+.schematic-workspace-page #sch-overview{width:150px;height:110px;bottom:50px}
+.schematic-workspace-page #sch-readout{display:block;line-height:1.5}
+.schematic-workspace-page #sch-scale{display:block}
+.schematic-workspace-page #display-sidebar label{display:block;margin:6px 0}
+.schematic-workspace-page #display-sidebar select{max-width:100%;font-size:12px;padding:5px}
+.schematic-workspace-page .review-sidebar{position:sticky;top:calc(var(--review-header-height,56px) + 8px);max-height:calc(100vh - var(--review-header-height,56px) - 20px);overflow:auto;border:1px solid var(--line);border-radius:7px;padding:10px;background:var(--surface);font-size:13px}
+.schematic-workspace-page .review-sidebar h2{font-size:15px;text-transform:none;letter-spacing:0;color:var(--text)}
+.schematic-workspace-page .review-sidebar input[type=search],.schematic-workspace-page select,.schematic-workspace-page textarea{background:var(--control);color:var(--text);border:1px solid var(--line-strong);border-radius:4px;padding:6px;max-width:100%}
+.schematic-workspace-page .review-sidebar input[type=search]{width:100%}
+.schematic-workspace-page .review-sidebar details{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+.schematic-workspace-page summary{cursor:pointer;font-weight:650}
+.sw-filters{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:6px 0}.sw-filters select{min-width:0;font-size:12px}
+#sw-findings{max-height:28vh;min-height:110px;overflow:auto;display:flex;flex-direction:column;gap:5px;margin:7px 0}
+.sw-finding{display:block;flex-shrink:0;width:100%;text-align:left;padding:8px;border-left:3px solid var(--amber);background:var(--control);color:var(--text);line-height:1.4;overflow-wrap:anywhere}
+.sw-finding.error{border-left-color:var(--red)}.sw-finding[aria-selected=true]{outline:2px solid var(--accent);outline-offset:-2px;background:var(--control-hover)}
+.sw-finding small{display:block;color:var(--text2);margin-top:3px}
+#sw-detail{padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}#sw-detail p{white-space:pre-wrap}
+.sw-help,#sw-count,#sw-task-status,#sw-selection{font-size:12px;color:var(--muted)}
+.sw-component-table{max-height:22vh;overflow:auto}.sw-component-table button{text-align:left;width:100%;border:0;background:transparent;padding:2px}
+#sw-component-rows tr[aria-selected=true]{outline:1px solid var(--accent)}
+.schematic-workspace-page #sch-selected-text{font-size:14px;min-height:36px}.schematic-workspace-page #sch-results{max-height:100px}
+.schematic-workspace-page #sch-note{font:13px/1.5 system-ui,sans-serif}
+#sw-ignore-message{display:block;width:100%;min-width:320px}#sw-ignore-error{color:var(--red)}
+#sw-downloads{margin:24px 0}#sw-downloads .download-cards{display:flex;flex-wrap:wrap;gap:12px}#sw-downloads .review-download{padding:10px;border:1px solid var(--line);max-width:420px;overflow-wrap:anywhere}
+#sch-stage[data-show-issues=false] [data-issue-markers],#sch-stage[data-show-notes=false] [data-notes]{display:none}
+@media(max-width:1050px){.schematic-workspace-page #sch-workspace{display:block}.schematic-workspace-page #display-sidebar,.schematic-workspace-page .review-sidebar{position:static;max-height:none}.schematic-workspace-page #sch-canvas{height:65vh}}
+@media print{.schematic-workspace-page .review-sidebar{display:none}.schematic-workspace-page #sch-canvas{height:90vh}}

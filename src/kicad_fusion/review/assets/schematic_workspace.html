@@ -1,0 +1,49 @@
+<main id="sch-workspace" class="board-review-layout">
+ <aside id="display-sidebar" aria-label="Schematic sheets and display">
+  <h2>Sheets &amp; display</h2>
+  <details class="display-card" open><summary>Sheets</summary><fieldset id="sw-sheets"></fieldset></details>
+  <details class="display-card" open><summary>Display</summary><fieldset id="sw-display">
+   <label><input id="sw-issues" type="checkbox" checked>Finding markers</label>
+   <label><input id="sw-notes" type="checkbox" checked>Note markers</label>
+  </fieldset></details>
+  <details class="display-card"><summary>Scope &amp; checks</summary><fieldset id="sw-scope"></fieldset></details>
+ </aside>
+ <section id="board-column" aria-label="Schematic drawing"></section>
+ <aside class="review-sidebar" id="sw-right" aria-label="Schematic findings and components">
+  <section id="sw-finding-panel">
+   <h2>Schematic findings</h2>
+   <p id="sw-count" aria-live="polite"></p>
+   <input id="sw-search" type="search" aria-label="Search schematic findings" placeholder="Find a reference or issue">
+   <div class="sw-filters">
+    <select id="sw-kind" aria-label="Finding type"><option value="all">All types</option></select>
+    <select id="sw-severity" aria-label="Finding severity"><option value="all">All severities</option><option value="error">Errors</option><option value="warning">Warnings</option></select>
+    <select id="sw-state" aria-label="Review state"><option value="active">Active</option><option value="ignored">Ignored</option><option value="all">All states</option></select>
+    <select id="sw-owner" aria-label="Assignment filter"><option value="all">All assignments</option><option value="user">Mine</option><option value="ai">AI</option><option value="unassigned">Unassigned</option></select>
+   </div>
+   <div class="finding-actions"><button id="sw-reset" type="button">Reset filters</button><button id="sw-select-all" type="button">Select all</button><button id="sw-clear" type="button">Clear selection</button></div>
+   <div id="sw-findings" role="listbox" aria-multiselectable="true" aria-label="Schematic findings" tabindex="0"></div>
+   <p id="sw-selection"></p>
+   <div class="finding-actions"><button id="sw-copy-selected" type="button">Copy selected</button><button id="sw-copy-visible" type="button">Copy visible</button></div>
+   <div class="finding-actions" id="sw-actions">
+    <button id="sw-assign-user" type="button">Assign to me</button><button id="sw-assign-ai" type="button">Assign to AI</button>
+    <button id="sw-edit-ai" type="button">Edit AI instructions</button><button id="sw-unassign" type="button">Unassign</button>
+    <button id="sw-ignore" type="button">Ignore selected</button><button id="sw-restore" type="button">Restore selected</button>
+    <button id="sw-edit-ignore" type="button">Edit ignore message</button><button id="sw-export" type="button">Download task queue</button>
+   </div>
+   <p id="sw-task-status" role="status">Loading shared review state…</p>
+   <div id="sw-detail">Select a finding to inspect its evidence.</div>
+   <button id="sw-zoom" type="button" disabled>Zoom to component</button>
+   <p class="sw-help">Markers locate matched components. Exact failing-pin positions are not verified. Ignore is a review disposition, not an ERC waiver.</p>
+  </section>
+  <details id="sw-components" open><summary>Components</summary>
+   <div id="sw-inspector"></div><div id="sw-component-search"></div>
+   <div id="sw-component-count"></div><div class="sw-component-table"><table><thead><tr><th>Reference</th><th>Value / type</th></tr></thead><tbody id="sw-component-rows"></tbody></table></div>
+  </details>
+  <details id="sw-note-panel" open><summary>Review notes</summary><div id="sw-note-content"></div></details>
+ </aside>
+</main>
+<dialog id="sw-ignore-dialog"><form id="sw-ignore-form">
+ <h2 id="sw-ignore-title">Ignore selected findings</h2><ul id="sw-ignore-items"></ul>
+ <label for="sw-ignore-message">Review reason</label><textarea id="sw-ignore-message" required maxlength="2000" rows="5"></textarea>
+ <p id="sw-ignore-error" role="alert"></p><button id="sw-ignore-cancel" type="button">Cancel</button><button id="sw-ignore-save" type="submit">Save</button>
+</form></dialog>

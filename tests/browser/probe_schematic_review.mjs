@@ -38,30 +38,41 @@ try{
  const reload=async()=>{
   await ev(`document.documentElement.dataset.probeReload='pending'`);
   await send('Page.reload');
-  await until(`document.documentElement.dataset.probeReload!=='pending'&&!!document.querySelector('#sch-canvas path')`);
+  await until(`document.documentElement?.dataset.probeReload!=='pending'&&document.readyState==='complete'&&!!document.querySelector('#sch-canvas path')`);
  };
  await send('Runtime.enable');await send('Page.enable');
  await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:folder});
  await send('Page.navigate',{url});
- await until(`!!document.querySelector('#sch-canvas path')`);
+ await until(`document.readyState==='complete'&&!!document.querySelector('#sch-canvas path')`);
  const binding=await ev(`JSON.parse(document.getElementById('schematic-review-data').textContent)`);
+ const workspace=await ev(`!!window.SCHEMATIC_WORKSPACE`);
  assert.equal(await ev(`document.querySelectorAll('#sch-sheet option').length`),binding.sheets.length);
  const readTheme=()=>ev(`(()=>{const root=document.getElementById('sch-canvas'),style=e=>getComputedStyle(e);return {
-  checked:document.getElementById('sch-dark').checked,background:style(root).backgroundColor,
+  page:document.documentElement.dataset.theme,checked:document.getElementById('sch-dark').checked,background:style(root).backgroundColor,
   paper:style(root.querySelector('[data-paper]')).fill,text:style(root.querySelector('[data-artwork] text')).fill,
   wire:style(root.querySelector('[data-sch-stroke="#009600"]')).stroke,
   symbol:style(root.querySelector('[data-sch-stroke="#840000"]')).stroke,
   miniature:style(document.querySelector('#sch-overview [data-paper]')).fill,
   filter:style(root.querySelector('[data-artwork]')).filter};})()`);
  const theme=await readTheme();
- assert.equal(theme.checked,true);assert.equal(theme.background,'rgb(13, 17, 23)');
+ assert.equal(theme.page,'dark');assert.equal(theme.checked,true);assert.equal(theme.background,'rgb(13, 17, 23)');
  assert.equal(theme.paper,theme.background);assert.equal(theme.miniature,theme.background);
  assert.equal(theme.text,'rgb(230, 237, 243)');assert.equal(theme.wire,'rgb(63, 185, 80)');
  assert.equal(theme.symbol,'rgb(255, 123, 114)');assert.equal(theme.filter,'none');
- await ev(`document.getElementById('sch-dark').click()`);
- await reload();
- const light=await readTheme();assert.equal(light.checked,false);assert.equal(light.background,'rgb(255, 255, 255)');
+ const themeView=await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`);
+ await ev(`localStorage.setItem('kfr-schematic-theme-v1','dark');document.getElementById('theme-toggle').click()`);
+ await until(`document.getElementById('sch-stage').dataset.dark==='false'`);
+ const light=await readTheme();assert.equal(light.page,'light');assert.equal(light.checked,false);assert.equal(light.background,'rgb(255, 255, 255)');
  assert.equal(light.wire,'rgb(0, 150, 0)');assert.equal(light.symbol,'rgb(132, 0, 0)');
+ assert.equal(light.text,'rgb(32, 37, 44)');assert.equal(light.miniature,light.paper);
+ assert.equal(await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`),themeView,'theme change preserves the view');
+ const lightShot=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(folder,'schematic-light.png'),Buffer.from(lightShot.data,'base64'));
+ await reload();assert.deepEqual(await readTheme(),light,'saved page light mode overrides stale drawing-only dark mode');
+ await ev(`document.getElementById('theme-toggle').click()`);
+ await until(`document.getElementById('sch-stage').dataset.dark==='true'`);
+ assert.deepEqual(await readTheme(),theme,'page dark switch updates the drawing and overview');
+ await ev(`document.getElementById('sch-dark').click()`);
+ assert.deepEqual(await readTheme(),light,'schematic checkbox updates the page too');
  await ev(`document.getElementById('sch-dark').click()`);
  await reload();
  assert.deepEqual(await readTheme(),theme,'dark choice persists with matching drawing and overview colors');
@@ -124,7 +135,10 @@ try{
  await reload();
  await ev(`window.scrollTo(0,0)`);
  assert.equal(await ev(`document.querySelectorAll('#sch-notes li').length`),0);
- assert.ok(await ev(`!!document.getElementById('finding-panel')&&!!document.getElementById('prep-component-review')&&!!document.getElementById('release-checklist')`));
+ if(workspace){
+  const {probeWorkspace}=await import('./probe_schematic_workspace.mjs');
+  await probeWorkspace({ev,until,reload,send,folder,taskActions:process.argv.includes('--task-actions')});
+ }else assert.ok(await ev(`!!document.getElementById('finding-panel')&&!!document.getElementById('prep-component-review')&&!!document.getElementById('release-checklist')`));
  assert.deepEqual(errors,[]);
  const shot=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(folder,'schematic-review.png'),Buffer.from(shot.data,'base64'));
  await ev(`document.getElementById('sch-search').value=${JSON.stringify(target)};document.getElementById('sch-search').dispatchEvent(new Event('input'));document.querySelector('#sch-results button').click();document.getElementById('schematic-review').scrollIntoView()`);
@@ -134,7 +148,7 @@ try{
  await ev(`(()=>{const o=document.getElementById('sch-overview'),r=o.getBoundingClientRect();o.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+r.width*.7,clientY:r.top+r.height*.7,button:0,bubbles:true}));})()`);
  assert.notEqual(await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`),previous);
  const html=await(await fetch(url)).text();
- const report={status:'passed',page_sha256:createHash('sha256').update(html).digest('hex'),revision:binding.revision,sheets:binding.sheets.length,
-  theme,readability,artwork,detailReference:target,checks:['explicit dark palette in drawing and overview','light and dark preferences persist across reloads','readable initial text scale','search navigates and displays full text','component jump','expand and Escape','drawing contrast and text toggle','overview navigation','engine artwork rendered','complete artwork bounds','visible wires','sheet selection','zoom and fit','drag pan','located note','note persistence after reload','exported note binding','existing panels retained','no browser exceptions'],errors};
+ const report={status:'passed',workspace,page_sha256:createHash('sha256').update(html).digest('hex'),revision:binding.revision,sheets:binding.sheets.length,
+  theme,readability,artwork,detailReference:target,checks:['page and schematic theme controls stay synchronized','saved light mode overrides stale drawing preference','theme switch preserves viewport','explicit dark palette in drawing and overview','light and dark preferences persist across reloads','readable initial text scale','search navigates and displays full text','component jump','expand and Escape','drawing contrast and text toggle','overview navigation','engine artwork rendered','complete artwork bounds','visible wires','sheet selection','zoom and fit','drag pan','located note','note persistence after reload','exported note binding','existing panels retained','no browser exceptions'],errors};
  fs.writeFileSync(path.join(folder,'browser-check.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
 }finally{socket?.close();chrome.kill('SIGKILL');}

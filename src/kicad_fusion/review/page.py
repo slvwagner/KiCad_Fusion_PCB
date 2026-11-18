@@ -556,6 +556,9 @@ def write(root, prep, data, alias_names=()):
         if anchor not in page:
             raise ValueError('Schematic insertion anchor is missing')
         page = page.replace(anchor, render_schematic(data['schematic_review']) + anchor, 1)
+        if data.get('schematic_workspace_href'):
+            workspace_link = '<p class="schematic-workspace-link"><a href="schematic-review.html">Open dedicated schematic review workspace</a></p>'
+            page = page.replace('<section id="schematic-review"', workspace_link + '<section id="schematic-review"', 1)
     if data.get('work_update'):
         from .work_update import render as render_work
         section = render_work(data['work_update'], (data.get('preparation_data') or {}).get('rows', []))
