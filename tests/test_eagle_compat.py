@@ -218,3 +218,18 @@ class ExtendedStackTest(unittest.TestCase):
     def test_a_board_with_no_layer_setup_is_left_untouched(self):
         _, _, _, stack = normalize_for_kicad(FUSION_LAYERS)
         self.assertEqual(stack, {})
+
+
+class DeepStackTest(unittest.TestCase):
+    """A stack deeper than the importer's 16 copper layers is refused, never folded."""
+
+    def test_eighteen_copper_layers_are_refused_with_the_reason(self):
+        setup = '(1+' + '*'.join(str(n) for n in range(62, 78)) + '+16)'   # 18 layers
+        deep = EXTENDED_STACK.replace(b'(1+2*3+62*63+64)', setup.encode())
+        self.assertNotEqual(deep, EXTENDED_STACK)
+        with self.assertRaisesRegex(Exception, '18 copper layers.*at most 16'):
+            normalize_for_kicad(deep)
+
+    def test_sixteen_layers_still_pass_the_check(self):
+        setup = '(1+' + '*'.join(str(n) for n in range(2, 16)) + '+16)'     # 16 layers
+        normalize_for_kicad(EXTENDED_STACK.replace(b'(1+2*3+62*63+64)', setup.encode()))

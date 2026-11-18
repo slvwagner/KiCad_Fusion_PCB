@@ -124,6 +124,15 @@ def _normalize_stack(drawing):
         return {}
 
     stack = [int(n) for n in re.findall(r'\d+', setup.get('value') or '')]
+    if len(stack) > MAX_STANDARD_LAYER:
+        # KiCad's EAGLE importer takes copper only from EAGLE layers 1..16
+        # (pcb_io_eagle.cpp, loadLayerDefs), so a deeper stack cannot pass this
+        # import path.  The positional remap below would put layers 17.. onto
+        # the same slots and move copper between layers without a word --
+        # refuse instead (KiCad itself carries up to 32 copper layers).
+        raise EagleCompatError(
+            '%d copper layers in layerSetup; the KiCad EAGLE import path carries at '
+            'most %d (KiCad itself allows 32)' % (len(stack), MAX_STANDARD_LAYER))
     if len(stack) < 2 or all(1 <= n <= MAX_STANDARD_LAYER for n in stack):
         return {}
 
