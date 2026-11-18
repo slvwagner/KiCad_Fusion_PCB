@@ -685,7 +685,7 @@ def build_parser():
         help='join a net\'s stranded fill islands with contact vias, each gated '
              '(exit 0 no opens left, 5 otherwise)')
     stitching.add_argument('board', type=Path, help='the routed .kicad_pcb (not modified)')
-    stitching.add_argument('--net', default='GND', help='the poured net (default: GND)')
+    stitching.add_argument('--net', help='the poured net (default: the board\'s most-poured net)')
     stitching.add_argument('--work', type=Path, required=True,
                            help='directory for every trial board, DRC and stitch.json')
     stitching.add_argument('--out', type=Path, required=True,

@@ -6,7 +6,7 @@ the board area only (no drawing sheet), one layer or several, so candidates
 from different tools can be looked at side by side without publishing a
 review.  Rasterising for an image viewer is ``tests/browser/svg_to_png.mjs``.
 
-    python -m kicad_fusion.review.snapshot <board.kicad_pcb> <out.svg> [top|bottom|both]
+    python -m kicad_fusion.review.snapshot <board.kicad_pcb> <out.svg> [top|bottom|both|all|In1.Cu,...]
 """
 
 import sys
@@ -16,6 +16,17 @@ from .. import env
 
 LAYERS = {'top': ('F.Cu', 'Edge.Cuts'), 'bottom': ('B.Cu', 'Edge.Cuts'),
           'both': ('B.Cu', 'F.Cu', 'Edge.Cuts')}
+
+
+def _layer_list(board, which):
+    """top / bottom / both, ``all`` (the board's own stack), or KiCad layer names."""
+    if which in LAYERS:
+        return LAYERS[which]
+    if which == 'all':
+        from ..autoroute.stack import copper_layers
+        return tuple(copper_layers(board)) + ('Edge.Cuts',)
+    names = tuple(n.strip() for n in str(which).split(',') if n.strip())
+    return names + ('Edge.Cuts',) if 'Edge.Cuts' not in names else names
 
 
 def _without_fills(text):
@@ -50,7 +61,7 @@ def copper_svg(board, out_svg, which='both', fills=False):
             source = view
         command = [str(env.kicad_cli()), 'pcb', 'export', 'svg', '--mode-single',
                    '--page-size-mode', '2', '--exclude-drawing-sheet', '--drill-shape-opt', '2',
-                   '-l', ','.join(LAYERS[which]), '-o', str(out_svg), str(source)]
+                   '-l', ','.join(_layer_list(board, which)), '-o', str(out_svg), str(source)]
         run = env.run_hidden(command, timeout=300)
     if run.returncode != 0 or not out_svg.is_file():
         raise RuntimeError('board plot failed: ' + (run.stderr or run.stdout)[-400:])

@@ -26,12 +26,19 @@ from .. import telemetry
 
 
 @telemetry.routing_pass('autoroute.contact_via_stitch')
-def stitch(board_path, work, out_board, net='GND', max_vias=8):
+def stitch(board_path, work, out_board, net=None, max_vias=8):
     """Gate-accept contact vias for ``net``'s islands; return ``(code, report)``.
 
     Exit 0 when the board ends with no opens, 5 otherwise (including "no via
     helped").  ``out_board`` is written only when at least one via is kept.
     """
+    if net is None:
+        # The most-poured net, read from the board -- not a name assumed.
+        from . import stack
+        poured = stack.poured_nets(board_path)
+        if not poured:
+            raise AutorouteError('the board has no poured net to stitch')
+        net = poured[0]
     from ..review.playground import copy_electronics
     board_path, work, out_board = Path(board_path), Path(work), Path(out_board)
     if out_board.resolve() == board_path.resolve():

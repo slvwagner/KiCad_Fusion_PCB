@@ -60,6 +60,12 @@ def run(board, work, profile, publish_root=None, distro=pns.DEFAULT_DISTRO, log=
         return accepted, opens
 
     opens = boards.unconnected_count(current)
+    if opens and profile.get('bundle', True):
+        # signal groups first, as a designer does: each group's nets run as
+        # one parallel bundle (autoroute/bundle.py); the general passes then
+        # route the rest around protected bundles
+        from . import bundle
+        _, opens = step('bundle', bundle.route, profile)
     for passes in profile.get('pass_schedule', [8, 20, 50]):
         if not opens:
             break
@@ -69,8 +75,10 @@ def run(board, work, profile, publish_root=None, distro=pns.DEFAULT_DISTRO, log=
             opens = after
             break
         opens = after
-    ground = (profile.get('ground_nets') or ['GND'])[0]
-    if opens:
+    from . import stack
+    poured = stack.ground_nets(profile, current)
+    ground = poured[0] if poured else None
+    if opens and ground:
         _, opens = step('stitch', contact_via.stitch, net=ground)
     if opens:
         _, opens = step('native-links', pns.close, profile, distro=distro)
@@ -81,6 +89,12 @@ def run(board, work, profile, publish_root=None, distro=pns.DEFAULT_DISTRO, log=
         rows = json.loads(report_path.read_text(encoding='utf-8')).get('unconnected_items') or []
         nets = sorted({n for row in rows for n in pns._PAD.findall(json.dumps(row))
                        for n in [n[1]]})
+        if not nets:
+            # rows with no pad (a gap between two track pieces) are not the
+            # rip-up's -- it reroutes pad pairs; the maze closer joins any two
+            # copper ends (measured: a lone track-to-track +24V gap left open)
+            from . import links
+            _, opens = step('maze-links', links.close, profile)
         for net in nets:
             if not opens:
                 break

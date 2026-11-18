@@ -2444,3 +2444,77 @@ Writing the setting into the DSN is fragile in two measured ways
 
 Check what the router actually used in ``freerouting-result.json``
 ``settings_snapshot.layers`` -- not in the DSN you wrote.
+
+## Signal groups route as bundles: what made the shape match a hand route (2026-11-07)
+
+A net-by-net router (Freerouting, KiCad's push-and-shove router in any of four
+connector orders) let every net take its own path: on the cartridge board the
+best ordered run kept 4 opens and 505 mm excess over the 45° reference
+(`routing/tournament-4/tournament.json`: right 4 opens/505 mm, left 6/651,
+bottom 6/694, top 8/773; none beat chain-directions at 1 open/172 mm). The
+reference hand route instead runs each encoder group as tight parallel
+tracks on the bottom face, connector to connector.
+
+`autoroute/groups.py` finds the groups with no names: nets that join the same
+set of components (poured and power nets excluded). The cartridge has two,
+J1→J4 and J2→J3, six encoder lines each. `autoroute/bundle.py` routes each group
+as one wide maze track whose width is the whole bundle, then splits it into
+parallel lines at `width + clearance`. Each step below was measured on the
+rendered board, not inferred:
+
+| change | written / 12 |
+|---|---|
+| trunk end along the corridor | 0 — the end sat inside a one-row connector's pin row |
+| real pad outlines (lands are 6 mm long) | 0 — then two maze bugs, below |
+| all lines first, then fanouts | 3 |
+| trunk on a face both connectors' pins reach | 4 |
+| square exit only when its convergence funnel is empty; else staircase | 6 (the "−" line of every pair) |
+
+The **staircase**: when the bundle runs beside a pin row (no room to leave
+square — a second connector row sat 4.6 mm below), the pin furthest along the
+travel takes the line nearest the row, and every line starts under its own
+pin. That is the hand-routed form. The remaining "+" lines end in the far row
+of a 2×5 header and need a via each, as in the hand route. They are still
+open.
+
+Two defects in the shared maze model (`autoroute/maze.py`), found by this work
+and fixed with regression tests in `tests/test_bundle_routing.py`:
+
+- only `gr_line` was read as outline, so a board with one rounded corner had a
+  band of y where every point counted as off the board (the parity test ran
+  through the gap);
+- a written track's net-table name kept its quotes, so after re-parsing the
+  router treated its own track as a foreign net and blocked its own fanout.
+  This hits every multi-step maze pass on an inline-net (KiCad 10) board,
+  including `links.close`.
+
+**A wider second fanout search** with time for a via (6 mm window, 90 s)
+reached the far-row REF+ pin of both groups: 8 of 12 lines. The step went from
+about 5 to 20 minutes, mostly in failed retries.
+
+**Bundles first, then the existing chain** (`kfr route-board`, bundle step on;
+this run used the earlier 5-of-12 bundle code):
+
+| step | opens |
+|---|---|
+| bare | 32 |
+| bundle | 27 |
+| general router, 8 / 20 passes, bundles protected | 6 / 5 |
+| KiCad push-and-shove links (two runs) | 2, then 1 |
+
+The last open was a gap between two track pieces of one supply net, with no
+pad. The rip-up step only takes pad pairs, so it skipped the row. The pipeline
+now runs the maze closer (`links.close`) when no open row names a pad.
+
+**Generalized after the cartridge run:** only groups between exactly two
+components are bundled, and wider groups are listed as `skipped` (a group that
+also reaches a third part would leave it unconnected). Plane layers (declared
+`power`) are never bundle or fanout layers. Search budgets come from the
+profile's `bundle` setting and never from rules. A series group's signals sort
+deterministically: set order had made the output change with the hash seed.
+
+Re-check: `python -m kicad_fusion.autoroute.groups <board> <profile>` lists the
+groups; `python -m kicad_fusion.autoroute.bundle <board> <profile> <work>
+<out>` writes `bundle.json` (per group: trunk tries, exits, offsets, written,
+failed) and a `group-NN/lines/` board; render both with
+`python -m kicad_fusion.review.snapshot`.

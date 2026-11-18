@@ -391,7 +391,11 @@ class BoardModel:
             raise AutorouteError("no 'Default' profile")
         self.zone_obstacles = bool(zones_are_obstacles)
 
-        self.nets = {int(n[1]): str(n[2]) for n in children(root, 'net')
+        # Names unquoted, as _net_ref reads pads: a table entry kept as
+        # '"NET"' made a written track a foreign net to its own pads and to
+        # every later link of that net (measured: a bundle line blocked its
+        # own fanout on an inline-net board).
+        self.nets = {int(n[1]): str(n[2]).strip('"') for n in children(root, 'net')
                      if len(n) > 2}
         # Copper faces for wildcard expansion, declared by the board's own
         # (layers) table -- needed BEFORE _parse, where pads with a "*.Cu"
@@ -619,6 +623,16 @@ class BoardModel:
                 start, end = child(line, 'start'), child(line, 'end')
                 self.outline.append(((float(start[1]), float(start[2])),
                                      (float(end[1]), float(end[2]))))
+        # Arcs, circles, rectangles and polygons are outline too.  Reading
+        # only gr_line left a rounded corner open, and the parity inside-test
+        # then called a whole band of the board "outside" (measured: every
+        # bundle line within 2 mm of y=-15 refused on a board with one
+        # 2 mm-radius corner).
+        for tag in ('gr_arc', 'gr_circle', 'gr_rect', 'gr_poly'):
+            for shape in children(root, tag):
+                layer = child(shape, 'layer')
+                if layer and 'Edge.Cuts' in str(layer[1]):
+                    self.outline.extend(_edge_segments(tag, shape))
 
     # -- rules ----------------------------------------------------------
 
@@ -880,6 +894,51 @@ def _fmt(value):
     return f'{value:.4f}'.rstrip('0').rstrip('.') or '0'
 
 
+def _xy(node, tag):
+    found = child(node, tag)
+    return (float(found[1]), float(found[2])) if found is not None else None
+
+
+def _arc_points(a, m, b, max_step_deg=10.0):
+    """Points along the circle through a, m, b (from a via m to b)."""
+    (ax, ay), (mx, my), (bx, by) = a, m, b
+    d = 2 * (ax * (my - by) + mx * (by - ay) + bx * (ay - my))
+    if abs(d) < 1e-12:
+        return [a, b]
+    ux = ((ax * ax + ay * ay) * (my - by) + (mx * mx + my * my) * (by - ay)
+          + (bx * bx + by * by) * (ay - my)) / d
+    uy = ((ax * ax + ay * ay) * (bx - mx) + (mx * mx + my * my) * (ax - bx)
+          + (bx * bx + by * by) * (mx - ax)) / d
+    r = math.hypot(ax - ux, ay - uy)
+    t0, tm, t1 = (math.atan2(p[1] - uy, p[0] - ux) for p in (a, m, b))
+    two_pi = 2 * math.pi
+    sweep = (t1 - t0) % two_pi
+    if (tm - t0) % two_pi > sweep:       # the mid point says: the other way round
+        sweep -= two_pi
+    n = max(2, int(abs(math.degrees(sweep)) / max_step_deg) + 1)
+    return [a] + [(ux + r * math.cos(t0 + sweep * i / n), uy + r * math.sin(t0 + sweep * i / n))
+                  for i in range(1, n)] + [b]
+
+
+def _edge_segments(tag, shape):
+    """An Edge.Cuts shape as closed or open straight segments."""
+    if tag == 'gr_arc':
+        pts = _arc_points(_xy(shape, 'start'), _xy(shape, 'mid'), _xy(shape, 'end'))
+    elif tag == 'gr_circle':
+        (cx, cy), (ex, ey) = _xy(shape, 'center'), _xy(shape, 'end')
+        r = math.hypot(ex - cx, ey - cy)
+        pts = [(cx + r * math.cos(2 * math.pi * i / 36), cy + r * math.sin(2 * math.pi * i / 36))
+               for i in range(37)]
+    elif tag == 'gr_rect':
+        (x0, y0), (x1, y1) = _xy(shape, 'start'), _xy(shape, 'end')
+        pts = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+    else:
+        ring = child(shape, 'pts')
+        pts = [(float(xy[1]), float(xy[2])) for xy in children(ring, 'xy')] if ring else []
+        pts = pts + pts[:1]
+    return list(zip(pts, pts[1:]))
+
+
 def _inside_poly_outlines(p, outline):
     """Inside test against an outline given as open segments."""
     x, y = p
@@ -911,7 +970,7 @@ def _on_copper(model, terminal, layer, x, y, width):
 
 
 def connect(model, net, starts, targets, *, step=None, max_seconds=None,
-            layers=None):
+            layers=None, window=None):
     """Route ``starts`` to ``targets`` on one net, exactly verified.
 
     Seeds and goals are cells *on the terminal's copper within an anchor box*
@@ -923,6 +982,12 @@ def connect(model, net, starts, targets, *, step=None, max_seconds=None,
 
     Returns ``(route, diagnostics)``; ``route`` is ``None`` when no legal path
     exists, with the reason in ``diagnostics['result']``.
+
+    ``window`` -- ``(min_x, min_y, max_x, max_y)`` -- bounds the search to a
+    box instead of the whole outline.  A short link (a bundle fanout) has no
+    business searching the board; measured: a 0.05 mm fanout over the full
+    outline spent minutes per pin.  "No path" inside a window means no path
+    *there*, and the caller says so.
     """
     profile = model.profile_of(net)
     width = profile.track_width
@@ -943,6 +1008,9 @@ def connect(model, net, starts, targets, *, step=None, max_seconds=None,
     margin = profile.clearance + width + 2 * step
     min_x, max_x = min(xs) - margin, max(xs) + margin
     min_y, max_y = min(ys) - margin, max(ys) + margin
+    if window is not None:
+        min_x, max_x = max(min_x, window[0]), min(max_x, window[2])
+        min_y, max_y = max(min_y, window[1]), min(max_y, window[3])
     # the terminal's lattice anchors the grid, so fine channels land on cells
     ox, oy = starts[0].x, starts[0].y
 

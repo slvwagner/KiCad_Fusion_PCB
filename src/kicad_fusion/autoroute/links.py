@@ -24,7 +24,13 @@ from pathlib import Path
 from . import AutorouteError, boards, campaign, maze
 from .. import telemetry
 
-_SEEDS = (('B.Cu', None), ('F.Cu', None), ('B.Cu', 0.1), ('F.Cu', 0.1))
+def _seeds(layers):
+    """Every copper layer at the default grid, then every layer at a fine grid.
+
+    The layers are the board's own (``stack.copper_layers``); a two-layer list
+    was hard-coded before, which a multi-layer board would never get past.
+    """
+    return [(layer, None) for layer in layers] + [(layer, 0.1) for layer in layers]
 
 
 @telemetry.routing_pass('autoroute.maze_links')
@@ -36,6 +42,8 @@ def close(board_path, work, out_board, profile, max_seconds=300.0):
     if out_board.resolve() == board_path.resolve():
         raise AutorouteError('the linked board must not overwrite its input')
     rules = campaign.project_rules(board_path)
+    from . import stack
+    layers = stack.copper_layers(board_path)
     power = set(profile.get('power_nets') or [])
     power_width = float(profile.get('power_width_mm') or rules['track_width'])
     profiles = {name: maze.Profile(track_width=width, clearance=rules['clearance'],
@@ -57,10 +65,10 @@ def close(board_path, work, out_board, profile, max_seconds=300.0):
         model = maze.BoardModel(tree, profiles, class_of=class_of)
         net = row['net']
         width = model.profile_of(net).track_width
-        a, b = (_terminal(model, net, p) for p in row['ends'])
+        a, b = (_terminal(model, net, p, layers) for p in row['ends'])
         attempt = {'net': net, 'ends': row['ends'], 'tries': []}
         route = None
-        for layer, step in _SEEDS:
+        for layer, step in _seeds(layers):
             starts = [_seeded(a, layer)]
             ends = [_seeded(b, layer)]
             route, diag = maze.connect(model, net, starts, ends, step=step, max_seconds=max_seconds)
@@ -116,15 +124,19 @@ def _open_rows(drc):
     return rows
 
 
-def _terminal(model, net, end):
+def _terminal(model, net, end, layers=('F.Cu', 'B.Cu')):
     """The end as maze copper: its pad when one sits there, else a bare point."""
-    layer = 'B.Cu' if 'B.Cu' in end['description'] else 'F.Cu'
+    # The end's layer is the one the engine names in its description ("on
+    # In2.Cu"); a pad on one layer only is on that layer.
+    named = [l for l in layers if 'on ' + l in end['description']]
+    layer = named[0] if named else layers[-1]
     pads = [p for p in model.pads if p.net == net
             and math.hypot(p.x - end['x'], p.y - end['y']) < 0.05]
     if pads:
         pad = pads[0]
-        if 'B.Cu' not in pad.layers and 'F.Cu' in pad.layers:
-            layer = 'F.Cu'
+        own = [l for l in layers if l in pad.layers]
+        if own and '*.Cu' not in pad.layers and layer not in own:
+            layer = own[0]
         return maze.Terminal(pad.x, pad.y, layer, pad)
     return maze.Terminal(end['x'], end['y'], layer, None,
                          model.profile_of(net).track_width / 2)

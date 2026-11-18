@@ -24,7 +24,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import AutorouteError, boards, campaign
+from . import AutorouteError, boards, campaign, stack
 from .. import telemetry
 
 REPO = Path(__file__).resolve().parents[3]
@@ -144,7 +144,8 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
         raise AutorouteError('the routed board must not overwrite its input')
     rules = campaign.project_rules(board_path)
     power = set(profile.get('power_nets') or [])
-    ground = set(profile.get('ground_nets') or ['GND'])
+    ground = set(stack.ground_nets(profile, board_path))
+    _use_layers(board_path, profile)
     power_width = float(profile.get('power_width_mm') or rules['track_width'])
     work.mkdir(parents=True, exist_ok=True)
     current = work / 'input' / board_path.name
@@ -163,7 +164,11 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
     rows = _pad_rows(drc, pads)
     # Nets named in ``priority`` go first: after a rip-up the target link
     # must claim the freed corridor before the ripped nets come back.
-    rows.sort(key=lambda r: (r['net'] not in priority, ))
+    # ``priority`` is an ORDER: listed nets go first, in the listed order
+    # (a planned outside-in order is what a link-by-link router needs --
+    # measured: report order boxed the second connector group in).
+    rank = {net: i for i, net in enumerate(priority)}
+    rows.sort(key=lambda r: rank.get(r['net'], len(rank)))
     for row in rows:
         snap = _via_snapper(current, {'profiles': maze_profiles,
                                       'class_of': {n: 'Power' for n in power}})
@@ -270,7 +275,8 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
     board_path, work, out_board = Path(board_path), Path(work), Path(out_board)
     rules = campaign.project_rules(board_path)
     power = set(profile.get('power_nets') or [])
-    ground = set(profile.get('ground_nets') or ['GND'])
+    ground = set(stack.ground_nets(profile, board_path))
+    _use_layers(board_path, profile)
     power_width = float(profile.get('power_width_mm') or rules['track_width'])
     work.mkdir(parents=True, exist_ok=True)
     current = work / 'input' / board_path.name
@@ -297,7 +303,7 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
             # when the whole board passes the gate and the net got shorter.
             before_len = route_quality.analyze(copper.read_copper(current))['per_net'][net]['length_mm']
             entry['length_before_mm'] = before_len
-            tag = re.sub(r'[^A-Za-z0-9]+', '-', net).strip('-')
+            tag = _net_tag(net)
             ripped = work / ('rip-' + tag) / board_path.name
             copy_electronics(current.parent, ripped.parent)
             boards._run_worker('delete-nets', current, ripped, json.dumps([net]))
@@ -328,7 +334,7 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
             continue
         before_len = route_quality.analyze(copper.read_copper(current))['per_net'][net]['length_mm']
         entry['length_before_mm'] = before_len
-        tag = re.sub(r'[^A-Za-z0-9]+', '-', net).strip('-')
+        tag = _net_tag(net)
         ripped = work / ('rip-' + tag) / board_path.name
         copy_electronics(current.parent, ripped.parent)
         boards._run_worker('delete-nets', current, ripped, json.dumps([net]))
@@ -336,7 +342,7 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
         layers_b = pads[1][4]
         row = {'net': net, 'from': dict(zip(('reference', 'pad'), ra.rsplit('.', 1))),
                'to': dict(zip(('reference', 'pad'), rb.rsplit('.', 1))),
-               'layers': [l for l in ('B.Cu', 'F.Cu') if _on(la, l) and _on(layers_b, l)]}
+               'layers': [l for l in _layers() if _on(la, l) and _on(layers_b, l)]}
         snap = _via_snapper(ripped, {'profiles': maze_profiles,
                                      'class_of': {n: 'Power' for n in power}})
         width = power_width if net in power else rules['track_width']
@@ -416,7 +422,8 @@ def rip_and_route(board_path, work, out_board, profile, net, distro=DEFAULT_DIST
     """
     from ..review.playground import copy_electronics
     board_path, work, out_board = Path(board_path), Path(work), Path(out_board)
-    ground = set(profile.get('ground_nets') or ['GND'])
+    ground = set(stack.ground_nets(profile, board_path))
+    _use_layers(board_path, profile)
     work.mkdir(parents=True, exist_ok=True)
     start = work / 'input' / board_path.name
     copy_electronics(board_path.parent, start.parent)
@@ -433,7 +440,7 @@ def rip_and_route(board_path, work, out_board, profile, net, distro=DEFAULT_DIST
     report = {'schema_version': 1, 'net': net, 'baseline': state,
               'blockers': blockers, 'attempts': []}
     for blocker, inside_mm in blockers:
-        tag = re.sub(r'[^A-Za-z0-9]+', '-', blocker).strip('-')
+        tag = _net_tag(blocker)
         trial_root = work / ('rip-' + tag)
         ripped = trial_root / 'ripped' / board_path.name
         copy_electronics(start.parent, ripped.parent)
@@ -520,8 +527,8 @@ def _pad_rows(drc, pads=None):
             if near:
                 _d, label, layers = near[0]
                 source_layers = next(l for lab, _n, _x, _y, l in pads if lab == own) \
-                    if any(lab == own for lab, *_ in pads) else {'F.Cu', 'B.Cu'}
-                shared = [n for n in ('B.Cu', 'F.Cu') if _on(source_layers, n) and _on(layers, n)]
+                    if any(lab == own for lab, *_ in pads) else set(_layers())
+                shared = [n for n in _layers() if _on(source_layers, n) and _on(layers, n)]
                 ref, pad = label.rsplit('.', 1)
                 rows.append({'net': source.group(2), 'layers': shared,
                              'from': {'reference': source.group(3), 'pad': source.group(1)},
@@ -530,7 +537,7 @@ def _pad_rows(drc, pads=None):
         if len(items) != 2 or not all(found) or found[0].group(2) != found[1].group(2):
             continue
         layers = []
-        for name in ('B.Cu', 'F.Cu'):
+        for name in _layers():
             on = [('PTH' in i['description'] or name in i['description']) for i in items]
             if all(on):
                 layers.append(name)
@@ -538,6 +545,40 @@ def _pad_rows(drc, pads=None):
                      'from': {'reference': found[0].group(3), 'pad': found[0].group(1)},
                      'to': {'reference': found[1].group(3), 'pad': found[1].group(1)}})
     return rows
+
+
+# The copper layers a run may use, in preference order -- set per run from
+# the board's own stack (``stack.copper_layers``) and the profile's
+# ``layer_order`` (names: top, bottom, or the board's own inner-layer names).
+# Before this, "bottom, then top" was hard-coded: right for one two-layer
+# board, blind to every inner layer of a six-layer one.
+_CONTEXT = {'layers': ['B.Cu', 'F.Cu']}
+
+
+def _layers():
+    return list(_CONTEXT['layers'])
+
+
+def _use_layers(board, profile):
+    """Set this run's layer order from the board stack and the profile."""
+    names = stack.copper_layers(board)
+    # Profiles speak the common language: top, bottom, or the board's own
+    # inner-layer names (there is no standard for inner layers).
+    wanted = [stack.resolve_layer(n, board) for n in (profile or {}).get('layer_order') or []]
+    order = [n for n in wanted if n in names] + [n for n in names if n not in wanted]
+    _CONTEXT['layers'] = order
+    return order
+
+
+def _net_tag(net):
+    """A folder-safe, *unique* name for a net.
+
+    Stripping punctuation alone made DT3_ENC_B- and DT3_ENC_B+ the same tag,
+    so the second net's work landed on the first net's files (measured:
+    SameFileError at the end of a 19-minute run).  Polarity is spelled out.
+    """
+    spelled = net.replace('+', '_pos').replace('-', '_neg')
+    return re.sub(r'[^A-Za-z0-9]+', '-', spelled).strip('-')
 
 
 def _via_snapper(board, profile_by_net):
@@ -599,7 +640,7 @@ def _variants(row, pads, escapes_mm=(3, 6, 10, 16, 24, 32, 40), snap=None):
             if r:
                 yield r
     for distance in escapes_mm:
-        for main in ('B.Cu', 'F.Cu'):
+        for main in _layers():
             for a, b in (ends, ends[::-1]):
                 la, lb = (where.get('%s.%s' % (e['reference'], e['pad'])) for e in (a, b))
                 if not la or not lb:
@@ -609,7 +650,7 @@ def _variants(row, pads, escapes_mm=(3, 6, 10, 16, 24, 32, 40), snap=None):
                 if length < 2 * distance:
                     continue
                 ux, uy = (xb - xa) / length, (yb - ya) / length
-                starts = [l for l in ('B.Cu', 'F.Cu') if _on(layers_a, l)]
+                starts = [l for l in _layers() if _on(layers_a, l)]
                 def site(x, y):
                     point = snap(row['net'], x, y) if snap else (x, y)
                     return None if point is None else [round(point[0] * 1e6), round(point[1] * 1e6)]
@@ -622,7 +663,7 @@ def _variants(row, pads, escapes_mm=(3, 6, 10, 16, 24, 32, 40), snap=None):
                             continue
                         transitions.append({'at_nm': at, 'layer': main})
                     if not _on(layers_b, main):
-                        last = next(l for l in ('B.Cu', 'F.Cu') if _on(layers_b, l))
+                        last = next(l for l in _layers() if _on(layers_b, l))
                         at = site(xb - ux * distance, yb - uy * distance)
                         if at is None:
                             continue

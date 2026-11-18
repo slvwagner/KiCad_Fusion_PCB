@@ -95,8 +95,9 @@ def copy_board_project(source_board, target):
 def project_entrypoints(project):
     """(board, root schematic, project file) from a KiCad project directory."""
     project = Path(project).resolve()
-    boards = sorted(project.glob('*.kicad_pcb'))
-    pros = sorted(project.glob('*.kicad_pro'))
+    # Hidden files are a tool's temporaries, never the project.
+    boards = sorted(p for p in project.glob('*.kicad_pcb') if not p.name.startswith('.'))
+    pros = sorted(p for p in project.glob('*.kicad_pro') if not p.name.startswith('.'))
     if len(boards) != 1:
         raise ValueError('The project must carry exactly one board; got %d: %s'
                          % (len(boards), ', '.join(p.name for p in boards)))
@@ -422,7 +423,7 @@ def route_quality_findings(board):
 
 
 PASS_REPORTS = ('campaign.json', 'staged.json', 'stitch.json', 'links.json', 'pns.json',
-                'ripup.json', 'shorten.json', 'loops.json')
+                'ripup.json', 'shorten.json', 'loops.json', 'bundle.json')
 
 
 def promote(root, board, work):
@@ -612,6 +613,11 @@ def derive(config):
         temp = review_project / ('.stripped-' + board.name)
         strip_report = autoroute_boards.strip_copper(target, temp)
         temp.replace(target)
+        # KiCad's save writes the temp board's own .kicad_pro/.kicad_prl too;
+        # left behind they make a second project in the folder (measured).
+        for leftover in (temp.with_suffix('.kicad_pro'), temp.with_suffix('.kicad_prl')):
+            if leftover.is_file():
+                leftover.unlink()
         review_board = target
         _write_json(root / 'evidence' / 'strip-copper.json', strip_report)
 

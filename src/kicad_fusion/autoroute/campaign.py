@@ -43,7 +43,7 @@ from .. import telemetry
 PROFILE_KEYS = {
     'power_nets', 'power_width_mm', 'ground_nets', 'ring_margin_mm',
     'passes', 'job_timeout', 'threads', 'cleanup_rounds', 'note',
-    'stage_nets', 'stages', 'protect_existing', 'autoroute_settings', 'pass_schedule',
+    'stage_nets', 'stages', 'protect_existing', 'bundle', 'autoroute_settings', 'pass_schedule', 'layer_order', 'search',
 }
 
 

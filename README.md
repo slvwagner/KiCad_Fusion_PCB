@@ -122,6 +122,8 @@ KiCad's own push-and-shove router is built once with
 kfr() { PYTHONPATH=src python -m kicad_fusion.cli "$@"; }
 
 kfr route-board <board> --profile <profile.json> --work <dir>   # the whole chain in one command
+python -m kicad_fusion.autoroute.groups <board> [profile] [--through-series]  # signal groups, by connectivity
+python -m kicad_fusion.autoroute.bundle <board> <profile> <work> <out>  # route each group as a parallel bundle
 kfr autoroute <board> --profile <profile.json> --work <dir> --out <board>  # one general-router pass
 kfr pns-links <board> --profile <p> --work <dir> --out <board>  # KiCad's router, link by link
 kfr pns-ripup <board> --net <net> --profile <p> --work <dir> --out <board>  # rip one blocker
@@ -136,7 +138,9 @@ python -m kicad_fusion.verify.route_quality <board> [<reference-board>]
 
 The routing profile (JSON) carries preferences, never board rules: power nets
 and width, ground nets, pass schedule, and `autoroute_settings` with layer
-directions named `top`/`bottom`. Measured results and pitfalls behind these
+directions named `top`/`bottom`. `route-board` routes signal groups as bundles
+first ([signal-group bundles](skills/kicad-pcb/references/signal-group-bundles.md));
+`"bundle": false` turns that off. Measured results and pitfalls behind these
 commands are in [`docs/findings.md`](docs/findings.md).
 
 Exit codes are the interface:

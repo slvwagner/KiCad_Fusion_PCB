@@ -41,13 +41,30 @@ def _pad_shape(pad):
     return affinity.rotate(shape, -pad.get('degrees', 0.0), origin=(pad['x'], pad['y']))
 
 
-def _pad_layers(pad):
+def _stack(objects):
+    """Every concrete copper layer the board's objects use (``*.Cu`` excluded).
+
+    A through-hole pad reaches all of them -- on a multi-layer board that
+    includes the inner layers, which a two-layer assumption would miss.
+    """
+    seen = set()
+    for o in objects:
+        for layer in [o.get('layer')] + list(o.get('layers') or []):
+            if layer and layer.endswith('.Cu') and not layer.startswith('*'):
+                seen.add(layer)
+    return seen
+
+
+def _pad_layers(pad, stack=None):
     layers = pad.get('layers') or [pad.get('layer')]
-    return {'F.Cu', 'B.Cu'} if any(l == '*.Cu' for l in layers) else {l for l in layers if l.endswith('.Cu')}
+    if any(l == '*.Cu' for l in layers):
+        return set(stack or ()) | {'F.Cu', 'B.Cu'}
+    return {l for l in layers if l and l.endswith('.Cu')}
 
 
 def net_graph(objects, net):
     """Split track graph of one net: ``{'edges', 'adj', 'anchors', 'vias'}``."""
+    board_layers = _stack(objects)
     from shapely.geometry import LineString, Point
     wires = [o for o in objects if o['kind'] == 'wire' and o['net'] == net]
     vias = [o for o in objects if o['kind'] == 'via' and o['net'] == net]
@@ -92,7 +109,7 @@ def net_graph(objects, net):
         shape = _pad_shape(p)
         hub = ('pad', p['reference'] + '.' + p['name'])
         anchors[hub].add(p['reference'])
-        for layer in _pad_layers(p):
+        for layer in _pad_layers(p, board_layers):
             for row in by_layer[layer]:
                 for end in (row['w']['start'], row['w']['end']):
                     if shape.buffer(EPS).contains(Point(end)):
@@ -204,12 +221,18 @@ def _loops(model):
     return [edges[i] for i in closing if edges[i]['wire']]
 
 
-def analyze(objects, *, ratio_limit=1.5, excess_limit=2.0, skip_nets=('GND',)):
+def analyze(objects, *, ratio_limit=1.5, excess_limit=2.0, skip_nets=None):
     """Per-net route measures, notable detours and redundant loops for one board."""
     nets = sorted({o['net'] for o in objects if o['kind'] == 'wire' and o['net']})
     paths, detours, loops, per_net = [], [], [], {}
+    # Poured nets are carried by their pours, not by point-to-point tracks;
+    # read them from the board's fills instead of assuming a name.
+    if skip_nets is not None:
+        skip = set(skip_nets)
+    else:
+        skip = {o['net'] for o in objects if o['kind'] == 'fill' and o.get('net')}
     for net in nets:
-        if net in skip_nets:
+        if net in skip:
             continue
         model = net_graph(objects, net)
         rows = [r for r in (_describe(model, net, n, s) for n, s in _paths(model)) if r]
