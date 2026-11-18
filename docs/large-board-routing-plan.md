@@ -47,9 +47,9 @@ top/bottom = components and escapes.
 
 | # | Step | Tool | Done when |
 |---|---|---|---|
-| 0 | Restore pour outlines, refill, count real opens | `strip_copper(keep_pours=True)` + `boards.verify` | opens counted with planes present |
+| 0 ✓ | Restore pour outlines, refill, count real opens — **1,129** with the 484 pours refilled (1,590 without) | `strip_copper(keep_pours=True)` + `boards.verify` | opens counted with planes present |
 | 1 | Classify nets: plane-owned, power, critical (MCU escapes, differential), ordinary | profile JSON + DRC rows | every open row has a class |
-| 2 | **Extend the native adapter to six layers** (today it allows only the top/bottom layer pair) | `native/pns` + `autoroute/pns.py` | a scoped trial routes on an inner layer with a via |
+| 2 ✓ | Native router on six layers: no adapter change needed (see Known gaps) | `native/pns` + `autoroute/pns.py` | a scoped trial routes on an inner layer with a via |
 | 3 | Scoped trials on one connector bank: native router vs general router (per-layer directions) | `pns-links`, `autoroute` | rendered + measured; pick the tool |
 | 4 | MCU / dense-part escapes, reserved | escape planner + native router | every escape reaches a routable corridor |
 | 5 | Route by region, outside-in, with the chosen tool | `route-board` (profile per region) | opens per region at 0 or listed |
@@ -59,10 +59,14 @@ top/bottom = components and escapes.
 
 ## Known gaps before starting
 
-- The native adapter routes only between the top and bottom layers; inner
-  signal layers need the layer-pair list and the request variants extended.
-- The review header reports the DRC list count (capped at 499) as the open
-  count; it must report the engine count.
+- ~~The native adapter routes only between the top and bottom layers.~~ Not so,
+  measured 2026-11-18: the adapter's layer pair is the through-via span, and a
+  layer switch takes any copper layer. The two-layer assumption was on the
+  Python side (now read from the board). `python -m kicad_fusion.autoroute.pns
+  inner-trial <board> <work> In2.Cu` routed top → In2.Cu → top on this board in
+  8 s, with 2 segments on In2.Cu.
+- ~~The review header reports the DRC list count (capped at 499).~~ Fixed: it
+  reports the engine count and says when the list is capped.
 - The general router's per-layer directions are known to matter
   (`docs/findings.md`); for six layers they need setting per signal layer.
 - Speed: a two-layer board took hours.  Targets per step are set after step 0

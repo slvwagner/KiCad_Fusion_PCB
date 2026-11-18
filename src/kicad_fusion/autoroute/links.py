@@ -44,6 +44,8 @@ def close(board_path, work, out_board, profile, max_seconds=300.0):
     rules = campaign.project_rules(board_path)
     from . import stack
     layers = stack.copper_layers(board_path)
+    ground = set(stack.ground_nets(profile, board_path))
+    corridor = campaign.spoke_corridor(board_path, ground, rules['clearance'])['margin_mm']
     power = set(profile.get('power_nets') or [])
     power_width = float(profile.get('power_width_mm') or rules['track_width'])
     profiles = {name: maze.Profile(track_width=width, clearance=rules['clearance'],
@@ -64,13 +66,17 @@ def close(board_path, work, out_board, profile, max_seconds=300.0):
         tree = parse(current.read_text(encoding='utf-8'))
         model = maze.BoardModel(tree, profiles, class_of=class_of)
         net = row['net']
+        if net not in ground:
+            model.keepouts.extend(spoke_rings(model, ground, corridor))
         width = model.profile_of(net).track_width
         a, b = (_terminal(model, net, p, layers) for p in row['ends'])
+        alt_a, alt_b = (_nearby_pads(model, net, p, layers) + _side_copper(model, net, p)
+                        for p in row['ends'])
         attempt = {'net': net, 'ends': row['ends'], 'tries': []}
         route = None
         for layer, step in _seeds(layers):
-            starts = [_seeded(a, layer)]
-            ends = [_seeded(b, layer)]
+            starts = [_seeded(a, layer)] + alt_a
+            ends = [_seeded(b, layer)] + alt_b
             route, diag = maze.connect(model, net, starts, ends, step=step, max_seconds=max_seconds)
             attempt['tries'].append({'seed': layer, 'step': step, 'result': diag.get('result')})
             if route is not None:
@@ -83,8 +89,25 @@ def close(board_path, work, out_board, profile, max_seconds=300.0):
         copy_electronics(current.parent, trial.parent)
         model.write_route(tree, route, net, width)
         trial.write_text(dumps(tree) + '\n', encoding='utf-8')
-        after, _ = _measure(trial, trial.parent / 'drc.json')
+        after, trial_drc = _measure(trial, trial.parent / 'drc.json')
         clusters = boards.clusters_differ(boards.net_clusters(current), boards.net_clusters(trial))
+        if after['unconnected'] >= state['unconnected'] and net in clusters['closed']                 and ground and _pour_rows(trial_drc, ground):
+            # The link closed its gap but cut a pour into a stranded piece --
+            # the move a designer finishes with a stitching via (measured: a
+            # +24V link split the bottom GND pour; the hand fix added a GND
+            # via).  Re-stitch with gated contact vias and judge the combined
+            # move, as the native link pass does.
+            from . import contact_via
+            stitched = trial.parent / 'stitched' / trial.name
+            copy_electronics(trial.parent, stitched.parent)
+            _code, stitch = contact_via.stitch.__wrapped__(
+                trial, trial.parent / 'stitch', stitched, net=sorted(_pour_rows(trial_drc, ground))[0])
+            attempt['stitch'] = {'kept_vias': stitch['kept_vias'], 'verdict': stitch['verdict']}
+            if stitch['kept_vias']:
+                trial = stitched
+                after, _ = _measure(trial, trial.parent / 'drc.json')
+                clusters = boards.clusters_differ(boards.net_clusters(current),
+                                                  boards.net_clusters(trial))
         clauses = {'unconnected_falls': after['unconnected'] < state['unconnected'],
                    'non_silk_held': after['non_silk'] <= state['non_silk'],
                    'no_net_opened': not clusters['opened'] and not clusters['only_before']}
@@ -105,6 +128,41 @@ def close(board_path, work, out_board, profile, max_seconds=300.0):
     (work / 'links.json').write_text(json.dumps(report, indent=2, default=str) + '\n',
                                      encoding='utf-8')
     return (0 if not state['unconnected'] else 5), report
+
+
+def spoke_rings(model, ground, margin_mm, steps=16):
+    """No-track, no-via rings around every drilled pad of a poured net.
+
+    A track or via that passes inside a ground pad's spoke corridor cuts its
+    thermal spokes off the pour: the engine reports a starved thermal and the
+    gate refuses the link (measured: a maze link past a connector's GND pin
+    left "1 spoke connected to isolated island").  The general-router pass
+    already keeps this corridor (``dsn_keepouts.ground_pad_rings``, the same
+    ``thermal_gap + min_thickness + clearance`` law); these are its maze
+    form.  Not a rule: a keepout the search respects, nothing in the board.
+    """
+    rings = []
+    for pad in model.pads:
+        if pad.net not in ground or pad.drill_r <= 0 or margin_mm <= 0:
+            continue
+        r = max(pad.size_x, pad.size_y) / 2 + margin_mm
+        poly = tuple((pad.x + r * math.cos(2 * math.pi * i / steps),
+                      pad.y + r * math.sin(2 * math.pi * i / steps)) for i in range(steps))
+        rings.append(maze.Keepout(layers=frozenset(), polygons=(poly,),
+                                  no_tracks=True, no_vias=True))
+    return rings
+
+
+def _pour_rows(drc, ground):
+    """Poured nets whose fill is reported split (zone-to-zone open rows)."""
+    import re
+    nets = set()
+    for row in drc.get('unconnected_items') or []:
+        for item in row.get('items') or []:
+            m = re.match(r'Zone \[([^\]]+)\]', item.get('description', ''))
+            if m and m.group(1) in ground:
+                nets.add(m.group(1))
+    return nets
 
 
 def _open_rows(drc):
@@ -140,6 +198,72 @@ def _terminal(model, net, end, layers=('F.Cu', 'B.Cu')):
         return maze.Terminal(pad.x, pad.y, layer, pad)
     return maze.Terminal(end['x'], end['y'], layer, None,
                          model.profile_of(net).track_width / 2)
+
+
+def _nearby_pads(model, net, end, layers, reach_mm=3.0):
+    """Same-net pads near a *track* end, as extra terminals (every layer they are on).
+
+    DRC names the nearest copper of each side, often a track corner beside the
+    pad.  Aiming only at that corner made the maze drop a via next to a
+    connector and cut the pour around its ground pin (measured: a starved
+    thermal); the hand fix ended on the pad itself.  The pad is the same
+    side's copper, so reaching it closes the same gap -- the gate still judges.
+    A pad end needs no alternative.
+    """
+    if 'pad ' in end['description'].lower():
+        return []
+    out = []
+    for pad in model.pads:
+        if pad.net != net or math.hypot(pad.x - end['x'], pad.y - end['y']) > reach_mm:
+            continue
+        for layer in layers:
+            if layer in pad.layers or '*.Cu' in pad.layers:
+                out.append(maze.Terminal(pad.x, pad.y, layer, pad))
+    return out
+
+
+def _side_copper(model, net, end, spacing_mm=1.0, limit=80):
+    """Points along the tracks connected to an open end, as extra terminals.
+
+    The hand fix of a stalled board tapped the existing track part-way along
+    (a T-junction), not the point DRC named nor a pad -- the corridor was
+    there, not at the end.  The side's copper is found geometrically: the
+    net's tracks joined end to end (and through via sites), starting from the
+    track the end lies on.  Any point of it closes the same gap; the gate
+    still judges the board.
+    """
+    tracks = [t for t in model.tracks if t.net == net]
+    if not tracks:
+        return []
+    key = lambda p: (round(p[0], 3), round(p[1], 3))
+    start = [i for i, t in enumerate(tracks)
+             if maze._seg_point(t.a, t.b, (end['x'], end['y'])) <= t.width / 2 + 0.01]
+    if not start:
+        return []
+    by_point = {}
+    for i, t in enumerate(tracks):
+        for p in (t.a, t.b):
+            by_point.setdefault(key(p), []).append(i)
+    seen, todo = set(start), list(start)
+    while todo:
+        t = tracks[todo.pop()]
+        for p in (t.a, t.b):
+            for j in by_point.get(key(p), []):
+                if j not in seen:
+                    seen.add(j)
+                    todo.append(j)
+    out = []
+    for i in sorted(seen):
+        t = tracks[i]
+        length = math.dist(t.a, t.b)
+        n = max(1, int(length / spacing_mm))
+        for k in range(n + 1):
+            f = k / n
+            out.append(maze.Terminal(t.a[0] + (t.b[0] - t.a[0]) * f,
+                                     t.a[1] + (t.b[1] - t.a[1]) * f, t.layer, None, t.width / 2))
+            if len(out) >= limit:
+                return out
+    return out
 
 
 def _seeded(terminal, layer):

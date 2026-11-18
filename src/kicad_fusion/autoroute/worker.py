@@ -294,8 +294,11 @@ class SystemExit3(Exception):
     """Message-carrying failure; translated to exit 3 in main."""
 
 
+SITES_PER_ISLAND = 4
+
+
 def op_contact_via_sites(args):
-    """Best contact-via site per fill island of one net, on the refilled board.
+    """Contact-via sites per fill island of one net, best first, on the refilled board.
 
     A via whose land lies wholly inside an island's fill on one copper layer
     and inside the same net's fill on the other joins the two by contact --
@@ -304,7 +307,11 @@ def op_contact_via_sites(args):
     keep their clearance from foreign copper and the board edge, so a land
     inside both fills inherits those; the drill is checked here against every
     other hole (``hole_to_hole``).  Sites are sampled on a grid; the margin
-    is how far the land could grow and stay inside both fills.  Read-only.
+    is how far the land could grow and stay inside both fills.  Up to
+    ``SITES_PER_ISLAND`` sites per island, best margin first and at least a
+    via pitch apart: the engine can still refuse the best one (measured: the
+    only proposed site joined the island but left a starved thermal, so the
+    gate refused it and the island stayed open).  Read-only.
     """
     import math
     import pcbnew
@@ -347,7 +354,7 @@ def op_contact_via_sites(args):
                 box = outline.BBox()
                 area = outline.Area() / 1e12
                 step = int(max(1e5, math.sqrt(max(area, 1)) * 1e6 / 60))
-                best = None
+                found = []
                 for x in range(int(box.GetLeft()), int(box.GetRight()), step):
                     for y in range(int(box.GetTop()), int(box.GetBottom()), step):
                         if not inside([island], x, y, via_r) or not inside(others, x, y, via_r):
@@ -358,13 +365,18 @@ def op_contact_via_sites(args):
                         while margin < 2e6 and inside([island], x, y, via_r + margin + 5e4) \
                                 and inside(others, x, y, via_r + margin + 5e4):
                             margin += 5e4
-                        if best is None or margin > best[2]:
-                            best = (x, y, margin)
-                if best:
+                        found.append((margin, x, y))
+                chosen = []
+                for margin, x, y in sorted(found, key=lambda f: -f[0]):
+                    if all(math.hypot(x - cx, y - cy) >= 2 * via_r + gap for _m, cx, cy in chosen):
+                        chosen.append((margin, x, y))
+                    if len(chosen) >= SITES_PER_ISLAND:
+                        break
+                for rank, (margin, x, y) in enumerate(chosen):
                     sites.append({'layer': board.GetLayerName(layer), 'island': index,
-                                  'area_mm2': round(area, 2), 'x': best[0] / 1e6,
-                                  'y': best[1] / 1e6, 'margin_mm': best[2] / 1e6})
-                else:
+                                  'area_mm2': round(area, 2), 'x': x / 1e6, 'y': y / 1e6,
+                                  'margin_mm': margin / 1e6, 'rank': rank})
+                if not chosen:
                     sites.append({'layer': board.GetLayerName(layer), 'island': index,
                                   'area_mm2': round(area, 2), 'x': None, 'y': None,
                                   'margin_mm': None})

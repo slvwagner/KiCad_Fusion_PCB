@@ -506,15 +506,22 @@ def rebind(config):
         routing = {'path': (routing_path.relative_to(root).as_posix()
                             if root in routing_path.parents else str(routing_path)),
                    'sha256': sha(routing_path), 'verdict': routing_doc.get('verdict')}
-    opens = len(drc.get('unconnected_items') or [])
+    # The engine's count, not the DRC list's length: kicad-cli caps that list
+    # at 499 rows (fab/gate.py), so a bare six-layer board with 1,590 opens
+    # read as 499 (measured).  The findings stay one per listed row.
+    listed = len(drc.get('unconnected_items') or [])
+    from ..autoroute import boards as autoroute_boards
+    opens = autoroute_boards.unconnected_count(board)
     review_id = config.get('review_id') or manifest['review_id']
     title = config.get('title') or (board.stem + ' — routed review playground')
     # The default scope follows the measured state, never a fixed sentence.
     silk = sum(1 for v in drc.get('violations') or [] if str(v.get('type', '')).startswith('silk'))
     other = len(drc.get('violations') or []) - silk
     state = ('Routing complete: 0 open connections.' if not opens else
-             '%d open connection(s) remain and are listed as findings; routing is not complete.'
-             % opens)
+             '%d open connection(s) remain; routing is not complete. %s'
+             % (opens, 'All are listed as findings.' if listed >= opens else
+                'The DRC report lists %d of them (its list is capped); those are the '
+                'findings.' % listed))
     scope = config.get('scope') or (
         'Routed revision of the playground, every routing step gated. %s Native DRC: %d '
         'silkscreen and %d other finding(s). Route-quality findings (detours against a '
@@ -540,7 +547,7 @@ def rebind(config):
     revision = {'stage': stage, 'board': inputs['board'], 'schematic': inputs['schematic'],
                 'kicad_package': inputs['kicad_package'], 'routing': routing,
                 'drc': {'path': drc_path.relative_to(root).as_posix(), 'sha256': sha(drc_path),
-                        'unconnected': opens,
+                        'unconnected': opens, 'unconnected_listed': listed,
                         'violations': len(drc.get('violations') or [])},
                 'views3d': views3d, 'review': result}
     manifest.setdefault('revisions', []).append(revision)

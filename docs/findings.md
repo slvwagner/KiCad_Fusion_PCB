@@ -2562,3 +2562,58 @@ groups; `python -m kicad_fusion.autoroute.bundle <board> <profile> <work>
 <out>` writes `bundle.json` (per group: trunk tries, exits, offsets, written,
 failed) and a `group-NN/lines/` board; render both with
 `python -m kicad_fusion.review.snapshot`.
+
+## The native router already uses inner layers; six-layer opens with planes (2026-11-18)
+
+The six-layer plan listed "the native adapter routes only between top and
+bottom" as a gap. It was not one. `AddLayerPair(F_Cu, B_Cu)` in
+`native/pns/pns_route_probe.cpp` is the span of a through via, and `SwitchLayer`
+takes any copper layer by name. The two-layer assumption lived in `pns.py`'s
+hard-coded layer lists, which now come from the board. Measured on the
+six-layer playground's bare board: one two-pad top-face net routed top → via →
+In2.Cu → via → top, with 2 segments on In2.Cu, in 8 s.
+
+On the same board, stripped of tracks and vias but **with the 484 pour outlines
+kept and refilled**, the engine counts 1,129 opens, against 1,590 with pours
+removed. The planes carry 461 of the joins. The review header now reports
+this engine count, not the DRC list length, which kicad-cli caps at 499 rows.
+
+Re-check: `python -m kicad_fusion.autoroute.pns inner-trial <board> <work> In2.Cu`
+(exit 0 = routed on the layer, 5 = not shown) writes `inner-layer-trial.json`;
+for the opens, `boards.strip_copper(board, out, keep_pours=True)` then
+`boards.verify(out)['unconnected']`.
+
+## Learning from a hand fix: how the last open closed by itself (2026-11-18)
+
+The bundle-first chain ended the two-layer board at one open: a +24V gap
+between two track pieces. The designer closed it in KiCad with four moves: a
+T-junction off the existing track part-way along, a via, a top-layer hop
+ending on the far pad, a neighbour nudged aside, and a GND stitching via. The
+maze closer was then re-run on the same input until it closed the gap without
+help. Each run failed for a different reason, read off the engine's own report:
+
+| run | what the tool did | why the gate refused |
+|---|---|---|
+| 1 | link to the DRC-named points, 2 vias | its copper split the bottom GND pour (a zone-to-zone open replaced the +24V one) |
+| 2 | + combined re-stitch (as the native pass does) | every island via left J8's GND pin with a starved thermal |
+| 3 | + several ranked via sites per island | same: the starvation was not the via's spot |
+| 4 | + aim at the pad beside a track end | the route now ended on the pad like the hand fix; the pin still starved |
+| 5 | **+ tap the side's copper anywhere along it** | **accepted: 0 opens, non-silk held, no stitch needed** |
+
+The decisive move was the T-junction: the corridor was part-way along the
+existing track, not at the point DRC names. Route quality matched the hand
+fix: 214 mm against 213 mm excess, 4 detours each, 20 vias each. Only the
+top hop is any-angle where the hand fix used 45° bends.
+
+Kept as general behaviour of `links.close`: spoke-corridor rings around
+drilled ground pads (`thermal_gap + min_thickness + clearance`, the
+general-router law); a combined re-stitch when a link closes but splits a
+pour; same-net pads near a track end and points along the side's connected
+tracks as extra terminals. Kept in `maze.connect`: the route is anchored to
+the terminal it actually reached, not the first or last listed. Kept in
+`worker.op_contact_via_sites`: up to four ranked sites per island. The native
+router was tried on the same row too: its 6 variants never reached the
+target, because it only starts at pads.
+
+Re-check: `links.close(<board with the open>, <work>, <out>, <profile>)`, then
+render `<out>` with `review.snapshot`; tests in `tests/test_link_side_copper.py`.

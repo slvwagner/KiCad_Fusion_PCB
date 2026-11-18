@@ -58,7 +58,7 @@ def stitch(board_path, work, out_board, net=None, max_vias=8):
     while kept < max_vias and state['unconnected']:
         sites = boards._run_worker('contact-via-sites', current, net, via[0], via[1],
                                    rules['hole_to_hole'])['sites']
-        fresh = [s for s in sorted(sites, key=lambda s: s['area_mm2'])
+        fresh = [s for s in sorted(sites, key=lambda s: (s['area_mm2'], s.get('rank', 0)))
                  if s['x'] is not None and (round(s['x'], 2), round(s['y'], 2)) not in tried]
         accepted = False
         for site in fresh:

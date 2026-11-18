@@ -124,6 +124,8 @@ kfr() { PYTHONPATH=src python -m kicad_fusion.cli "$@"; }
 kfr route-board <board> --profile <profile.json> --work <dir>   # the whole chain in one command
 python -m kicad_fusion.autoroute.groups <board> [profile] [--through-series]  # signal groups, by connectivity
 python -m kicad_fusion.autoroute.bundle <board> <profile> <work> <out>  # route each group as a parallel bundle
+python -m kicad_fusion.autoroute.cage <board> <REF.PAD> [--radius 5]  # is a pin caged? names the walls, tests a corridor
+python -m kicad_fusion.autoroute.pns inner-trial <board> <work> <layer>  # can the native router use that layer?
 kfr autoroute <board> --profile <profile.json> --work <dir> --out <board>  # one general-router pass
 kfr pns-links <board> --profile <p> --work <dir> --out <board>  # KiCad's router, link by link
 kfr pns-ripup <board> --net <net> --profile <p> --work <dir> --out <board>  # rip one blocker

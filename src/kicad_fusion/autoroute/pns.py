@@ -98,8 +98,34 @@ echo "BINARY $binary"; sha256sum "$binary"
     return {'binary': binary, 'sha256': digest, 'distro': distro}
 
 
+_WSL_CHECKED = set()
+
+
+def require_wsl(distro=DEFAULT_DISTRO):
+    """The native router's precondition, checked: WSL present and ``distro`` installed.
+
+    A missing ``wsl.exe`` or distribution is a tooling failure (exit 2) with a
+    message that says so -- before, it surfaced as "pns_route_probe missing or
+    changed", which sent the reader to the wrong fix.
+    """
+    if distro in _WSL_CHECKED:
+        return
+    if shutil.which('wsl.exe') is None:
+        raise AutorouteError('the native router needs WSL, and wsl.exe is not on PATH; '
+                             'install WSL and the %s distribution' % distro)
+    run = subprocess.run(['wsl.exe', '--list', '--quiet'], capture_output=True, timeout=60)
+    # wsl.exe writes its own listing as UTF-16
+    listing = run.stdout.decode('utf-16-le', 'replace').replace(chr(0), '')
+    names = {line.strip() for line in listing.splitlines() if line.strip()}
+    if distro not in names:
+        raise AutorouteError('the native router needs the WSL distribution %r; installed: %s'
+                             % (distro, ', '.join(sorted(names)) or 'none'))
+    _WSL_CHECKED.add(distro)
+
+
 def resolve(distro=DEFAULT_DISTRO):
     """The recorded binary path, re-hashed in WSL now; raises if it moved."""
+    require_wsl(distro)
     asset = _record().get('pns_route_probe')
     if not asset:
         raise AutorouteError('no pns_route_probe in toolchain.json; run '
@@ -957,12 +983,101 @@ def _measure(board):
              'drc_objects': len(drc.get('violations') or [])}, drc)
 
 
+def inner_layer_trial(board_path, work, layer, net=None, distro=DEFAULT_DISTRO):
+    """Can the native router hop onto ``layer`` and back?  A scoped, measured answer.
+
+    One two-pad net, both pads on the top face only (the given ``net``, or the
+    shortest such net between 8 and 25 mm): route top -> via -> ``layer`` ->
+    via -> top through the adapter, with both via sites snapped legal.  The
+    result says whether the adapter accepted it *and* whether the written
+    copper really lies on ``layer`` -- the "done when" of the six-layer plan's
+    step 2.  Nothing is gated or kept: it is a capability probe.
+    """
+    from ..review.playground import copy_electronics
+    board_path, work = Path(board_path), Path(work)
+    layer = stack.resolve_layer(layer, board_path)
+    rules = campaign.project_rules(board_path)
+    pads = _board_pads(board_path)
+    top = stack.copper_layers(board_path)[0]
+    poured = set(stack.poured_nets(board_path))
+    by_net = {}
+    for label, n, x, y, layers in pads:
+        by_net.setdefault(n, []).append((label, x, y, layers))
+    pairs = []
+    for n, rows in by_net.items():
+        if (net and n != net) or (not net and n in poured) or len(rows) != 2:
+            continue
+        if not all(r[3] & {top} and not r[3] & {'*.Cu'} and len(r[3] & set(stack.copper_layers(board_path))) == 1
+                   for r in rows):
+            continue
+        d = math.hypot(rows[0][1] - rows[1][1], rows[0][2] - rows[1][2])
+        if net or 8.0 <= d <= 25.0:
+            pairs.append((d, n, rows))
+    if not pairs:
+        raise AutorouteError('no two-pad top-face net to probe' + (' named ' + net if net else ''))
+    from . import maze
+    snap = _via_snapper(board_path, {'profiles': {'Default': maze.Profile(
+        rules['track_width'], rules['clearance'], rules['hole_clearance'], rules['hole_to_hole'],
+        rules['via_drill'], rules['via_diameter'])}, 'class_of': {}})
+    report = {'schema_version': 1, 'layer': layer, 'tries': []}
+    for d, n, ((la, xa, ya, _a), (lb, xb, yb, _b)) in sorted(pairs)[:5]:
+        sites = [snap(n, xa + (xb - xa) * f, ya + (yb - ya) * f) for f in (0.25, 0.75)]
+        if None in sites:
+            report['tries'].append({'net': n, 'result': 'no legal via site'})
+            continue
+        trial_dir = work / ('try-' + _net_tag(n))
+        copy_electronics(board_path.parent, trial_dir)
+        candidate = trial_dir / ('candidate-' + board_path.name)
+        shutil.copyfile(board_path.with_suffix('.kicad_pro'), candidate.with_suffix('.kicad_pro'))
+        (ra, pa), (rb, pb) = la.rsplit('.', 1), lb.rsplit('.', 1)
+        request = trial_dir / 'request.json'
+        request.write_text(json.dumps({
+            'from': {'reference': ra, 'pad': pa}, 'to': {'reference': rb, 'pad': pb},
+            'layer': top, 'mode': 'walkaround', 'movable_nets': [],
+            'transitions': [{'at_nm': [int(round(sites[0][0] * 1e6)), int(round(sites[0][1] * 1e6))],
+                             'layer': layer},
+                            {'at_nm': [int(round(sites[1][0] * 1e6)), int(round(sites[1][1] * 1e6))],
+                             'layer': top}],
+            'width_nm': int(round(rules['track_width'] * 1e6)),
+            'via_diameter_nm': int(round(rules['via_diameter'] * 1e6)),
+            'via_drill_nm': int(round(rules['via_drill'] * 1e6))}, indent=2), encoding='utf-8')
+        code, run = route(trial_dir / board_path.name, request, candidate,
+                          trial_dir / 'run.json', distro)
+        on_layer = 0
+        if code == 0 and candidate.is_file():
+            from ..verify import copper
+            on_layer = sum(1 for o in copper.read_copper(candidate)
+                           if o['kind'] == 'wire' and o.get('net') == n and o.get('layer') == layer)
+        report['tries'].append({'net': n, 'distance_mm': round(d, 2), 'exit': code,
+                                'failure': run.get('failure_reason') or run.get('error'),
+                                'segments_on_layer': on_layer})
+        if code == 0 and on_layer:
+            report['verdict'] = 'routes_on_inner_layer'
+            break
+    report.setdefault('verdict', 'not_shown')
+    work.mkdir(parents=True, exist_ok=True)
+    (work / 'inner-layer-trial.json').write_text(json.dumps(report, indent=2) + '\n',
+                                                 encoding='utf-8')
+    return report
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    distro = argv[argv.index('--distro') + 1] if '--distro' in argv else DEFAULT_DISTRO
+    if argv and argv[0] == 'inner-trial' and len(argv) >= 4:
+        # inner-trial <board> <work> <layer> [net]: can the adapter use that layer?
+        try:
+            report = inner_layer_trial(argv[1], argv[2], argv[3],
+                                       net=argv[4] if len(argv) > 4 and argv[4] != '--distro'
+                                       else None, distro=distro)
+        except (AutorouteError, OSError, subprocess.TimeoutExpired) as error:
+            print(json.dumps({'error': str(error)}), file=sys.stderr)
+            return 2
+        print(json.dumps(report, indent=2))
+        return 0 if report['verdict'] == 'routes_on_inner_layer' else 5
     if not argv or argv[0] != 'build':
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         return 2
-    distro = argv[argv.index('--distro') + 1] if '--distro' in argv else DEFAULT_DISTRO
     try:
         print(json.dumps(build(distro), indent=2))
     except (AutorouteError, OSError, subprocess.TimeoutExpired) as error:

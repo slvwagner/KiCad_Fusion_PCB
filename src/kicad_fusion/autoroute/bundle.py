@@ -30,6 +30,7 @@ import json
 import math
 import shutil
 import sys
+import time
 from pathlib import Path
 
 from . import AutorouteError, campaign, groups, links, maze, stack
@@ -341,7 +342,8 @@ def _fanout(model, net, ref, end, layer, layers, width, reach=3.0, seconds=20.0)
 
 
 OPTIONS = {'min_size': 3, 'trunk_step': 0.5, 'trunk_seconds': 180.0,
-           'fanout_seconds': 20.0, 'wide_fanout_seconds': 90.0, 'max_refs': 6}
+           'fanout_seconds': 20.0, 'wide_fanout_seconds': 90.0, 'wide_budget_seconds': 300.0,
+           'max_refs': 6}
 
 
 def options(profile):
@@ -465,14 +467,20 @@ def route(board_path, work, out_board, profile, only=None):
         lines_board = work / ('group-%02d' % gi) / 'lines' / board_path.name
         copy_electronics(current.parent, lines_board.parent)
         lines_board.write_text(dumps(tree_) + '\n', encoding='utf-8')   # evidence: lines only
-        # 2. fanouts into the line ends, each against every line and fanout so far
+        # 2. fanouts into the line ends, each against every line and fanout so far.
+        # The wide retry (time for a via hop) shares one budget per group:
+        # measured, failed 90 s retries made a 5-minute pass take 20.
+        wide_left = opts['wide_budget_seconds']
         for net in [x for x in nets if x not in failed]:
             line, fan = lines[net], []
             for ref, end in ((ref_a, line[0]), (ref_b, line[-1])):
-                done = (_fanout(m, net, ref, end, layer, layers, width,
-                                seconds=opts['fanout_seconds'])
-                        or _fanout(m, net, ref, end, layer, layers, width, reach=6.0,
-                                   seconds=opts['wide_fanout_seconds']))
+                done = _fanout(m, net, ref, end, layer, layers, width,
+                               seconds=opts['fanout_seconds'])
+                if done is None and wide_left > 0:
+                    began = time.perf_counter()
+                    done = _fanout(m, net, ref, end, layer, layers, width, reach=6.0,
+                                   seconds=min(opts['wide_fanout_seconds'], wide_left))
+                    wide_left -= time.perf_counter() - began
                 if done is None:
                     break
                 fan.append(done)

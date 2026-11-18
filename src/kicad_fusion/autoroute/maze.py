@@ -744,6 +744,54 @@ class BoardModel:
                         return False
         return True
 
+    def point_blockers(self, net, layer, x, y, width):
+        """What makes a track-centre point illegal: ``[(kind, obj)]``.
+
+        The same tests as :meth:`point_clear`, collecting instead of stopping
+        -- the diagnosis of a caged terminal names the copper, it does not
+        just say "blocked".  ``kind`` is track / pad / via / keepout / edge.
+        """
+        found = []
+        half = width / 2
+        if any(_seg_point(a, b, (x, y)) < half + self._outline_margin() - _EPS
+               for a, b in self.outline):
+            found.append(('edge', None))
+        for kind, obj in self._near(x, y, width + 2 * self._outline_margin() + 1):
+            if kind == 'track':
+                gap = self.required(net, obj.net)
+                if obj.layer == layer and gap and \
+                        _seg_point(obj.a, obj.b, (x, y)) < obj.width / 2 + half + gap - _EPS:
+                    found.append((kind, obj))
+            elif kind == 'pad':
+                if layer not in obj.layers:
+                    continue
+                gap = self.required(net, obj.net)
+                hole = obj.drill_r > 0 and math.hypot(x - obj.x, y - obj.y) < \
+                    obj.drill_r + half + self.profile_of(net).hole_clearance - _EPS
+                if (gap and _dist_to_pad((x, y), obj) < half + gap - _EPS) or hole:
+                    found.append((kind, obj))
+            elif kind == 'via':
+                gap = self.required(net, obj.net)
+                d = math.hypot(x - obj.x, y - obj.y)
+                if (gap and d < obj.radius + half + gap - _EPS) or \
+                        d < obj.drill_r + half + self.profile_of(net).hole_clearance - _EPS:
+                    found.append((kind, obj))
+        for keepout in self.keepouts:
+            if keepout.no_tracks and (not keepout.layers or layer in keepout.layers) and \
+                    any(_inside_poly((x, y), poly) for poly in keepout.polygons):
+                found.append(('keepout', keepout))
+        return found
+
+    def without_nets(self, nets):
+        """A copy of this model with ``nets``' tracks and vias removed (pads stay)."""
+        import copy
+        other = copy.copy(self)
+        nets = set(nets)
+        other.tracks = [t for t in self.tracks if t.net not in nets]
+        other.vias = [v for v in self.vias if v.net not in nets]
+        other._index = other._build_index()
+        return other
+
     def segment_clear(self, net, layer, a, b, width):
         """Exact swept-segment clearance: the real check, not the raster's."""
         half = width / 2
@@ -1195,13 +1243,25 @@ def connect(model, net, starts, targets, *, step=None, max_seconds=None,
         hooked = ([centre, mid] + points) if at_start else (points + [mid, centre])
         return hooked
 
+    def reached(terminals, layer_name, point):
+        # The terminal whose copper this end of the route actually lies on:
+        # with several starts or targets (a track end *or* the pad beside
+        # it), the first or last in the list is not necessarily the one
+        # reached, and a stub to the wrong centre is a stray connection.
+        on = [t for t in terminals if t.layer == layer_name and
+              _on_copper(model, t, layer_name, point[0], point[1], width)]
+        return on[0] if on else None
+
     if starts:
         layer_name, pts = paths[0]
-        paths[0] = (layer_name, anchor_to(pts, layer_name, starts[0], True))
+        term = reached(starts, layer_name, pts[0])
+        if term is not None:
+            paths[0] = (layer_name, anchor_to(pts, layer_name, term, True))
     if targets:
         layer_name, pts = paths[-1]
-        if paths[-1][1] and (paths[-1][0] == targets[0].layer):
-            paths[-1] = (layer_name, anchor_to(pts, layer_name, targets[-1], False))
+        term = reached(targets, layer_name, pts[-1]) if pts else None
+        if term is not None:
+            paths[-1] = (layer_name, anchor_to(pts, layer_name, term, False))
 
     simplified = []
     for layer_name, pts in paths:
