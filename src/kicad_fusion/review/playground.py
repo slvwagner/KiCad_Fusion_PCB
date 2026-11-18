@@ -164,8 +164,12 @@ def _policy(board_view=True):
         ],
         'findings_roles': ['findings'],
         'downloads': ['board', 'schematic', 'kicad_package'],
+        # R0 carries the ledger's source gate, R1 its routing gate: unbuilt
+        # MUST features show as not_verified rows under them, never as passes
+        # (docs/plan.md, ledger gates step 2).
         'page': {'layout': 'combined', 'aliases': ['board-review.html'],
-                 'views3d_role': 'views3d'},
+                 'views3d_role': 'views3d',
+                 'ledger': {'gates': {'R0': 'G0', 'R1': 'G2'}}},
         'pointer': 'releases/current-review.json',
         'stale_prefixes': ['preparations/'],
     }

@@ -501,6 +501,9 @@ file, and the ledger is package data rather than a staged project input.
 Commercial workbooks appear on the G5 subpage as downloads once their
 producers exist (spec §5.3a); until then they are `not built` rows there.
 
+**Status, 2026-11-18.** Steps 1-4 are built; step 5 waits. Step 2 was finished on
+2026-11-18: the playground policy maps `R0 → G0, R1 → G2`.
+
 **Status, 2026-11-04.** Steps 1, 3 and 4 are built; step 2 is half done; step 5 waits.
 
 - *Step 2:* no `build.py` change was needed — `page` is a free-form policy
