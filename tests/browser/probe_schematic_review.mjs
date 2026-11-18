@@ -143,6 +143,10 @@ try{
   const {probeComponentSelection}=await import('./probe_component_selection.mjs');
   await probeComponentSelection({ev,until,send,folder,port});
  }
+ if(process.argv.includes('--component-hit-check')){
+  const {probeComponentHits}=await import('./probe_component_hits.mjs');
+  await probeComponentHits({ev,send,folder});
+ }
  assert.deepEqual(errors,[]);
  const shot=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(folder,'schematic-review.png'),Buffer.from(shot.data,'base64'));
  await ev(`document.getElementById('sch-search').value=${JSON.stringify(target)};document.getElementById('sch-search').dispatchEvent(new Event('input'));document.querySelector('#sch-results button').click();document.getElementById('schematic-review').scrollIntoView()`);

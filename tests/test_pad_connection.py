@@ -1,5 +1,7 @@
 """Added-pad repairs retain prior nets and refuse unproven attachment points."""
 import copy
+from collections import Counter
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -7,6 +9,7 @@ import xml.etree.ElementTree as ET
 
 from kicad_fusion.review import pad_connection as repair
 from kicad_fusion.ir.sexpr import parse,children,child
+from kicad_fusion.verify.parity import Node as Terminal
 
 
 def native_fixture():
@@ -54,7 +57,31 @@ class PadConnectionTests(unittest.TestCase):
             self.assertEqual([child(p,'number')[1] for p in pins],['7','17','H'])
             self.assertIsNone(child(pins[1],'hide'));self.assertIsNotNone(child(pins[2],'hide'))
             self.assertEqual(len(children(tree,'wire')),3);self.assertEqual(len(children(tree,'junction')),1)
-            self.assertEqual(child(tree,'global_label')[1],'VNEG')
+            self.assertEqual(children(tree,'global_label'),[])
+            self.assertEqual(children(tree,'label'),children(parse(text),'label'))
+
+    def test_board_alignment_preserves_complete_partition_and_all_copper_assignments(self):
+        with tempfile.TemporaryDirectory() as temp:
+            board=Path(temp)/'b.kicad_pcb'
+            original='(kicad_pcb (footprint "A" (property "Reference" "U1") (pad "7" smd rect (net "VNEG")) (pad "17" smd rect (net "VNEG"))) (segment (net "VNEG")) (via (net "VNEG")) (zone (net "VNEG") (net_name "VNEG")))'
+            board.write_text(original)
+            nodes=Counter({Terminal('/Sense/VNEG','U1','7'):1,Terminal('/Sense/VNEG','U1','17'):1})
+            mapping={'VNEG':'/Sense/VNEG'}
+            repair.align_board_net_names(board,mapping,nodes)
+            self.assertEqual(board.read_text().count('"/Sense/VNEG"'),6)
+            board.write_text(original)
+            with self.assertRaisesRegex(ValueError,'partitions differ'):
+                repair.align_board_net_names(board,mapping,Counter({Terminal('/Sense/VNEG','U1','7'):1}))
+            self.assertEqual(board.read_text(),original)
+            board.with_suffix('.kicad_pro').write_text(json.dumps({'net_settings':{'netclass_patterns':[{'pattern':'V*','netclass':'Power'}]}}))
+            with self.assertRaisesRegex(ValueError,'netclasses'):repair.align_board_net_names(board,mapping,nodes)
+            self.assertEqual(board.read_text(),original)
+
+    def test_board_alignment_refuses_existing_destination_net(self):
+        with tempfile.TemporaryDirectory() as temp:
+            board=Path(temp)/'b.kicad_pcb';board.write_text('(kicad_pcb (net "VNEG") (net "/Sense/VNEG"))')
+            with self.assertRaisesRegex(ValueError,'collide'):
+                repair.align_board_net_names(board,{'VNEG':'/Sense/VNEG'},Counter())
 
 
 if __name__=='__main__':unittest.main()

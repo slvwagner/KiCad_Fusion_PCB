@@ -155,6 +155,7 @@ def glb_component_bounds(path, references):
 
 
 def inspect_and_export(step, board, output, board_product='Board'):
+    from ..emit.fab_outlines import classify_solids, silhouette
     bindings=os.environ.get('KFR_OCP_BINDINGS')
     if bindings:sys.path.insert(0,bindings)
     try:
@@ -205,6 +206,11 @@ def inspect_and_export(step, board, output, board_product='Board'):
                            quality='Supplied STEP geometry' if box else 'No solid in STEP occurrence',
                            pads_pivot_glb=None,
                            footprint_pivot_glb=[matrix[0][3]/1000,matrix[2][3]/1000,matrix[1][3]/1000])
+            if box:
+                bodies,_=classify_solids(shape)
+                if bodies:
+                    rows[ref]['body_outline_step_mm']=silhouette(bodies)
+                    rows[ref]['body_outline_source']='Projected STEP body triangles; 0.02 mm simplification, exterior rings'
             return
         children_=TDF_LabelSequence()
         if shapes.GetComponents_s(base,children_):
@@ -261,6 +267,13 @@ def build(root, step, out, board_product='Board'):
               'model':dict(rec(model),note='Supplied STEP assembly; all component XY origins and rotations match the PCB.'+warning),
               'families':rec(families),'coverage':{'placements_with_model':len(mapping),'placements_total':len(proof['rows'])},
               'status':proof['status'],'alignment':rec(out/'alignment.json')}
+    if 'views3d' in source['inputs']:
+        previous=json.loads(require_record(root,source['inputs']['views3d']).read_bytes())
+        if previous.get('board_sha256')==board_pin and previous.get('source_step',{}).get('sha256')==step_pin:
+            # Same source and board: retain explicit scope notes such as copper
+            # predating an electrical repair when refreshing display geometry.
+            note=previous.get('model',{}).get('note')
+            if note:document['model']['note']=note
     record=out/'views3d.json';save(record,document)
     if sha(source_path)!=source_pin:raise ValueError('Review source changed during STEP build')
     if sha(policy_path)!=source['policy']['sha256']:raise ValueError('Review policy changed')

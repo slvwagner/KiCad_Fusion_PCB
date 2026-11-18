@@ -557,7 +557,7 @@ def pad_marks(board, wanted, origin):
     return marks
 
 
-def board_view_blob(board):
+def board_view_blob(board, *, body_projections=None):
     """Parsed board tree (or path to .kicad_pcb) -> ready-to-embed DATA dict."""
     root = sexpr_parse(Path(board).read_text(encoding='utf-8')) \
         if isinstance(board, (str, Path)) else board
@@ -570,6 +570,7 @@ def board_view_blob(board):
     parts = []
     pad_count = via_holes = slot_count = approximation_notes = 0
     body_open_count = 0
+    body_projections = body_projections or {}
 
     for fp in children(root, 'footprint'):
         layer = _child(fp, 'layer')
@@ -647,10 +648,18 @@ def board_view_blob(board):
         if not corners:
             corners = [(fx - .5, fy - .5), (fx + .5, fy - .5), (fx + .5, fy + .5), (fx - .5, fy + .5)]
         xs, ys = [c[0] for c in corners], [c[1] for c in corners]
+        selection_outline=body or body_projections.get(ref,[])
+        if any(len(ring)<3 for ring in selection_outline):raise ValueError('Component selection ring needs at least three points: '+ref)
+        selection_source='footprint_body' if body else 'step_body_projection' if selection_outline else 'pad_bounds'
+        selection_points=[p for polygon in selection_outline for p in polygon] or corners
+        if any(len(p)!=2 or not all(math.isfinite(v) for v in p) for p in selection_points):
+            raise ValueError('Invalid component selection outline: '+ref)
         parts.append({'reference': ref, 'side': face, 'value': val, 'package': pkg,
                       'type': kind or None, 'mpn': mpn or None,
                       'population': 'DNP' if dnp else 'Yes',
                       'bounds': [min(xs), min(ys), max(xs), max(ys)],
+                      'selection_outline': selection_outline, 'selection_source':selection_source,
+                      'selection_bounds':[min(p[0] for p in selection_points),min(p[1] for p in selection_points),max(p[0] for p in selection_points),max(p[1] for p in selection_points)],
                       'markers': [], 'corners': corners, 'holes': holes, 'slots': slots,
                       'lands': land, 'masks': masks, 'body': body, 'silk': silk})
 
@@ -658,6 +667,7 @@ def board_view_blob(board):
         raise ValueError('Board has neither an outline nor components to display')
     all_pts = ([p for loop in loops for p in loop]
                or [(p['bounds'][0], p['bounds'][1]) for p in parts])
+    all_pts += [p for c in parts for poly in c['selection_outline'] for p in poly]
     x0 = min([p[0] for p in all_pts] + [p['bounds'][0] for p in parts])
     y0 = min([p[1] for p in all_pts] + [p['bounds'][1] for p in parts])
     x1 = max([p[0] for p in all_pts] + [p['bounds'][2] for p in parts])
@@ -676,6 +686,12 @@ def board_view_blob(board):
         c['lands'] = [(_shift_form(form, x0, y0), f) for form, f in c['lands']]
         c['masks'] = [(_shift_form(form, x0, y0), f) for form, f in c['masks']]
         c['body'] = [[sh(p) for p in poly] for poly in c['body']]
+        c['selection_outline']=[[sh(p) for p in poly] for poly in c['selection_outline']]
+        b=c['selection_bounds'];c['selection_bounds']=[b[0]-x0,b[1]-y0,b[2]-x0,b[3]-y0]
+        if c['selection_outline']:
+            c['selection_svg']=''.join('<polygon points="%s"/>'% ' '.join('%.3f,%.3f'%p for p in poly) for poly in c['selection_outline'])
+        else:
+            b=c['selection_bounds'];c['selection_svg']='<rect x="%.3f" y="%.3f" width="%.3f" height="%.3f"/>'%(b[0],b[1],max(b[2]-b[0],.4),max(b[3]-b[1],.4))
         c['silk'] = [dict(it, pts=[sh(p) for p in it['pts']], pos=sh(it['pos']))
                      for it in c['silk']]
 
@@ -796,17 +812,8 @@ def board_view_blob(board):
             bb = c['bounds']
             refs.append('<text class="reference" data-x="%.3f" data-y="%.3f" x="0" y="0">%s</text>'
                         % ((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2, _esc(c['reference'])))
-            if c['body']:
-                # sibling parity: the part is selected by its BODY shape,
-                # not a bounding rect that covers its own pads
-                hits.append('<g class="hit" data-ref="%s">%s</g>'
-                            % (_esc(c['reference']),
-                               ''.join('<polygon points="%s"/>'
-                                       % ' '.join('%.3f,%.3f' % p for p in poly)
-                                       for poly in c['body'])))
-            else:
-                hits.append('<g class="hit" data-ref="%s"><rect x="%.3f" y="%.3f" width="%.3f" height="%.3f"/></g>'
-                            % (_esc(c['reference']), bb[0], bb[1], max(bb[2] - bb[0], .4), max(bb[3] - bb[1], .4)))
+            hits.append('<g class="hit" data-ref="%s" data-selection-source="%s">%s</g>'
+                        % (_esc(c['reference']),c['selection_source'],c['selection_svg']))
         # Gold via annuli: the mask opening shows the copper ring; the black
         # drill on top of it completes the annulus, as the fabricated board reads.
         for x, y, _drill_r, annulus_r, faces in vias_drill:
@@ -859,6 +866,8 @@ def board_view_blob(board):
                        'components': len(parts), 'approximated_pads': approximation_notes,
                        'body_graphics': sum(1 for c in parts if c['body']),
                        'open_body_loops': body_open_count},
+            'selection_sources':{name:sum(c['selection_source']==name for c in parts)
+                                 for name in ('footprint_body','step_body_projection','pad_bounds')},
             'body_coverage': 'bodies are the closed Fab outlines (the import\'s mapping of '
                              'the original Fusion tDocu documentation drawings), or the '
                              'reviewed silk/document proxies for named packages; pin-marker '

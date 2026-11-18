@@ -42,8 +42,12 @@ The builder splits the existing wire at the specified join and adds a junction.
 The exposed pad is visible in the symbol; coincident extra lands have separate,
 hidden electrical identities. Every new native pin maps to one physical pad,
 so source and KiCad terminal multisets can be compared without discarding pad
-identities. The repaired supply's KiCad labels become global names matching the
-existing PCB net; other nets remain unchanged. Full schematic/PCB paths are
+identities. Existing schematic labels retain their type, text and appearance.
+The repaired PCB net follows the exact name exported by KiCad for those labels,
+including its sheet prefix. The complete pad membership must match before the
+name is aligned; collisions, merges and name-specific custom rules/netclasses
+refuse. Copper geometry and electrical partitions stay unchanged. Other nets
+remain unchanged. Full schematic/PCB paths are
 repaired through the existing native-netlist identity tool.
 
 The PCB join is a short diagonal/axis path between engine-measured pad centres,

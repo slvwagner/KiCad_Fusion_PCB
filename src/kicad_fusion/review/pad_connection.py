@@ -151,13 +151,7 @@ def extend_kicad(project, plan, resolved):
             if not any(max(abs(float(child(j,'at')[k+1])-join[k]) for k in range(2))<1e-6 for j in children(tree,'junction')):
                 tree.append(Node(['junction',Node(['at',*map(n,join)]),Node(['diameter','0']),Node(['color','0','0','0','0']),Node(['uuid',Q(uid(ref,'junction'))])]))
             added.append(ref);changed=True
-        if changed:
-            # The source net and PCB use global names. Qualify just the repaired
-            # supply net so Update PCB cannot rename it to a sheet-local net.
-            names={r['net'] for r in resolved.values()}
-            for label in children(tree,'label'):
-                if str(label[1]) in names:label[0]='global_label';label.append(Node(['shape','input']))
-            path.write_text(dumps(tree)+'\n',encoding='utf-8')
+        if changed:path.write_text(dumps(tree)+'\n',encoding='utf-8')
     if Counter(added)!=Counter(references):raise ValueError('Each selected reference must occur once')
     for lib_id,definition in libraries.items():
         lib,name=lib_id.split(':',1);path=project/(lib+'.kicad_sym')
@@ -191,7 +185,40 @@ def edit_board(board, native, plan, positions, context):
     board.write_text(dumps(tree)+'\n',encoding='utf-8');return nets,routes
 
 
-def copper_preserved(before_path, after_path, plan):
+def align_board_net_names(board, mapping, schematic_nodes):
+    """Align only complete physical net partitions; retain the original plain labels."""
+    mapping={a:b for a,b in mapping.items() if a!=b}
+    if not mapping:return {}
+    if len(set(mapping.values()))!=len(mapping):raise ValueError('Net-name alignment would merge nets')
+    settings=board.with_suffix('.kicad_pro')
+    if settings.exists():
+        config=json.loads(settings.read_bytes()).get('net_settings',{})
+        if config.get('netclass_patterns') or config.get('netclass_assignments'):
+            raise ValueError('Net-name-specific netclasses require a separate alignment review')
+    if board.with_suffix('.kicad_dru').exists():raise ValueError('Custom rules require a separate net-name alignment review')
+    tree=parse(board.read_text(encoding='utf-8-sig'));members={};refs=set()
+    for fp in children(tree,'footprint'):
+        ref=props(fp)['Reference'];refs.add(ref)
+        for pad in children(fp,'pad'):
+            net=child(pad,'net')
+            if net:members.setdefault(str(net[-1]),Counter())[(ref,str(pad[1]))]+=1
+    def names(node):
+        return ({str(node[-1])} if node and node[0]=='net' else set()).union(*(names(c) for c in node if isinstance(c,list)))
+    present=names(tree)
+    if set(mapping.values())&present:raise ValueError('Net-name alignment would collide with an existing PCB net')
+    for old,new in mapping.items():
+        expected=Counter()
+        for node,count in schematic_nodes.items():
+            if node.net==new and node.ref in refs:expected[(node.ref,node.pin)]+=count
+        if not expected or members.get(old)!=expected:raise ValueError('PCB/schematic terminal partitions differ for net alignment: '+old)
+    def rename(node):
+        if node[0] in ('net','net_name') and str(node[-1]) in mapping:node[-1]=Q(mapping[str(node[-1])])
+        for c in node:
+            if isinstance(c,list):rename(c)
+    rename(tree);board.write_text(dumps(tree)+'\n',encoding='utf-8');return mapping
+
+
+def copper_preserved(before_path, after_path, plan, net_names=None):
     """Compare complete retained copper multisets, with only the declared additions removed."""
     from ..verify.copper import read_copper
     references={row['reference'] for row in plan['instances']}
@@ -206,10 +233,11 @@ def copper_preserved(before_path, after_path, plan):
         for row in read_copper(path):
             if row['kind']=='fill' or after and row.get('uuid') in added:continue
             if after and row['kind']=='pad' and row.get('reference') in references and row.get('name') in plan['pads']:row['net']=''
+            if not after:row['net']=(net_names or {}).get(row['net'],row['net'])
             rows.append(json.dumps(normalized(row),sort_keys=True))
         return Counter(rows)
     if signature(before_path,False)!=signature(after_path,True):raise ValueError('Retained copper or pad geometry/net membership changed')
-    return {'retained_copper_multiset_equal':True,'only_declared_pad_nets_and_tracks_added':True}
+    return {'retained_copper_multiset_equal':True,'only_declared_pad_nets_and_tracks_added':True,'net_name_alignment':net_names or {}}
 
 
 def build(root, plan_path, output, source='review-source.json'):
@@ -235,7 +263,7 @@ def build(root, plan_path, output, source='review-source.json'):
     _run([cli,'sch','export','netlist','--format','kicadxml','-o',output/'before.xml',sch],output/'before-netlist.log')
     _run([cli,'pcb','drc','--refill-zones','--format','json','--severity-all','--all-track-errors','--schematic-parity','--exit-code-violations','-o',output/'before-drc.json',original],output/'before-drc.log')
     nets,routes=edit_board(board,docs,plan,positions,context)
-    resolved=extend_native(docs,plan,nets);extend_kicad(project,plan,resolved)
+    resolved=extend_native(docs,plan,{ref:context['nets'][net] for ref,net in nets.items()});extend_kicad(project,plan,resolved)
     invalidated_fills=0
     for pour in docs['brd'].findall('drawing/board/signals/signal/polygonpour'):
         for cached in pour.findall('polygonfilldetails'):pour.remove(cached);invalidated_fills+=1
@@ -253,13 +281,20 @@ def build(root, plan_path, output, source='review-source.json'):
         if len(candidates)!=1:raise ValueError('Missing baseline supply terminal')
         old=next(iter(candidates))
         if old!=net and not old.endswith('/'+net):raise ValueError('Supply net name is not a hierarchical spelling of the PCB net')
-        if old in net_names and net_names[old]!=net:raise ValueError('Supply net naming is ambiguous')
-        net_names[old]=net
-    expected=Counter()
-    for node,count in before.items():expected[Terminal(net_names.get(node.net,node.net),node.ref,node.pin)]+=count
+        if net in net_names and net_names[net]!=old:raise ValueError('Supply net naming is ambiguous')
+        net_names[net]=old
+    expected=before.copy()
     for ref,net in nets.items():
-        for pad in plan['pads']:expected[Terminal(net,ref,pad)]+=1
+        for pad in plan['pads']:expected[Terminal(net_names[net],ref,pad)]+=1
     if expected!=after:raise ValueError('Native netlist differs beyond declared added pads')
+    renamed=align_board_net_names(board,net_names,after)
+    for ref,net in nets.items():resolved[ref]['pcb_net']=net_names[net]
+    for route in routes:
+        route['native_net']=context['nets'][route['net']];route['net']=net_names[route['net']]
+    for path in original.parent.rglob('*.kicad_sch'):
+        old_tree=parse(path.read_text(encoding='utf-8-sig'));new_tree=parse((project/path.relative_to(original.parent)).read_text(encoding='utf-8-sig'))
+        labels=lambda tree:Counter(dumps(node) for tag in ('label','global_label','hierarchical_label') for node in children(tree,tag))
+        if labels(old_tree)!=labels(new_tree):raise ValueError('Schematic labels changed during pad repair')
     # A new schematic pin must survive a future native update by full identity.
     linked=output/'linked.tmp';identity=project_links.repair(board,output/'after.xml',project,linked);linked.replace(board)
     refill=_run_worker('verify',board)
@@ -271,7 +306,7 @@ def build(root, plan_path, output, source='review-source.json'):
     clusters=_run_worker('clusters',board,'members')
     for ref,net in nets.items():
         wanted={ref+'.'+pad for pad in [plan['supply_pad'],*plan['pads']]}
-        if not any(wanted<=set(group) for group in clusters['members'].get(net,[])):raise ValueError('Added pads are not physically joined to supply')
+        if not any(wanted<=set(group) for group in clusters['members'].get(net_names[net],[])):raise ValueError('Added pads are not physically joined to supply')
     _run([cli,'pcb','drc','--format','json','--severity-all','--all-track-errors','--schematic-parity','--exit-code-violations','-o',output/'drc.json',board],output/'drc.log')
     _run([cli,'sch','erc','--format','json','--severity-all','--exit-code-violations','-o',output/'erc.json',root_sch],output/'erc.log')
     from ..emit.legacy_sch import check_parity
@@ -281,7 +316,7 @@ def build(root, plan_path, output, source='review-source.json'):
         old=original.with_suffix(suffix)
         if old.exists() and delivery.sha(old)!=delivery.sha(board.with_suffix(suffix)):raise ValueError('Project rules/settings changed')
     if any(delivery.sha(Path(p))!=pin for p,pin in pins.items()):raise ValueError('Connection input changed during build')
-    preservation=copper_preserved(original,board,plan)
+    preservation=copper_preserved(original,board,plan,renamed)
     drc=json.loads((output/'drc.json').read_bytes());erc=json.loads((output/'erc.json').read_bytes())
     before_drc=json.loads((output/'before-drc.json').read_bytes())
     def groups(document):
@@ -290,7 +325,7 @@ def build(root, plan_path, output, source='review-source.json'):
     if new_groups:raise ValueError('New DRC object groups require review: '+str(list(new_groups)))
     report={'schema_version':1,'inputs':pins,'engine':plan['expected_version'],'plan':plan,'board_sha256':delivery.sha(board),
             'schematic_sha256':delivery.sha(root_sch),'native_archive_sha256':delivery.sha(native_out),'added_routes':routes,
-            'source_parity':parity,'netlist_only_declared_additions':True,'supply_net_name_alignment':net_names,'physical_connections':resolved,'clusters':clusters,
+            'source_parity':parity,'netlist_only_declared_additions':True,'schematic_labels_preserved':True,'supply_net_name_alignment':renamed,'physical_connections':resolved,'clusters':clusters,
             'refill':refill,'identity':identity,'archive':archive_report,'drc':drc,'erc':erc,
             'rules_unchanged':True,'copper_preservation':preservation,'native_fill':'refresh_required','invalidated_native_fill_caches':invalidated_fills,
             'drc_comparison':{'before':dict(Counter(v['type'] for v in before_drc['violations'])),'after':dict(Counter(v['type'] for v in drc['violations'])),

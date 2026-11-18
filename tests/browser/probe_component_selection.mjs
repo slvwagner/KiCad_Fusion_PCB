@@ -15,12 +15,33 @@ export async function probeComponentSelection({ev,until,send,folder,port}){
   await ev(`schematicView.navigate(${JSON.stringify(c)});document.getElementById('sch-canvas').scrollIntoView({block:'center'})`);
   return ev(`(()=>{const b=${JSON.stringify(c.bounds)},p=new DOMPoint((b[0]+b[2])/2,(b[1]+b[3])/2).matrixTransform(document.getElementById('sch-canvas').getScreenCTM());return {x:p.x,y:p.y};})()`);
  };
+ const centered=async(c,evaluate=ev)=>{
+  const actual=await evaluate(`(()=>{const b=document.getElementById('sch-canvas').viewBox.baseVal;return {sheet:schematicView.sheet(),x:b.x+b.width/2,y:b.y+b.height/2};})()`);
+  assert.equal(actual.sheet,c.sheet,'selection opens the matching schematic sheet');
+  assert.ok(Math.abs(actual.x-(c.bounds[0]+c.bounds[2])/2)<.001&&Math.abs(actual.y-(c.bounds[1]+c.bounds[3])/2)<.001,'schematic centers the selected symbol bounds: '+JSON.stringify(actual));
+ };
+ const boardPosition=async c=>{
+  await ev(`(()=>{boardView.set('2d');const c=DATA.components.find(c=>c.reference===${JSON.stringify(c.reference)});show(c.side,true);const b=c.bounds,x=(b[0]+b[2])/2,y=(b[1]+b[3])/2;view=[(side==='bottom'?DATA.width-x:x)-8,y-8,16,16];updateView();document.getElementById('board').scrollIntoView({block:'center'});})()`);
+  return ev(`(()=>{const c=DATA.components.find(c=>c.reference===${JSON.stringify(c.reference)}),b=c.bounds,m=projection.getScreenCTM();for(const x of [.5,.25,.75,.1,.9])for(const y of [.5,.25,.75,.1,.9]){const p=new DOMPoint(b[0]+(b[2]-b[0])*x,b[1]+(b[3]-b[1])*y).matrixTransform(m);if(document.elementFromPoint(p.x,p.y)?.closest('[data-ref]')?.dataset.ref===c.reference)return {x:p.x,y:p.y};}throw Error('No visible PCB hit for '+c.reference);})()`);
+ };
+ await ev(`reviewComponentSelection.clear();const otherSheet=[...document.getElementById('sch-sheet').options].find(o=>Number(o.value)!==${first.sheet});if(otherSheet){document.getElementById('sch-sheet').value=otherSheet.value;document.getElementById('sch-sheet').dispatchEvent(new Event('change'));}else schematicView.navigate({sheet:${first.sheet},x:0,y:0})`);
+ const boardPick=await boardPosition(first),boardViewBefore=await ev('view.slice()');
+ await click(boardPick);assert.deepEqual(await ev('reviewComponentSelection.references()'),[first.reference]);await centered(first);
+ assert.deepEqual(await ev('view'),boardViewBefore,'PCB click does not move its viewport');
+ await click(await boardPosition(second),2);await centered(second);
+ assert.deepEqual((await ev('reviewComponentSelection.references()')).sort(),[first.reference,second.reference].sort());
+ const beforePan=await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`),panPoint=await boardPosition(first);
+ await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...panPoint});
+ await send('Input.dispatchMouseEvent',{type:'mouseMoved',buttons:1,x:panPoint.x+24,y:panPoint.y+10});
+ await send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,x:panPoint.x+24,y:panPoint.y+10});
+ assert.equal(await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`),beforePan,'PCB pan does not recenter schematic');
+ checks.push('real PCB click opens and centers schematic without moving PCB viewport','Ctrl-click centers most recent component','PCB pan does not navigate schematic');
  await ev('reviewComponentSelection.clear()');
  await click(await position(first));
  assert.deepEqual(await ev('reviewComponentSelection.references()'),[first.reference]);
  assert.equal(await ev('selected'),first.reference);
  assert.deepEqual(await ev('schematicView.selectedComponents()'),[first.reference]);
- assert.ok(await ev(`document.querySelectorAll('#sch-canvas [data-component-selection] rect').length>0&&document.querySelectorAll('#selection rect').length>0`));
+ assert.ok(await ev(`document.querySelectorAll('#sch-canvas [data-component-selection] rect').length>0&&document.querySelectorAll('#selection [data-component-reference]').length>0`));
  checks.push('native schematic body clicked with real pointer selects PCB and schematic');
  const p=await position(second);
  await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...p});
@@ -45,8 +66,9 @@ export async function probeComponentSelection({ev,until,send,folder,port}){
  await click(pick);
  assert.deepEqual(await ev('reviewComponentSelection.references()'),[second.reference]);
  assert.deepEqual(await ev('schematicView.selectedComponents()'),[second.reference]);
+ await centered(second);
  assert.equal(await ev('selected'),second.reference);
- checks.push('real 3D model click selects matching schematic and PCB');
+ checks.push('real 3D model click selects matching PCB and centers schematic');
  const shot=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(folder,'component-selection-3d.png'),Buffer.from(shot.data,'base64'));
  const absent=await ev(`BOARD3D_DATA.rows.find(r=>r.status!=='modelled'&&r.footprint_pivot_glb)?.reference`);
  if(absent){
@@ -71,6 +93,7 @@ export async function probeComponentSelection({ev,until,send,folder,port}){
   await until(`reviewComponentSelection.references()[0]===${JSON.stringify(first.reference)}`);
   assert.deepEqual(await ev('board3D.selectedRefs'),[first.reference]);
   assert.equal(await ev('selected'),first.reference);
+  await centered(first);
   // Same channel cannot inject selection from another board/schematic pair.
   await other(`new BroadcastChannel('review-component-selection-v1:'+reviewComponentSelection.revision).postMessage({schema_version:1,revision:'different',origin:'test',id:'foreign',references:[${JSON.stringify(second.reference)}]})`);
   await ev('new Promise(resolve=>setTimeout(resolve,150))');

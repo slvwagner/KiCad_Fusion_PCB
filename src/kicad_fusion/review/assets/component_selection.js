@@ -22,7 +22,8 @@
  }
  window.reviewComponentSelection={references:()=>[...refs],select,set:publish,clear:()=>publish([]),revision};
  function paint(source,focus){
-  window.schematicView?.selectComponents?.(refs,{focus:focus&&source!=='schematic'});
+  // Board picks navigate the schematic independently of the board camera.
+  window.schematicView?.selectComponents?.(refs,{focus:source!=='schematic'&&(focus||source==='pcb'||source==='3d')});
   const available=board?refs.filter(r=>board.components.some(c=>c.reference===r)):[];
   if(board&&typeof choose==='function'){
    quiet=true;
@@ -43,8 +44,7 @@
   const oldChoose=choose;choose=function(reference,...args){const result=oldChoose(reference,...args);if(!quiet)select(reference,{source:'pcb',focus:true});return result;};
   const oldHighlight=highlight;highlight=function(...args){const result=oldHighlight(...args),group=byId('selection');
    if(group)for(const ref of refs.filter(r=>r!==selected)){const c=board.components.find(c=>c.reference===ref);if(!c||c.side!==side&&!byId('xray').checked)continue;
-    const rect=document.createElementNS('http://www.w3.org/2000/svg','rect'),b=c.bounds;
-    for(const [k,v] of Object.entries({x:b[0]-.2,y:b[1]-.2,width:b[2]-b[0]+.4,height:b[3]-b[1]+.4,'data-component-reference':ref}))rect.setAttribute(k,v);group.append(rect);
+    drawComponentOutline(group,c);
    }return result;};
  }
  window.addEventListener('review-component-picked',event=>select(event.detail.reference,{source:event.detail.source||'pcb',toggle:!!event.detail.toggle,focus:false}));

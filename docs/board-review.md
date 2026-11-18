@@ -30,6 +30,20 @@ board angle. This applies to every footprint, including rotated back-side parts.
 Assembly graphics and click targets appear on their mounted face, while copper
 and holes follow their own layers. No CAD geometry or electrical rules change.
 
+Hover and click selection use the same component outline on both sides, including
+multiple selection and navigation from the schematic. Closed footprint body
+graphics take priority. When those are absent, a bound STEP assembly can supply
+the projected body silhouette using the existing triangle-shadow procedure;
+the selection is no longer restricted to the pads. Missing body geometry remains
+explicit: those components use the pad extent and the information panel says so.
+Pad bounds stay separate from selection bounds for geometry checks.
+
+Copper, silkscreen, mask and body display layers cannot intercept component hits.
+X-ray enables the opposite side's targets; overlapping components prefer the
+currently viewed assembly side. Turning X-ray off disables the hidden side's
+targets. Hover outlines are drawn at full contrast regardless of opposite-side
+opacity. These are review interactions, not changes to the CAD footprint.
+
 ## Native findings
 
 Every declared `fresh_drc` check retains its full report and supplies review rows
@@ -89,6 +103,10 @@ all three source/model identities; changed bytes refuse the build or serving gua
 The page identifies the model as a supplied STEP assembly and exposes both the
 source and placement evidence for download. Board and schematic selection reuse
 those reference identities, including selection across schematic workspace tabs.
+OCP and Shapely also generate the missing 2D body silhouettes from projected STEP
+triangles, reusing the repository's body-solid selection and outline procedure.
+The projection is a display aid and retains the source model's qualification
+limits. Existing footprint outlines and any explicit model scope notes are kept.
 
 Thickness discrepancies remain visible and return exit 5; unavailable KiCad
 thickness is `not_verified`, exit 6. Neither changes CAD or electrical checks.
@@ -106,6 +124,7 @@ python -m unittest tests.test_no_literals tests.test_review_pad_visibility tests
 python -m unittest tests.test_review_step3d tests.test_review_views3d tests.test_schematic_selection
 node tests/browser/probe_pad_visibility.mjs <served-url> <evidence-directory> <reference> [more-references]
 node tests/browser/test_review_board_browser.mjs <served-url> --out-dir <evidence-directory>
+node tests/browser/probe_schematic_review.mjs <served-url> <evidence-directory> --component-hit-check --component-selection
 ```
 
 Set `KFR_KICAD_ROOT` to include the native pad-bounds oracle. Browser probes use

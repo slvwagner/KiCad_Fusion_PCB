@@ -187,6 +187,27 @@ class BoardDataTests(unittest.TestCase):
         DATA.schema_version === 1 -- its absence silently hides the 2D board."""
         self.assertEqual(self.data['schema_version'], 1)
 
+    def test_selection_keeps_native_body_and_uses_projection_only_for_missing_bodies(self):
+        projection=[[(55,46),(65,46),(65,55),(55,55)]]
+        data=boarddata.board_view_blob(sexpr.parse(BOARD),body_projections={'C4':projection,'U9':[[(1000,1000),(1001,1000),(1001,1001)]]})
+        old={c['reference']:c for c in self.data['components']};parts={c['reference']:c for c in data['components']}
+        self.assertEqual(parts['U9']['selection_source'],'footprint_body')
+        self.assertEqual(parts['U9']['selection_outline'],old['U9']['body'])
+        c=parts['C4'];self.assertEqual(c['selection_source'],'step_body_projection')
+        self.assertEqual(c['selection_bounds'],[45,26,55,35])
+        self.assertEqual(c['bounds'],old['C4']['bounds'],'native pad bounds remain separate')
+        self.assertEqual(c['lands'],old['C4']['lands']);self.assertEqual(c['body'],[])
+        self.assertIn(c['selection_svg'],data['faces']['bottom'])
+        self.assertNotIn('data-ref="C4"',data['faces']['top'])
+        self.assertEqual(data['verification']['selection_sources']['step_body_projection'],1)
+
+    def test_missing_body_fallback_is_explicit_and_invalid_projection_refuses(self):
+        c=next(c for c in self.data['components'] if c['reference']=='C4')
+        self.assertEqual(c['selection_source'],'pad_bounds');self.assertEqual(c['selection_bounds'],c['bounds'])
+        self.assertIn('<rect',c['selection_svg'])
+        with self.assertRaisesRegex(ValueError,'Invalid component selection'):
+            boarddata.board_view_blob(sexpr.parse(BOARD),body_projections={'C4':[[(0,0),(1,0),(float('nan'),1)]]})
+
     def test_mask_growth_keeps_roundness(self):
         """A fully-round pad's grown mask aperture is a circle: the offset of a
         fully-round roundrect (rx = w/2) by margin m is a circle of radius

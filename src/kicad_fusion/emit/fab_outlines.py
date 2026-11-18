@@ -157,17 +157,23 @@ def small_solids(step_path):
     (pins, SMD lands: max plan dim <= 8 mm, min <= 3.5 mm) back the referee."""
     _ocp()
     from OCP.STEPControl import STEPControl_Reader
+    reader = STEPControl_Reader()
+    assert int(reader.ReadFile(str(step_path))) == 1, 'read failed: %s' % step_path
+    assert reader.TransferRoots(), 'no roots transferred'
+    return classify_solids(reader.OneShape())
+
+
+def classify_solids(shape):
+    """Apply the measured body/pin size rule to an already placed STEP shape."""
+    _ocp()
     from OCP.TopExp import TopExp_Explorer
     from OCP.TopAbs import TopAbs_SOLID
     from OCP.Bnd import Bnd_Box
     from OCP.BRepBndLib import BRepBndLib
     from OCP.GProp import GProp_GProps
     from OCP.BRepGProp import BRepGProp
-    reader = STEPControl_Reader()
-    assert int(reader.ReadFile(str(step_path))) == 1, 'read failed: %s' % step_path
-    assert reader.TransferRoots(), 'no roots transferred'
     bodies, small = [], []
-    ex = TopExp_Explorer(reader.OneShape(), TopAbs_SOLID)
+    ex = TopExp_Explorer(shape, TopAbs_SOLID)
     while ex.More():
         shape = ex.Current()
         bound = Bnd_Box()

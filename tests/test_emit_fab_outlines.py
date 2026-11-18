@@ -248,6 +248,24 @@ class FabOutlinePureTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('KFR_OCP_BINDINGS'), 'needs the OCP bindings')
 class ShadowEngineTests(unittest.TestCase):
+    def test_placed_body_shadow_retains_world_coordinates(self):
+        import math
+        fab_outlines._ocp()
+        from OCP.BRep import BRep_Builder
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+        from OCP.TopoDS import TopoDS_Compound
+        from OCP.TopLoc import TopLoc_Location
+        from OCP.gp import gp_Pnt,gp_Trsf,gp_Ax1,gp_Dir,gp_Vec
+        shape=TopoDS_Compound();builder=BRep_Builder();builder.MakeCompound(shape)
+        builder.Add(shape,BRepPrimAPI_MakeBox(3,2,1).Shape())
+        builder.Add(shape,BRepPrimAPI_MakeBox(gp_Pnt(4,0,0),.25,.25,1).Shape())
+        transform=gp_Trsf();transform.SetRotation(gp_Ax1(gp_Pnt(0,0,0),gp_Dir(0,0,1)),math.pi/2)
+        transform.SetTranslationPart(gp_Vec(10,20,3))
+        bodies,pins=fab_outlines.classify_solids(shape.Moved(TopLoc_Location(transform)))
+        self.assertEqual(len(bodies),1);self.assertEqual(len(pins),1)
+        points=[p for ring in fab_outlines.silhouette(bodies) for p in ring]
+        self.assertEqual([min(p[0] for p in points),min(p[1] for p in points),max(p[0] for p in points),max(p[1] for p in points)],[8,20,10,23])
+
     def test_shadow_of_a_prismatic_box_is_its_footprint(self):
         # read a family whose solids are already trusted — the trial's B4B file
         step = Path(os.environ.get('KFR_FABOUT_TEST_STEP', 'missing.step'))

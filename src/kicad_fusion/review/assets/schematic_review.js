@@ -76,8 +76,9 @@
  }
  function selectComponents(references,{focus=false}={}){
   componentRefs=[...references];const matches=components().filter(c=>componentRefs.includes(c.reference));
-  if(focus&&matches.length){const c=matches.find(c=>c.sheet===selected)||matches[0];
-   if(c.sheet!==selected){select.value=String(c.sheet);showSheet();}readAt({x:c.x,y:c.y});
+  if(focus&&matches.length){const active=matches.filter(c=>c.reference===componentRefs.at(-1)),c=active.find(c=>c.sheet===selected)||active[0]||matches[0];
+   if(c.sheet!==selected){select.value=String(c.sheet);showSheet();}
+   const b=c.bounds;readAt(b?{x:(b[0]+b[2])/2,y:(b[1]+b[3])/2}:{x:c.x,y:c.y});
   }
   componentMarkers();
   if(matches.length)el('sch-selected-text').textContent=matches.map(c=>[c.reference,c.value].filter(Boolean).join(' · ')).join('; ');
