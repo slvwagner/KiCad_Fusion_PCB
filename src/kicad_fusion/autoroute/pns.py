@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from . import AutorouteError, boards, campaign, stack
@@ -31,6 +32,7 @@ REPO = Path(__file__).resolve().parents[3]
 BUILD_HOME = '~/.cache/kfr-pns-10.0.6'
 DEFAULT_DISTRO = 'Ubuntu-24.04'
 _PAD = re.compile(r'\bpad (\S+) \[([^\]]+)\] of (\S+)', re.IGNORECASE)
+_NET = re.compile(r'\[([^\]]+)\]')
 
 
 def _record():
@@ -113,24 +115,60 @@ def route(board, request, candidate, report, distro=DEFAULT_DISTRO, timeout=120)
 
     0 = candidate written, 3 = did not reach the target, 2 = refused/error.
     The board's ``.kicad_pro`` must sit beside it (the adapter requires it).
+
+    Every call is timed by phase and the split goes into the report as
+    ``timing_s`` and into the event log as an ``analysis`` span, so whether a
+    native Windows build would be faster is decided on measurements:
+    ``resolve`` (binary re-hash in WSL), ``paths`` (``wslpath``), ``wsl_start``
+    (the routing call's wall time outside its own shell), ``inside`` (virtual
+    display + process start + board load + routing + save, timed by the shell
+    in WSL), and ``routing`` (the adapter's own ``routing_ms``).
     """
-    binary = resolve(distro)
-    args = linux_paths(distro, board, request, candidate, report)
-    # Throwaway KiCad config/documents homes per run: the engine never reads
-    # or writes the user's own KiCad settings.
-    command = ('cfg=$(mktemp -d); doc=$(mktemp -d)\n'
-               'xvfb-run -a env KICAD_CONFIG_HOME="$cfg" KICAD_DOCUMENTS_HOME="$doc" '
-               '"%s" "%s" "%s" "%s" "%s"\nrc=$?\nrm -rf "$cfg" "$doc"\nexit $rc\n'
-               % ((binary,) + tuple(args)))
-    code, out, err = _wsl(distro, command, timeout=timeout)
-    data = json.loads(Path(report).read_text(encoding='utf-8')) if Path(report).is_file() \
-        else {'error': (err or out)[-800:]}
+    with telemetry.span('autoroute.pns.call', category='analysis',
+                        attributes={'distro': distro}) as span:
+        timing = {}
+        started = time.perf_counter()
+        binary = resolve(distro)
+        timing['resolve'] = time.perf_counter() - started
+        started = time.perf_counter()
+        args = linux_paths(distro, board, request, candidate, report)
+        timing['paths'] = time.perf_counter() - started
+        # Throwaway KiCad config/documents homes per run: the engine never reads
+        # or writes the user's own KiCad settings.
+        command = ('t0=$(date +%%s%%N); cfg=$(mktemp -d); doc=$(mktemp -d)\n'
+                   'xvfb-run -a env KICAD_CONFIG_HOME="$cfg" KICAD_DOCUMENTS_HOME="$doc" '
+                   '"%s" "%s" "%s" "%s" "%s"\nrc=$?\nt1=$(date +%%s%%N)\nrm -rf "$cfg" "$doc"\n'
+                   'echo "KFR_TIMING $t0 $t1" >&2\nexit $rc\n'
+                   % ((binary,) + tuple(args)))
+        started = time.perf_counter()
+        code, out, err = _wsl(distro, command, timeout=timeout)
+        call = time.perf_counter() - started
+        data = json.loads(Path(report).read_text(encoding='utf-8')) if Path(report).is_file()             else {'error': (err or out)[-800:]}
+        timing.update(_call_split(call, err, data))
+        data['timing_s'] = timing
+        # Beside the adapter's own report, so every caller's trial keeps it.
+        Path(report).with_name('timing.json').write_text(
+            json.dumps({'schema_version': 1, 'exit': code, 'timing_s': timing}, indent=2) + '\n',
+            encoding='utf-8')
+        span['attributes']['exit'] = code
+        span['measurements'].update({'pns.%s_seconds' % key: telemetry.measurement(value, 's')
+                                     for key, value in timing.items() if value is not None})
     return code, data
+
+
+def _call_split(call, err, data):
+    """Split one routing call's wall time; ``None`` where a part was not reported."""
+    mark = re.search(r'KFR_TIMING (\d+) (\d+)', err or '')
+    inside = (int(mark.group(2)) - int(mark.group(1))) / 1e9 if mark else None
+    routing_ms = data.get('routing_ms')
+    return {'call': call, 'inside': inside,
+            'wsl_start': call - inside if inside is not None else None,
+            'routing': routing_ms / 1000.0 if isinstance(routing_ms, (int, float)) else None}
 
 
 @telemetry.routing_pass('autoroute.pns_links')
 def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_variants=40,
-          priority=()):
+          priority=(), reverse_rows=False, modes=('shove', 'walkaround'), group_rows=False):
     """Gate-accept native PNS routes for every open pad pair; ``(code, report)``.
 
     Per open row: both pads on a shared copper layer are tried in ``shove``
@@ -162,6 +200,21 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
                      for name, width_mm in (('Default', rules['track_width']),
                                             ('Power', power_width))}
     rows = _pad_rows(drc, pads)
+    if group_rows and priority:
+        # Aim the priority nets' links by the engine's own pad groups, not by
+        # the items DRC names: any pad of one group may join any pad of the
+        # other, and the nearest pair is not always routable (measured: J8-J9
+        # needed 70 shoves that then blocked the next link; J10-J9 is as short).
+        members = boards.cluster_members(current)
+        grouped = [r for net in priority
+                   for r in group_link_rows(members.get(net) or [], pads, net)]
+        if grouped:
+            rows = grouped + [r for r in rows if r['net'] not in priority]
+    if reverse_rows:
+        # The order links claim corridors in decides which of them fit
+        # (measured: after one path rip, J8-J9 then J7-J6 left J7-J6 open,
+        # while J7-J6 first closed); the reverse order is the cheap retry.
+        rows.reverse()
     # Nets named in ``priority`` go first: after a rip-up the target link
     # must claim the freed corridor before the ripped nets come back.
     # ``priority`` is an ORDER: listed nets go first, in the listed order
@@ -169,7 +222,10 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
     # measured: report order boxed the second connector group in).
     rank = {net: i for i, net in enumerate(priority)}
     rows.sort(key=lambda r: rank.get(r['net'], len(rank)))
+    joined = set()
     for row in rows:
+        if row.get('join') is not None and row['join'] in joined:
+            continue                  # an alternative for a join already made
         snap = _via_snapper(current, {'profiles': maze_profiles,
                                       'class_of': {n: 'Power' for n in power}})
         net = row['net']
@@ -178,7 +234,7 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
         movable = sorted(n for n in tracked if n not in ground and n != net)
         link = {'net': net, 'from': row['from'], 'to': row['to'], 'tries': []}
         for variant in list(_variants(row, pads, snap=snap))[:max_variants]:
-            for mode in ('shove', 'walkaround'):
+            for mode in modes:
                 attempt_no += 1
                 trial_dir = work / ('try-%02d' % attempt_no)
                 copy_electronics(current.parent, trial_dir)
@@ -195,6 +251,7 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
                 entry = {'layer': variant['layer'], 'mode': mode, 'exit': code,
                          'from': variant['from'], 'transitions': variant.get('transitions', []),
                          'failure': run.get('failure_reason') or run.get('error'),
+                         'timing_s': run.get('timing_s'),
                          'changes': len(run.get('changes') or [])}
                 if code == 0:
                     before_clusters = boards.net_clusters(current)
@@ -241,6 +298,8 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
             if link['tries'] and link['tries'][-1].get('accepted'):
                 break
         link['accepted'] = bool(link['tries'] and link['tries'][-1].get('accepted'))
+        if link['accepted'] and row.get('join') is not None:
+            joined.add(row['join'])
         report['links'].append(link)
     report['final'] = state
     kept = sum(1 for link in report['links'] if link['accepted'])
@@ -298,12 +357,77 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
         pads = [p for p in _board_pads(current) if p[1] == net]
         entry = {'net': net, 'pads': [p[0] for p in pads], 'candidates': []}
         if len(pads) != 2:
-            # A multi-pad net: rip all of it and let the gated link pass
-            # reconnect its pad pairs (this net first); keep the result only
-            # when the whole board passes the gate and the net got shorter.
             before_len = route_quality.analyze(copper.read_copper(current))['per_net'][net]['length_mm']
             entry['length_before_mm'] = before_len
             tag = _net_tag(net)
+            # First the detoured PATHS alone, worst first: rip one path (and
+            # the stubs it leaves) and let the gated link pass close that one
+            # gap.  Measured 2026-11-05: ripping a whole six-pad net could not
+            # be re-linked (opens rose), while the finding was one path.
+            entry['paths'] = []
+            objects = copper.read_copper(current)
+            for n_path, detour in enumerate(d for d in route_quality.analyze(objects)['detours']
+                                            if d['net'] == net):
+                uuids = [s['uuid'] for s in detour['segments'] if s.get('uuid')]
+                rip = detour_rip_set(objects, net, uuids)
+                path = {'length_mm': detour['length_mm'],
+                        'reference_length_mm': detour['reference_length_mm'],
+                        'ripped': len(rip)}
+                entry['paths'].append(path)
+                ptag = '%s-path%d' % (tag, n_path + 1)
+                ripped = work / ('rip-' + ptag) / board_path.name
+                copy_electronics(current.parent, ripped.parent)
+                rip_list = work / ('rip-' + ptag) / 'uuids.json'
+                rip_list.write_text(json.dumps(rip), encoding='utf-8')
+                boards._run_worker('clean-dangling', current, ripped, rip_list)
+                routed = None
+                for order, reverse in (('', False), ('-reverse', True)):
+                    _code, routed = close.__wrapped__(
+                        ripped, work / ('relink-' + ptag + order),
+                        work / ('relink-' + ptag + order) / 'out' / board_path.name,
+                        profile, distro=distro, priority=(net,), reverse_rows=reverse,
+                        # inside freed space, route around first: a shove pushed a
+                        # neighbour net into the corridor the second link needed
+                        # (measured on the +24V path rip, 2026-11-06)
+                        modes=('walkaround', 'shove'), group_rows=True)
+                    path['relink' + order] = routed.get('final')
+                    if routed.get('output') and \
+                            routed['final']['unconnected'] <= state['unconnected']:
+                        break
+                if not routed.get('output'):
+                    path['verdict'] = 'not_relinked'
+                    continue
+                trial = work / ('judged-' + ptag) / board_path.name
+                copy_electronics(ripped.parent, trial.parent)
+                shutil.copyfile(routed['output']['path'], trial)
+                q = route_quality.analyze(copper.read_copper(trial))
+                length = q['per_net'].get(net, {}).get('length_mm', float('inf'))
+                after, _ = _measure(trial)
+                clusters = boards.clusters_differ(boards.net_clusters(current),
+                                                  boards.net_clusters(trial))
+                clauses = {'opens_not_increased': after['unconnected'] <= state['unconnected'],
+                           'non_silk_held': after['non_silk'] <= state['non_silk'],
+                           'no_net_opened': not clusters['opened'] and not clusters['only_before'],
+                           'shorter': length <= before_len - min_saving_mm,
+                           'no_new_loop': q['totals']['redundant_loops']
+                           <= quality['totals']['redundant_loops']}
+                path.update(clauses=clauses, length_after_mm=length)
+                if all(clauses.values()):
+                    nxt = work / ('accepted-' + ptag)
+                    copy_electronics(trial.parent, nxt)
+                    current, state = nxt / board_path.name, after
+                    path['verdict'] = 'accepted'
+                    entry.update(accepted=True, length_after_mm=length, mode='path')
+                    before_len = length
+                    objects = copper.read_copper(current)
+                else:
+                    path['verdict'] = 'refused'
+            if entry.get('accepted'):
+                report['nets'].append(entry)
+                continue
+            # Then the whole net: rip all of it and let the gated link pass
+            # reconnect its pad pairs (this net first); keep the result only
+            # when the whole board passes the gate and the net got shorter.
             ripped = work / ('rip-' + tag) / board_path.name
             copy_electronics(current.parent, ripped.parent)
             boards._run_worker('delete-nets', current, ripped, json.dumps([net]))
@@ -504,6 +628,53 @@ def _corridor_nets(board, a, b, band_mm, exclude=()):
     return sorted(((n, round(v, 2)) for n, v in inside.items()), key=lambda p: -p[1])
 
 
+def group_link_rows(groups, pads, net, alternatives=3):
+    """Link rows that join a net's separate pad groups, shortest tree first.
+
+    ``groups`` are the engine's pad groups for ``net`` (``cluster_members``);
+    ``pads`` is ``[(label, net, x, y, layers)]``.  Kruskal over the groups
+    picks, for each join the tree needs, the nearest cross-group pad pair;
+    the next ``alternatives`` nearest pairs between the same two sides follow
+    it, tagged with the same ``join`` so the link pass stops at the first one
+    that is accepted.  Pairs sharing no copper layer are skipped."""
+    where = {label: (x, y, layers) for label, n, x, y, layers in pads if n == net}
+    groups = [[p for p in g if p in where] for g in groups]
+    groups = [g for g in groups if g]
+    if len(groups) < 2:
+        return []
+    owner = list(range(len(groups)))
+
+    def find(i):
+        while owner[i] != i:
+            owner[i] = owner[owner[i]]
+            i = owner[i]
+        return i
+
+    def shared(a, b):
+        return [n for n in _layers() if _on(where[a][2], n) and _on(where[b][2], n)]
+
+    pairs = sorted((math.hypot(where[a][0] - where[b][0], where[a][1] - where[b][1]), a, b, i, j)
+                   for i in range(len(groups)) for j in range(i + 1, len(groups))
+                   for a in groups[i] for b in groups[j] if shared(a, b))
+    rows, join = [], 0
+    for _d, a, b, i, j in pairs:
+        ri, rj = find(i), find(j)
+        if ri == rj:
+            continue
+        side_i = {k for k in range(len(groups)) if find(k) == ri}
+        side_j = {k for k in range(len(groups)) if find(k) == rj}
+        options = [(a2, b2) for _d2, a2, b2, i2, j2 in pairs
+                   if (i2 in side_i and j2 in side_j) or (i2 in side_j and j2 in side_i)]
+        for a2, b2 in options[:1 + alternatives]:
+            (ra, pa), (rb, pb) = a2.rsplit('.', 1), b2.rsplit('.', 1)
+            rows.append({'net': net, 'layers': shared(a2, b2), 'join': join,
+                         'from': {'reference': ra, 'pad': pa},
+                         'to': {'reference': rb, 'pad': pb}})
+        owner[ri] = rj
+        join += 1
+    return rows
+
+
 def _pad_rows(drc, pads=None):
     """Open rows as pad pairs, with the copper layers both pads share.
 
@@ -534,6 +705,28 @@ def _pad_rows(drc, pads=None):
                              'from': {'reference': source.group(3), 'pad': source.group(1)},
                              'to': {'reference': ref, 'pad': pad}, 'via_track_end': True})
             continue
+        if len(items) == 2 and pads and not any(found) \
+                and not any(i.get('description', '').startswith('Zone ') for i in items):
+            # Track-to-track: DRC names the nearest items, so a pad whose own
+            # tracks lie between it and the other group is reported by a
+            # track (measured after a path rip: a 0.16 mm track leaving a
+            # connector pad).  Target the same-net pad nearest each end -- a
+            # proposal only; the gate decides whether it joined the groups.
+            nets = {m.group(1) for m in (_NET.search(i.get('description', '')) for i in items) if m}
+            if len(nets) == 1:
+                net = nets.pop()
+                ends = []
+                for item in items:
+                    near = sorted((math.hypot(x - item['pos']['x'], y - item['pos']['y']), label, layers)
+                                  for label, n, x, y, layers in pads if n == net)
+                    ends.append(near[0] if near else None)
+                if all(ends) and ends[0][1] != ends[1][1]:
+                    shared = [n for n in _layers() if _on(ends[0][2], n) and _on(ends[1][2], n)]
+                    (ra, pa), (rb, pb) = (e[1].rsplit('.', 1) for e in ends)
+                    rows.append({'net': net, 'layers': shared,
+                                 'from': {'reference': ra, 'pad': pa},
+                                 'to': {'reference': rb, 'pad': pb}, 'via_track_end': True})
+            continue
         if len(items) != 2 or not all(found) or found[0].group(2) != found[1].group(2):
             continue
         layers = []
@@ -549,9 +742,9 @@ def _pad_rows(drc, pads=None):
 
 # The copper layers a run may use, in preference order -- set per run from
 # the board's own stack (``stack.copper_layers``) and the profile's
-# ``layer_order`` (names: top, bottom, or the board's own inner-layer names).
-# Before this, "bottom, then top" was hard-coded: right for one two-layer
-# board, blind to every inner layer of a six-layer one.
+# ``layer_order`` (names: top, bottom, inner N, or KiCad names).  Before this,
+# "bottom, then top" was hard-coded: right for one two-layer board, blind to
+# every inner layer of a six-layer one.
 _CONTEXT = {'layers': ['B.Cu', 'F.Cu']}
 
 
@@ -690,14 +883,76 @@ def _board_pads(board):
     return [(p.label, p.net, p.x, p.y, set(p.layers)) for p in model.pads if p.net]
 
 
+def detour_rip_set(objects, net, uuids):
+    """The copper to delete to free one detoured path of a multi-pad net.
+
+    ``uuids`` are the path's track segments (``route_quality`` detour
+    ``segments``).  Deleting only them can leave stubs that end in nothing --
+    a via with one track, a track hanging off it -- and the open between two
+    stubs is a track-to-track row the pad-to-pad adapter cannot target.  So
+    stubs are peeled back, round by round, until every remaining end is a pad
+    or a junction: the open becomes pad-to-pad or pad-to-track.  A net with
+    pour fills is not peeled (a track ending in a pour is connected, not
+    dangling, and the track graph cannot see that).  Returns the uuids of
+    tracks and vias to delete, path first."""
+    from ..verify import route_quality
+    removed = list(dict.fromkeys(uuids))
+    if any(o['kind'] == 'fill' and o.get('net') == net for o in objects):
+        return removed
+    vias_at = {}
+    for o in objects:
+        if o['kind'] == 'via' and o['net'] == net and o.get('uuid'):
+            vias_at[('via', round(o['x'], 4), round(o['y'], 4))] = o['uuid']
+    while True:
+        gone = set(removed)
+        model = route_quality.net_graph([o for o in objects if o.get('uuid') not in gone], net)
+        edges, adj = model['edges'], model['adj']
+        more = []
+        for node, idx in adj.items():
+            if node[0] == 'via':
+                # dangling as KiCad's DRC defines it: copper on at most one
+                # layer (measured: a via touching two B.Cu track points and
+                # nothing on F.Cu survived a degree-only test)
+                layers = {(edges[i]['z'] if edges[i]['a'] == node else edges[i]['a'])[0]
+                          for i in idx}
+                if len(layers) <= 1 and node in vias_at:
+                    more.append(vias_at[node])
+                continue
+            if node[0] == 'pad' or len(idx) != 1:
+                continue
+            edge = edges[idx[0]]
+            if edge['wire'] and edge.get('uuid'):
+                more.append(edge['uuid'])
+        # A track lying wholly inside one pad (both ends touch only that pad)
+        # carries nothing, yet DRC names it instead of the pad, which turns a
+        # pad-to-track open into a track-to-track row the adapter skips
+        # (measured: a 0.16 mm stub inside a connector pad after a path rip).
+        def pad_only(node, idx):
+            others = {(edges[i]['z'] if edges[i]['a'] == node else edges[i]['a'])
+                      for i in adj[node] if i != idx}
+            return others if len(others) == 1 and next(iter(others))[0] == 'pad' else None
+        for i, edge in enumerate(edges):
+            if edge['wire'] and edge.get('uuid'):
+                a, z = pad_only(edge['a'], i), pad_only(edge['z'], i)
+                if a and a == z:
+                    more.append(edge['uuid'])
+        more = [u for u in dict.fromkeys(more) if u not in gone]
+        if not more:
+            return removed
+        removed.extend(more)
+
+
 def _track_nets(board):
     text = Path(board).read_text(encoding='utf-8')
     return set(re.findall(r'\(segment\b.*?\(net "([^"]+)"\)', text, re.S))
 
 
 def _measure(board):
-    verdict = boards.verify(board)
-    drc = campaign._drc(board, Path(board).parent / 'drc.json')
+    """Windows-side judgement of one board, timed as an ``analysis`` span."""
+    with telemetry.span('autoroute.pns.measure', category='analysis') as span:
+        verdict = boards.verify(board)
+        span['attributes']['board'] = Path(board).name
+        drc = campaign._drc(board, Path(board).parent / 'drc.json')
     return ({'unconnected': verdict['unconnected'], 'non_silk': campaign.non_silk(drc),
              'drc_objects': len(drc.get('violations') or [])}, drc)
 

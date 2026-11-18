@@ -753,6 +753,18 @@ def build_parser():
                     help='a review playground: publish the pass output there when it writes a board')
     unlooping.set_defaults(handler=_remove_loops)
 
+    silking = subcommands.add_parser(
+        'silk-clear',
+        help='clear silkscreen DRC warnings by trimming silk off pad openings and moving '
+             'colliding Value fields to Fab; gated by DRC, rules untouched')
+    silking.add_argument('board', type=Path, help='the .kicad_pcb (not modified)')
+    silking.add_argument('--work', type=Path, required=True, help='work directory')
+    silking.add_argument('--out', type=Path, required=True,
+                         help='the cleared board, written only if the gate accepts it')
+    silking.add_argument('--publish-root', type=Path,
+                    help='a review playground: publish the pass output there when it writes a board')
+    silking.set_defaults(handler=_silk_clear)
+
     piping = subcommands.add_parser(
         'route-board',
         help='the whole gated routing chain in one command: general-router passes, '
@@ -962,6 +974,20 @@ def _remove_loops(args):
         return EXIT_TOOLING
     print(json.dumps({key: report.get(key) for key in
                       ('verdict', 'loops_before', 'loops_after', 'final', 'output')}, indent=2))
+    _publish_pass(args, report)
+    return code
+
+
+def _silk_clear(args):
+    from .autoroute import AutorouteError, silk
+    try:
+        code, report = silk.clear(args.board, args.work, args.out)
+    except (AutorouteError, OSError, ValueError, KeyError) as error:
+        print(json.dumps({'error': str(error)}), file=sys.stderr)
+        return EXIT_TOOLING
+    print(json.dumps({key: report.get(key) for key in
+                      ('verdict', 'plan', 'baseline', 'final', 'clauses', 'edit', 'output')},
+                     indent=2))
     _publish_pass(args, report)
     return code
 

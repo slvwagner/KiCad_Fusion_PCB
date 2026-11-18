@@ -2445,6 +2445,34 @@ Writing the setting into the DSN is fragile in two measured ways
 Check what the router actually used in ``freerouting-result.json``
 ``settings_snapshot.layers`` -- not in the DSN you wrote.
 
+## Where a native-router pass spends its time (2026-11-03)
+
+Question: would a native Windows build of the push-and-shove adapter be much
+faster than running it in WSL?  Measured, not estimated: `pns.route` now
+writes a per-phase split beside every adapter report (`try-NN/timing.json`)
+and emits it as `autoroute.pns.call` spans; board judging is timed as
+`autoroute.pns.measure`.  One `pns-links` pass on a two-layer playground board
+(65 calls, 448 s wall, 5 → 1 opens, non-silk DRC 0 → 0):
+
+| part | total |
+|---|---|
+| binary re-hash in WSL (`resolve`, once per call) | 8.1 s |
+| `wslpath` mapping | 6.2 s |
+| routing calls, wall | 30.1 s |
+| — of which WSL process start | 2.4 s |
+| — virtual display, process start, board load and save | 16.5 s |
+| — routing (`routing_ms`) | 11.2 s |
+| board judging on Windows (verify + DRC) | ~87 s |
+| not attributed (per-trial project copies, cluster and quality analysis) | ~300 s |
+
+So WSL costs at most ~30 s of 448 s; a native build would not change the
+pass time materially.  The first cold call's re-hash took 2.4 s (WSL start).
+The unattributed Windows-side time is the next thing to measure, before any
+optimisation.
+
+Re-check: run any `kfr pns-links` pass, then sum `timing_s` over
+`<work>/try-*/timing.json` and compare with the pass span in the event log.
+
 ## Signal groups route as bundles: what made the shape match a hand route (2026-11-07)
 
 A net-by-net router (Freerouting, KiCad's push-and-shove router in any of four

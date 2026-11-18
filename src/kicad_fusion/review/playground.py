@@ -423,7 +423,7 @@ def route_quality_findings(board):
 
 
 PASS_REPORTS = ('campaign.json', 'staged.json', 'stitch.json', 'links.json', 'pns.json',
-                'ripup.json', 'shorten.json', 'loops.json', 'bundle.json')
+                'ripup.json', 'shorten.json', 'loops.json', 'silk.json', 'bundle.json')
 
 
 def promote(root, board, work):

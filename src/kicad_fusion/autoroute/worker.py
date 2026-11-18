@@ -408,7 +408,179 @@ def op_add_via(args):
     return {'out': out, 'via': [float(x), float(y)], 'net': net}
 
 
+def _crossings(a, b, ring):
+    """Parameters t in (0, 1) where segment a-b crosses the closed ``ring``."""
+    (ax, ay), (bx, by) = a, b
+    dx, dy = bx - ax, by - ay
+    ts = []
+    for i in range(len(ring)):
+        (px, py), (qx, qy) = ring[i], ring[(i + 1) % len(ring)]
+        ex, ey = qx - px, qy - py
+        den = dx * ey - dy * ex
+        if den == 0:
+            continue                              # parallel: no single crossing
+        t = ((px - ax) * ey - (py - ay) * ex) / den
+        u = ((px - ax) * dy - (py - ay) * dx) / den
+        if 0 < t < 1 and 0 <= u <= 1:
+            ts.append(t)
+    return ts
+
+
+def _inside(point, ring):
+    """Even-odd point-in-polygon for a closed ``ring`` of (x, y)."""
+    x, y = point
+    hit = False
+    for i in range(len(ring)):
+        (px, py), (qx, qy) = ring[i], ring[(i + 1) % len(ring)]
+        if (py > y) != (qy > y) and x < px + (y - py) * (qx - px) / (qy - py):
+            hit = not hit
+    return hit
+
+
+def clip_segment(a, b, rings, min_length=0.0):
+    """The pieces of segment a-b that lie outside every ring, as (start, end).
+
+    Pure geometry (no engine), so the host suite tests it directly.  Pieces
+    shorter than ``min_length`` are dropped -- a silk sliver between two pads
+    is noise, not an outline."""
+    ts = sorted({0.0, 1.0, *[t for ring in rings for t in _crossings(a, b, ring)]})
+    at = lambda t: (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+    kept = []
+    for t0, t1 in zip(ts, ts[1:]):
+        if t1 - t0 <= 0:
+            continue
+        if any(_inside(at((t0 + t1) / 2), ring) for ring in rings):
+            continue
+        if kept and kept[-1][1] == t0:
+            kept[-1][1] = t1                      # merge touching pieces
+        else:
+            kept.append([t0, t1])
+    length = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** .5
+    return [(at(t0), at(t1)) for t0, t1 in kept if (t1 - t0) * length >= min_length]
+
+
+def op_silk_clear(args):
+    """Trim footprint silk off pad mask openings and move Value fields to Fab.
+
+    The plan names the footprints (from the host's DRC report): ``trim_refs``
+    get every silk *segment* clipped against each of their pads' mask
+    apertures, inflated by the board's silk clearance plus half the stroke;
+    ``value_to_fab_refs`` get a visible silk Value field moved to the same
+    side's Fab layer (kept, not deleted).  Nothing else is touched; DRC on the
+    host is the judge."""
+    import pcbnew
+    board_path, out, plan_path = args
+    plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
+    trim = set(plan.get('trim_refs') or [])
+    to_fab = set(plan.get('value_to_fab_refs') or [])
+    margin = int(round(float(plan.get('margin_mm', 0.02)) * 1e6))
+    min_piece = float(plan.get('min_piece_mm', 0.1)) * 1e6
+    board = pcbnew.LoadBoard(board_path)
+    silk_clearance = int(board.GetDesignSettings().m_SilkClearance)
+    side = {pcbnew.F_SilkS: (pcbnew.F_Cu, pcbnew.F_Mask, pcbnew.F_Fab),
+            pcbnew.B_SilkS: (pcbnew.B_Cu, pcbnew.B_Mask, pcbnew.B_Fab)}
+    report = {'trimmed_segments': 0, 'removed_segments': 0, 'added_segments': 0,
+              'moved_values': [], 'skipped_shapes': 0, 'silk_clearance_mm': silk_clearance / 1e6}
+    for fp in board.GetFootprints():
+        ref = fp.GetReference()
+        if ref in to_fab:
+            value = fp.Value()
+            if value.GetLayer() in side and value.IsVisible():
+                value.SetLayer(side[value.GetLayer()][2])
+                report['moved_values'].append(ref)
+        if ref not in trim:
+            continue
+        for item in list(fp.GraphicalItems()):
+            if item.GetClass() != 'PCB_SHAPE' or item.GetLayer() not in side:
+                continue
+            if item.GetShape() != pcbnew.SHAPE_T_SEGMENT:
+                report['skipped_shapes'] += 1
+                continue
+            copper, mask, _ = side[item.GetLayer()]
+            grow = silk_clearance + item.GetWidth() // 2 + margin
+            rings = []
+            for pad in fp.Pads():
+                if not pad.IsOnLayer(mask):
+                    continue
+                try:
+                    grow_pad = grow + int(pad.GetSolderMaskExpansion(mask))
+                except TypeError:
+                    grow_pad = grow + int(pad.GetSolderMaskExpansion())
+                poly = pcbnew.SHAPE_POLY_SET()
+                pad.TransformShapeToPolygon(poly, copper, max(grow_pad, 0), 5000,
+                                            pcbnew.ERROR_OUTSIDE)
+                for i in range(poly.OutlineCount()):
+                    chain = poly.Outline(i)
+                    rings.append([(chain.CPoint(j).x, chain.CPoint(j).y)
+                                  for j in range(chain.PointCount())])
+            a, b = item.GetStart(), item.GetEnd()
+            pieces = clip_segment((a.x, a.y), (b.x, b.y), rings, min_piece)
+            if len(pieces) == 1 and pieces[0] == ((a.x, a.y), (b.x, b.y)):
+                continue                          # clear of every opening
+            report['trimmed_segments'] += 1
+            if not pieces:
+                fp.Delete(item)
+                report['removed_segments'] += 1
+                continue
+            (sx, sy), (ex, ey) = pieces[0]
+            item.SetStart(pcbnew.VECTOR2I(int(round(sx)), int(round(sy))))
+            item.SetEnd(pcbnew.VECTOR2I(int(round(ex)), int(round(ey))))
+            for (sx, sy), (ex, ey) in pieces[1:]:
+                piece = pcbnew.PCB_SHAPE(fp, pcbnew.SHAPE_T_SEGMENT)
+                piece.SetLayer(item.GetLayer())
+                piece.SetStroke(item.GetStroke())
+                piece.SetStart(pcbnew.VECTOR2I(int(round(sx)), int(round(sy))))
+                piece.SetEnd(pcbnew.VECTOR2I(int(round(ex)), int(round(ey))))
+                fp.Add(piece)
+                report['added_segments'] += 1
+    board.Save(out)
+    report['out'] = out
+    report['library_updates'] = _write_back(pcbnew, board, plan.get('libraries') or {},
+                                            set(report['moved_values']) | trim)
+    return report
+
+
+def _write_back(pcbnew, board, libraries, edited):
+    """Save edited footprints into their project-local library entries.
+
+    A board footprint whose silk changed no longer matches its library copy
+    (DRC ``lib_footprint_mismatch``); KiCad's own "update footprint in library"
+    is the fix, normalised the same way: unflipped, orientation 0, at the
+    origin.  Only libraries the host mapped (project-local, inside the trial
+    copy) are written, and an entry shared with a footprint that was not
+    edited is refused -- writing it would mismatch that other instance.
+    Runs after the board is saved, so normalising mutates nothing that is kept.
+    """
+    users = collections.defaultdict(list)
+    for fp in board.GetFootprints():
+        fpid = fp.GetFPID()
+        users[(str(fpid.GetLibNickname()), str(fpid.GetLibItemName()))].append(fp)
+    done = []
+    for (lib, name), fps in sorted(users.items()):
+        if not any(fp.GetReference() in edited for fp in fps):
+            continue
+        entry = {'library': lib, 'footprint': name, 'refs': sorted(fp.GetReference() for fp in fps)}
+        if lib not in libraries:
+            entry['refused'] = 'library is not project-local'
+        elif not all(fp.GetReference() in edited for fp in fps):
+            entry['refused'] = 'entry shared with an unedited footprint'
+        else:
+            fp = fps[0]
+            if fp.IsFlipped():
+                try:
+                    fp.Flip(fp.GetPosition(), pcbnew.FLIP_DIRECTION_TOP_BOTTOM)
+                except (AttributeError, TypeError):
+                    fp.Flip(fp.GetPosition(), False)
+            fp.SetOrientation(pcbnew.EDA_ANGLE(0, pcbnew.DEGREES_T))
+            fp.SetPosition(pcbnew.VECTOR2I(0, 0))
+            pcbnew.FootprintSave(libraries[lib], fp)
+            entry['written'] = True
+        done.append(entry)
+    return done
+
+
 OPS = {
+    'silk-clear': op_silk_clear,
     'contact-via-sites': op_contact_via_sites, 'add-via': op_add_via,
     'delete-nets': op_delete_nets,
     'stats': op_stats, 'export': op_export, 'import': op_import,

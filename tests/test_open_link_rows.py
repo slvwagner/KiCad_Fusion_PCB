@@ -43,6 +43,40 @@ class LinkRowTests(unittest.TestCase):
         self.assertEqual(rows[0]['to'], {'reference': 'J6', 'pad': '2'})
         self.assertEqual(rows[0]['layers'], ['B.Cu'])
 
+    def test_pns_turns_a_track_to_track_row_into_the_nearest_pad_of_each_end(self):
+        # measured after a path rip: DRC named a 0.16 mm track leaving J8's pad
+        drc = {'unconnected_items': [{'items': [
+            {'description': 'Track [+24V] on B.Cu, length 0.1612 mm', 'pos': {'x': 99.33, 'y': -23.65}},
+            {'description': 'Track [+24V] on B.Cu, length 2.0592 mm', 'pos': {'x': 115.06, 'y': -21.95}}]}]}
+        pads = [('J8.2', '+24V', 99.325, -23.65, {'*.Cu'}),
+                ('J9.2', '+24V', 113.5, -30.0, {'B.Cu'}),
+                ('X.1', 'OTHER', 115.0, -22.0, {'B.Cu'})]
+        rows = pns._pad_rows(drc, pads)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]['from'], rows[0]['to']),
+                         ({'reference': 'J8', 'pad': '2'}, {'reference': 'J9', 'pad': '2'}))
+        self.assertEqual(rows[0]['layers'], ['B.Cu'])
+        # without a board's pads there is nothing to target
+        self.assertEqual(pns._pad_rows(drc), [])
+
+
+class GroupRowTests(unittest.TestCase):
+    PADS = [('J8.2', '+24V', 99.325, -23.65, {'*.Cu'}), ('J10.2', '+24V', 97.5, -30.0, {'B.Cu'}),
+            ('J7.2', '+24V', 124.125, -23.65, {'*.Cu'}), ('J9.2', '+24V', 113.0, -30.0, {'B.Cu'}),
+            ('J6.2', '+24V', 127.5, -30.0, {'B.Cu'}), ('X.1', 'OTHER', 110.0, -30.0, {'B.Cu'})]
+
+    def test_joins_follow_the_shortest_tree_with_alternatives_per_join(self):
+        # the measured state after a +24V path rip: three groups
+        groups = [['J8.2', 'J10.2'], ['J7.2'], ['J9.2', 'J6.2']]
+        rows = pns.group_link_rows(groups, self.PADS, '+24V', alternatives=1)
+        pairs = [(r['join'], r['from']['reference'], r['to']['reference']) for r in rows]
+        self.assertEqual(pairs, [(0, 'J7', 'J6'), (0, 'J7', 'J9'),
+                                 (1, 'J8', 'J9'), (1, 'J10', 'J9')])
+        self.assertEqual(rows[0]['layers'], ['B.Cu'])
+
+    def test_one_group_needs_no_link(self):
+        self.assertEqual(pns.group_link_rows([['J8.2', 'J9.2']], self.PADS, '+24V'), [])
+
 
 class VariantTests(unittest.TestCase):
     PADS = [('J3.4', 'N', 0.0, 0.0, {'*.Cu'}), ('J2.9', 'N', 40.0, 0.0, {'B.Cu'})]

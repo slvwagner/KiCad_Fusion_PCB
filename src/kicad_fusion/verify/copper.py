@@ -205,9 +205,11 @@ def copper(tree):
         layers_node = sexpr.child(via, 'layers')
         layer_names = sexpr.atoms(layers_node) if layers_node is not None else ['F.Cu', 'B.Cu']
         for layer in layer_names:
+            uuid = sexpr.value(via, 'uuid')
             expanded.append(dict(kind=VIA, net=_net_name(via, net_table=table),
                                  x=x, y=y, size=size, drill=drill_n,
-                                 layer=str(layer), layers=list(layer_names)))
+                                 layer=str(layer), layers=list(layer_names),
+                                 uuid=str(uuid) if uuid is not None else None))
     return expanded
 
 
