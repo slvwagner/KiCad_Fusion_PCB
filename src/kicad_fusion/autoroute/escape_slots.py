@@ -41,6 +41,7 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 from ..ir import sexpr
+from ..ir.sexpr import child, children
 from ..verify.copper import WIRE, VIA, PAD, FILL, copper, read_copper
 from ..verify.pad_anchors import pad_polygon
 
@@ -116,7 +117,7 @@ def keepouts(tree):
 
 class Planner:
     def __init__(self, board_path, config):
-        from ..ir.sexpr import parse
+        from ..ir.sexpr import child, children, parse
         self.board_path = Path(board_path)
         self.config = config
         self.clearance = float(config['clearance_mm'])
@@ -138,7 +139,11 @@ class Planner:
         self.layers = sorted({o['layer'] for o in self.objects})
         self.trees = {}
         for layer in self.layers:
-            obs = [o for o in self.objects if o['layer'] == layer]
+            # Pour fills are not obstacles: the engine refills them around new
+            # copper (the maze's law too).  Counting them made a board with its
+            # planes kept escape 0 of 27 BGA pins where the stripped board
+            # escaped 27; keepouts and fixed copper still count.
+            obs = [o for o in self.objects if o['layer'] == layer and o['kind'] != FILL]
             self.trees[layer] = (obs, STRtree([o['shape'] for o in obs]))
         self.lands = unary_union([pad_polygon(o) for o in self.objects
                                   if o['kind'] == PAD])
@@ -156,6 +161,7 @@ class Planner:
         self.via_drill = float(config['via']['drill_mm'])
         self.via_half = float(config['via']['diameter_mm']) / 2
         self.trace_half = self.trace / 2
+        self.spoke_rings = self._spoke_rings(tree)
 
     def shape_of(self, obj):
         if obj['kind'] == WIRE:
@@ -230,7 +236,45 @@ class Planner:
             gap = end.distance(other['center']) - (self.via_drill + other['drill']) / 2
             if gap < self.drill_clearance - TOL:
                 labels.append('drill clearance to %s' % other['label'])
+        if self.spoke_rings is not None and end.buffer(self.via_half).intersects(self.spoke_rings):
+            labels.append('pour spoke corridor')
         return labels
+
+    def _spoke_rings(self, tree):
+        """Thermal-spoke corridors around the pads of poured nets.
+
+        A via dropped next to a pour pad cuts its spokes off the plane (the
+        engine's starved_thermal; measured: three decoupling-capacitor GND
+        pads under a BGA starved by escape vias once the planes were kept).
+        The corridor is the general router's and the maze closer's law,
+        ``thermal_gap + min_thickness + clearance`` of the board's own pours,
+        around each pad of a poured net that is not itself being escaped.
+        """
+        from ..autoroute import campaign, stack
+        poured = set(stack.poured_nets(self.board_path))
+        if not poured:
+            return None
+        margin = campaign.spoke_corridor(self.board_path, poured, self.clearance)['margin_mm']
+        if margin <= 0:
+            return None
+        targets = set(self.config['nets'])
+        # Only thermal-relief pads have spokes to starve: a pad declaring
+        # zone_connect 2 (solid) or 0 (none) is left out (measured: a BGA's
+        # solid-connected GND balls would otherwise ring the whole ball field
+        # and escape 8 of 27 pins; the engine flagged none of them).
+        no_spokes = set()
+        for fp in children(tree, 'footprint'):
+            ref = next((str(p[2]).strip('"') for p in children(fp, 'property')
+                        if len(p) > 2 and str(p[1]).strip('"') == 'Reference'), '')
+            for pad in children(fp, 'pad'):
+                zc = child(pad, 'zone_connect')
+                if zc is not None and str(zc[1]) in ('0', '2'):
+                    no_spokes.add((ref, str(pad[1]).strip('"')))
+        rings = [Point(o['x'], o['y']).buffer(max(o['w'] or 0, o['h'] or 0) / 2 + margin, 16)
+                 for o in self.objects
+                 if o['kind'] == PAD and o['net'] in poured and o['net'] not in targets
+                 and (o['reference'], o['name']) not in no_spokes]
+        return unary_union(rings) if rings else None
 
     def build(self, pads):
         """All legal candidate slots per pin label, sorted by escape length.
@@ -517,7 +561,7 @@ def _canon(objects):
                          o['layer'], round(o['x'], 4), round(o['y'], 4)))
         else:
             rows.append((o['kind'], o['net'], o['layer'],
-                         tuple(round(p, 4) for p in o['points'][:3])))
+                         tuple((round(p[0], 4), round(p[1], 4)) for p in o['points'][:3])))
     return sorted(rows)
 
 

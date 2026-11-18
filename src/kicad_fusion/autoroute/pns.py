@@ -332,7 +332,7 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
     report['kept_links'] = kept
     if kept:
         out_board.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(current, out_board)
+        campaign.write_output(current, out_board)
         report['output'] = {'path': str(out_board), 'sha256': campaign.sha(out_board)}
     report['verdict'] = ('complete' if not state['unconnected'] else
                          'improved' if kept else 'no_link_closed')
@@ -547,7 +547,7 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
     report['kept_links'] = sum(1 for e in report['nets'] if e.get('accepted'))
     if report['kept_links']:
         out_board.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(current, out_board)
+        campaign.write_output(current, out_board)
         report['output'] = {'path': str(out_board), 'sha256': campaign.sha(out_board)}
     report['verdict'] = 'improved' if report['kept_links'] else 'no_detour_shortened'
     (work / 'shorten.json').write_text(json.dumps(report, indent=2, default=str) + '\n',

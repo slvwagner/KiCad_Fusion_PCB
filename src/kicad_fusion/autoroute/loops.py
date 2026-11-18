@@ -66,7 +66,7 @@ def remove(board_path, work, out_board, profile=None, min_branch_mm=1.0):
     report['kept_links'] = sum(1 for a in report['attempts'] if a['accepted'])
     if report['kept_links']:
         out_board.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(current, out_board)
+        campaign.write_output(current, out_board)
         report['output'] = {'path': str(out_board), 'sha256': campaign.sha(out_board)}
     report['verdict'] = 'improved' if report['kept_links'] else 'no_loop_removed'
     (work / 'loops.json').write_text(json.dumps(report, indent=2, default=str) + '\n',

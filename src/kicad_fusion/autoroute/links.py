@@ -121,7 +121,7 @@ def close(board_path, work, out_board, profile, max_seconds=300.0):
     report['kept_links'] = kept
     if kept:
         out_board.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(current, out_board)
+        campaign.write_output(current, out_board)
         report['output'] = {'path': str(out_board), 'sha256': campaign.sha(out_board)}
     report['verdict'] = ('complete' if not state['unconnected'] else
                          'improved' if kept else 'no_link_closed')

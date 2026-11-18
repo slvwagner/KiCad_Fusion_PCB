@@ -131,8 +131,34 @@ def non_silk(report):
                if not str(v.get('type', '')).startswith('silk'))
 
 
+def write_output(current, out_board):
+    """Write a pass's output board *with* its project file and rule record.
+
+    A board alone is measured under KiCad's built-in defaults, not the
+    project's rules (measured: a loop-removal pass fed a bare output board
+    reported 349 non-silk findings and an open on a board with none).
+    """
+    # The whole electronics set travels: the engine's DRC also checks each
+    # footprint against its library (measured: a board with only its project
+    # file beside it gained 17 lib_footprint_issues).
+    from ..review.playground import copy_electronics
+    current, out_board = Path(current), Path(out_board)
+    out_board.parent.mkdir(parents=True, exist_ok=True)
+    if current.parent.resolve() != out_board.parent.resolve():
+        copy_electronics(current.parent, out_board.parent)
+    shutil.copyfile(current, out_board)
+    record = current.with_suffix('.rule-profile.json')
+    if record.is_file() and record.resolve() != out_board.with_suffix('.rule-profile.json').resolve():
+        shutil.copyfile(record, out_board.with_suffix('.rule-profile.json'))
+
+
 def _drc(board_path, out):
     from ..fab import gate
+    if not Path(board_path).with_suffix('.kicad_pro').is_file():
+        # without its project the engine judges KiCad's defaults, not the
+        # board's rules: a number measured that way is not about this board
+        raise AutorouteError('no project file beside %s; refusing to measure it under '
+                             'KiCad defaults' % board_path)
     gate.run_drc(board_path, out, refill_zones=True)
     if not Path(out).is_file():
         raise AutorouteError('DRC wrote no report for ' + str(board_path))
@@ -311,7 +337,7 @@ def route_staged(board_path, work, out_board, profile):
              'stages': rows}
     if current != Path(board_path):
         Path(out_board).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(current, out_board)
+        write_output(current, out_board)
         final['output'] = {'path': str(out_board), 'sha256': sha(out_board)}
     remaining = boards.unconnected_count(current)
     final['unconnected'] = remaining

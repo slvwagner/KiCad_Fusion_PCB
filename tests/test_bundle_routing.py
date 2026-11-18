@@ -141,6 +141,11 @@ class StaircaseTests(unittest.TestCase):
         line = [(99, -37), (40, -37), (20, -17)]
         self.assertEqual(bundle.trim_to_pin(line, (90, -41.5), at_start=True)[0], (90, -37))
         self.assertEqual(bundle.trim_to_pin(line, (101, -41.5), at_start=True)[0], (101, -37))
+        # an extension that is not clear is not made; shortening needs no check
+        self.assertEqual(bundle.trim_to_pin(line, (101, -41.5), True, clear=lambda a, b: False)[0],
+                         (99, -37))
+        self.assertEqual(bundle.trim_to_pin(line, (90, -41.5), True, clear=lambda a, b: False)[0],
+                         (90, -37))
 
 
 class SeriesTests(unittest.TestCase):

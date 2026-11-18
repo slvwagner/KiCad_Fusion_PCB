@@ -2787,3 +2787,28 @@ pin counts as reaching every layer its via spans.
 Re-check: `python -m kicad_fusion.autoroute.escape_slots --source <board>
 --config <cfg> --output <out>` (plan); the DRC delta of the `--apply` copy
 against the bare board.
+
+## BGA escapes with the planes kept, and lines that left their envelope (2026-11-18)
+
+Escaping the six-layer board's MCU worked on a pour-stripped copy (27 of 27)
+but not on the real starting point, with its 484 pours kept:
+
+| change to `autoroute/escape_slots.py` | escaped / 27 |
+|---|---|
+| fills counted as obstacles (the GND plane covers the ball field) | 0 (and `--apply` crashed: fill points canonicalised as numbers) |
+| fills not obstacles (the engine refills them; the maze's law) | 27, but 3 decoupling-capacitor GND pads got `starved_thermal` |
+| no via inside a poured pad's spoke corridor (`thermal_gap + min_thickness + clearance`) | 8 (the BGA's own GND balls ringed the whole field) |
+| corridors only around thermal-relief pads (not `zone_connect` 2 solid / 0 none) | **24, adding only their 24 `via_dangling`** |
+
+The three pins left unescaped are reported, never forced: the only sites near
+them would starve a capacitor's pad.
+
+In the bundle router, "line blocked" on whole groups came from the staircase
+step: it *extended* each line backward to sit under its pin, outside the
+envelope the trunk was cleared in. At a BGA the pins are a ball field, so the
+extensions crossed other nets' escapes. Shortening stays inside the envelope;
+an extension is now made only when the exact check accepts it.
+
+Re-check: escape plans on `routing/start-v2` (pours kept); DRC delta of the
+`--apply` copy against the same board without escapes;
+`tests/test_autoroute_escape_slots.py` (`PourAwareEscapeTests`).

@@ -270,3 +270,40 @@ class EscapeSlotTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+def ground_pour(x0, y0, x1, y1, *, layer='F.Cu'):
+    """A GND pour with a fill, written the way the board files carry it."""
+    ring = f'(xy {x0} {y0}) (xy {x1} {y0}) (xy {x1} {y1}) (xy {x0} {y1})'
+    return (f'\n\t(zone (net "GND") (net_name "GND") (layer "{layer}")'
+            f' (min_thickness 0.25) (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5))'
+            f' (polygon (pts {ring})) (filled_polygon (layer "{layer}") (pts {ring})))\n')
+
+
+def gnd_pad(x, y, *, zone_connect=None):
+    zc = f' (zone_connect {zone_connect})' if zone_connect is not None else ''
+    return (f'(footprint "PKG:C" (layer "F.Cu") (at {x} {y})\n'
+            f'(property "Reference" "C1")\n'
+            f'(pad "2" smd rect (at 0 0) (size 0.6 0.6) (layer "F.Cu") (net "GND"){zc}))\n')
+
+
+class PourAwareEscapeTests(EscapeSlotTests):
+    def test_a_pour_fill_is_not_an_obstacle(self):
+        _, _, data, _, _ = self.plan_for([smd_pad(50, 50), ground_pour(30, 30, 70, 70)])
+        self.assertEqual(data['unescaped'], [])          # the plane refills around the via
+
+    def test_a_via_keeps_out_of_a_thermal_pads_spoke_corridor(self):
+        # corridor = thermal_gap 0.5 + min_thickness 0.25 + clearance 0.2 = 0.95
+        _, _, data, _, _ = self.plan_for([smd_pad(50, 50), gnd_pad(52, 52), ground_pour(30, 30, 70, 70)])
+        rejected = data['rejected_by_pin'].get('U1.1', {})
+        self.assertIn('pour spoke corridor', rejected)
+
+    def test_a_solid_connected_pad_has_no_corridor(self):
+        _, _, data, _, _ = self.plan_for([smd_pad(50, 50), gnd_pad(52, 52, zone_connect=2),
+                                          ground_pour(30, 30, 70, 70)])
+        self.assertNotIn('pour spoke corridor', data['rejected_by_pin'].get('U1.1', {}))
+
+    def test_fill_rows_canonicalise(self):
+        from kicad_fusion.autoroute.escape_slots import _canon
+        rows = _canon([{'kind': 'fill', 'net': 'GND', 'layer': 'F.Cu',
+                        'points': [(0.123456, 1.0), (2.0, 3.0)]}])
+        self.assertEqual(rows[0][3], ((0.1235, 1.0), (2.0, 3.0)))

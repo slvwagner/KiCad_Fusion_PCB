@@ -86,7 +86,7 @@ def stitch(board_path, work, out_board, net=None, max_vias=8):
     report['kept_vias'] = kept
     if kept:
         out_board.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(current, out_board)
+        campaign.write_output(current, out_board)
         report['output'] = {'path': str(out_board), 'sha256': campaign.sha(out_board)}
     report['verdict'] = ('complete' if not state['unconnected'] else
                          'improved' if kept else 'no_via_helped')

@@ -173,6 +173,13 @@ _PROBE_BLOCK = '(keepout "" (polygon signal 0  ' \
     '55000 0  65000 0  65000 50000  55000 50000))'
 
 
+def splice_point(text):
+    """Where rule-data rows go: before the first all-layer keepout, else the
+    first keepout of any layer, else the structure's via line (or None)."""
+    return (_KEEPOUT_ROW.search(text) or re.search(r'\(keepout ', text)
+            or re.search(r'\(via "', text))
+
+
 def patch_dsn(dsn_path, board_path, *, inflate_units, ring_margin_um,
               ground_nets, profiles, class_of=None, probe=False):
     """One clean pass of rule-data repair on a freshly exported DSN.
@@ -194,10 +201,15 @@ def patch_dsn(dsn_path, board_path, *, inflate_units, ring_margin_um,
     band_rows = outline_band_rows(text, inflate_units)
     if probe:
         rings.append(_PROBE_BLOCK)
-    first = _KEEPOUT_ROW.search(text)
+    # The splice point: the exporter's first all-layer keepout; on a board
+    # whose export writes only per-layer keepouts (its own rule areas -- a
+    # six-layer board, measured), the first keepout of any layer; on one with
+    # none, just before the structure's via line.  All three sit in the
+    # structure block where keepouts bind.
+    first = splice_point(text)
     if first is None:
-        raise AutorouteError('the DSN carries no keepout row; the exporter '
-                             'dropped its own edge shapes')
+        raise AutorouteError('the DSN has no structure keepout or via line to splice '
+                             'the rule-data rows before')
     insert = '\n    '.join(rings + band_rows) + '\n    '
     text = text[:first.start()] + insert + text[first.start():]
     assert_balanced(text)

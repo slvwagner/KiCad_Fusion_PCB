@@ -173,12 +173,17 @@ def assign(centre, pins, pitch):
     return dict(zip(ordered, nearest_first))
 
 
-def trim_to_pin(line, pin, at_start):
+def trim_to_pin(line, pin, at_start, clear=None):
     """Start (or end) the line under its pin when the pin lies along its end leg.
 
     A staircase line begins where its pin drops onto it; the parallel lines
     of a square exit already end side by side and are left alone when the pin
-    projects outside the leg.
+    projects outside the leg.  Shortening stays inside the envelope the trunk
+    was cleared in; *extending* back leaves it, so an extension is kept only
+    when ``clear(a, b)`` accepts it (measured: at a BGA the "pins" are a ball
+    field, and extensions ran across other nets' escapes -- "line blocked"
+    for whole groups).  Otherwise the line ends at the trunk and the fanout
+    bridges the rest.
     """
     pts = list(line) if at_start else list(reversed(line))
     if len(pts) < 2:
@@ -190,7 +195,9 @@ def trim_to_pin(line, pin, at_start):
     if 0.0 < t < length - 1e-6:
         pts[0] = (x0 + ux * t, y0 + uy * t)
     elif t < 0.0:
-        pts[0] = (x0 + ux * t, y0 + uy * t)                   # extend back under the pin
+        back = (x0 + ux * t, y0 + uy * t)                     # extend back under the pin
+        if clear is None or clear(back, (x0, y0)):
+            pts[0] = back
     return pts if at_start else list(reversed(pts))
 
 
@@ -459,10 +466,11 @@ def route(board_path, work, out_board, profile, only=None):
         lines = {}
         for net, off in offsets.items():
             line = offset_polyline(centre, off)
+            ok = (lambda a, b, net=net: model.segment_clear(net, layer, a, b, width))
             if exit_kind(centre, pin_a) == 'staircase':
-                line = trim_to_pin(line, pin_a[net], at_start=True)
+                line = trim_to_pin(line, pin_a[net], at_start=True, clear=ok)
             if exit_kind(centre[::-1], pin_b) == 'staircase':
-                line = trim_to_pin(line, pin_b[net], at_start=False)
+                line = trim_to_pin(line, pin_b[net], at_start=False, clear=ok)
             lines[net] = line
         nets = sorted(offsets, key=lambda k: offsets[k])
         entry['offsets'] = offsets
