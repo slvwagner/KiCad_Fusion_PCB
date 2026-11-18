@@ -22,7 +22,13 @@ Laws carried (each measured in the source project first):
     or tampered workspace is an error, never silently rebuilt (user edits
     are the reason it exists);
   * KiCad runs with isolated config/document homes under the review root —
-    no user profile is touched, no other application is controlled.
+    no user profile is touched, no other application is controlled;
+  * one KiCad per workspace: when the workspace project is already open in a
+    KiCad started on that project, a click brings that window forward
+    instead of launching a second instance.  Measured 2026-11-05: the second
+    instance stops at KiCad's "File Open Warning" (the project lock), and
+    started from the background server that dialog sits behind the browser,
+    so the button looked dead.
 
 Generational verification chains (the source project's
 readback/projection/layer-name parents) are NOT supported here yet: a
@@ -138,11 +144,79 @@ def executable():
     return exe if exe.is_file() else None
 
 
-def open_project(root, doc, *, launch=None):
+def running_kicad(project):
+    """PIDs of running KiCad processes started on ``project``, oldest first.
+
+    Matched by command line (the path the launch passed), so another
+    workspace with the same project name never matches.  Windows only; an
+    empty list elsewhere or when the process table cannot be read."""
+    import sys
+    if sys.platform != 'win32':
+        return []
+    from .. import env
+    script = ("Get-CimInstance Win32_Process -Filter \"Name='kicad.exe'\" | "
+              "Sort-Object CreationDate | ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
+    try:
+        run = env.run_hidden(['powershell', '-NoProfile', '-NonInteractive', '-Command', script],
+                             timeout=30)
+    except (OSError, ValueError):
+        return []
+    wanted = str(Path(project).resolve()).lower()
+    pids = []
+    for line in (run.stdout or '').splitlines():
+        pid, _, command = line.partition(chr(9))           # tab-separated
+        if pid.strip().isdigit() and wanted in command.lower().replace('/', chr(92)):
+            pids.append(int(pid))
+    return pids
+
+
+def focus_window(pid):
+    """Bring ``pid``'s visible top-level window forward; True when it worked.
+
+    Windows refuses foreground changes from a background process unless it
+    shares the foreground thread's input, so the call attaches to that thread
+    for the switch (the documented AttachThreadInput route)."""
+    import sys
+    if sys.platform != 'win32':
+        return False
+    import ctypes
+    from ctypes import wintypes
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd, _lparam):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and user32.IsWindowVisible(hwnd)                 and not user32.GetWindow(hwnd, 4):           # GW_OWNER: top level only
+            found.append(hwnd)
+        return True
+    user32.EnumWindows(visit, 0)
+    if not found:
+        return False
+    hwnd = found[0]
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)                            # SW_RESTORE
+    target = user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
+    me = kernel32.GetCurrentThreadId()
+    attached = bool(target) and target != me and user32.AttachThreadInput(me, target, True)
+    try:
+        user32.BringWindowToTop(hwnd)
+        ok = bool(user32.SetForegroundWindow(hwnd))
+    finally:
+        if attached:
+            user32.AttachThreadInput(me, target, False)
+    return ok
+
+
+def open_project(root, doc, *, launch=None, running=running_kicad, focus=focus_window):
     """Open the verified package's editable workspace copy in KiCad.
 
-    Never overwrites user edits, never restores old backups, never
-    controls another application. Returns the launch record."""
+    Never overwrites user edits, never restores old backups.  When KiCad
+    already runs on this workspace (its project lock is held and a KiCad
+    process was started on exactly this project), the existing window is
+    brought forward instead of launching a second instance.  Returns the
+    launch record."""
     import os
     import subprocess
     if launch is None:
@@ -176,6 +250,12 @@ def open_project(root, doc, *, launch=None):
                 archive_sha256=doc['archive']['sha256'],
                 project=project.relative_to(base).as_posix())), encoding='utf-8')
         project.resolve().relative_to(base.resolve())
+        lock = project.with_name('~' + project.name + '.lck')
+        open_in = running(project) if lock.exists() else []
+        if open_in:
+            return dict(opened=True, already_open=True, focused=focus(open_in[0]),
+                        project=str(project), pid=open_in[0], editable_copy=True,
+                        live_update_paths=doc['identity']['live_update_paths'])
         env = os.environ.copy()
         env.update(dict(KICAD_CONFIG_HOME=str(root / '.tools/kicad-learning/config'),
                         KICAD_DOCUMENTS_HOME=str(root / '.tools/kicad-learning/documents')))

@@ -93,7 +93,7 @@ try {
     const f=findingById.get(row.dataset.findingId);
     const after=[...document.getElementById('board').getAttribute('viewBox').split(' ').map(Number)];
     const b=f.bounds;
-    const cx=(b[0]+b[2])/2, cy=DATA.height-(b[1]+b[3])/2;
+    const cx=(b[0]+b[2])/2, cy=(b[1]+b[3])/2;
     return {id:f.id, before, after, inside:
       cx>=after[0]&&cx<=after[0]+after[2]&&cy>=after[1]&&cy<=after[1]+after[3],
       rings: document.querySelectorAll('[data-selected-finding="'+CSS.escape(f.id)+'"] circle').length,

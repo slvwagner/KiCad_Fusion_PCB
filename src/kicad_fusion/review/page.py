@@ -388,16 +388,27 @@ def component_review_const(data, board_blob):
     from .tasks import review_id
     if not isinstance(board_blob, dict) or not board_blob.get('board_sha256'):
         return ''
-    rows = sorted(board_blob.get('components') or [], key=lambda r: r['reference'])
+    # The same skip law as preparation_data: a part without a designator
+    # (empty, or an importer's literal "None") has no queue row.  A board can
+    # still repeat a designator; the task store refuses duplicate ids
+    # (measured: two "None" parts stopped the review server at start-up), so
+    # a repeat gets a counted suffix instead of a second identical id.
+    rows = sorted((r for r in board_blob.get('components') or []
+                   if str(r.get('reference') or '') not in ('', 'None', '?')),
+                  key=lambda r: r['reference'])
+    seen = {}
+    findings = []
+    for r in rows:
+        ref = r['reference']
+        seen[ref] = seen.get(ref, 0) + 1
+        ident = 'component-' + ref + ('' if seen[ref] == 1 else '#%d' % seen[ref])
+        findings.append({'id': ident, 'title': ref, 'kind': 'component_review',
+                         'status': 'current', 'severity': 'review', 'references': [ref],
+                         'side': r['side'], 'component': r})
     review = {'schema_version': 1, 'domain': 'components',
               'board_sha256': board_blob['board_sha256'],
               'source_review_id': data['source']['review_id'],
-              'findings': [{'id': 'component-' + r['reference'],
-                            'title': r['reference'],
-                            'kind': 'component_review', 'status': 'current',
-                            'severity': 'review',
-                            'references': [r['reference']], 'side': r['side'],
-                            'component': r} for r in rows if r.get('reference')]}
+              'findings': findings}
     review['review_id'] = review_id(review)
     return ('const COMPONENT_REVIEW = '
             + json.dumps(review, separators=(',', ':'), ensure_ascii=False)

@@ -178,6 +178,29 @@ class WorkspaceLawTests(unittest.TestCase):
         # launch argv: the exe plus the project, env isolated
         self.assertIn(str(ws.parent.parent / 'pkg' / 'Cart.kicad_pro'), first_argv[1])
 
+    def test_an_open_workspace_is_brought_forward_not_launched_twice(self):
+        # Measured 2026-11-05: a second KiCad on a locked project stops at a
+        # "File Open Warning" hidden behind the browser -- the button looked dead.
+        import os
+        os.environ['KFR_KICAD_ROOT'] = str(self.tmp / 'kicad')
+        (self.tmp / 'kicad/bin').mkdir(parents=True)
+        (self.tmp / 'kicad/bin/kicad.exe').write_text('exe')
+        _, doc = archive_doc(self.tmp)
+        first = kr.open_project(self.tmp, doc, launch=self._launcher,
+                                running=lambda p: self.fail('no lock yet: no lookup'))
+        project = Path(first['project'])
+        project.with_name('~' + project.name + '.lck').write_text('{}')
+        focused = []
+        again = kr.open_project(self.tmp, doc, launch=self._launcher,
+                                running=lambda p: [777] if Path(p) == project else [],
+                                focus=lambda pid: focused.append(pid) or True)
+        self.assertEqual(len(self.launches), 1)
+        self.assertEqual((again['already_open'], again['focused'], again['pid']), (True, True, 777))
+        self.assertEqual(focused, [777])
+        # a stale lock (no KiCad on this project) launches as before
+        kr.open_project(self.tmp, doc, launch=self._launcher, running=lambda p: [])
+        self.assertEqual(len(self.launches), 2)
+
     def test_open_refuses_without_kicad_root(self):
         import os
         os.environ.pop('KFR_KICAD_ROOT', None)

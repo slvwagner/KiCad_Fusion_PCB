@@ -2473,6 +2473,22 @@ optimisation.
 Re-check: run any `kfr pns-links` pass, then sum `timing_s` over
 `<work>/try-*/timing.json` and compare with the pass span in the event log.
 
+## The 2D review view drew every board upside down (2026-11-05)
+
+The board blob (`review/boarddata.py`) is in KiCad's own frame -- origin-shifted
+millimetres, y pointing down -- but `board_viewer.js` also flipped y
+(`scale(1 -1)`), so the top face showed as a vertical mirror of the PCB editor.
+Matching hashes and matching copper multisets (127 top / 169 bottom segments,
+21 vias, 2 pours on one board) did not reveal it; only a picture did. Silk text
+was also never positioned (all of it sat at the board origin). Fixed by drawing
+the top face unflipped, mirroring x only for the bottom face, and positioning
+`.silktext` like `.reference`.
+
+Re-check: `kicad-cli pcb export svg --layers F.Cu,B.Cu,Edge.Cuts --mode-single
+--fit-page-to-board --exclude-drawing-sheet` of the bound board, then
+`node tests/browser/probe_2d_all_copper.mjs <served review url>`; the two images
+must have the same orientation.
+
 ## Signal groups route as bundles: what made the shape match a hand route (2026-11-07)
 
 A net-by-net router (Freerouting, KiCad's push-and-shove router in any of four

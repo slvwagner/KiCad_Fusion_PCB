@@ -50,10 +50,10 @@ has never seen, from this checkout, with the external project holding data only.
 |---|---|---|
 | W1 | **Snapshot cycle.** Take in a saved Fusion or KiCad return against its exact parent; preserve the original; map every edit or block the whole transaction with an explicit reconciliation list; regenerate checks; publish a new numbered snapshot with matching Fusion archive, portable KiCad project, 3D and review, carrying every reviewer decision forward. | MUST |
 | W2 | **Review and decide.** Serve a hash-bound review page of any snapshot; the human inspects board, schematic, 3D, findings and downloads, assigns work to the agent or themself, ignores with a reason, fills the checklist; decisions survive restarts and successor snapshots. | MUST |
-| W3 | **Bounded agent work between returns.** On an assigned finding or open connection: diagnose, route, repair, shorten, stitch — each as an isolated candidate accepted only by refill + DRC + terminal-group retention, then published as a snapshot. | MUST |
-| W4 | **Release.** Carry a snapshot through gates G0–G6 to an immutable, identified release package; ordering stays a human act. | MUST |
+| W3 | **Autonomous routing.** Route a placed 4- or 6-layer board, ball-grid escape included, to completion without the designer — and, between returns, close assigned findings and open connections — each step an isolated candidate accepted only by refill + DRC + terminal-group retention + route quality, then published as a snapshot. | MUST (owner decision 2026-11-03) |
+| W4 | **Release.** Carry a snapshot through gates G0–G5 to an immutable, identified, quotation-ready release package. G6 (supplier DFM, order approval, qualification) follows in a later version; ordering stays a human act. | MUST to G5 (owner decision 2026-11-03) |
 | W5 | **Spec → board.** Synthesise schematic and board from a written spec naming parts by MPN. | NICE beyond the vertical slice |
-| W6 | **Commercial package.** Cost, shopping and quotation workbooks and supplier-format uploads from a frozen release. | *owner to decide* (§8) |
+| W6 | **Commercial package.** Cost, shopping and quotation workbooks and supplier-format uploads from a frozen release — the product-feature → component → cost view the owner needs anyway. | MUST (owner decision 2026-11-03; features in §5.3) |
 
 ## 4. Product-wide invariants (all MUST, non-negotiable)
 
@@ -77,6 +77,13 @@ is not done, whatever else it does.
 
 ## 5. Feature catalog
 
+**The tables below are generated.** Their source is
+`src/kicad_fusion/product_ledger.json`, which also records each feature's
+release gate and, for every row marked Done, the files that carry it. Edit the
+ledger, then run `PYTHONPATH=src python -m kicad_fusion.ledger`; `--check`
+exits 5 when a table here is stale. Hand edits between the `ledger:table`
+markers are overwritten.
+
 **Priority.** *MUST*: a release of the product is not possible without it — W1 or
 W2 cannot run end to end on a new project, or a release could look finished while
 its bytes are wrong. *NICE*: saves human time or widens scope; a person can do it
@@ -92,6 +99,7 @@ catalog).
 
 ### 5.1 Intake and conversion
 
+<!-- ledger:table 5.1 -->
 | ID | The product shall… | Prio | Status | Port |
 |---|---|---|---|---|
 | IN-1 | intake a KiCad project read-only, keep the original immutable, and record a hash per file | MUST | Done (`review playground`, `exchange scan/capture`) | — |
@@ -99,12 +107,14 @@ catalog).
 | IN-3 | map the Fusion layer stack to KiCad by stable layer ID, keeping display names | MUST | Partial | few; the analysis-format normalisation was *rejected* — it loses native data |
 | IN-4 | check after import for the known losses: unmapped layers, dropped plated slots, mangled references, rules reset to defaults | MUST | Partial | some |
 | IN-5 | remap references after re-annotation by package, value and ordered pad-net roles | MUST | Missing | some |
-| IN-6 | audit and repair schematic ↔ board hierarchical identity | MUST | Audit Done; repair NV | — |
+| IN-6 | audit and repair schematic ↔ board hierarchical identity | MUST | Partial — audit done; repair NV | — |
 | IN-7 | derive a data-only playground, optionally with copper stripped, for routing trials | NICE | Done | — |
 | IN-8 | read EAGLE board/schematic directly | NICE | Partial (via vendored driver) | — |
+<!-- /ledger:table -->
 
 ### 5.2 Schematic
 
+<!-- ledger:table 5.2 -->
 | ID | The product shall… | Prio | Status | Port |
 |---|---|---|---|---|
 | SC-1 | resolve spec parts to stock library symbols and footprints, reporting every rejected candidate, never guessing between ties | MUST | Done (`resolve`) | — |
@@ -113,19 +123,51 @@ catalog).
 | SC-4 | check the schematic electrical grid, power-symbol labels and title blocks | MUST | Missing | some |
 | SC-5 | apply ERC intent (no-connects, flags) only from a reviewed, hash-bound source — never infer it from a failing ERC | MUST | Missing | few |
 | SC-6 | flag auto-generated net names as findings | NICE | Missing | few |
+<!-- /ledger:table -->
 
 ### 5.3 Components, BOM and sourcing
 
+<!-- ledger:table 5.3 -->
 | ID | The product shall… | Prio | Status | Port |
 |---|---|---|---|---|
 | CO-1 | hold a component contract per reference: circuit limits (voltage, power vs. ambient, tolerance, effective capacitance at bias) kept separate from part ratings, plus exact manufacturer part identity | MUST | Missing | some |
 | CO-2 | reconcile BOM ↔ schematic ↔ board ↔ order plan by reference, including DNP and bare-board features, as multisets | MUST | Partial (PnP rows = placed refs in the gate) | some |
 | CO-3 | consolidate parts only where identities are truly interchangeable; never silently substitute | MUST | Missing | some |
-| CO-4 | map BOM lines to a supplier catalogue with stock evidence, recording the check date | NICE | Missing | some |
-| CO-5 | produce cost, shopping and quotation workbooks that preserve user-edited sheets | NICE | Partial (`procurement/`, draft only) | some |
+| CO-4 | map BOM lines to a supplier catalogue by exact maker/MPN/package only; other candidates stay unselected proposals with a status (exact, alias, parameter candidate) | MUST | Missing | some |
+| CO-5 | commercial workbooks — see §5.3a | MUST | Partial (`procurement/`, draft only) | many |
+<!-- /ledger:table -->
+
+### 5.3a Commercial package (W6)
+
+The owner's ruling (2026-11-03): these workbooks are the product-feature →
+component → cost list needed anyway, so they are MUST. Taken from the siblings'
+active generators; one-off dated studies there are legacy and are not features.
+
+<!-- ledger:table 5.3a -->
+| ID | The product shall… | Prio | Status | Port |
+|---|---|---|---|---|
+| CM-1 | keep a features register: id, feature, signal path, hardware / firmware / UI status, evidence, gaps, linked tasks, priority | MUST | Missing | some |
+| CM-2 | assign every purchasable reference to exactly one feature or shared cost block (power rails, processor base) by explicit list — never inferred from a shared MPN — and fail on any reference unassigned or assigned twice | MUST | Missing | some |
+| CM-3 | roll feature cost up as low/high per quantity tier (quote, otherwise allowance) and reconcile the blocks to the full board total | MUST | Missing | some |
+| CM-4 | store each supplier offer as dated, sourced price breaks with currency, tax basis, stock and MOQ; never mix currencies | MUST | Missing | some |
+| CM-5 | treat a missing or zero price as unknown, count unknowns, and label any total that contains one INCOMPLETE | MUST | Missing | some |
+| CM-6 | compute order quantity per batch as required plus explicit spares, rounded up to the pack multiple / MOQ, and flag stock shortfalls | MUST | Missing | some |
+| CM-7 | exclude DNP parts and bare-board features (test pads, fiducials, holes) from purchasing and assembly, and list them separately | MUST | Missing | some |
+| CM-8 | write supplier BOM and CPL by filling the supplier's own Excel template — literal text cells, CAD MPN as comment, footprint copied not guessed, supplier code only from an exact match, assembly side confirmed, coordinates not mirrored, rounding recorded, read back after writing; the supplier download offers the Excel files | MUST | Partial | some |
+| CM-9 | check that supplier BOM, CPL and purchase plan carry exactly the same fitted references (case-insensitively unique) | MUST | Missing | some |
+| CM-10 | show on every workbook's first sheet: hardware revision (or PENDING), source and export hashes, quantity basis, and quoted unit price or "awaiting quote" | MUST | Missing | some |
+| CM-11 | update existing workbooks in place: user-edited sheets, inputs, formulas, charts and cached results stay byte-identical; backup first; refuse while the file is open; fail on a change to a cell it does not manage | MUST | Missing | some |
+| CM-12 | bind every cost or catalogue artifact to the CAD hashes it was computed from and refuse a stale binding | MUST | Missing | some |
+| CM-13 | produce a purchasing workbook: batch selector, per-group purchase lists with cost basis (manual quote, snapshot quote, reused, allowance, unpriced), order status as a checklist that never changes totals, price sources, not-purchased list, source files | MUST | Missing | some |
+| CM-14 | production-cost and pricing model (PCB, assembly, test, yield, overhead, margin) that computes nothing until every input is filled | NICE | Missing | few |
+| CM-15 | quote register (supplier, number, validity, scope, setup, freight, lead time, document hash, disposition) linked to the release package | NICE | Missing | few |
+| CM-16 | consolidated-parts view grouped by exact identity, traceable to the purchase rows | NICE | Missing | some |
+| CM-17 | competitor price comparison and what-if price scenarios with editable exchange rates | NICE | Missing | few |
+<!-- /ledger:table -->
 
 ### 5.4 Placement
 
+<!-- ledger:table 5.4 -->
 | ID | The product shall… | Prio | Status | Port |
 |---|---|---|---|---|
 | PL-1 | keep decoupling and support parts local to the pins they serve, under a declared package policy | MUST | Missing | some |
@@ -134,18 +176,20 @@ catalog).
 | PL-4 | report crowding and body/land clearance as advisory findings | MUST | Missing | few |
 | PL-5 | search placement with a constraint solver | NICE | Missing | few |
 | PL-6 | place footprints for synthesised boards beyond one row | NICE | Missing | — |
+<!-- /ledger:table -->
 
 ### 5.5 Routing and repair
 
+<!-- ledger:table 5.5 -->
 | ID | The product shall… | Prio | Status | Port |
 |---|---|---|---|---|
 | RO-1 | run an external autorouter under a gate that accepts a pass only if KiCad DRC and connectivity both improve and no terminal group is split | MUST | Done (`autoroute`, two-layer) | — |
 | RO-2 | close the last open links with KiCad's own push-and-shove router | MUST | Done, WSL-only (`pns-links`) | — |
-| RO-3 | run on Windows without WSL, or state the WSL requirement as a checked precondition | MUST | Partial | — |
+| RO-3 | state the WSL requirement as a checked precondition (a missing WSL is exit 2); a native Windows build is decided only on measured per-phase timing (§8) | MUST | Partial | — |
 | RO-4 | shorten detours and remove redundant loops, measured before and after | MUST | Done (`pns-shorten`, `remove-loops`) | few |
 | RO-5 | diagnose a caged or stranded terminal: name the copper that encloses it and whether moving it opens a corridor | MUST | Missing | many |
-| RO-6 | plan escape for BGA / fine-pitch packages (slot assignment, via-in-pad policy) and verify every ball's escape is retained across returns | Retention MUST; planning NICE | Missing (doctrine exists) | many |
-| RO-7 | do bounded routing and repair (W3) on 4- and 6-layer boards; autonomous complete routing at that scale is v2.0 | MUST (bounded) | Missing beyond two layers | some |
+| RO-6 | plan and route escape for BGA / fine-pitch packages (slot assignment, via-in-pad policy) and verify every ball's escape is retained across returns | MUST | Missing (doctrine exists) | many |
+| RO-7 | route 4- and 6-layer boards to completion autonomously, with plane/pour layers and stackup-aware via choice | MUST | Missing beyond two layers | some |
 | RO-8 | record and replay a routing patch as a hash-bound delta | NICE | Missing | few |
 | RO-9 | report route quality (length, bends, vias, detours, combs, loose ends) as an acceptance criterion separate from DRC, with board-specific budgets | MUST | Partial (`verify/route_quality.py`) | some |
 | RO-10 | integrate route-quality acceptance into the routing campaign automatically, never adopting a shortened candidate without refill and retention checks | MUST | Missing | some |
@@ -154,19 +198,23 @@ catalog).
 | RO-13 | track/via cleanup that rejects lost branches or anchors | NICE | Partial (`remove-loops`) | few |
 | RO-14 | teardrops on configured connection types, followed by refill and checks | NICE | Missing | — |
 | — | *Rejected:* cut-and-reconnect of enclosing wires, rolled back per net — reverted. Walkaround-only routing produces comb detours. A finite search failure does not prove a net unroutable. | | | |
+<!-- /ledger:table -->
 
 ### 5.6 Pours, planes and return paths
 
+<!-- ledger:table 5.6 -->
 | ID | The product shall… | Prio | Status | Port |
 |---|---|---|---|---|
 | PO-1 | refill with KiCad after every copper change, and refuse a stale fill as evidence | MUST | Done (gate clause, two-truths) | — |
-| PO-2 | stitch stranded pour islands with contact vias | MUST | Done (`stitch-islands`) | many |
+| PO-2 | stitch stranded pour islands with contact vias | MUST | Done (`stitch-islands`; measured on a playground board, no unit test) | many |
 | PO-3 | reserve ground return paths before routing signals | NICE | Missing | some |
 | PO-4 | generate supply plane regions and multi-via roots | NICE | Missing | some |
 | PO-5 | display saved fills only, never synthesise one | MUST | Done (review) | — |
+<!-- /ledger:table -->
 
 ### 5.7 Verification
 
+<!-- ledger:table 5.7 -->
 | ID | The product shall… | Prio | Status | Port |
 |---|---|---|---|---|
 | VE-1 | compare netlists as multisets of terminals (the oracle) | MUST | Done | — |
@@ -176,18 +224,22 @@ catalog).
 | VE-5 | check what DRC does not: same-net via/SMD spacing, pad-centre termination, body interference | MUST | Partial | some |
 | VE-6 | read back per-via mask state | NICE | Missing | few |
 | VE-7 | keep a registry of failure modes, each with a runnable detector | MUST | Done (34 entries) | — |
+<!-- /ledger:table -->
 
 ### 5.8 Signal integrity and physics
 
+<!-- ledger:table 5.8 -->
 | ID | The product shall… | Prio | Status | Port |
 |---|---|---|---|---|
 | SI-1 | report differential-pair length, skew and reference-plane coverage (USB, Ethernet, encoder pairs) as findings | NICE | Missing | many |
 | SI-2 | estimate impedance from a declared stackup, labelled as an estimate until a fabricator confirms it | MUST (as `not_verified` clause) | NV clause exists | — |
 | SI-3 | estimate ampacity and thermal rise per net from declared currents | MUST (as `not_verified` clause) | NV clause exists | — |
 | SI-4 | tune length or meander only against an explicit target | NICE | Missing | — |
+<!-- /ledger:table -->
 
 ### 5.9 Assembly
 
+<!-- ledger:table 5.9 -->
 | ID | The product shall… | Prio | Status | Port |
 |---|---|---|---|---|
 | AS-1 | derive orientation marks (index dot, cathode bar, `+`) from the actual symbol-to-pad mapping; a missing or clipped mark blocks release | MUST | Missing | some |
@@ -195,9 +247,11 @@ catalog).
 | AS-3 | check mounting holes: real non-plated hole, all-layer copper/via keepout | MUST | Missing | few |
 | AS-4 | check silkscreen collisions and text legibility | NICE | Missing | few |
 | AS-5 | make print artwork operator-clean: remove routine name/value text on every print layer and in footprint caches, keep operator labels, pinouts, orientation marks, logo and identity mark; silkscreen survives import and library updates | MUST | Missing | some |
+<!-- /ledger:table -->
 
 ### 5.10 3D and mechanical
 
+<!-- ledger:table 5.10 -->
 | ID | The product shall… | Prio | Status | Port |
 |---|---|---|---|---|
 | ME-1 | export an assembled STEP and read it back independently | MUST | Done within stated limits (`step`) | — |
@@ -205,22 +259,26 @@ catalog).
 | ME-3 | derive fab-layer body outlines from STEP models | NICE | Done, plan-only unless `--apply` | — |
 | ME-4 | qualify a model against the exact ordered part's manufacturer drawing (dimensions, terminals, pin 1/polarity, seating plane) before synchronising it; neither CAD side wins by default; presence is not qualification | MUST as a gate input (may stay `not_verified` with a waiver) | Missing | few |
 | ME-5 | check enclosure / mechanical fit | NICE (stays `not_verified`) | Missing | — |
+<!-- /ledger:table -->
 
 ### 5.11 Fabrication outputs and gate
 
+<!-- ledger:table 5.11 -->
 | ID | The product shall… | Prio | Status | Port |
 |---|---|---|---|---|
 | FA-1 | export Gerber, drill (PTH/NPTH), position, IPC-D-356, STEP from one saved version, each hashed | MUST | Done (`gate fab`) | — |
 | FA-2 | gate fabrication-readiness with named clauses, waivers human-only, rule-set diff against the previous run | MUST | Done | — |
-| FA-3 | emit supplier-format BOM and CPL with the supplier's exact columns | MUST | Partial (`procurement/`) | some |
+| FA-3 | emit supplier BOM and CPL — see CM-8, CM-9 | MUST | Partial (`procurement/`) | some |
 | FA-4 | stamp the identity mark and decode it from the actual Gerber as viewed from its side, on every build | MUST | Missing | few |
 | FA-7 | reconcile the actual exported set (copper, mask, paste, legend, profile, drills, slots, plating, BOM, placement incl. THT) against CAD by reference, side, quantity and footprint | MUST | Partial | some |
 | FA-8 | export a schematic PDF from the same saved version | MUST | Missing | few |
 | FA-5 | export ODB++ / IPC-2581 | NICE | Missing (KiCad supports it) | — |
 | FA-6 | panelise | NICE (out of scope for v1) | Missing | — |
+<!-- /ledger:table -->
 
 ### 5.12 Release, identity and quotation
 
+<!-- ledger:table 5.12 -->
 | ID | The product shall… | Prio | Status | Port |
 |---|---|---|---|---|
 | RE-1 | allocate one revision identity that drives every filename, label and mark | MUST | Missing | some |
@@ -229,9 +287,11 @@ catalog).
 | RE-4 | ship a portable KiCad project archive, schematic PDF and notes, and prove the archive opens | MUST | Missing | some |
 | RE-5 | keep quotation-ready and approved-to-build as distinct states; approval is a user act on exact bytes | MUST | Partial (procurement drafts only) | — |
 | RE-6 | bind a firmware image to a release without claiming qualification | NICE | Missing | few |
+<!-- /ledger:table -->
 
 ### 5.13 Fusion round trip and the common source
 
+<!-- ledger:table 5.13 -->
 | ID | The product shall… | Prio | Status | Port |
 |---|---|---|---|---|
 | RT-1 | read saved KiCad edits back as an immutable, loss-aware intake | MUST | Done (`exchange capture`) | — |
@@ -248,12 +308,14 @@ catalog).
 | RT-12 | verify that update-PCB-from-schematic (F8) followed by save is stable: no update actions, byte-identical board | MUST | Partial (`review/f8_project.py`, multi-unit refused) | some |
 | RT-13 | keep native mechanical caches and mark them *sync required* rather than claiming them rebuilt | MUST | Missing | few |
 | RT-14 | number snapshots (Snn) separately from releases (Rnnn); a coordinate-only or non-physical return keeps the physical snapshot and creates a new projection only | MUST | Missing | some |
+<!-- /ledger:table -->
 
 ### 5.14 Review page
 
 The reference review is a behavioural contract (`AGENTS.md`). Each panel below is
 MUST unless marked; a control counts only when its backend, data and test exist.
 
+<!-- ledger:table 5.14 -->
 | ID | Panel / capability | Prio | Status |
 |---|---|---|---|
 | RV-1 | Hash-bound review: build, verify, serve on loopback; refuses bytes that moved | MUST | Done |
@@ -272,9 +334,11 @@ MUST unless marked; a control counts only when its backend, data and test exist.
 | RV-14 | Persistent background workers that resume after restart | NICE | Missing (threads; interruption reported, not resumed) |
 | RV-15 | Reliable serve/refresh: no duplicate server starts, readiness check that cannot fail after a successful publish, an open tab survives a server update | MUST | Partial (known sibling defect) |
 | RV-16 | Browser-triggered agent jobs with isolated outputs, progress, time limit and validation before the pointer advances | NICE | Missing |
+<!-- /ledger:table -->
 
 ### 5.15 Operations and agent support
 
+<!-- ledger:table 5.15 -->
 | ID | The product shall… | Prio | Status |
 |---|---|---|---|
 | OP-1 | own its toolchain: fetch and verify external binaries by URL and sha256 | MUST | Done (`toolchain`) |
@@ -283,6 +347,7 @@ MUST unless marked; a control counts only when its backend, data and test exist.
 | OP-4 | emit engineering telemetry (spans, measurements) to the event log | NICE | Done |
 | OP-5 | expose every capability as a `kfr` subcommand with the exit-code contract (today `procurement/`, `project_data` and the common-source workflow are `python -m` only) | MUST | Partial |
 | OP-6 | index tools by docstring with inferred status | NICE | Done (`tools/inventory.py`) |
+<!-- /ledger:table -->
 
 ## 6. Definition of done — version 1.0
 
@@ -294,10 +359,14 @@ projects that hold data only:
    cycles (a Fusion return, a KiCad save, an agent repair) publish with zero
    lost designer edits, zero lost reviewer decisions and zero lost DRC
    exclusions, each proved by the preservation checks rather than asserted.
-2. **W3.** Agent repairs are accepted only through the candidate gate (refill,
-   DRC against a same-tool baseline, terminal-group retention, route quality),
-   and every rejected candidate is kept with its reason.
-3. **W4.** One design reaches a quotation-ready release package through G0–G5
+2. **W3.** On a placed four- and a placed six-layer board with a ball-grid part,
+   stripped of routing, the agent routes to zero opens and zero non-silk DRC
+   violations at the declared rules, within the route-quality budget, without
+   designer edits. Every step goes through the candidate gate (refill, DRC
+   against a same-tool baseline, terminal-group retention, route quality), and
+   every rejected candidate is kept with its reason.
+3. **W4.** One design reaches a quotation-ready release package through G0–G5,
+   including the commercial package (W6),
    with every MUST feature in §5 Done or `not_verified` with its reason, and G3
    recorded by the owner, not the agent.
 4. **W2.** The review offers every MUST panel of §5.14 with a passing browser
@@ -305,9 +374,9 @@ projects that hold data only:
 5. The default and corpus suites pass; `test_no_literals` and
    `test_doctrine_generic` pass.
 
-**Version 2.0:** autonomous routing to completion at scale (RO-6, RO-7 without
-the designer), spec-to-board beyond the slice (W5), fully native two-way Fusion
-editing with automatic rebase (RT-5).
+**Later versions:** G6 records (supplier DFM, order approval, qualification),
+spec-to-board beyond the slice (W5), fully native two-way Fusion editing with
+automatic rebase (RT-5).
 
 ## 7. Out of scope
 
@@ -324,11 +393,23 @@ editing with automatic rebase (RT-5).
 - **There is no review parity ledger.** `AGENTS.md` requires one; only prose in
   `plan.md` and an uncommitted runtime JSON exist. §5.14 is a first cut of it and
   should move into a ledger file with one row per control and its test.
-- **Open owner decisions** (asked 2026-11-03, answers to be recorded here):
-  version-1.0 centre (snapshot loop vs. autonomous routing); whether commercial
-  outputs (W6) belong in the generic product; whether v1.0 ends at
-  quotation-ready (G5) or includes order and qualification records (G6);
-  whether requiring WSL for KiCad's own router is acceptable (RO-3).
+- **Owner decisions, 2026-11-03:**
+  1. Version 1.0 includes **autonomous routing** of 4- and 6-layer boards with
+     ball-grid escape (W3, RO-6, RO-7 are MUST). The snapshot cycle stays MUST.
+  2. **Commercial workbooks are MUST** — they are the product-feature →
+     component → cost list the owner needs anyway; sibling generators exist.
+  3. Version 1.0's release workflow **ends at G5**, quotation-ready.
+  4. **WSL stays for now.** A native Windows build was to be measured before
+     anything is built. **Measured 2026-11-03** (one `pns-links` pass, 65 router
+     calls, 448 s wall, opens 5 → 1, per-phase timing now in every trial's
+     `timing.json` and in the event log): all WSL-side time together was 44 s —
+     binary re-hash 8 s, path mapping 6 s, the calls 30 s, of which routing
+     itself 11 s, WSL start 2 s, virtual display + board load/save 17 s. A
+     native build could remove at most ~30 s (≈7 %). Board judging on Windows
+     (refill, DRC) took ~87 s, and ~300 s is not yet attributed (per-trial
+     project copies are the first suspect). **Conclusion: no native build;
+     attribute the remaining Windows-side time next.** WSL confirmed by the
+     owner after the measurement, 2026-11-03.
 - Sibling capabilities marked *many* or *some* are candidates to port, not
   commitments; each port needs a provenance row and tests.
 
@@ -348,3 +429,6 @@ not a source of runtime code.
 |---|---|---|
 | 2026-11-03 | First draft from the repository's code and docs and the sibling feature inventories | *pending owner* |
 | 2026-11-03 | Re-centred on the snapshot cycle after reading the siblings' latest work; added RT-6…14, RO-10…14, AS-5, FA-7/8, RV-15/16; v1.0 redefined | *pending owner* |
+| 2026-11-03 | Owner decisions recorded: autonomous routing in v1.0, commercial workbooks MUST, release to G5, WSL for now pending measurement | owner (chat) |
+| 2026-11-03 | Commercial package §5.3a (CM-1…17) from the siblings' active workbook generators | *pending owner* |
+| 2026-11-03 | WSL confirmed for the native router after the per-phase measurement | owner (chat) |

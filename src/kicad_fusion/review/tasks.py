@@ -144,6 +144,7 @@ CREATE TABLE IF NOT EXISTS review_successors(previous_review TEXT PRIMARY KEY,cu
         """
         previous = parent
         target = current.get('review_id')
+        self.break_successor_cycles()
         for _ in range(1000):
             src = self.register(previous)
             with self.connect() as db:
@@ -158,6 +159,40 @@ CREATE TABLE IF NOT EXISTS review_successors(previous_review TEXT PRIMARY KEY,cu
             raise Conflict({'review': target,
                             'message': 'Successor chain does not terminate'})
         return self.publish_successor(previous, current, publisher)
+
+    def break_successor_cycles(self):
+        """Repair loops in the successor chain; return the edges removed.
+
+        A loop can only come from a revived review (see ``transfer.publish``)
+        whose old forward edge was kept.  In each loop the NEWEST edge points
+        at the revived review, so the revived review's own forward edge is
+        the stale one and is the one removed -- the same rule publish now
+        applies.  Assignments and decisions live in their own tables and are
+        not touched."""
+        removed = []
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            while True:
+                rows = db.execute('SELECT previous_review, current_review, created_at '
+                                  'FROM review_successors').fetchall()
+                nxt = {r['previous_review']: r for r in rows}
+                loop = None
+                for start in nxt:
+                    seen, node = [], start
+                    while node in nxt and node not in seen:
+                        seen.append(node)
+                        node = nxt[node]['current_review']
+                    if node in seen:
+                        loop = [nxt[n] for n in seen[seen.index(node):]]
+                        break
+                if loop is None:
+                    return removed
+                revived = max(loop, key=lambda r: r['created_at'])['current_review']
+                stale = nxt[revived]
+                db.execute('DELETE FROM review_successors WHERE previous_review=?', (revived,))
+                removed.append({'previous_review': revived,
+                                'current_review': stale['current_review'],
+                                'created_at': stale['created_at']})
 
     def reconstruct(self, review_id):
         """Rebuild the store's best understanding of a registered review.

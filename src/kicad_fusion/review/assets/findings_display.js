@@ -185,7 +185,7 @@ function focusFinding(f, zoomToFit=true) {
     const b=f.bounds,span=Math.max(b[2]-b[0],b[3]-b[1],3)+3;
     const w=zoomToFit?span:width,h=zoomToFit?span:height;
     let x=(b[0]+b[2])/2;if(side==='bottom')x=DATA.width-x;
-    view=[x-w/2,DATA.height-(b[1]+b[3])/2-h/2,w,h];updateView();updateLayers();
+    view=[x-w/2,(b[1]+b[3])/2-h/2,w,h];updateView();updateLayers();
 }
 function drawFindingOverlay() {
     $('finding-history-badge').hidden=true;

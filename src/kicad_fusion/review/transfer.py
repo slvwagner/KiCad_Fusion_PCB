@@ -249,5 +249,11 @@ def publish(store, previous, current, publisher):
                     status += '; AI instructions retained and need review'
                 history.append(dict(task, current_id=target, current_status=status))
         payload = {'review_id': src, 'board_sha256': previous['board_sha256'], 'tasks': history}
+        # Review ids are content hashes, so a board that returns to an earlier
+        # findings set revives an earlier review.  The revived review is the
+        # head again: its old forward edge is dropped, or the chain closes
+        # into a loop (measured 2026-11-05: a1a2 -> 7ce3 was published while
+        # 7ce3 -> 0473 -> a1a2 stood, and every later publish failed).
+        db.execute('DELETE FROM review_successors WHERE previous_review=?', (dst,))
         db.execute('INSERT INTO review_successors VALUES (?,?,?,?)', (src, dst, json.dumps(payload), datetime.datetime.now(datetime.timezone.utc).isoformat()))
         return publisher()

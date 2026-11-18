@@ -2,7 +2,9 @@
    id contract); source and deltas are recorded in vendor/PROVENANCE.md. */
 /* User-sized board sidebars. Presentation preferences only; no review/CAD edits. */
 (()=>{
- const main=document.querySelector('main.board-review-layout'),left=$('display-sidebar'),right=document.querySelector('.review-sidebar');
+ // getElementById, not the board viewer's $ helper: without a board that helper
+ // is absent, and this script shares a block with the release renderer.
+ const main=document.querySelector('main.board-review-layout'),left=document.getElementById('display-sidebar'),right=document.querySelector('.review-sidebar');
  if(!main||!left||!right)return;
  right.id='findings-sidebar';
  const key='d24-review-sidebar-widths-v1',small=matchMedia('(max-width:1050px)');

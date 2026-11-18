@@ -18,6 +18,7 @@ from pathlib import Path
 import argparse
 import hashlib
 import json
+import re
 import zipfile
 
 PROJECT_SUFFIXES = {'.kicad_pro', '.kicad_pcb', '.kicad_sch', '.kicad_sym',
@@ -41,6 +42,19 @@ def identity_audit(board_path, project_dir):
     never a pass-by-default."""
     from .project_links import audit
     return audit(board_path, project_dir)
+
+
+_PROJECT_MODEL = re.compile(r'\(model\s+"\$\{KIPRJMOD\}/([^"]+)"')
+
+
+def project_models(project_dir, files):
+    """Project-relative paths of the ``${KIPRJMOD}`` 3D models ``files`` name."""
+    found = []
+    for path in files:
+        for rel in _PROJECT_MODEL.findall(Path(path).read_text(encoding='utf-8', errors='replace')):
+            if rel not in found:
+                found.append(rel)
+    return found
 
 
 def build(root, project_dir, *, out_zip, doc_path, models_dir=None, source_id='',
@@ -67,6 +81,18 @@ def build(root, project_dir, *, out_zip, doc_path, models_dir=None, source_id=''
         models_dir = Path(models_dir).resolve()
         for path in sorted(models_dir.rglob('*.step')):
             copies['models/' + path.name] = path
+    # Every project-local 3D model the board or a project footprint names
+    # travels with the project.  Measured 2026-11-05: packages carried the
+    # board but not ``models/``, so KiCad's 3D view of the opened project
+    # showed no components at all.
+    missing_models = []
+    for rel in project_models(project_dir, [p for n, p in copies.items()
+                                            if n.endswith(('.kicad_pcb', '.kicad_mod'))]):
+        path = (project_dir / rel).resolve()
+        if path.is_file() and project_dir in path.parents:
+            copies.setdefault(path.relative_to(project_dir).as_posix(), path)
+        else:
+            missing_models.append(rel)
     # the prefix name comes from the project file that must exist
     pro_candidates = [rel for rel in copies if rel.endswith('.kicad_pro')]
     prefix = (pro_candidates[0] if pro_candidates else 'project').rsplit('.', 1)[0] + '/'
@@ -103,7 +129,7 @@ def build(root, project_dir, *, out_zip, doc_path, models_dir=None, source_id=''
     blob.update({'source_id': source_id, 'project': pro, 'board': pcb, 'schematic': root_sch,
                  'board_sha256': board_sha, 'schematic_sha256': schematic_sha,
                  'derived_from_schematic_sha256': derived_from_schematic_sha,
-                 'identity': audit})
+                 'identity': audit, 'missing_models': missing_models})
     with zipfile.ZipFile(out_zip, 'a', zipfile.ZIP_STORED) as z:
         z.writestr(prefix + 'project-manifest.json',
                    json.dumps(blob, indent=1, sort_keys=True) + '\n')

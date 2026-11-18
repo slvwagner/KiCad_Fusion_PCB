@@ -66,13 +66,20 @@ function show(s, keepView = false) {
     if (s !== side && keepView) view[0] = DATA.width - view[0] - view[2];
     side = s;
     const opposite = side === 'top' ? 'bottom' : 'top';
-    projection.setAttribute('transform', side === 'top' ? `translate(0 ${DATA.height}) scale(1 -1)` : `translate(${DATA.width} ${DATA.height}) scale(-1 -1)`);
+    // Board data is in KiCad's own frame (origin-shifted mm, y pointing down), so
+    // the top face is drawn as-is, exactly as the PCB editor shows it; the
+    // bottom face mirrors x only (seen from below).
+    projection.setAttribute('transform', side === 'top' ? 'translate(0 0)' : `translate(${DATA.width} 0) scale(-1 1)`);
     const stack=side==='top'?[...DATA.routes].reverse():DATA.routes;
     const copper=stack.map(r=>DATA.pours.filter(p=>p.layer===r.layer).map(p=>`<g data-pour-id="${p.id}" pointer-events="none">${p.svg}</g>`).join('')+`<g data-layer="${r.id}">${r.svg}</g>`).join('');
     projection.innerHTML = '<g class="board-surface" pointer-events="none">'+DATA.substrate+'</g>'+DATA.faces[opposite] + copper + DATA.faces[side] + '<g data-layer="outline" pointer-events="none">'+DATA.outline+'</g><g id="selection" fill="none" stroke="#ffb52e" stroke-width=".12" pointer-events="none"/>';
     $('top').setAttribute('aria-pressed', String(side === 'top')); $('bottom').setAttribute('aria-pressed', String(side === 'bottom'));
     // Reference overlays read normally from the currently selected assembly side.
-    projection.querySelectorAll('.reference').forEach(t => t.setAttribute('transform', `translate(${t.dataset.x} ${t.dataset.y}) scale(${side === 'bottom' ? -1 : 1} -1)`));
+    projection.querySelectorAll('.reference').forEach(t => t.setAttribute('transform', `translate(${t.dataset.x} ${t.dataset.y}) scale(${side === 'bottom' ? -1 : 1} 1)`));
+    // Silk text sits at its native position and angle (KiCad angles read
+    // counter-clockwise on a y-down board, hence rotate(-r)); on the bottom
+    // view it is counter-mirrored so it reads like the references do.
+    projection.querySelectorAll('.silktext').forEach(t => t.setAttribute('transform', `translate(${t.dataset.x} ${t.dataset.y}) rotate(${-Number(t.dataset.r || 0)}) scale(${side === 'bottom' ? -1 : 1} 1)`));
     updateLayers(); highlight(); updateView();
 }
 function highlight() {
@@ -92,7 +99,7 @@ function choose(ref) {
     const c = DATA.components.find(c => c.reference === ref); selected = ref;
     show(c.side); const b = c.bounds, size = Math.max(b[2]-b[0], b[3]-b[1], 4)+5;
     let x = (b[0]+b[2])/2; if(side==='bottom') x=DATA.width-x;
-    view = [x-size/2, DATA.height-(b[1]+b[3])/2-size/2,size,size]; updateView(); $('info').textContent=info(c);
+    view = [x-size/2, (b[1]+b[3])/2-size/2,size,size]; updateView(); $('info').textContent=info(c);
 }
 function fit() {view = [...DATA.fit_view]; updateView();}
 function point(event, element=board) {const p=element.createSVGPoint();p.x=event.clientX;p.y=event.clientY;return p.matrixTransform(element.getScreenCTM().inverse());}

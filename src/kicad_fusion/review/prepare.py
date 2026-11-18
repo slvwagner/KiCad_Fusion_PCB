@@ -91,6 +91,73 @@ def run_checks(root, context_inputs, policy, runner=None):
     return rows
 
 
+LEDGER_FILE = 'product-ledger.json'
+
+
+def _feature(row):
+    return {key: row[key] for key in ('id', 'area', 'statement', 'priority', 'status',
+                                      'status_text') if key in row}
+
+
+def ledger_view(policy):
+    """Opt-in product-ledger rows per gate (``page.ledger``; ``docs/plan.md`` Phase 9).
+
+    ``page.ledger`` is ``true`` when the policy's gate ids are the ledger's own
+    (G0-G6), or ``{"gates": {"<policy gate id>": "<ledger gate>" | [...]}}`` to
+    map them explicitly.  Returns ``None`` when the policy does not opt in, else
+    ``(checks, per_gate, unmapped)``:
+
+    - ``checks``: one ``not_verified`` row per MUST feature of a mapped ledger
+      gate that this checkout has not built, under the policy gate -- a gate
+      cannot read as passed while a requirement it carries is unbuilt;
+    - ``per_gate``: ``{policy gate: {'ledger_gates': [...], 'features': [...]}}``;
+    - ``unmapped``: ledger gates no policy gate maps, with their features --
+      listed, never dropped.
+    """
+    spec = policy.get('page', {}).get('ledger')
+    if not spec:
+        return None
+    from .. import ledger as ledger_mod
+    ledger = ledger_mod.load()
+    policy_gates = [g['id'] for g in policy.get('gates', [])]
+    if spec is True:
+        mapping = {g: [g] for g in policy_gates if g in ledger_mod.GATES}
+    elif isinstance(spec, dict) and set(spec) <= {'gates'} \
+            and isinstance(spec.get('gates'), dict):
+        mapping = {g: ([v] if isinstance(v, str) else list(v))
+                   for g, v in spec['gates'].items()}
+    else:
+        raise ValueError('page.ledger must be true or {"gates": {policy gate: ledger gate}}')
+    claimed = {}
+    for gate, targets in mapping.items():
+        if gate not in policy_gates:
+            raise ValueError('page.ledger maps an undeclared policy gate: ' + str(gate))
+        for target in targets:
+            if target not in ledger_mod.GATES:
+                raise ValueError('page.ledger names an unknown ledger gate: ' + str(target))
+            if target in claimed:
+                raise ValueError('ledger gate %s is mapped by both %s and %s'
+                                 % (target, claimed[target], gate))
+            claimed[target] = gate
+    grouped = ledger_mod.by_gate(ledger)
+    titles = {g['id']: g['title'] for g in ledger['gates']}
+    checks, per_gate = [], {}
+    for gate in policy_gates:
+        targets = mapping.get(gate, [])
+        rows = [row for target in targets for row in grouped[target]]
+        per_gate[gate] = {'ledger_gates': targets, 'features': [_feature(r) for r in rows]}
+        for row in rows:
+            if row['priority'] == 'MUST' and row['status'] != 'done':
+                checks.append({'id': 'ledger:' + row['id'], 'gate': gate,
+                               'title': row['id'] + ' · ' + row['statement'],
+                               'status': 'not_verified', 'source': 'product_ledger',
+                               'finding': 'Required by the product ledger; not built in this '
+                                          'toolchain: ' + row['status_text']})
+    unmapped = [{'id': g, 'title': titles[g], 'features': [_feature(r) for r in grouped[g]]}
+                for g in ledger_mod.GATES if g not in claimed and grouped[g]]
+    return checks, per_gate, unmapped
+
+
 def _findings_reports(root, prep, context_inputs, policy, board_sha256):
     names = []
     for role in policy.get('findings_roles', []):
@@ -188,6 +255,9 @@ def build_preparation(root, context_path, policy, payload, publish=False, runner
     context_inputs = {role: {'path': str((root / rec['path']).resolve()), 'sha256': rec['sha256']}
                       for role, rec in context['inputs'].items()}
     checks = run_checks(root, context_inputs, policy, runner=runner)
+    ledger = ledger_view(policy)
+    if ledger is not None:
+        checks = checks + ledger[0]
     prep.mkdir(parents=True, exist_ok=True)
     board_sha = context['inputs'].get('board', {}).get('sha256', '0' * 64)
     findings_names = _findings_reports(root, prep, context_inputs, policy, board_sha)
@@ -197,6 +267,16 @@ def build_preparation(root, context_path, policy, payload, publish=False, runner
              automation=context.get('automation', {}),
              remaining_integration=context.get('remaining_integration', [])),
         checks, policy.get('gates'))
+    if ledger is not None:
+        # The ledger the gates were judged against travels with the review:
+        # copied into the preparation, so its manifest -- and every later
+        # ``kfr review verify`` -- re-checks these exact bytes.
+        from .. import ledger as ledger_mod
+        (prep / LEDGER_FILE).write_bytes(ledger_mod.LEDGER.read_bytes())
+        for gate in workflow['gates']:
+            gate.update(ledger[1].get(gate['id'], {'ledger_gates': [], 'features': []}))
+        workflow['ledger'] = {'file': LEDGER_FILE, 'sha256': ledger_mod.sha256(),
+                              'unmapped': ledger[2]}
     findings = []
     for name in findings_names:
         report = json.loads((prep / name).read_bytes())

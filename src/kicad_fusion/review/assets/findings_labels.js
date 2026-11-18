@@ -24,7 +24,7 @@
                 Math.max(...group.map(c=>c.bounds[2])),Math.max(...group.map(c=>c.bounds[3]))
             ]:f?.bounds;
             if(bounds){
-                const x=(bounds[0]+bounds[2])/2,y=DATA.height-(bounds[1]+bounds[3])/2;
+                const x=(bounds[0]+bounds[2])/2,y=(bounds[1]+bounds[3])/2;
                 const oldX=side==='bottom'?DATA.width-x:x;
                 if(oldX>=view[0]&&oldX<=view[0]+view[2]&&y>=view[1]&&y<=view[1]+view[3])
                     anchor={x,oldX};

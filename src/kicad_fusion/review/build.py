@@ -306,6 +306,18 @@ def publish_review(root, pointer_path, result, previous, store_path=None):
     if old_key is not None and new_key is not None:
         result['review_parent'] = record(root, old_findings[0])
         store = TaskStore(store_path or root / '.tools/review/tasks.sqlite3')
+        try:
+            store.validate(old_merged or old_report)
+        except ValueError as error:
+            # A predecessor the task store can never register (measured: two
+            # parts without a designator gave it duplicate finding ids, so its
+            # own server refused to start) has no assignments or decisions to
+            # carry.  Publish without the successor edge and say why, instead
+            # of making every later review unpublishable.
+            result['review_parent_unregistered'] = str(error)
+            store.register(new_merged or new_report)
+            atomic_json(pointer_path, result, expected=previous)
+            return
         store.register_successor_from(old_merged or old_report,
                                       new_merged or new_report,
                                       lambda: atomic_json(pointer_path, result,

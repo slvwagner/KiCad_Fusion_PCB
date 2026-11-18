@@ -400,3 +400,138 @@ it creates retained intake artifacts and must not be run against a user's worksp
 ### Generalized common-source transactions
 
 See [common-source workflow](common-source-workflow.md) for implemented two-way intake, scripted preparation, atomic publication and review-service integration. The native artifact recipe, remaining projection mappings and detached persistent workers are still required; synthetic validator tests do not qualify those stages.
+
+## Phase 9 — The product ledger and one review subpage per gate (planned, 2026-11-03)
+
+**Goal.** Put the [product specification](product-spec.md) into the review page,
+organised by release gate, so that a reviewer sees on one page what each gate
+requires, what this snapshot's evidence says about it, and what the toolchain
+cannot check yet. Proposed by the owner; not started.
+
+**Constraints that shape it.**
+
+- *Reference review preservation* (`AGENTS.md`): no existing control moves or
+  disappears. Board, 3D, native-project, component, findings, checklist and
+  download panels stay where they are; gate subpages are added beside them.
+- The page stays one self-contained file that opens from `file://`, with the
+  download guard inlined. Subpages are fragment routes (`#gate/G2`), not
+  separate HTML files.
+- Nothing is computed in the browser (`page.py` doctrine): every status a
+  subpage shows comes from a bound input of the preparation.
+- The ledger describes **what this checkout can do**, not the board. It is bound
+  into the preparation by sha256 like any other input, so a review always says
+  which ledger it was judged against.
+
+**Step 1 — the ledger, data only, no UI change.**
+Move the §5 feature catalog of `product-spec.md` into one machine-readable file
+(proposed: YAML, inside the package so an installed `kfr` carries it). One row
+per feature: `id`, `area`, `gate` (G0–G6, or `platform` for operations and
+invariants), `statement`, `priority` (MUST / NICE / DECIDE) plus an optional
+note, `status` (done / not_verified / partial / missing) plus an optional note,
+`evidence` (the command, module or test that proves the status), and `port`
+(how much sibling work backs it). Commercial rows (§5.3a) map to G1 where they
+are sourcing evidence (CM-2, CM-4, CM-12) and to G5 where they are package
+content (workbooks, supplier BOM/CPL). A loader validates it: unique ids, known
+gates, enumerated priorities and statuses, and an `evidence` entry for every
+row marked done. The §5 tables in `product-spec.md` are then **rendered from the
+ledger**, with a `--check` mode (exit 5 when stale), the same pattern as
+`tools/inventory.py`. This also becomes the review-parity ledger `AGENTS.md`
+requires: the §5.14 review-page rows each name the browser test that covers
+them.
+*Done when:* the ledger loads, the rendered tables match the committed spec,
+and the default suite has a test for both.
+*Built 2026-11-04, as JSON rather than YAML* (no YAML parser is a dependency of
+`src/`): `src/kicad_fusion/product_ledger.json` (132 features, 35 done, 8 gate
+groups), `src/kicad_fusion/ledger.py`, `tests/test_ledger.py`. Priorities are
+MUST / NICE only — the owner settled the open ones. A done row's `evidence` is a
+list of repository paths that must exist. Not yet done: per-row browser-test
+names for the §5.14 review rows (the parity-ledger half).
+
+**Step 2 — map policy gates to ledger gates.**
+Gate ids come from each project's `review-policy.json`. Before building any UI,
+check which ids the existing policies and fixtures use. If they are not the
+canonical G0–G6 of `skills/hardware-release`, the policy gets an explicit
+optional mapping. A ledger gate that matches no policy gate is shown as
+*unmapped*, never dropped.
+
+**Step 3 — bind the ledger into the preparation.**
+`prepare.py` records the ledger's sha256 and copies the rows each gate needs
+into the preparation data. A feature the gate needs but the toolchain does not
+implement becomes a visible row `not_verified — not built (<id>)` in that gate,
+which keeps the gate open. It is never omitted and never counted as a pass.
+This changes what a gate reports, so it needs its own rejection tests: a
+missing MUST must not let a gate show as passed.
+
+**Step 4 — the gate subpages.**
+Each existing gate card and pill (`preparation_renderer.js`) links to its
+subpage, and the navigation bar gets a Gates entry. A subpage has three parts:
+
+1. this snapshot's checks for the gate, with status, finding and evidence hash
+   (data that exists today);
+2. the ledger features for the gate, MUST and NICE, each with its status;
+3. shortcuts into the existing panels with the gate's filter applied, for
+   example G1 → component review, G2 → findings, G4/G5 → downloads. These link
+   to the panels; they do not copy them.
+
+*Done when:* a browser test opens every subpage from both the card and the
+pill, checks the three parts against the preparation data, follows each
+shortcut, and `tests/browser/audit_review_features.mjs` shows that no existing
+control was lost.
+
+**Scripts to change, in build order.** Each step lands with its tests; old
+preparations stay immutable and are not rebuilt in place.
+
+| Step | File | Change |
+|---|---|---|
+| 1 | new ledger data file + `kicad_fusion/ledger.py` | load, validate, render the spec's §5 tables, `--check` (exit 5 when stale) |
+| 1 | `docs/product-spec.md` | §5 tables between render markers, generated from the ledger |
+| 2 | `review/build.py` `load_policy` | accept an optional per-gate `ledger_gate` (today a gate may carry only `id` and `title`); reject unknown ledger gates |
+| 2 | `review/playground.py` `_policy` | its gates are `R0` *Source and identity* and `R1` *Routing state*; map them to G0 and G2 explicitly, without renaming the checks |
+| 3 | `review/prepare.py` `build_preparation` / `run_checks` | record the ledger sha256 as a context input; add a `not_verified — not built (<id>)` row for every MUST feature of a gate the toolchain lacks; the gate's status counts those rows |
+| 3 | `review/build.py` verify path (`kfr review verify`) | re-check the ledger hash like every other bound input |
+| 4 | `review/page.py` `preparation_data` / `payload` | carry the per-gate ledger rows into the page data; no new computation in the browser |
+| 4 | `assets/preparation_renderer.js` | fragment routes `#gate/<id>`; subpage = checks + ledger rows + shortcuts; the existing cards and pills link to it |
+| 4 | `assets/review_header.js`, `release_review.html`, `release_section.css` | a Gates entry in the sticky navigation, the subpage container and its styles |
+| 4 | `tests/browser/test_gate_pages.mjs` (new) | open every subpage from card, pill and navigation; check the three parts against the preparation data; follow each shortcut |
+| 4 | `tests/browser/audit_review_features.mjs` | run before and after on the same fixture; the after inventory must contain every control of the before inventory |
+| 5 | review roots in use (playgrounds, fixtures) | republish through the existing commands (`kfr review refresh`, `playground.promote`); the new preparation is a successor and carries reviewer decisions forward |
+
+`review/server.py` and `review/fixture.py` need no change: the page stays one
+file, and the ledger is package data rather than a staged project input.
+Commercial workbooks appear on the G5 subpage as downloads once their
+producers exist (spec §5.3a); until then they are `not built` rows there.
+
+**Status, 2026-11-04.** Steps 1, 3 and 4 are built; step 2 is half done; step 5 waits.
+
+- *Step 2:* no `build.py` change was needed — `page` is a free-form policy
+  block, so the mapping is `page.ledger` (`true` when the policy's gate ids are
+  G0–G6, or `{"gates": {"R0": "G0", ...}}`). Not yet done: the playground
+  policy in `review/playground.py` opting in with `R0 → G0, R1 → G2`. That file
+  carries another session's uncommitted edits, so it is left alone until those
+  land.
+- *Step 3:* `prepare.ledger_view`, opt-in, so a policy that does not ask is
+  unchanged. Each unbuilt MUST becomes a `not_verified` row with the id
+  `ledger:<id>` and the source `product_ledger`. The ledger is copied into the
+  preparation as `product-ledger.json` and is hash-bound by its manifest.
+  Tests: `tests/test_review_ledger_gates.py`.
+- *Step 4:* in `preparation_renderer.js`, cards and pills open `#gate/<id>`,
+  the navigation has a Gates entry, and unmapped ledger gates get their own
+  card and `#gate/unmapped` view. `page.py` was not touched: the gate rows ride
+  on `workflow.gates`, and the unmapped list on the embedded `D`. Browser test:
+  `tests/browser/test_gate_pages.mjs` via
+  `tests/test_review_gate_pages_browser.py` (opt-in, passes).
+- *Found on the way:* on a review without a `.kicad_pcb` board, `resizers.js`
+  threw on the board viewer's `$` helper and took the whole release renderer
+  down with it, so no gate cards and no checklist. Fixed; the delta is recorded
+  in `vendor/PROVENANCE.md`. Two older browser checks in
+  `tests/test_review_browser.py` still fail independently. One counts `.gate`
+  elements, a class no current asset renders, so its harness is stale. The
+  other, the viewer boot, throws page exceptions that also occur with this
+  phase's changes reverted.
+- *Step 5:* the live playground's next republish picks up the new assets
+  automatically. It opts into the ledger once step 2's policy change lands.
+
+**Open before step 3.** The owner has not yet ruled on the four questions in
+`product-spec.md` §8: the centre of version 1.0, commercial outputs, where the
+release workflow ends, and WSL. Steps 1–2 do not depend on them; the MUST/NICE
+column shown in step 4 does.

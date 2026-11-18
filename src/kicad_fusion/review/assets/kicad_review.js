@@ -64,7 +64,11 @@
         }, body: JSON.stringify({archive_sha256: KICAD_REVIEW.archive.sha256})});
       const data = await response.json();
       if (!response.ok) throw Error(data.error || 'KiCad could not be opened.');
-      status().textContent = 'KiCad opened. Your workspace edits will be retained.';
+      status().textContent = !data.already_open
+        ? 'KiCad opened. Your workspace edits will be retained.'
+        : data.focused
+          ? 'KiCad already has this project open; its window was brought to the front.'
+          : 'KiCad already has this project open. Switch to it from the taskbar.';
       document.getElementById('kicad-workspace').textContent = data.project;
       window.dispatchEvent(new Event('kicad-workspace-opened'));
     } catch (e) {

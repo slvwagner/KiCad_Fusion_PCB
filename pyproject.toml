@@ -15,4 +15,4 @@ kfr = "kicad_fusion.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-kicad_fusion = ["py.typed", "review/assets/*"]
+kicad_fusion = ["py.typed", "product_ledger.json", "review/assets/*"]

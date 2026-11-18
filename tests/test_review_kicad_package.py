@@ -83,6 +83,28 @@ class PackageBuilderTests(unittest.TestCase):
                              (self.tmp / 'review/kct-trial-20261031-kicad.zip')
                              .read_bytes()).hexdigest())
 
+    def test_project_3d_models_travel_with_the_package(self):
+        # Measured 2026-11-05: models/ was left out and KiCad's 3D view of the
+        # opened project showed no components.
+        proj = project(self.tmp)
+        board = (proj / 'Cart.kicad_pcb').read_text(encoding='utf-8')
+        board = board.replace('(layers "*.Cu" "*.Mask")))',
+                              '(layers "*.Cu" "*.Mask"))\n\t\t(model "${KIPRJMOD}/models/a.step")'
+                              '\n\t\t(model "${KIPRJMOD}/models/gone.wrl"))')
+        (proj / 'Cart.kicad_pcb').write_text(board, encoding='utf-8')
+        (proj / 'models').mkdir()
+        (proj / 'models/a.step').write_bytes(b'ISO-10303-21;')
+        (proj / 'models/unused.step').write_bytes(b'ISO-10303-21;')
+        (self.tmp / 'review').mkdir()
+        kp.build(self.tmp, proj, out_zip='review/m.zip', doc_path='review/m.json')
+        import zipfile, json as j
+        with zipfile.ZipFile(self.tmp / 'review/m.zip') as z:
+            names = set(z.namelist())
+            manifest = j.loads(z.read('Cart/project-manifest.json'))
+        self.assertIn('Cart/models/a.step', names)
+        self.assertNotIn('Cart/models/unused.step', names)
+        self.assertEqual(manifest['missing_models'], ['models/gone.wrl'])
+
     def test_build_refuses_existing_outputs_and_bad_projects(self):
         proj = project(self.tmp)
         out = self.tmp / 'review'

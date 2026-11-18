@@ -92,7 +92,7 @@ try {
     await sleep(200);
     const landed = JSON.parse(await evalValue(
       "(()=>{const f=findingById.get('" + d.firstRow + "');const b=f.bounds;"
-      + "const cx=(b[0]+b[2])/2, cy=DATA.height-(b[1]+b[3])/2;"
+      + "const cx=(b[0]+b[2])/2, cy=(b[1]+b[3])/2;"
       + "const vx=side==='bottom'?DATA.width-cx:cx;"
       + "return JSON.stringify({okx: vx>=view[0]-.5&&vx<=view[0]+view[2]+.5,"
       + " oky: cy>=view[1]-.5&&cy<=view[1]+view[3]+.5})})()"));

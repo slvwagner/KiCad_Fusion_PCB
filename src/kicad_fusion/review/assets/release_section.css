@@ -58,3 +58,11 @@
 @media(max-width:1299px){#review-header{flex-wrap:wrap;gap:6px}#review-header h1{flex:1 0 100%;white-space:normal;font-size:15px}#review-header #review-navigation{margin-left:auto;flex-wrap:wrap}}
 @media(max-width:700px){#review-header{padding:8px}#review-header h1{font-size:13px}#review-header #review-navigation{flex:1 0 100%;margin:0;gap:4px}#review-header #review-navigation a{font-size:11px;padding:6px}#review-header #artwork-notes summary,#review-header #theme-toggle{font-size:11px;padding:6px}}
 @media print{#review-header{position:static;display:block;border:0;box-shadow:none}#review-header h1{white-space:normal}#review-header #review-navigation,#review-header #theme-toggle,#review-header #artwork-notes{display:none}}
+/* Gate subpages (#gate/<id>, preparation_renderer.js). */
+.gate-page{scroll-margin-top:70px;margin:0 0 24px;padding:16px;border:1px solid var(--line-strong);border-radius:8px;background:var(--panel)}
+.gate-page h2 .pill{vertical-align:middle;font-size:12px}
+.gate-features{width:100%;border-collapse:collapse;font-size:14px}
+.gate-features th,.gate-features td{text-align:left;vertical-align:top;padding:6px 8px;border-bottom:1px solid var(--line-strong)}
+.gate-features tr.done td:last-child{opacity:.75}
+.gate-ledger-note{margin:8px 0}
+#prep-gates{scroll-margin-top:70px}

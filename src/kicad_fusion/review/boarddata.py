@@ -12,9 +12,11 @@ and the page re-hashes every byte before serving it.
 
 Geometry conventions match the viewer contract the review assets follow
 (copied by contract, not by code, from the sibling viewer; see
-``vendor/PROVENANCE.md``): board-origin millimetres, y-up, so the top face
-reads correctly once the projection flips y; the viewer mirrors x for the
-bottom face.  Pad-corner math honours true footprint+pad rotation the same
+``vendor/PROVENANCE.md``): board-origin millimetres in KiCad's own frame, y
+pointing down, so the top face is drawn without any flip and matches the PCB
+editor; the viewer mirrors x for the bottom face.  (Until 2026-11-05 the viewer
+also flipped y, which drew every board upside down against KiCad -- caught by
+comparing a screenshot with ``kicad-cli pcb export svg`` of the same bytes.)  Pad-corner math honours true footprint+pad rotation the same
 way ``autoroute/maze.py`` does (verified there against KiCad DRC).
 
 Fidelity stance, asserted in the ``verification`` record: nothing is
@@ -456,9 +458,9 @@ def _shape_svg(form, cls='', style=''):
     """A placed pad form -> SVG element.  Circle/stadium/rect shapes carry a
     position + width/height + rx and (when rotated) a transform -- true
     primitives, so round pads stay round at any zoom.  Polygons carry final
-    board points.  Rotation sign: the projection group flips y, so a y-up
-    file rotation of +deg must read rotate(-deg) inside the flipped space --
-    verified against the test-verified point-math convention."""
+    board points.  Rotation sign: a KiCad angle of +deg reads counter-clockwise
+    on the y-down board, which is SVG rotate(-deg) in the unflipped projection
+    -- the test-verified point-math convention."""
     kind = form[0]
     a = ((' class="%s"' % cls) if cls else '') + (style or '')
     if kind == 'circle':
@@ -769,9 +771,9 @@ def board_view_blob(board):
             # what this view refuses to do.
             for it in c['silk']:
                 if it['kind'] == 'text':
-                    # the projection group flips y and only .reference elements
-                    # are counter-flipped by the viewer; silk text rides the
-                    # same mechanism (class + data attrs the viewer sets up)
+                    # positioned by the viewer from the data attrs (translate,
+                    # rotate(-r), counter-mirrored on the bottom view), the
+                    # same mechanism as the .reference labels
                     silk_bits.append('<text class="silktext" data-x="%.3f" data-y="%.3f" '
                                      'data-r="%.1f" font-size="%.3f" fill="%s" x="0" y="0"'
                                      '>%s</text>'

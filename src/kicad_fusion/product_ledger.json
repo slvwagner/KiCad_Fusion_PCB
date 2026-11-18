@@ -1,0 +1,1678 @@
+{
+ "schema_version": 1,
+ "gates": [
+  {
+   "id": "G0",
+   "title": "Source and identity"
+  },
+  {
+   "id": "G1",
+   "title": "Components and sourcing"
+  },
+  {
+   "id": "G2",
+   "title": "CAD and assembly"
+  },
+  {
+   "id": "G3",
+   "title": "Final human review"
+  },
+  {
+   "id": "G4",
+   "title": "Production data"
+  },
+  {
+   "id": "G5",
+   "title": "The complete, usable package"
+  },
+  {
+   "id": "G6",
+   "title": "Fabricate, then qualify"
+  },
+  {
+   "id": "platform",
+   "title": "Toolchain and operations"
+  }
+ ],
+ "areas": [
+  {
+   "id": "5.1",
+   "title": "Intake and conversion",
+   "columns": [
+    "ID",
+    "The product shall…",
+    "Prio",
+    "Status",
+    "Port"
+   ]
+  },
+  {
+   "id": "5.2",
+   "title": "Schematic",
+   "columns": [
+    "ID",
+    "The product shall…",
+    "Prio",
+    "Status",
+    "Port"
+   ]
+  },
+  {
+   "id": "5.3",
+   "title": "Components, BOM and sourcing",
+   "columns": [
+    "ID",
+    "The product shall…",
+    "Prio",
+    "Status",
+    "Port"
+   ]
+  },
+  {
+   "id": "5.3a",
+   "title": "Commercial package (W6)",
+   "columns": [
+    "ID",
+    "The product shall…",
+    "Prio",
+    "Status",
+    "Port"
+   ]
+  },
+  {
+   "id": "5.4",
+   "title": "Placement",
+   "columns": [
+    "ID",
+    "The product shall…",
+    "Prio",
+    "Status",
+    "Port"
+   ]
+  },
+  {
+   "id": "5.5",
+   "title": "Routing and repair",
+   "columns": [
+    "ID",
+    "The product shall…",
+    "Prio",
+    "Status",
+    "Port"
+   ],
+   "trailer_rows": [
+    "| — | *Rejected:* cut-and-reconnect of enclosing wires, rolled back per net — reverted. Walkaround-only routing produces comb detours. A finite search failure does not prove a net unroutable. | | | |"
+   ]
+  },
+  {
+   "id": "5.6",
+   "title": "Pours, planes and return paths",
+   "columns": [
+    "ID",
+    "The product shall…",
+    "Prio",
+    "Status",
+    "Port"
+   ]
+  },
+  {
+   "id": "5.7",
+   "title": "Verification",
+   "columns": [
+    "ID",
+    "The product shall…",
+    "Prio",
+    "Status",
+    "Port"
+   ]
+  },
+  {
+   "id": "5.8",
+   "title": "Signal integrity and physics",
+   "columns": [
+    "ID",
+    "The product shall…",
+    "Prio",
+    "Status",
+    "Port"
+   ]
+  },
+  {
+   "id": "5.9",
+   "title": "Assembly",
+   "columns": [
+    "ID",
+    "The product shall…",
+    "Prio",
+    "Status",
+    "Port"
+   ]
+  },
+  {
+   "id": "5.10",
+   "title": "3D and mechanical",
+   "columns": [
+    "ID",
+    "The product shall…",
+    "Prio",
+    "Status",
+    "Port"
+   ]
+  },
+  {
+   "id": "5.11",
+   "title": "Fabrication outputs and gate",
+   "columns": [
+    "ID",
+    "The product shall…",
+    "Prio",
+    "Status",
+    "Port"
+   ]
+  },
+  {
+   "id": "5.12",
+   "title": "Release, identity and quotation",
+   "columns": [
+    "ID",
+    "The product shall…",
+    "Prio",
+    "Status",
+    "Port"
+   ]
+  },
+  {
+   "id": "5.13",
+   "title": "Fusion round trip and the common source",
+   "columns": [
+    "ID",
+    "The product shall…",
+    "Prio",
+    "Status",
+    "Port"
+   ]
+  },
+  {
+   "id": "5.14",
+   "title": "Review page",
+   "columns": [
+    "ID",
+    "Panel / capability",
+    "Prio",
+    "Status"
+   ]
+  },
+  {
+   "id": "5.15",
+   "title": "Operations and agent support",
+   "columns": [
+    "ID",
+    "The product shall…",
+    "Prio",
+    "Status"
+   ]
+  }
+ ],
+ "features": [
+  {
+   "id": "IN-1",
+   "area": "5.1",
+   "gate": "G0",
+   "statement": "intake a KiCad project read-only, keep the original immutable, and record a hash per file",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done (`review playground`, `exchange scan/capture`)",
+   "port": "—",
+   "evidence": [
+    "src/kicad_fusion/review/playground.py",
+    "src/kicad_fusion/roundtrip/readback.py",
+    "tests/test_review_playground.py",
+    "tests/test_roundtrip_readback.py"
+   ]
+  },
+  {
+   "id": "IN-2",
+   "area": "5.1",
+   "gate": "G0",
+   "statement": "convert a Fusion archive to a KiCad project and prove every sheet's netlist against the source",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done (`convert`)",
+   "port": "some",
+   "evidence": [
+    "src/kicad_fusion/emit/legacy_sch.py",
+    "src/kicad_fusion/ir/fusion.py",
+    "tests/test_fusion.py"
+   ]
+  },
+  {
+   "id": "IN-3",
+   "area": "5.1",
+   "gate": "G0",
+   "statement": "map the Fusion layer stack to KiCad by stable layer ID, keeping display names",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial",
+   "port": "few; the analysis-format normalisation was *rejected* — it loses native data"
+  },
+  {
+   "id": "IN-4",
+   "area": "5.1",
+   "gate": "G0",
+   "statement": "check after import for the known losses: unmapped layers, dropped plated slots, mangled references, rules reset to defaults",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial",
+   "port": "some"
+  },
+  {
+   "id": "IN-5",
+   "area": "5.1",
+   "gate": "G0",
+   "statement": "remap references after re-annotation by package, value and ordered pad-net roles",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "IN-6",
+   "area": "5.1",
+   "gate": "G0",
+   "statement": "audit and repair schematic ↔ board hierarchical identity",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial — audit done; repair NV",
+   "port": "—"
+  },
+  {
+   "id": "IN-7",
+   "area": "5.1",
+   "gate": "G0",
+   "statement": "derive a data-only playground, optionally with copper stripped, for routing trials",
+   "priority": "NICE",
+   "status": "done",
+   "status_text": "Done",
+   "port": "—",
+   "evidence": [
+    "src/kicad_fusion/review/playground.py",
+    "tests/test_review_playground.py"
+   ]
+  },
+  {
+   "id": "IN-8",
+   "area": "5.1",
+   "gate": "G0",
+   "statement": "read EAGLE board/schematic directly",
+   "priority": "NICE",
+   "status": "partial",
+   "status_text": "Partial (via vendored driver)",
+   "port": "—"
+  },
+  {
+   "id": "SC-1",
+   "area": "5.2",
+   "gate": "G1",
+   "statement": "resolve spec parts to stock library symbols and footprints, reporting every rejected candidate, never guessing between ties",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done (`resolve`)",
+   "port": "—",
+   "evidence": [
+    "src/kicad_fusion/libs/resolve.py",
+    "tests/test_resolve.py"
+   ]
+  },
+  {
+   "id": "SC-2",
+   "area": "5.2",
+   "gate": "G2",
+   "statement": "synthesise a one-sheet schematic that KiCad's netlister and ERC accept",
+   "priority": "NICE",
+   "status": "done",
+   "status_text": "Done (acceptance slice)",
+   "port": "—",
+   "evidence": [
+    "src/kicad_fusion/synth/connect.py",
+    "tests/test_vertical_slice.py"
+   ]
+  },
+  {
+   "id": "SC-3",
+   "area": "5.2",
+   "gate": "G2",
+   "statement": "synthesise multi-sheet hierarchy for >100 nets",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "—"
+  },
+  {
+   "id": "SC-4",
+   "area": "5.2",
+   "gate": "G2",
+   "statement": "check the schematic electrical grid, power-symbol labels and title blocks",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "SC-5",
+   "area": "5.2",
+   "gate": "G2",
+   "statement": "apply ERC intent (no-connects, flags) only from a reviewed, hash-bound source — never infer it from a failing ERC",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "SC-6",
+   "area": "5.2",
+   "gate": "G2",
+   "statement": "flag auto-generated net names as findings",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "CO-1",
+   "area": "5.3",
+   "gate": "G1",
+   "statement": "hold a component contract per reference: circuit limits (voltage, power vs. ambient, tolerance, effective capacitance at bias) kept separate from part ratings, plus exact manufacturer part identity",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "CO-2",
+   "area": "5.3",
+   "gate": "G1",
+   "statement": "reconcile BOM ↔ schematic ↔ board ↔ order plan by reference, including DNP and bare-board features, as multisets",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial (PnP rows = placed refs in the gate)",
+   "port": "some"
+  },
+  {
+   "id": "CO-3",
+   "area": "5.3",
+   "gate": "G1",
+   "statement": "consolidate parts only where identities are truly interchangeable; never silently substitute",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "CO-4",
+   "area": "5.3",
+   "gate": "G1",
+   "statement": "map BOM lines to a supplier catalogue by exact maker/MPN/package only; other candidates stay unselected proposals with a status (exact, alias, parameter candidate)",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "CO-5",
+   "area": "5.3",
+   "gate": "G5",
+   "statement": "commercial workbooks — see §5.3a",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial (`procurement/`, draft only)",
+   "port": "many"
+  },
+  {
+   "id": "CM-1",
+   "area": "5.3a",
+   "gate": "G1",
+   "statement": "keep a features register: id, feature, signal path, hardware / firmware / UI status, evidence, gaps, linked tasks, priority",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "CM-2",
+   "area": "5.3a",
+   "gate": "G1",
+   "statement": "assign every purchasable reference to exactly one feature or shared cost block (power rails, processor base) by explicit list — never inferred from a shared MPN — and fail on any reference unassigned or assigned twice",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "CM-3",
+   "area": "5.3a",
+   "gate": "G5",
+   "statement": "roll feature cost up as low/high per quantity tier (quote, otherwise allowance) and reconcile the blocks to the full board total",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "CM-4",
+   "area": "5.3a",
+   "gate": "G1",
+   "statement": "store each supplier offer as dated, sourced price breaks with currency, tax basis, stock and MOQ; never mix currencies",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "CM-5",
+   "area": "5.3a",
+   "gate": "G5",
+   "statement": "treat a missing or zero price as unknown, count unknowns, and label any total that contains one INCOMPLETE",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "CM-6",
+   "area": "5.3a",
+   "gate": "G5",
+   "statement": "compute order quantity per batch as required plus explicit spares, rounded up to the pack multiple / MOQ, and flag stock shortfalls",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "CM-7",
+   "area": "5.3a",
+   "gate": "G1",
+   "statement": "exclude DNP parts and bare-board features (test pads, fiducials, holes) from purchasing and assembly, and list them separately",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "CM-8",
+   "area": "5.3a",
+   "gate": "G5",
+   "statement": "write supplier BOM and CPL by filling the supplier's own Excel template — literal text cells, CAD MPN as comment, footprint copied not guessed, supplier code only from an exact match, assembly side confirmed, coordinates not mirrored, rounding recorded, read back after writing; the supplier download offers the Excel files",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial",
+   "port": "some"
+  },
+  {
+   "id": "CM-9",
+   "area": "5.3a",
+   "gate": "G5",
+   "statement": "check that supplier BOM, CPL and purchase plan carry exactly the same fitted references (case-insensitively unique)",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "CM-10",
+   "area": "5.3a",
+   "gate": "G5",
+   "statement": "show on every workbook's first sheet: hardware revision (or PENDING), source and export hashes, quantity basis, and quoted unit price or \"awaiting quote\"",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "CM-11",
+   "area": "5.3a",
+   "gate": "G5",
+   "statement": "update existing workbooks in place: user-edited sheets, inputs, formulas, charts and cached results stay byte-identical; backup first; refuse while the file is open; fail on a change to a cell it does not manage",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "CM-12",
+   "area": "5.3a",
+   "gate": "G1",
+   "statement": "bind every cost or catalogue artifact to the CAD hashes it was computed from and refuse a stale binding",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "CM-13",
+   "area": "5.3a",
+   "gate": "G5",
+   "statement": "produce a purchasing workbook: batch selector, per-group purchase lists with cost basis (manual quote, snapshot quote, reused, allowance, unpriced), order status as a checklist that never changes totals, price sources, not-purchased list, source files",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "CM-14",
+   "area": "5.3a",
+   "gate": "G5",
+   "statement": "production-cost and pricing model (PCB, assembly, test, yield, overhead, margin) that computes nothing until every input is filled",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "CM-15",
+   "area": "5.3a",
+   "gate": "G5",
+   "statement": "quote register (supplier, number, validity, scope, setup, freight, lead time, document hash, disposition) linked to the release package",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "CM-16",
+   "area": "5.3a",
+   "gate": "G5",
+   "statement": "consolidated-parts view grouped by exact identity, traceable to the purchase rows",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "CM-17",
+   "area": "5.3a",
+   "gate": "G5",
+   "statement": "competitor price comparison and what-if price scenarios with editable exchange rates",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "PL-1",
+   "area": "5.4",
+   "gate": "G2",
+   "statement": "keep decoupling and support parts local to the pins they serve, under a declared package policy",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "PL-2",
+   "area": "5.4",
+   "gate": "G2",
+   "statement": "place repeated circuits by matching roles, not references, and pair the placement with a scoped routing trial",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing (doctrine exists)",
+   "port": "few"
+  },
+  {
+   "id": "PL-3",
+   "area": "5.4",
+   "gate": "G2",
+   "statement": "move a functional cell — part, its support parts, its vias and fanout copper — as one unit",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "PL-4",
+   "area": "5.4",
+   "gate": "G2",
+   "statement": "report crowding and body/land clearance as advisory findings",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "PL-5",
+   "area": "5.4",
+   "gate": "G2",
+   "statement": "search placement with a constraint solver",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "PL-6",
+   "area": "5.4",
+   "gate": "G2",
+   "statement": "place footprints for synthesised boards beyond one row",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "—"
+  },
+  {
+   "id": "RO-1",
+   "area": "5.5",
+   "gate": "G2",
+   "statement": "run an external autorouter under a gate that accepts a pass only if KiCad DRC and connectivity both improve and no terminal group is split",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done (`autoroute`, two-layer)",
+   "port": "—",
+   "evidence": [
+    "src/kicad_fusion/autoroute/campaign.py",
+    "tests/test_autoroute.py"
+   ]
+  },
+  {
+   "id": "RO-2",
+   "area": "5.5",
+   "gate": "G2",
+   "statement": "close the last open links with KiCad's own push-and-shove router",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done, WSL-only (`pns-links`)",
+   "port": "—",
+   "evidence": [
+    "src/kicad_fusion/autoroute/pns.py",
+    "native/pns/pns_route_probe.cpp",
+    "tests/test_open_link_rows.py"
+   ]
+  },
+  {
+   "id": "RO-3",
+   "area": "5.5",
+   "gate": "G2",
+   "statement": "state the WSL requirement as a checked precondition (a missing WSL is exit 2); a native Windows build is decided only on measured per-phase timing (§8)",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial",
+   "port": "—"
+  },
+  {
+   "id": "RO-4",
+   "area": "5.5",
+   "gate": "G2",
+   "statement": "shorten detours and remove redundant loops, measured before and after",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done (`pns-shorten`, `remove-loops`)",
+   "port": "few",
+   "evidence": [
+    "src/kicad_fusion/autoroute/loops.py",
+    "src/kicad_fusion/autoroute/pns.py",
+    "tests/test_route_quality.py"
+   ]
+  },
+  {
+   "id": "RO-5",
+   "area": "5.5",
+   "gate": "G2",
+   "statement": "diagnose a caged or stranded terminal: name the copper that encloses it and whether moving it opens a corridor",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "many"
+  },
+  {
+   "id": "RO-6",
+   "area": "5.5",
+   "gate": "G2",
+   "statement": "plan and route escape for BGA / fine-pitch packages (slot assignment, via-in-pad policy) and verify every ball's escape is retained across returns",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing (doctrine exists)",
+   "port": "many"
+  },
+  {
+   "id": "RO-7",
+   "area": "5.5",
+   "gate": "G2",
+   "statement": "route 4- and 6-layer boards to completion autonomously, with plane/pour layers and stackup-aware via choice",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing beyond two layers",
+   "port": "some"
+  },
+  {
+   "id": "RO-8",
+   "area": "5.5",
+   "gate": "G2",
+   "statement": "record and replay a routing patch as a hash-bound delta",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "RO-9",
+   "area": "5.5",
+   "gate": "G2",
+   "statement": "report route quality (length, bends, vias, detours, combs, loose ends) as an acceptance criterion separate from DRC, with board-specific budgets",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial (`verify/route_quality.py`)",
+   "port": "some"
+  },
+  {
+   "id": "RO-10",
+   "area": "5.5",
+   "gate": "G2",
+   "statement": "integrate route-quality acceptance into the routing campaign automatically, never adopting a shortened candidate without refill and retention checks",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "RO-11",
+   "area": "5.5",
+   "gate": "G2",
+   "statement": "KiCad's native path optimiser as a candidate generator (merge segments, keep topology; never longer)",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing here; qualified on six controls in a sibling",
+   "port": "few"
+  },
+  {
+   "id": "RO-12",
+   "area": "5.5",
+   "gate": "G2",
+   "statement": "shove-aware drag of tracks and vias, and multi-track drag, under movable-net and lock limits",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing; two upstream drag regressions recorded",
+   "port": "few"
+  },
+  {
+   "id": "RO-13",
+   "area": "5.5",
+   "gate": "G2",
+   "statement": "track/via cleanup that rejects lost branches or anchors",
+   "priority": "NICE",
+   "status": "partial",
+   "status_text": "Partial (`remove-loops`)",
+   "port": "few"
+  },
+  {
+   "id": "RO-14",
+   "area": "5.5",
+   "gate": "G2",
+   "statement": "teardrops on configured connection types, followed by refill and checks",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "—"
+  },
+  {
+   "id": "PO-1",
+   "area": "5.6",
+   "gate": "G2",
+   "statement": "refill with KiCad after every copper change, and refuse a stale fill as evidence",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done (gate clause, two-truths)",
+   "port": "—",
+   "evidence": [
+    "src/kicad_fusion/verify/fills.py",
+    "tests/test_verify_fills.py"
+   ]
+  },
+  {
+   "id": "PO-2",
+   "area": "5.6",
+   "gate": "G2",
+   "statement": "stitch stranded pour islands with contact vias",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done (`stitch-islands`; measured on a playground board, no unit test)",
+   "port": "many",
+   "evidence": [
+    "src/kicad_fusion/autoroute/contact_via.py",
+    "docs/findings.md"
+   ]
+  },
+  {
+   "id": "PO-3",
+   "area": "5.6",
+   "gate": "G2",
+   "statement": "reserve ground return paths before routing signals",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "PO-4",
+   "area": "5.6",
+   "gate": "G2",
+   "statement": "generate supply plane regions and multi-via roots",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "PO-5",
+   "area": "5.6",
+   "gate": "G2",
+   "statement": "display saved fills only, never synthesise one",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done (review)",
+   "port": "—",
+   "evidence": [
+    "src/kicad_fusion/review/boarddata.py",
+    "tests/test_review_boarddata.py"
+   ]
+  },
+  {
+   "id": "VE-1",
+   "area": "5.7",
+   "gate": "G2",
+   "statement": "compare netlists as multisets of terminals (the oracle)",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done",
+   "port": "—",
+   "evidence": [
+    "src/kicad_fusion/verify/parity.py",
+    "tests/test_parity.py"
+   ]
+  },
+  {
+   "id": "VE-2",
+   "area": "5.7",
+   "gate": "G2",
+   "statement": "run ERC and DRC as hash-bound KiCad verdicts; a violation exit is never a pass",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done",
+   "port": "—",
+   "evidence": [
+    "src/kicad_fusion/verify/erc.py",
+    "src/kicad_fusion/fab/gate.py",
+    "tests/test_erc.py",
+    "tests/test_fab.py"
+   ]
+  },
+  {
+   "id": "VE-3",
+   "area": "5.7",
+   "gate": "G2",
+   "statement": "detect lost terminal relationships even when the open count improves",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done",
+   "port": "—",
+   "evidence": [
+    "src/kicad_fusion/verify/net_groups.py",
+    "tests/test_verify_net_groups.py"
+   ]
+  },
+  {
+   "id": "VE-4",
+   "area": "5.7",
+   "gate": "G2",
+   "statement": "audit pad anchors and loose track ends (copper overlap instead of exact termination)",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial",
+   "port": "some"
+  },
+  {
+   "id": "VE-5",
+   "area": "5.7",
+   "gate": "G2",
+   "statement": "check what DRC does not: same-net via/SMD spacing, pad-centre termination, body interference",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial",
+   "port": "some"
+  },
+  {
+   "id": "VE-6",
+   "area": "5.7",
+   "gate": "G2",
+   "statement": "read back per-via mask state",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "VE-7",
+   "area": "5.7",
+   "gate": "platform",
+   "statement": "keep a registry of failure modes, each with a runnable detector",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done (34 entries)",
+   "port": "—",
+   "evidence": [
+    "checks/registry.yaml",
+    "tests/test_fab.py"
+   ]
+  },
+  {
+   "id": "SI-1",
+   "area": "5.8",
+   "gate": "G2",
+   "statement": "report differential-pair length, skew and reference-plane coverage (USB, Ethernet, encoder pairs) as findings",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "many"
+  },
+  {
+   "id": "SI-2",
+   "area": "5.8",
+   "gate": "G2",
+   "statement": "estimate impedance from a declared stackup, labelled as an estimate until a fabricator confirms it",
+   "priority": "MUST",
+   "priority_text": "MUST (as `not_verified` clause)",
+   "status": "not_verified",
+   "status_text": "NV clause exists",
+   "port": "—"
+  },
+  {
+   "id": "SI-3",
+   "area": "5.8",
+   "gate": "G2",
+   "statement": "estimate ampacity and thermal rise per net from declared currents",
+   "priority": "MUST",
+   "priority_text": "MUST (as `not_verified` clause)",
+   "status": "not_verified",
+   "status_text": "NV clause exists",
+   "port": "—"
+  },
+  {
+   "id": "SI-4",
+   "area": "5.8",
+   "gate": "G2",
+   "statement": "tune length or meander only against an explicit target",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "—"
+  },
+  {
+   "id": "AS-1",
+   "area": "5.9",
+   "gate": "G2",
+   "statement": "derive orientation marks (index dot, cathode bar, `+`) from the actual symbol-to-pad mapping; a missing or clipped mark blocks release",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "AS-2",
+   "area": "5.9",
+   "gate": "G2",
+   "statement": "check three non-collinear fiducials per assembled face, with a negative-control test for the detector",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "AS-3",
+   "area": "5.9",
+   "gate": "G2",
+   "statement": "check mounting holes: real non-plated hole, all-layer copper/via keepout",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "AS-4",
+   "area": "5.9",
+   "gate": "G2",
+   "statement": "check silkscreen collisions and text legibility",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "AS-5",
+   "area": "5.9",
+   "gate": "G2",
+   "statement": "make print artwork operator-clean: remove routine name/value text on every print layer and in footprint caches, keep operator labels, pinouts, orientation marks, logo and identity mark; silkscreen survives import and library updates",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "ME-1",
+   "area": "5.10",
+   "gate": "G5",
+   "statement": "export an assembled STEP and read it back independently",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done within stated limits (`step`)",
+   "port": "—",
+   "evidence": [
+    "src/kicad_fusion/fab/step.py",
+    "tests/test_step_verification.py"
+   ]
+  },
+  {
+   "id": "ME-2",
+   "area": "5.10",
+   "gate": "G2",
+   "statement": "inventory model assignment per footprint; missing or rotated models are findings",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial",
+   "port": "some"
+  },
+  {
+   "id": "ME-3",
+   "area": "5.10",
+   "gate": "G2",
+   "statement": "derive fab-layer body outlines from STEP models",
+   "priority": "NICE",
+   "status": "done",
+   "status_text": "Done, plan-only unless `--apply`",
+   "port": "—",
+   "evidence": [
+    "src/kicad_fusion/emit/fab_outlines.py",
+    "tests/test_emit_fab_outlines.py"
+   ]
+  },
+  {
+   "id": "ME-4",
+   "area": "5.10",
+   "gate": "G1",
+   "statement": "qualify a model against the exact ordered part's manufacturer drawing (dimensions, terminals, pin 1/polarity, seating plane) before synchronising it; neither CAD side wins by default; presence is not qualification",
+   "priority": "MUST",
+   "priority_text": "MUST as a gate input (may stay `not_verified` with a waiver)",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "ME-5",
+   "area": "5.10",
+   "gate": "G2",
+   "statement": "check enclosure / mechanical fit",
+   "priority": "NICE",
+   "priority_text": "NICE (stays `not_verified`)",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "—"
+  },
+  {
+   "id": "FA-1",
+   "area": "5.11",
+   "gate": "G4",
+   "statement": "export Gerber, drill (PTH/NPTH), position, IPC-D-356, STEP from one saved version, each hashed",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done (`gate fab`)",
+   "port": "—",
+   "evidence": [
+    "src/kicad_fusion/fab/export.py",
+    "tests/test_fab.py"
+   ]
+  },
+  {
+   "id": "FA-2",
+   "area": "5.11",
+   "gate": "G4",
+   "statement": "gate fabrication-readiness with named clauses, waivers human-only, rule-set diff against the previous run",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done",
+   "port": "—",
+   "evidence": [
+    "src/kicad_fusion/fab/gate.py",
+    "tests/test_fab.py"
+   ]
+  },
+  {
+   "id": "FA-3",
+   "area": "5.11",
+   "gate": "G5",
+   "statement": "emit supplier BOM and CPL — see CM-8, CM-9",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial (`procurement/`)",
+   "port": "some"
+  },
+  {
+   "id": "FA-4",
+   "area": "5.11",
+   "gate": "G4",
+   "statement": "stamp the identity mark and decode it from the actual Gerber as viewed from its side, on every build",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "FA-7",
+   "area": "5.11",
+   "gate": "G4",
+   "statement": "reconcile the actual exported set (copper, mask, paste, legend, profile, drills, slots, plating, BOM, placement incl. THT) against CAD by reference, side, quantity and footprint",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial",
+   "port": "some"
+  },
+  {
+   "id": "FA-8",
+   "area": "5.11",
+   "gate": "G5",
+   "statement": "export a schematic PDF from the same saved version",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "FA-5",
+   "area": "5.11",
+   "gate": "G4",
+   "statement": "export ODB++ / IPC-2581",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing (KiCad supports it)",
+   "port": "—"
+  },
+  {
+   "id": "FA-6",
+   "area": "5.11",
+   "gate": "G4",
+   "statement": "panelise",
+   "priority": "NICE",
+   "priority_text": "NICE (out of scope for v1)",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "—"
+  },
+  {
+   "id": "RE-1",
+   "area": "5.12",
+   "gate": "G0",
+   "statement": "allocate one revision identity that drives every filename, label and mark",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "RE-2",
+   "area": "5.12",
+   "gate": "G0",
+   "statement": "build a release as an immutable prepared version plus a separate current pointer; every correction is a new revision",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing (doctrine exists)",
+   "port": "some"
+  },
+  {
+   "id": "RE-3",
+   "area": "5.12",
+   "gate": "platform",
+   "statement": "track the seven release gates G0–G6, with the reopen rules (a part change reopens G1–G5, a copper change G2–G5)",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing (doctrine exists)",
+   "port": "some"
+  },
+  {
+   "id": "RE-4",
+   "area": "5.12",
+   "gate": "G5",
+   "statement": "ship a portable KiCad project archive, schematic PDF and notes, and prove the archive opens",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "RE-5",
+   "area": "5.12",
+   "gate": "G6",
+   "statement": "keep quotation-ready and approved-to-build as distinct states; approval is a user act on exact bytes",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial (procurement drafts only)",
+   "port": "—"
+  },
+  {
+   "id": "RE-6",
+   "area": "5.12",
+   "gate": "G5",
+   "statement": "bind a firmware image to a release without claiming qualification",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "RT-1",
+   "area": "5.13",
+   "gate": "G0",
+   "statement": "read saved KiCad edits back as an immutable, loss-aware intake",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done (`exchange capture`)",
+   "port": "—",
+   "evidence": [
+    "src/kicad_fusion/roundtrip/intake.py",
+    "src/kicad_fusion/roundtrip/readback.py",
+    "tests/test_roundtrip_readback.py"
+   ]
+  },
+  {
+   "id": "RT-2",
+   "area": "5.13",
+   "gate": "G0",
+   "statement": "maintain one revisioned common source; prepare, compare before apply, publish atomically",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial — real producer recipe missing, synthetic validators only",
+   "port": "some"
+  },
+  {
+   "id": "RT-3",
+   "area": "5.13",
+   "gate": "G0",
+   "statement": "write a Fusion archive back, replacing only the design documents, and prove it by a fresh forward import (tracks, vias incl. tenting, full pad multiset)",
+   "priority": "MUST",
+   "priority_text": "MUST — one common source is a confirmed owner requirement",
+   "status": "partial",
+   "status_text": "Partial — `roundtrip/routing_bundle.py` forward-checked; native Fusion acceptance not verified",
+   "port": "some"
+  },
+  {
+   "id": "RT-4",
+   "area": "5.13",
+   "gate": "G0",
+   "statement": "hand a routing-only bundle to Fusion",
+   "priority": "NICE",
+   "status": "done",
+   "status_text": "Done for its narrow scope",
+   "port": "—",
+   "evidence": [
+    "src/kicad_fusion/roundtrip/routing_bundle.py",
+    "tests/test_routing_bundle.py"
+   ]
+  },
+  {
+   "id": "RT-5",
+   "area": "5.13",
+   "gate": "G0",
+   "statement": "fully native two-way Fusion editing with automatic three-way rebase",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "—"
+  },
+  {
+   "id": "RT-6",
+   "area": "5.13",
+   "gate": "G0",
+   "statement": "map the verified edit classes automatically: placement and compatible rotation, straight/arc tracks, through vias with verified padstacks, symmetric tenting, value changes into both schematic and board, same-component unit links",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial",
+   "port": "many"
+  },
+  {
+   "id": "RT-7",
+   "area": "5.13",
+   "gate": "G0",
+   "statement": "treat everything else (new/deleted parts, net rewiring or renaming, schematic wiring, library or model edits, pours, outline, rules) as an explicit reconciliation item that blocks the transaction — never publish a supported subset",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial (`exchange prepare` blocks)",
+   "port": "some"
+  },
+  {
+   "id": "RT-8",
+   "area": "5.13",
+   "gate": "G0",
+   "statement": "extend the automatic mappings to the reconciliation classes above, one class at a time, each with rejection tests",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "RT-9",
+   "area": "5.13",
+   "gate": "G0",
+   "statement": "compensate a uniform board translation as a frame change and still compare every object, so a real edit cannot hide inside a board move",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "RT-10",
+   "area": "5.13",
+   "gate": "G0",
+   "statement": "record a conflict when the native source advanced since the workspace was made; never force an old board over a new one",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial",
+   "port": "some"
+  },
+  {
+   "id": "RT-11",
+   "area": "5.13",
+   "gate": "G0",
+   "statement": "preserve the designer's KiCad DRC exclusions and their comments across regeneration; lost records fail the export; exclusions never become approvals",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "RT-12",
+   "area": "5.13",
+   "gate": "G2",
+   "statement": "verify that update-PCB-from-schematic (F8) followed by save is stable: no update actions, byte-identical board",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial (`review/f8_project.py`, multi-unit refused)",
+   "port": "some"
+  },
+  {
+   "id": "RT-13",
+   "area": "5.13",
+   "gate": "G0",
+   "statement": "keep native mechanical caches and mark them *sync required* rather than claiming them rebuilt",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "few"
+  },
+  {
+   "id": "RT-14",
+   "area": "5.13",
+   "gate": "G0",
+   "statement": "number snapshots (Snn) separately from releases (Rnnn); a coordinate-only or non-physical return keeps the physical snapshot and creates a new projection only",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing",
+   "port": "some"
+  },
+  {
+   "id": "RV-1",
+   "area": "5.14",
+   "gate": "G3",
+   "statement": "Hash-bound review: build, verify, serve on loopback; refuses bytes that moved",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done",
+   "evidence": [
+    "src/kicad_fusion/review/build.py",
+    "src/kicad_fusion/review/server.py",
+    "tests/test_review_build.py",
+    "tests/test_review_server.py"
+   ]
+  },
+  {
+   "id": "RV-2",
+   "area": "5.14",
+   "gate": "G3",
+   "statement": "Global: 2D / 3D / native view switch, theme, sticky native-project button, section navigation",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done",
+   "evidence": [
+    "src/kicad_fusion/review/assets/review_header.js",
+    "tests/browser/test_complete_review.mjs"
+   ]
+  },
+  {
+   "id": "RV-3",
+   "area": "5.14",
+   "gate": "G3",
+   "statement": "2D board: top/bottom, zoom, fit, minimap, X-ray, layer and pour search/filter/style/opacity, multi-select, copy hover details",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done (per browser audit)",
+   "evidence": [
+    "src/kicad_fusion/review/assets/board_viewer.js",
+    "src/kicad_fusion/review/assets/display_controls.js",
+    "tests/browser/test_review_board_browser.mjs"
+   ]
+  },
+  {
+   "id": "RV-4",
+   "area": "5.14",
+   "gate": "G3",
+   "statement": "3D: layer and component lists, X-ray, model rotation with pivot/scope, apply & save, reset, reload, export adjustments",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done",
+   "evidence": [
+    "src/kicad_fusion/review/assets/viewer3d",
+    "tests/browser/test_select_rotate.mjs"
+   ]
+  },
+  {
+   "id": "RV-5",
+   "area": "5.14",
+   "gate": "G3",
+   "statement": "Findings sidebar: search, filters (category/side/state/owner), zoom to finding, copy, assign to AI / me, ignore with message, restore, AI instructions, task-queue download",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done",
+   "evidence": [
+    "src/kicad_fusion/review/assets/findings_display.js",
+    "tests/test_review_task_wire.py"
+   ]
+  },
+  {
+   "id": "RV-6",
+   "area": "5.14",
+   "gate": "G3",
+   "statement": "Findings generators beyond today's set (silkscreen, crowding, orientation, implicit junctions, missed pads, …)",
+   "priority": "MUST",
+   "priority_text": "MUST for the ones backed by MUST checks above, NICE otherwise",
+   "status": "partial",
+   "status_text": "Partial"
+  },
+  {
+   "id": "RV-7",
+   "area": "5.14",
+   "gate": "G3",
+   "statement": "Component review: filters, decision groups, same task actions as findings",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done",
+   "evidence": [
+    "src/kicad_fusion/review/assets/component_review.js",
+    "tests/browser/test_component_actions.mjs"
+   ]
+  },
+  {
+   "id": "RV-8",
+   "area": "5.14",
+   "gate": "G3",
+   "statement": "Native panel: workspace selector, open project, read saved changes",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done",
+   "evidence": [
+    "src/kicad_fusion/review/assets/kicad_readback_ui.js",
+    "src/kicad_fusion/review/readback_service.py",
+    "tests/test_review_readback_service.py"
+   ]
+  },
+  {
+   "id": "RV-9",
+   "area": "5.14",
+   "gate": "G3",
+   "statement": "Native panel: prepare and validate, apply to common source",
+   "priority": "MUST",
+   "status": "missing",
+   "status_text": "Missing (visibly disabled, depends on RT-2)"
+  },
+  {
+   "id": "RV-10",
+   "area": "5.14",
+   "gate": "G3",
+   "statement": "Release checklist: reviewer, notes, protocol download, server persistence with conflict merge, activity history",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done",
+   "evidence": [
+    "src/kicad_fusion/review/assets/review_checklist_sync.js",
+    "src/kicad_fusion/review/checklist.py",
+    "tests/browser/test_checklist_sync.mjs"
+   ]
+  },
+  {
+   "id": "RV-11",
+   "area": "5.14",
+   "gate": "G3",
+   "statement": "Publication receipts with before-state and a preservation proof (owners, ignore messages, AI instructions, checklist, model rotations); a mismatch aborts publication; a changed finding reopens with its old message",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial (successor transfer exists; receipts and proof missing)"
+  },
+  {
+   "id": "RV-12",
+   "area": "5.14",
+   "gate": "G3",
+   "statement": "Work outcomes and per-finding time reports",
+   "priority": "NICE",
+   "status": "done",
+   "status_text": "Done",
+   "evidence": [
+    "src/kicad_fusion/review/work_update.py",
+    "tests/test_review_work_update.py"
+   ]
+  },
+  {
+   "id": "RV-13",
+   "area": "5.14",
+   "gate": "G3",
+   "statement": "Downloads: full set — the reference page offered 50, ours offers 11 (missing: schematic PDF, workbooks, sourcing/orientation/consolidation queues, test plan, drawings, 3D proof, pose exporter)",
+   "priority": "MUST",
+   "priority_text": "MUST for the release package (RE-4, FA-*), NICE for the rest",
+   "status": "partial",
+   "status_text": "Partial"
+  },
+  {
+   "id": "RV-14",
+   "area": "5.14",
+   "gate": "G3",
+   "statement": "Persistent background workers that resume after restart",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing (threads; interruption reported, not resumed)"
+  },
+  {
+   "id": "RV-15",
+   "area": "5.14",
+   "gate": "G3",
+   "statement": "Reliable serve/refresh: no duplicate server starts, readiness check that cannot fail after a successful publish, an open tab survives a server update",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial (known sibling defect)"
+  },
+  {
+   "id": "RV-16",
+   "area": "5.14",
+   "gate": "G3",
+   "statement": "Browser-triggered agent jobs with isolated outputs, progress, time limit and validation before the pointer advances",
+   "priority": "NICE",
+   "status": "missing",
+   "status_text": "Missing"
+  },
+  {
+   "id": "OP-1",
+   "area": "5.15",
+   "gate": "platform",
+   "statement": "own its toolchain: fetch and verify external binaries by URL and sha256",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done (`toolchain`)",
+   "evidence": [
+    "src/kicad_fusion/toolchain.py",
+    "toolchain.json",
+    "tests/test_toolchain.py"
+   ]
+  },
+  {
+   "id": "OP-2",
+   "area": "5.15",
+   "gate": "platform",
+   "statement": "audit external projects as data-only and archive retired scripts hash-checked",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done (`project_data`)",
+   "evidence": [
+    "src/kicad_fusion/project_data.py",
+    "tests/test_project_data.py"
+   ]
+  },
+  {
+   "id": "OP-3",
+   "area": "5.15",
+   "gate": "platform",
+   "statement": "carry board-independent doctrine in `skills/`, enforced generic",
+   "priority": "MUST",
+   "status": "done",
+   "status_text": "Done",
+   "evidence": [
+    "skills/README.md",
+    "tests/test_doctrine_generic.py"
+   ]
+  },
+  {
+   "id": "OP-4",
+   "area": "5.15",
+   "gate": "platform",
+   "statement": "emit engineering telemetry (spans, measurements) to the event log",
+   "priority": "NICE",
+   "status": "done",
+   "status_text": "Done",
+   "evidence": [
+    "src/kicad_fusion/telemetry.py",
+    "tests/test_telemetry.py"
+   ]
+  },
+  {
+   "id": "OP-5",
+   "area": "5.15",
+   "gate": "platform",
+   "statement": "expose every capability as a `kfr` subcommand with the exit-code contract (today `procurement/`, `project_data` and the common-source workflow are `python -m` only)",
+   "priority": "MUST",
+   "status": "partial",
+   "status_text": "Partial"
+  },
+  {
+   "id": "OP-6",
+   "area": "5.15",
+   "gate": "platform",
+   "statement": "index tools by docstring with inferred status",
+   "priority": "NICE",
+   "status": "done",
+   "status_text": "Done (`tools/inventory.py`)",
+   "evidence": [
+    "tools/inventory.py",
+    "tests/test_inventory.py"
+   ]
+  }
+ ]
+}
