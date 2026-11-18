@@ -75,6 +75,7 @@ class ReviewFiles:
         self.files = {}
         self.downloads = set()
         self.reviews = {}
+        self.primary_review = None
         self.aliases = {}
         self.parent_review = None
         pending = [self.page]
@@ -141,6 +142,8 @@ class ReviewFiles:
                     continue
                 if report.get('review_id'):
                     self.reviews[report['review_id']] = report
+                    if path == self.page and assign.group(1) == 'FINDING_REVIEW':
+                        self.primary_review = report
             parser = Links()
             parser.feed(text)
             for href, download in parser.links:
@@ -246,11 +249,11 @@ def make_server(files, port=8770, task_store=None):
     initial = provider.snapshot() if hasattr(provider, 'snapshot') else provider
     for report in initial.reviews.values():
         store.register(report)
-        # the successor chain is the FINDINGS chain: only the page's primary
-        # (first parsed) review may join it, never a secondary surface. The
+        # The successor chain is the entry page's FINDING_REVIEW chain,
+        # never a component or linked schematic surface. The
         # component review registering as head was the measured failure that
         # 409'd every assignment until the edge was repaired by hand.
-        primary = next(iter(initial.reviews.values()))
+        primary = initial.primary_review
         if initial.parent_review and report is primary:
             store.register_successor_from(initial.parent_review, report)
     registered = set(initial.reviews)
@@ -282,12 +285,9 @@ def make_server(files, port=8770, task_store=None):
         def current(self):
             current = provider.snapshot() if hasattr(provider, 'snapshot') else provider
             with registration_lock:
-                # the FIRST parsed review is the page's primary (the merged
-                # findings display); a secondary surface (the component
-                # review) registers as its own identity but is NOT published
-                # onto the findings chain -- it starts and lives its own
-                # history
-                primary = next(iter(current.reviews)) if current.reviews else None
+                # Only the entry page's FINDING_REVIEW joins this chain;
+                # component and linked schematic queues keep their identities.
+                primary = (current.primary_review or {}).get('review_id')
                 for key, report in current.reviews.items():
                     if key not in registered:
                         store.register(report)

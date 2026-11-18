@@ -11,6 +11,8 @@ engine's own report is the answer.
 """
 
 from pathlib import Path
+import hashlib
+import json
 
 
 def kicad_runner(inputs, check):
@@ -25,17 +27,29 @@ def kicad_runner(inputs, check):
     if mode == 'fresh_drc':
         import tempfile
         board = Path(inputs['board']['path'])
+        board_sha = inputs['board']['sha256']
+        if hashlib.sha256(board.read_bytes()).hexdigest() != board_sha:
+            raise ValueError('DRC board input changed')
         with tempfile.TemporaryDirectory() as tmp:
             report = Path(tmp) / 'drc.json'
-            _code, _out, err = gate.run_drc(board, report, refill_zones=True)
-            if not report.is_file():
+            code, _out, err = gate.run_drc(board, report, refill_zones=True,
+                                          kicad_config_home=Path(tmp)/'profile')
+            if code not in (0, 5) or not report.is_file():
                 raise ValueError('DRC report could not be written: ' + err.strip())
             counts = gate.parse_drc_report(report)
-        if counts['count'] or counts['unconnected_count']:
-            return {'status': 'failed',
-                    'finding': f"{counts['unconnected_count']} unconnected, "
-                               f"{counts['count']} violation objects"}
-        return {'status': 'passed', 'finding': ''}
+            document = json.loads(report.read_bytes())
+        if hashlib.sha256(board.read_bytes()).hexdigest() != board_sha:
+            raise ValueError('DRC board input changed during the check')
+        violations = len(document.get('violations') or [])
+        parity = len(document.get('schematic_parity') or [])
+        # Execution time is not design evidence. Omitting it makes the saved
+        # report stable for identical inputs; every actual engine row remains.
+        document.pop('date', None)
+        return {'status': 'failed' if violations or counts['unconnected_count'] or parity else 'passed',
+                'finding': f"{counts['unconnected_count']} unconnected, {violations} DRC violations "
+                           f"({counts['count']} reported items), {parity} schematic parity findings"
+                           + ('; report may be truncated' if not counts['counts_reliable'] else ''),
+                '_native_drc': {'board_sha256': board_sha, 'report': document}}
     if mode == 'fresh_gate':
         spec_rec = inputs.get('spec')
         if spec_rec is None:

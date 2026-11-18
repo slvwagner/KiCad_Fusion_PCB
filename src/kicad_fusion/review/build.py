@@ -258,16 +258,16 @@ def ctx_findings(prep):
 
 
 def page_merged_review(root, prep):
-    """The page's PRIMARY merged review (first parsed = the merged display
-    blob; a secondary surface — the component review — parses too and is
-    its own identity, never the publish target).  Fallback: a page that
+    """The entry page's FINDING_REVIEW; secondary surfaces keep their identities.
+    Fallback: a page that
     embeds no review at all returns None (the role report then publishes)."""
     from .server import ReviewFiles
     page = Path(prep) / 'review.html'
     if not page.exists():
         return None
-    reviews = ReviewFiles(root, page).reviews
-    return next(iter(reviews.values()), None)
+    # Component and linked schematic queues are independent surfaces. When
+    # the board report is absent they must not become its predecessor.
+    return ReviewFiles(root, page).primary_review
 
 
 def publish_review(root, pointer_path, result, previous, store_path=None):

@@ -2617,3 +2617,137 @@ target, because it only starts at pads.
 
 Re-check: `links.close(<board with the open>, <work>, <out>, <profile>)`, then
 render `<out>` with `review.snapshot`; tests in `tests/test_link_side_copper.py`.
+
+## Review pads: absolute angles and body occlusion are separate failures
+
+KiCad board files store pad centres in the footprint frame but pad angles in
+the board frame. The review renderer incorrectly added footprint rotation to
+both. Measured with KiCad 10.0.6: a footprint at -90 degrees containing a
+1.3 × 0.3 mm pad at 180 degrees has a native pad bounding box of 1.3 × 0.3 mm.
+Adding the footprint angle made the viewer draw it at 90 degrees, producing
+0.3 × 1.3 mm bounds and visually overlapping a row with 1 mm pitch. The old
+renderer test encoded the same faulty assumption. Its expectation is corrected
+against a separate native-engine oracle, including oblique rotations, both
+mounting faces and an omitted pad angle.
+
+Two body-layer errors hid the same row: assembly graphics and click targets
+were emitted on both faces, and an opaque opposite-face body covered its own
+pads before the face's X-ray opacity was applied. Body, silk, reference and
+selection geometry now belong to the component's mounted face. Copper and
+holes still follow their own declared layers. X-ray makes body groups
+translucent on both faces; disabling X-ray retains opaque body display.
+
+Re-check from this checkout:
+
+```powershell
+$env:PYTHONPATH='src'
+python -m unittest tests.test_review_pad_visibility tests.test_review_boarddata
+# With KFR_KICAD_ROOT set to the pinned engine, the first suite also compares
+# rendered centres, angles and bounding boxes with pcbnew.LoadBoard results.
+node tests/browser/probe_pad_visibility.mjs <loopback-review-url> <evidence-directory> <reference> [more-references]
+```
+
+The browser probe captures actual screenshot pixels with copper pads enabled
+and disabled while bodies and X-ray remain enabled. It requires a visible
+difference at every sampled pad centre on both viewing faces and checks exact
+component membership per face. The measured correction showed all 14 pads of
+each affected connector in both X-ray views (minimum channel differences
+27/255 from above and 90/255 from below). Reports bind the served page and board
+hashes. The CAD inputs, rules and existing electrical findings are unchanged.
+
+## Duplicate board toolbars blocked X-ray mouse input
+
+The combined template supplied `#board-face-controls`, but `findings_labels.js`
+created a second container with the same id for Top/Bottom. The display-control
+module moved X-ray, opacity, fit and zoom into the first. Both panels occupied
+the same position; the later panel's translucent background dimmed and blocked
+the controls below it. Programmatic `.click()` and direct checked/value changes
+bypassed the obstruction, so earlier browser probes missed the failure.
+
+The label module now reuses the template's container, creating it only when
+absent. `tests/browser/check_board_controls.mjs` uses CDP mouse presses/releases
+at actual screen coordinates and checks X-ray, opacity, both faces, fit, zoom
+and sidebar visibility. It also requires exactly one toolbar after JavaScript
+initialization. The new probe reproduced the original failure: a mouse click
+left the X-ray checkbox checked. It runs as part of both the board fixture
+browser test and `probe_pad_visibility.mjs`; use the command above to re-check
+the served review. A static HTML id scan alone cannot catch ids duplicated by
+JavaScript after loading.
+
+## A zero-row review queue was hiding failed native DRC
+
+A schematic playground's review role contained an empty findings list while
+its `fresh_drc` check failed. The runner discarded the detailed report after
+counting it, and the page treated an empty merged list as an absent report.
+The sidebar consequently displayed zero findings despite the failed gate.
+The gate text also mislabeled flattened item records as violation objects:
+the measured report contained **354 violations involving 506 items**, with
+zero unconnected items. The violations were 110 clearance, 191 track width,
+34 solder-mask bridge, 11 isolated copper and 8 silkscreen-to-edge findings.
+
+The review runner now retains every native record and distinguishes violation,
+item, unconnected and schematic-parity counts. Preparation writes a hash-bound
+report download and a finding for each native row, including duplicates and
+unknown types. Only the execution timestamp is omitted from the saved engine
+report, keeping equal-input preparations stable. No native findings, severities,
+rules, exclusions or coordinates are filtered or changed. Known engine caps
+remain disclosed as lower bounds.
+
+UUIDs map objects to component references and layers independently of localized
+description strings. Engine item positions become review markers after the
+board-origin transform. They are not inferred clearance-intersection points;
+zone anchors cannot establish island locations and remain unlocated. Measured
+here: 343 located findings and all 11 isolated-copper rows explicitly unlocated.
+The page exposes native type filters and detailed evidence, and says when
+findings data is unavailable rather than presenting a clean-board verdict.
+
+When the former board report was absent, the first parsed report could instead
+be the component queue. Publication and serving now identify the entry page's
+`FINDING_REVIEW` explicitly, preserving independent component and schematic
+queues when the board's real findings are first introduced.
+
+Re-check:
+
+```powershell
+$env:PYTHONPATH='src'
+python -m unittest tests.test_review_drc_findings tests.test_review_task_wire tests.test_review_server
+python -m kicad_fusion.cli review refresh --root <playground>
+python -m kicad_fusion.cli review verify --root <playground>
+node tests/browser/test_review_board_browser.mjs <served-url> --out-dir <evidence-directory>
+```
+
+The browser probe compares complete native-record multisets with the downloaded
+report, exercises every native type filter and location navigation, and captures
+the rendered page. Its optional `--task-actions` tests assignment and
+Ignore/Restore persistence **only on a server using a disposable TaskStore**.
+These are review-pipeline checks, not a passing electrical or fabrication gate.
+
+## Pads on rotated parts sat mirrored in the routing model (2026-11-18)
+
+On the six-layer board the bundle router wrote tracks straight through other
+parts' pads: 9 `shorting_items` in one group alone, and the gate refused it.
+Every line had passed the maze model's exact clearance check. The model was
+wrong, not the check: `maze.BoardModel` and `verify/copper.py` both rotated a
+pad's local offset the y-up way (`x cos − y sin, x sin + y cos`), while
+KiCad's board frame is y-down (`x cos + y sin, −x sin + y cos`). The two agree
+at 0° and 180°. The two-layer cartridge board has only those angles, so it never
+showed. At 90° and 270° every pad landed mirrored: U9's pin 8 was modelled
+4.7 mm from where KiCad has it. Both readers also added the footprint angle
+to the pad angle, which KiCad 6 and later already store as absolute, so narrow
+pins lay crosswise.
+
+The two readers agreed with each other because they shared the error. An
+older test even called the y-up law "measured in the serving browser". That
+measurement was taken while the 2D view was itself drawn upside down
+(2026-11-05), which hid the sign. The arbiter is the engine: a new worker op
+`pads` returns KiCad's own position, orientation and bounding box for every
+pad. After the fix, all 2,075 pads of the six-layer board match its positions
+(the only apparent misses were 16 duplicate pad names), every orientation
+matches, and only five rounded-rectangle boxes at 290.3° differ, by at most
+0.05 mm, on the conservative side. `review/boarddata.py` and
+`emit/repair_geometry.py` already used the y-down law. `autoroute/access.py`
+and `verify/pad_anchors.py` used the y-up one for pad outlines and are fixed
+too.
+
+Re-check: `boards._run_worker('pads', board)` against `maze.BoardModel(...).pads`
+(match by label, allowing duplicate names); `tests/test_pad_transform.py`.

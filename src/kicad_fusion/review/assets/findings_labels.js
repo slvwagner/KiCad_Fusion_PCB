@@ -5,7 +5,10 @@
     const stage=document.querySelector('.stage'),layer=document.createElement('div');
     layer.id='finding-annotations';layer.setAttribute('aria-live','polite');stage.append(layer);
     // Keep face controls within reach even when the page toolbar has scrolled away.
-    const faces=document.createElement('div');faces.id='board-face-controls';
+    // The combined template already owns this container. A second one with
+    // the same id covers the X-ray/zoom controls that display_controls moves
+    // into the first, so programmatic changes work while mouse clicks fail.
+    const faces=$('board-face-controls')||document.createElement('div');faces.id='board-face-controls';
     faces.setAttribute('role','group');faces.setAttribute('aria-label','Board view');
     faces.append($('top'),$('bottom'));
     stage.append(faces);

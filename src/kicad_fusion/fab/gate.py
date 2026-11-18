@@ -198,7 +198,7 @@ def _clause(identifier, title, kind):
     }
 
 
-def run_drc(board, outfile, cli=None, refill_zones=False):
+def run_drc(board, outfile, cli=None, refill_zones=False, kicad_config_home=None):
     """Run ``kicad-cli pcb drc``, writing a JSON report.  Returns ``(code, out, err)``.
 
     ``--severity-all`` and ``--exit-code-violations`` are passed so the report
@@ -221,7 +221,8 @@ def run_drc(board, outfile, cli=None, refill_zones=False):
     if refill_zones:
         command.append('--refill-zones')
     command.append(str(board))
-    result = env.run_hidden(command, timeout=900)
+    result = env.run_hidden(command, timeout=900, kicad_config_home=kicad_config_home,
+                            crash_dialogs_suppressed=True)
     return result.returncode, result.stdout, result.stderr
 
 

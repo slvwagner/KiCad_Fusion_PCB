@@ -1,7 +1,7 @@
 """Contract tests for the board-view geometry producer (``review/boarddata.py``).
 
 The DATA blob is what the findings display assets consume; the contract is:
-board-origin millimetres (outline min corner at (0,0)), y-up, components carry
+board-origin millimetres (outline min corner at (0,0)), y-down, components carry
 bounds/corners in true rotated-pad geometry, and every referenced SVG string
 is built from the same shifted coordinates.
 """
@@ -78,11 +78,11 @@ class BoardDataTests(unittest.TestCase):
         self.assertEqual(u9['side'], 'top')
         self.assertEqual(u9['package'], 'SOIC-8')
         # KiCad rotation law (trigo.cpp @10.0.6): local (0, d) under a 90-deg
-        # footprint lands at board (30+d, 40).  Pad 2 (0, -1.27, size 0.6x1.5,
-        # so rotated its x-extent is 1.5) extends furthest -x:
-        # board x = 30 - 1.27 - 0.75 = 27.98 -> shifted by outline x0=10 -> 17.98
+        # footprint lands at board (30+d, 40). Pad 2's stored angle 0 is
+        # board-absolute (native oracle in test_review_pad_visibility), so
+        # its x-extent stays 0.6: 30 - 1.27 - 0.3 - outline x0=10 -> 18.43.
         xs = [c[0] for c in u9['corners']]
-        self.assertAlmostEqual(min(xs), 17.98, places=3)
+        self.assertAlmostEqual(min(xs), 18.43, places=3)
         c4 = next(c for c in self.data['components'] if c['reference'] == 'C4')
         self.assertEqual(c4['side'], 'bottom')
         self.assertEqual(c4['bounds'][1], 50 - 0.5 - 20)

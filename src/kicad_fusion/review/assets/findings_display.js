@@ -42,12 +42,14 @@ const findingLabels = {native_erc:'Schematic electrical rules',native_drc:'PCB d
 const onFindingFace=(f,face)=>f.net_name?f.net_name.board_location:f.kind==='routing_detour'||!!f.connection||f.side===face||f.both_faces===true;
 const connectionMeasure=f=>f.connection.air_wire_mm!==undefined?(f.connection.air_wire_mm===null?'Open connection':fmt(f.connection.air_wire_mm)+' mm air-wire (straight line, not a route)'):f.connection.native?'Source-matched KiCad10 evidence':f.connection.offset_mm!==undefined?(f.connection.offset_mm*1000).toFixed(3)+' µm centre offset':fmt(f.connection.segment_length_mm||0)+' mm loose segment';
 const circuitConstrained=f=>Boolean(f.kind==='crowding'&&f.circuit_context?.move_requires_circuit_review);
-const findingType=f=>circuitConstrained(f)?'Circuit placement review':findingLabels[f.kind]||f.kind;
+const findingType=f=>f.native_drc?'KiCad: '+String(f.native_drc.type).replaceAll('_',' '):circuitConstrained(f)?'Circuit placement review':findingLabels[f.kind]||f.kind;
+for(const type of [...new Set(findingRows.filter(f=>f.native_drc).map(f=>f.native_drc.type))].sort())$('finding-filter').add(new Option('KiCad: '+String(type).replaceAll('_',' '),'native_drc:'+type));
 // Copper layers read by board face: Top (F.Cu), Bottom (B.Cu); inner layers keep their name.
 const layerLabel=l=>({'F.Cu':'Top (F.Cu)','B.Cu':'Bottom (B.Cu)'})[l]||l;
-const findingFace=f=>f.kind==='native_erc'?'Schematic':(f.both_faces===true||f.location?.both_faces===true)?'Both faces':f.net_name?(f.net_name.board_location?'PCB + schematic':'Schematic only'):f.connection?'Layer '+(f.connection.layers||[f.connection.layer]).map(layerLabel).join(' / '):f.kind==='routing_detour'?'Layers '+f.routing.layers.map(layerLabel).join(' / '):(f.side==='top'?'Top':f.side==='bottom'?'Bottom':'Location not recorded');
+const findingFace=f=>f.native_drc?.layers.length?'Layers '+f.native_drc.layers.map(layerLabel).join(' / '):f.kind==='native_erc'?'Schematic':(f.both_faces===true||f.location?.both_faces===true)?'Both faces':f.net_name?(f.net_name.board_location?'PCB + schematic':'Schematic only'):f.connection?'Layer '+(f.connection.layers||[f.connection.layer]).map(layerLabel).join(' / '):f.kind==='routing_detour'?'Layers '+f.routing.layers.map(layerLabel).join(' / '):(f.side==='top'?'Top':f.side==='bottom'?'Bottom':'Location not recorded');
 const fmt = n => Number(n).toFixed(3);
 const counts = FINDINGS_BOUND ? (FINDING_REVIEW.counts||{}) : {};
+const FINDINGS_AVAILABLE=FINDINGS_BOUND&&(findingRows.length>0||counts.native_drc_violations!==undefined);
 $('finding-summary').textContent = !FINDINGS_BOUND
     ? 'No findings report is bound to this preparation; the checks carry the evidence.'
     : $('finding-summary').textContent = `${counts.body_overlaps} body overlaps · ${counts.uncertain_overlaps} uncertain overlaps · ${counts.body_land_overlaps||0} additional body/land findings · ${counts.proximity} tight gaps · ${counts.model_reviews||0} model/outline reviews · ${counts.resolved} corrected · ${counts.crowding||0} crowding reviews (${counts.circuit_crowding||0} circuit constrained) · ${counts.routing_detours||0} routing detours · ${counts.connection_findings||0} source connection reviews · ${counts.native_connection_findings||0} KiCad connection findings · ${counts.generic_net_names||0} generic net names · ${counts.silk_body_outlines||0} body-silkscreen findings · ${counts.silk_text_overlaps||0} text overlaps · ${counts.silk_text_spacing||0} text spacing findings`;
@@ -56,12 +58,16 @@ $('finding-source').textContent = !FINDINGS_BOUND
     : (FINDING_REVIEW.total_parts!==undefined
     ? `Nominal outlines: ${FINDING_REVIEW.covered_parts}/${FINDING_REVIEW.total_parts}. No 3D/tolerance approval. Source ${FINDING_REVIEW.board_sha256.slice(0,12)}.`
     : `Source ${FINDING_REVIEW.board_sha256.slice(0,12)}. Findings are review aids, not DRC verdicts.`);
+if(counts.native_drc_violations!==undefined){
+ const capped=(FINDING_REVIEW.native_drc_coverage||[]).some(c=>!c.counts_reliable);
+ $('finding-summary').textContent=`KiCad DRC: ${counts.native_drc_violations} violations (${counts.native_drc_items} reported items) · ${counts.native_drc_unconnected} unconnected · ${counts.native_drc_parity} schematic parity findings.`+(capped?' Report may be truncated; displayed counts are lower bounds.':'')+' Full report is available in Downloads.';
+}else if(!FINDINGS_AVAILABLE)$('finding-summary').textContent='No detailed findings were supplied to this panel. This is not a clean-board verdict; see the gate checks.';
 const isIgnored=id=>assignedTasks.get(id)?.disposition==='ignored';
 function matchingFindings() {
     const query=$('finding-search').value.trim().toLowerCase(), kind=$('finding-filter').value, face=$('finding-side').value,owner=$('finding-owner').value;
     const state=kind==='ignored'?'ignored':$('finding-state').value;
     return findingRows.filter(f => (state==='all'||isIgnored(f.id)===(state==='ignored')) && (owner==='all'||(assignedTasks.get(f.id)?.owner||'unassigned')===owner) && (face==='all'||onFindingFace(f,face)) && [f.title,f.description,f.kind,f.side,f.references.join(' '),detourSearchText(f),assignedTasks.get(f.id)?.ignore_message||'',assignedTasks.get(f.id)?.instruction_message||''].join(' ').toLowerCase().includes(query) &&
-        (kind==='resolved'?f.status==='resolved':f.status!=='resolved'&&(kind==='all'||kind==='ignored'||kind==='overlaps'&&['body_overlap','envelope_overlap'].includes(f.kind)||kind===f.kind||kind==='circuit_crowding'&&circuitConstrained(f)||kind==='body_land_overlap'&&f.land_intersections?.length)));
+        (kind==='resolved'?f.status==='resolved':f.status!=='resolved'&&(kind==='all'||kind==='ignored'||kind==='native_drc:'+f.native_drc?.type||kind==='overlaps'&&['body_overlap','envelope_overlap'].includes(f.kind)||kind===f.kind||kind==='circuit_crowding'&&circuitConstrained(f)||kind==='body_land_overlap'&&f.land_intersections?.length)));
 }
 function renderFindingList() {
     const list=$('finding-list'),active=document.activeElement,hadFocus=list.contains(active),focusedId=active?.closest('.finding-row')?.dataset.findingId;
@@ -73,7 +79,7 @@ function renderFindingList() {
     const scroll=$('finding-list').scrollTop;$('finding-list').replaceChildren();
     const history=$('finding-filter').value==='resolved';
     const total=findingRows.filter(f=>(f.status==='resolved')===history).length,hidden=total-rows.length;
-    $('finding-count').textContent=`${rows.length} of ${total} ${history?'corrected':'current'} findings${hidden?' · '+hidden+' hidden by filters':''}`;
+    $('finding-count').textContent=FINDINGS_AVAILABLE?`${rows.length} of ${total} ${history?'corrected':'current'} findings${hidden?' · '+hidden+' hidden by filters':''}`:'No findings data supplied';
     const ignored=findingRows.filter(f=>f.status!=='resolved'&&isIgnored(f.id)).length;
     $('finding-filter').querySelector('[value=ignored]').textContent='Ignored findings ('+ignored+')';
     if(ignored)$('finding-count').textContent+=' · '+ignored+' ignored';
@@ -84,6 +90,7 @@ function renderFindingList() {
         const title=document.createElement('strong');title.textContent=findingNumbers.get(f.id)+' · '+f.title;
         const meta=document.createElement('span');meta.textContent=`${isIgnored(f.id)?'Ignored · ':''}${findingFace(f)} · ${f.status==='resolved'?'Corrected':findingType(f)}`;
         const measure=document.createElement('small');measure.textContent=f.kind==='native_open'&&!f.connection?'Zone island · the engine reports no position':f.native_count!==undefined?`${f.native_count} native DRC findings`:f.kind==='native_erc'?'Native schematic ERC evidence':f.silkscreen_text?(f.overlap_mm2>0?`${fmt(f.overlap_mm2)} mm² text-envelope overlap`:`${fmt(f.gap_mm)} mm text-envelope gap`):f.model_assignment_issue?f.model_assignment_issue.replaceAll('_',' '):f.model_assignment_missing?'No 3D model linked':f.silkscreen?`${(100*(f.silkscreen.visible_fraction||0)).toFixed(0)}% body contour visible`:f.net_name?`${f.net_name.contacts.length} PCB pads · ${f.net_name.sheets.map(s=>'sheet '+s.number).join(', ')||'no schematic location'}`:f.connection?connectionMeasure(f):f.kind==='routing_detour'?`${fmt(f.routing.length_mm)} mm · ${f.routing.detour_ratio===null?'loop':f.routing.detour_ratio.toFixed(2)+'× reference'} · ${f.routing.via_count} vias`:f.kind==='crowding'?`${circuitConstrained(f)?'Circuit review · geometric score':'Score'} ${Number(f.score).toFixed(1)} / 100 · optional`:f.overlap_mm2>0?`${fmt(f.overlap_mm2)} mm² overlap`:f.gap_mm!==null?`${fmt(f.gap_mm)} mm ${f.gap_basis==='manufacturer_maximum_body'?'calculated body gap':'outline gap'}`:'Outline needs verification';
+        if(f.native_drc)measure.textContent=f.native_drc.position_scope==='reported_item_positions'?'Native DRC · markers locate reported items':'Native DRC · location not verified';
         const assignment=document.createElement('small');assignment.className='assignment-badge';assignment.textContent=assignmentReady?ownerLabel(assignedTasks.get(f.id)?.owner||'unassigned'):'Assignment unavailable';button.append(title,meta,measure);appendDetourSummary(button,f);button.append(assignment);button.addEventListener('click',e=>handleFindingSelection(f.id,e));
         button.addEventListener('dblclick',e=>{e.preventDefault();selectFinding(f.id,true,true);});
         button.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();selectFinding(f.id,true,true);}});
@@ -91,7 +98,7 @@ function renderFindingList() {
         const instruction=assignedTasks.get(f.id);if(instruction?.instruction_message){const note=document.createElement('small');note.className='instruction-preview'+(instruction.instruction_needs_review?' instruction-review-needed':'');note.textContent=(instruction.instruction_needs_review?'AI instructions need review: ':'AI instructions: ')+instruction.instruction_message.slice(0,160)+(instruction.instruction_message.length>160?'…':'');button.append(note);}
         $('finding-list').append(button);
     }
-    if(!rows.length){const p=document.createElement('p');p.className='finding-empty';p.textContent='No findings match this filter.';$('finding-list').append(p);}
+    if(!rows.length){const p=document.createElement('p');p.className='finding-empty';p.textContent=FINDINGS_AVAILABLE?'No findings match this filter.':'Detailed findings are unavailable. Check the gate results; this panel cannot establish that the board is clean.';$('finding-list').append(p);}
     if(hadFocus){const replacement=[...list.querySelectorAll('.finding-row')].find(row=>row.dataset.findingId===focusedId);(replacement||list).focus({preventScroll:true});}
     $('finding-list').scrollTop=scroll;if(chosenFinding)showFindingDetails(findingById.get(chosenFinding));paintSelection();updateLayers();
 }
@@ -104,6 +111,7 @@ function showFindingDetails(f) {
     const legend=document.createElement('p');legend.className='finding-legend';
     if(f.location?.markers)legend.textContent='Rings: the problem positions the finding is anchored to (producer-measured, board coordinates). Review overlays are not printed.';
     else{f.references.forEach((ref,i)=>{const chip=document.createElement('span');chip.textContent=ref+(i<f.references.length-1?' · ':'');chip.style.color=['#67e5d1','#ffd17b','#9baaff'][i%3];legend.append(chip);});legend.append(' — body outlines. Magenta: overlapping area. Review overlays are not printed.');}
+    if(f.native_drc){numbers.textContent='Native KiCad DRC · '+findingType(f);legend.textContent=f.native_drc.position_scope==='reported_item_positions'?'Rings locate items reported by KiCad, not inferred clearance conflict points. Full engine evidence is available in Downloads.':'Location not verified. Zone anchors and unsupported coordinate units are not plotted as conflict locations.';}
     if(f.silkscreen_text)legend.textContent='Coloured boxes: printed text envelopes. Magenta: their intersection. Highlights are review-only; check the underlying text in the final CAM legend.';
     if(f.gap_basis==='manufacturer_maximum_body')legend.textContent='Coloured bodies: reviewed manufacturer maximum IC/diode dimensions and the source outline of the other component. CAD positions and copper are unchanged. Capacitor MPN/tolerance and actual Fusion model attachment remain unverified.';
     if(f.kind==='routing_detour')legend.textContent='Coloured lines: current copper by native layer. Green/white dots: inspected path ends. No replacement route is implied. Native connectivity, pours and DRC must validate a repair.';

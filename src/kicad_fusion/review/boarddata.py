@@ -16,8 +16,10 @@ Geometry conventions match the viewer contract the review assets follow
 pointing down, so the top face is drawn without any flip and matches the PCB
 editor; the viewer mirrors x for the bottom face.  (Until 2026-11-05 the viewer
 also flipped y, which drew every board upside down against KiCad -- caught by
-comparing a screenshot with ``kicad-cli pcb export svg`` of the same bytes.)  Pad-corner math honours true footprint+pad rotation the same
-way ``autoroute/maze.py`` does (verified there against KiCad DRC).
+comparing a screenshot with ``kicad-cli pcb export svg`` of the same bytes.)
+Pad centres are footprint-local, but each pad's stored angle is board-absolute.
+Only the centre inherits footprint rotation; native pad bounds are checked in
+``tests/test_review_pad_visibility.py`` against the configured KiCad engine.
 
 Fidelity stance, asserted in the ``verification`` record: nothing is
 synthesized.  The substrate is the closed Edge.Cuts loop -- an open outline
@@ -214,13 +216,12 @@ def _shift_form(form, x0, y0):
 
 
 def _pad_corners(fx, fy, fr, px, py, pr, w, h):
-    """Pad bounding corners in board coordinates: pad-local offset rotated by
-    the pad angle, then by the footprint angle -- the KiCad rotation law via
-    _rot_pt in both stages."""
+    """Rotate the footprint-local centre and board-absolute pad shape separately."""
+    cx, cy = _board_pt(fx, fy, fr, px, py)
     corners = []
     for ox, oy in ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2)):
         lx, ly = _rot_pt((ox, oy), pr)
-        corners.append(_board_pt(fx, fy, fr, px + lx, py + ly))
+        corners.append((cx + lx, cy + ly))
     return corners
 
 
@@ -614,7 +615,9 @@ def board_view_blob(board):
                 approximation_notes += 1
             margin = _num(_child(pad, 'solder_mask_margin'), 1)
             pxy = _board_pt(fx, fy, frot, _num(pat, 1), _num(pat, 2))
-            ptheta = protp + frot
+            # KiCad stores pad orientation in the board frame, unlike its
+            # footprint-local (x, y). Adding frot here rotates the pad twice.
+            ptheta = protp
             for form in _pad_shapes(pad, w, h):
                 placed = _place_form(form, pxy, ptheta)
                 apertured = _place_form(form, pxy, ptheta,
@@ -758,6 +761,10 @@ def board_view_blob(board):
             for form, f in c.get('slots', []):
                 if f == face:
                     hole_bits.append(_shape_svg(form, style=' style="fill:#000;stroke:none"'))
+            # Copper and holes can span faces; assembly graphics and click
+            # targets belong only to the component's actual mounted face.
+            if c['side'] != face:
+                continue
             b = c['body']
             for poly in b:
                 bodies.append('<polygon class="body" points="%s"/>'

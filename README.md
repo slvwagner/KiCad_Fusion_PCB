@@ -111,6 +111,10 @@ PYTHONPATH=src python -m kicad_fusion.cli review playground \
 
 ### Routing a placed board
 
+For the generated review controls, native DRC findings, and verification commands,
+see [board review](docs/board-review.md). The [schematic review guide](docs/schematic-review.md)
+covers the schematic workspace and its remaining integration gaps.
+
 Every pass below is gated (opens strictly fall or stay, no new non-silkscreen
 DRC object, no net's copper splits), never writes its input, and takes
 `--publish-root <playground>` to republish the review when it writes a board.

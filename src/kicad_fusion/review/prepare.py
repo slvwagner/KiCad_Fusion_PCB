@@ -261,6 +261,10 @@ def build_preparation(root, context_path, policy, payload, publish=False, runner
     prep.mkdir(parents=True, exist_ok=True)
     board_sha = context['inputs'].get('board', {}).get('sha256', '0' * 64)
     findings_names = _findings_reports(root, prep, context_inputs, policy, board_sha)
+    from . import drc_findings
+    native_names, native_downloads = drc_findings.persist(
+        root, prep, checks, context_inputs.get('board', {}).get('path'), board_sha)
+    findings_names.extend(native_names)
     workflow = state_mod.describe(
         dict(id=context['review_id'], fingerprint=payload_manifest['fingerprint'],
              inputs={role: {'sha256': rec['sha256']} for role, rec in context['inputs'].items()},
@@ -282,6 +286,7 @@ def build_preparation(root, context_path, policy, payload, publish=False, runner
         report = json.loads((prep / name).read_bytes())
         findings.append(report)
     downloads = {role: context['inputs'][role] for role in policy.get('downloads', [])}
+    downloads.update(native_downloads)
     board_blob = None
     board_path = context_inputs.get('board', {}).get('path', '')
     if policy.get('page', {}).get('board_view', True) and str(board_path).endswith('.kicad_pcb'):
@@ -300,6 +305,13 @@ def build_preparation(root, context_path, policy, payload, publish=False, runner
             b = f.get('bounds')
             if b and f.get('bounds_space') != 'origin':
                 f['bounds'] = [b[0] - ox, b[1] - oy, b[2] - ox, b[3] - oy]
+                if f.get('location'):
+                    f['location'] = dict(f['location'])
+                    if f['location'].get('bounds'):
+                        f['location']['bounds'] = list(f['bounds'])
+                    if f['location'].get('markers'):
+                        f['location']['markers'] = [dict(m, x=m['x']-ox, y=m['y']-oy)
+                                                     for m in f['location']['markers']]
                 f['bounds_space'] = 'origin'
         # The projection changed the merged review's bytes, so its self-hash
         # must be recomputed: the task store validates review_id against the

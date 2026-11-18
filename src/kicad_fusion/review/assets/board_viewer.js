@@ -46,7 +46,9 @@ function updateLayers() {
     projection.querySelectorAll('[data-face]').forEach(g => {
         g.style.display = g.dataset.face === side || $('xray').checked ? '' : 'none';
         g.style.opacity = g.dataset.face === side ? '1' : String(Number($('opacity').value)/100);
-        g.querySelector('[data-layer="bodies"]').style.opacity = g.dataset.face === side && $('xray').checked ? '.45' : '1';
+        // Both faces need translucent bodies in X-ray: an opaque opposite
+        // body otherwise erases its own pads before face opacity is applied.
+        g.querySelector('[data-layer="bodies"]').style.opacity = $('xray').checked ? '.45' : '1';
     });
     const activePours=DATA.pours.filter(p=>selectedPours.has(p.net)&&($('pour-layer').value==='all'||p.layer===$('pour-layer').value));
     projection.querySelectorAll('[data-pour-id]').forEach(g=>{

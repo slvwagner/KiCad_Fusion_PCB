@@ -90,7 +90,7 @@ def merged_findings(reports, board_sha256):
     ids = [f['id'] for f in findings]
     if len(ids) != len(set(ids)):
         raise ValueError('Finding ids must be unique across bound reports')
-    if not findings:
+    if not reports:
         return None
     for f in findings:
         f.setdefault('gap_mm', None)
@@ -133,6 +133,7 @@ def merged_findings(reports, board_sha256):
     from .tasks import review_id
     merged = {'schema_version': 1, 'board_sha256': board_sha256, 'findings': findings,
               'counts': counts,
+              'native_drc_coverage': [r['native_drc_coverage'] for r in reports if 'native_drc_coverage' in r],
               'scope': 'Merged display report; per-role reports in this preparation are the evidence.'}
     merged['review_id'] = review_id(merged)
     return merged
