@@ -1,0 +1,57 @@
+<style>
+#schematic-review{font-family:system-ui,sans-serif;margin:10px 0;padding:12px;border:1px solid var(--line-strong);border-radius:8px;scroll-margin-top:calc(var(--review-header-height,54px) + 8px)}
+#schematic-review h2{font-size:18px;letter-spacing:0;text-transform:none;color:var(--text);margin:0}#sch-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
+#sch-toolbar label{font-size:13px}#sch-toolbar button{min-height:32px}#sch-sheet{max-width:240px}#sch-layout{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:12px}
+#sch-stage{position:relative;min-width:0;--sch-bg:#fff;--sch-text:#20252c}#sch-canvas{display:block;width:100%;height:calc(100vh - 220px);min-height:520px;background:var(--sch-bg);touch-action:none;cursor:grab;border:1px solid var(--line-strong)}
+#sch-stage[data-dark="true"]{--sch-bg:#0d1117;--sch-text:#e6edf3;color-scheme:dark}
+#sch-stage[data-dark="true"] [data-sch-fill]{fill:var(--sch-dark-fill)!important}
+#sch-stage[data-dark="true"] [data-sch-stroke]{stroke:var(--sch-dark-stroke)!important}
+#sch-stage[data-dark="true"] [data-paper]{fill:var(--sch-bg)!important;stroke:var(--sch-bg)!important}
+#sch-stage[data-clear-text="true"] [data-artwork] text{opacity:1!important;fill:var(--sch-text)!important;stroke:none!important;font-family:Arial,sans-serif}
+#sch-stage[data-clear-text="true"] [data-artwork] .stroked-text{display:none}
+#sch-overview{position:absolute;right:12px;bottom:48px;width:190px;height:140px;background:var(--sch-bg);border:1px solid #7c94a8;border-radius:4px;cursor:crosshair;box-shadow:0 3px 14px #0007}
+#sch-overview [data-viewport]{fill:#53b7ff22;stroke:#53b7ff;stroke-width:1;vector-effect:non-scaling-stroke;pointer-events:none}
+#sch-readout{display:flex;gap:16px;align-items:center;justify-content:space-between;padding:6px 0;font-size:12px;color:var(--text2)}
+#sch-selected-text{font:16px/1.4 system-ui,sans-serif;color:var(--text);overflow-wrap:anywhere;min-height:46px;padding:8px;background:var(--control);border:1px solid var(--line-strong)}
+#sch-search{width:100%;box-sizing:border-box;padding:7px;font:14px system-ui,sans-serif}#sch-results{max-height:180px;overflow:auto;margin:5px 0}#sch-results button{display:block;text-align:left;width:100%;overflow-wrap:anywhere;margin:3px 0}
+#schematic-review.sch-expanded{position:fixed;inset:0;z-index:200;margin:0;border-radius:0;overflow:auto;background:var(--bg)}
+#schematic-review.sch-expanded #sch-canvas{height:calc(100vh - 150px);min-height:200px}
+#schematic-review.sch-expanded .sch-description{display:none}
+#sch-canvas.marking{cursor:crosshair}#sch-notes li{margin:8px 0}#sch-note{width:100%;box-sizing:border-box;min-height:90px}
+#sch-checks{display:flex;gap:10px;flex-wrap:wrap;font-size:12px}#sch-checks span{padding:3px 8px;background:var(--panel);border:1px solid var(--line-strong)}
+#sch-checks .failed{border-color:#d27039}#sch-details{max-height:300px;overflow:auto}#sch-details li{margin-bottom:8px}
+#sch-capabilities td,#sch-capabilities th{padding:6px;text-align:left}#sch-feedback{min-height:2em}
+@media(max-width:900px){#sch-layout{grid-template-columns:1fr}#sch-sheet{max-width:180px}#sch-canvas{min-height:400px}#sch-overview{width:140px;height:100px}}
+</style>
+<section id="schematic-review" aria-label="Schematic review">
+<h2>Schematic review</h2>
+<p class="sch-description">Converted KiCad schematic · provisional review. Use the overview or search to move around the circuit.</p>
+<div id="sch-checks"></div>
+<div id="sch-toolbar">
+<label>Sheet <select id="sch-sheet"></select></label>
+<button id="sch-read" type="button">Read labels</button><button id="sch-fit" type="button">Whole sheet</button><button id="sch-in" type="button" aria-label="Zoom in">+</button><button id="sch-out" type="button" aria-label="Zoom out">−</button>
+<label>Jump to <select id="sch-jump" aria-label="Jump to component"><option value="">Component…</option></select></label>
+<label><input id="sch-dark" type="checkbox" checked>Dark theme</label><label><input id="sch-clear-text" type="checkbox" checked>Clear text</label>
+<button id="sch-expand" type="button" aria-pressed="false">Expand</button>
+<label><input id="sch-mark" type="checkbox">Mark a note location</label>
+</div>
+<div id="sch-layout"><div id="sch-stage" data-dark="true" data-clear-text="true">
+<svg id="sch-canvas" xmlns="http://www.w3.org/2000/svg" aria-label="Interactive schematic" role="img" tabindex="0"></svg>
+<svg id="sch-overview" xmlns="http://www.w3.org/2000/svg" aria-label="Schematic overview — click to navigate" role="img"></svg>
+<div id="sch-readout"><span>Wheel: zoom · drag/arrows: pan · Home: whole sheet · R: read labels</span><span id="sch-scale"></span></div>
+</div><aside>
+<label for="sch-search">Find a reference or signal</label><input id="sch-search" type="search" placeholder="Reference, signal, or value…">
+<div id="sch-results" aria-label="Matching schematic labels"></div>
+<div id="sch-selected-text" aria-live="polite">Click a label to read its full text here.</div>
+<h3>Review notes</h3><p>Saved in this browser. Export the notes and share the JSON to bring them back into our work.</p>
+<p id="sch-location">Enable “Mark a note location”, then click the sheet.</p>
+<label for="sch-note">Comment</label><textarea id="sch-note" placeholder="What should we change or check?"></textarea>
+<button id="sch-save" type="button">Save note</button> <button id="sch-export" type="button">Export notes</button>
+<p id="sch-feedback" role="status"></p><ol id="sch-notes"></ol>
+</aside></div>
+<details><summary>Electrical checks and conversion evidence</summary><div id="sch-details"></div></details>
+<details><summary>Review process — capabilities and gaps</summary>
+<p>Start by marking circuit questions. Agree on the intended changes, edit a working copy, compare connectivity, rerun ERC, and review the next revision before updating the PCB.</p>
+<table id="sch-capabilities"><thead><tr><th>Capability</th><th>Status</th></tr></thead><tbody></tbody></table>
+</details><p id="sch-binding" class="muted"></p>
+</section>

@@ -23,10 +23,12 @@ Two properties of the vendored module shape this adapter:
 """
 
 import functools
+import math
 import json
 import os
 import re
 import sys
+import threading
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -389,7 +391,172 @@ def _converter():
     import kicad_schematic_export
     _extend_symbol_graphics(kicad_schematic_export)
     _explicit_supply_pins(kicad_schematic_export)
+    _pin_label_visibility(kicad_schematic_export)
+    _symbol_pin_lettering(kicad_schematic_export)
     return kicad_schematic_export
+
+
+def _symbol_pin_lettering(converter):
+    """Use KiCad's symbol-level lettering switches, which its renderer honors.
+
+    Per-pin name/number ``effects.hide`` is parsed but does not hide the text in
+    the native plotter. A mixed lettering policy needs a separate representation;
+    refuse it explicitly rather than drawing hidden source names as visible.
+    """
+    if getattr(converter, '_kfr_symbol_pin_lettering', False):
+        return
+    original = converter.serialize_symbol
+
+    def serialize_symbol(model, libname, ds, stats, *args, **kwargs):
+        text, mapping, slots = original(model, libname, ds, stats, *args, **kwargs)
+        visibility = []
+        for gate in ds.findall('gates/gate'):
+            symbol = model.lib_by_name[libname].find("symbols/symbol[@name='%s']" % gate.get('symbol'))
+            visibility.extend(p.get('visible', 'both') for p in symbol.findall('pin'))
+        tree = parse(text)
+        for tag, allowed in (('pin_names', ('pin','both')), ('pin_numbers', ('pad','both'))):
+            shown = {v in allowed for v in visibility}
+            if len(shown) > 1:
+                raise LegacyError('Mixed source %s visibility is not yet supported for %s/%s' % (tag,libname,ds.get('name')))
+            if shown == {False}:
+                tree.insert(2, Node([tag, Node(['hide','yes'])]))
+        return dumps(tree), mapping, slots
+
+    converter.serialize_symbol = serialize_symbol
+    converter._kfr_symbol_pin_lettering = True
+
+
+def _pin_label_visibility(converter):
+    """EAGLE visible=off hides lettering, never a nonzero-length pin lead.
+
+    CadSoft's PIN help distinguishes off/pin/pad/both as name visibility.
+    The frozen exporter confused that with KiCad's electrical pin hide flag.
+    Correct only the source pin; additional synthetic stacked pads retain the
+    exporter's deliberate hiding. No pin location, length, number or type moves.
+    """
+    if getattr(converter, '_kfr_pin_label_visibility', False):
+        return
+    original = converter.pin_lines
+    active = threading.local()
+
+    def pin_lines(pin, *args, **kwargs):
+        depth = getattr(active, 'depth', 0)
+        active.depth = depth + 1
+        try:
+            lines = original(pin, *args, **kwargs)
+        finally:
+            active.depth = depth
+        if depth:
+            return lines
+        visible = pin.get('visible', 'both')
+        if visible not in ('off', 'pin', 'pad', 'both'):
+            raise ValueError('Unknown source pin visibility: ' + visible)
+        result, count = [], 0
+        for line in lines:
+            if line.lstrip().startswith('(pin '):
+                count += 1
+                if count == 1:
+                    line = line.replace(' (hide yes)', '')
+            if count == 1:
+                for tag, shown in (('name', visible in ('pin', 'both')),
+                                   ('number', visible in ('pad', 'both'))):
+                    if line.lstrip().startswith('(' + tag + ' '):
+                        line = line.replace(' (hide yes)', '')
+                        if not shown:
+                            line = line[:-2] + ' (hide yes)' + line[-2:]
+            result.append(line)
+        return result
+
+    converter.pin_lines = pin_lines
+    converter._kfr_pin_label_visibility = True
+
+
+def _field_orientation(instance_rot, text_rot, align):
+    """Field angle/justification in the parent's frame, from source text axes.
+
+    KiCad fields toggle horizontal/vertical with their parent, while their
+    justification follows the full parent transform (sch_field.cpp 10.0.6).
+    This affects text only, not the established electrical pin transform.
+    """
+    def angle(rot):
+        theta = float(rot.replace('S', '').replace('M', '').replace('R', '') or 0) % 360
+        if theta % 90:
+            raise ValueError('Non-cardinal source field rotation is not supported: ' + rot)
+        return theta
+
+    def basis(rot, x, y):
+        theta = math.radians(angle(rot))
+        x, y = round(x * math.cos(theta) - y * math.sin(theta)), round(x * math.sin(theta) + y * math.cos(theta))
+        return (-x if 'M' in rot else x), y
+
+    theta = (angle(text_rot) - angle(instance_rot)) % 180
+    h = 1 if 'left' in align else -1 if 'right' in align else 0
+    v = 1 if 'bottom' in align else -1 if 'top' in align else 0
+    desired = basis(text_rot, h, v)
+    bx = basis(instance_rot, *basis('R' + str(theta), 1, 0))
+    by = basis(instance_rot, *basis('R' + str(theta), 0, 1))
+    hx, vy = sum(a*b for a,b in zip(desired, bx)), sum(a*b for a,b in zip(desired, by))
+    justify = ([{1:'left', -1:'right'}[hx]] if hx else []) + ([{1:'bottom', -1:'top'}[vy]] if vy else [])
+    return theta, justify
+
+
+def preserve_instance_fields(model, converter, project_dir):
+    """Retain source NAME/VALUE anchors, size, orientation, alignment and hiding.
+
+    A smashed instance with no NAME attribute has hidden its reference in the
+    source. Do not invent visible references for those supplies/fiducials.
+    Attribute coordinates are sheet coordinates; library placeholders are local.
+    Field values and every electrical object remain untouched.
+    """
+    changes = []
+    for index, source_sheet in enumerate(model.sheets, 1):
+        path = Path(project_dir) / converter.sheet_filename(index, model)
+        tree = parse(path.read_text(encoding='utf-8'))
+        placed = {child(s, 'uuid')[1]: s for s in children(tree, 'symbol')}
+        for inst in source_sheet.findall('instances/instance'):
+            ref, gate = inst.get('part'), inst.get('gate')
+            key = converter.uid('inst', index, ref, gate)
+            if key not in placed:
+                raise ValueError('Missing converted instance: ' + ref + '/' + gate)
+            target = placed[key]
+            lib, ds = model.deviceset_of(ref)
+            symbol, _ = model.gate_symbol(lib.get('name'), ds, gate)
+            attrs = {a.get('name'): a for a in inst.findall('attribute')}
+            slots = {(a.text or '').lstrip('>'): a for a in symbol.findall('text')
+                     if (a.text or '') in ('>NAME', '>VALUE')}
+            for source_name, field_name in (('NAME', 'Reference'), ('VALUE', 'Value')):
+                prop = next(p for p in children(target, 'property') if p[1] == field_name)
+                before = dumps(prop)
+                smashed = inst.get('smashed') == 'yes'
+                item = attrs.get(source_name) if smashed else slots.get(source_name)
+                effects = child(prop, 'effects')
+                if item is None or item.get('display') == 'off':
+                    if child(effects, 'hide') is None:
+                        effects.append(Node(['hide', 'yes']))
+                else:
+                    instance_rot = inst.get('rot', 'R0')
+                    if smashed:
+                        x, y = float(item.get('x')), float(item.get('y'))
+                        text_rot = item.get('rot', 'R0')
+                    else:
+                        x, y = converter.eagle_terminal(inst, (float(item.get('x')), float(item.get('y'))))
+                        text_rot = 'R' + str((float(instance_rot.replace('M','').replace('R','') or 0)
+                                            + float(item.get('rot','R0').replace('R','') or 0)) % 360)
+                        if 'M' in instance_rot:
+                            text_rot = 'M' + text_rot
+                    angle, justify = _field_orientation(instance_rot, text_rot, item.get('align', 'bottom-left'))
+                    at = child(prop, 'at')
+                    at[:] = Node(['at', converter.mm(x), converter.mm(converter.yk(y)), converter.mm(angle)])
+                    size = converter.mm(item.get('size', '1.27'))
+                    effects[:] = Node(['effects', Node(['font', Node(['size', size, size])])])
+                    if justify:
+                        effects.append(Node(['justify', *justify]))
+                if before != dumps(prop):
+                    changes.append({'sheet': index, 'reference': ref, 'field': field_name,
+                                    'source': dict(item.attrib) if item is not None else None,
+                                    'before': before, 'after': dumps(prop)})
+        path.write_text(dumps(tree) + '\n', encoding='utf-8')
+    return changes
 
 
 def _explicit_supply_pins(converter):
@@ -517,6 +684,8 @@ def convert_schematic(schematic, outdir, project_name, component_map=None):
         sheets.append(converter.emit_sheet(model, index, outdir, rule, stats,
                                            standalone=False, page=index))
 
+    presentation = preserve_instance_fields(model, converter, outdir)
+
     converter.write_root(model, outdir, stats)
     converter.write_drawing_sheet_wrapper(outdir)
     _write_project_file(outdir, project_name)
@@ -536,6 +705,7 @@ def convert_schematic(schematic, outdir, project_name, component_map=None):
         'calibration': calibration.get('calibrated_rots', calibration),
         'rotation_spelling': rotation_notes,
         'stats': stats,
+        'presentation_changes': presentation,
     }
     (outdir / 'conversion.json').write_text(
         json.dumps(report, indent=2, sort_keys=True) + '\n', encoding='utf-8')
@@ -583,9 +753,9 @@ def check_parity(schematic, project_dir, kicad_cli=None, sheets=None):
         netlist = sheet.with_suffix('.netlist.xml')
         result = env.run_hidden([str(cli), 'sch', 'export', 'netlist', '--format',
             'kicadxml', '-o', str(netlist), str(sheet)], timeout=120,
-            kicad_config_home=project_dir / '.engine-profile')
+            kicad_config_home=project_dir / '.engine-profile', crash_dialogs_suppressed=True)
         if result.returncode:
-            raise LegacyError('Netlist export failed: ' + result.stderr)
+            raise LegacyError('Netlist export failed (exit %s): %s' % (result.returncode, result.stderr))
         verdict = compare_sheet_netlist(row['nodes'], netlist)
         report['sheet-' + str(row['index'])] = verdict
         if not verdict['ok']:

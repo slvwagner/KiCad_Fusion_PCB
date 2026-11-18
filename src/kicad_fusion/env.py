@@ -23,6 +23,7 @@ Environment:
 
 import os
 import subprocess
+import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -50,7 +51,9 @@ def english_kicad_config(config_home, version=None):
     import json
     if version is None:
         try:
-            version = '.'.join(kicad_version().split('.')[:2])
+            # The version probe is part of profile setup: it must not escape
+            # to the user's profile before the isolated child is launched.
+            version = '.'.join(kicad_version(kicad_config_home=Path(config_home).parent).split('.')[:2])
         except Exception:
             # No resolvable install here: use the profile folder KiCad created.
             found = sorted(p.name for p in Path(config_home).glob('[0-9]*.[0-9]*') if p.is_dir())
@@ -210,16 +213,33 @@ def _libraries(variable, folder, suffix, as_dir):
     return sorted(found)
 
 
-def kicad_version():
+def kicad_version(*, kicad_config_home=None):
     """The version string reported by ``kicad-cli``, or ``None`` if unavailable.
 
     Recorded in every manifest so a report can never be read against the wrong
     engine -- the source project pinned 9.0.7 in one tool and used a 10.0.6 CLI
     in another, with no record of which produced a given result.
+
+    ``--version`` still initializes KiCad's application paths. Always give it
+    writable private config/document homes, including when called to prepare
+    another isolated command. Use ``extra_env`` to avoid recursively preparing
+    a profile (which itself needs the version). A failure still returns None.
     """
+    def probe(base):
+        config, documents = Path(base) / 'config', Path(base) / 'documents'
+        config.mkdir(parents=True, exist_ok=True)
+        documents.mkdir(parents=True, exist_ok=True)
+        return run_hidden([str(kicad_cli()), '--version'], capture_output=True,
+                          timeout=30, crash_dialogs_suppressed=True,
+                          extra_env={'KICAD_CONFIG_HOME': str(config.resolve()),
+                                     'KICAD_DOCUMENTS_HOME': str(documents.resolve())})
+
     try:
-        result = run_hidden([str(kicad_cli()), '--version'],
-                            capture_output=True, timeout=30)
+        if kicad_config_home is None:
+            with tempfile.TemporaryDirectory(prefix='kfr-version-') as temp:
+                result = probe(temp)
+        else:
+            result = probe(kicad_config_home)
     except (ConfigError, OSError, subprocess.SubprocessError):
         return None
     if result.returncode != 0:

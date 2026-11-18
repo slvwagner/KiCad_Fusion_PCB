@@ -99,7 +99,7 @@ def _feature(row):
                                       'status_text') if key in row}
 
 
-def ledger_view(policy):
+def ledger_view(policy, ledger_path=None):
     """Opt-in product-ledger rows per gate (``page.ledger``; ``docs/plan.md`` Phase 9).
 
     ``page.ledger`` is ``true`` when the policy's gate ids are the ledger's own
@@ -118,7 +118,7 @@ def ledger_view(policy):
     if not spec:
         return None
     from .. import ledger as ledger_mod
-    ledger = ledger_mod.load()
+    ledger = ledger_mod.load(ledger_path) if ledger_path is not None else ledger_mod.load()
     policy_gates = [g['id'] for g in policy.get('gates', [])]
     if spec is True:
         mapping = {g: [g] for g in policy_gates if g in ledger_mod.GATES}
@@ -349,6 +349,14 @@ def build_preparation(root, context_path, policy, payload, publish=False, runner
         work_update.validate_findings(update, findings_review or {'findings': []})
         data['work_update'] = update
     data['checklist_context'] = review_context
+    schematic_role = policy.get('page', {}).get('schematic_role')
+    if schematic_role:
+        from . import schematic as schematic_review
+        rec = context_inputs.get(schematic_role)
+        if rec is None:
+            raise ValueError('Schematic review role is not a declared input')
+        data['schematic_review'] = schematic_review.load(
+            root, rec['path'], context['inputs']['schematic']['sha256'])
     page_mod.write(root, prep, data, alias_names=alias_names)
     layout = policy.get('page', {}).get('layout', 'combined')
     if layout != 'combined' and 'board-review.html' not in alias_names:

@@ -19,7 +19,9 @@ class SupplyVisibilityTest(unittest.TestCase):
         self.assertTrue(any('(hide yes)' in line for line in lines[1:]))
         self.assertEqual(pin.get('visible'),'off')
         pin.set('direction','in');lines=converter.pin_lines(pin,{}, {},(0,0),depth=1)
-        self.assertIn('(hide yes)',lines[0])
+        # Source visibility hides lettering, not the pin or its electrical role.
+        self.assertNotIn('(hide yes)',lines[0])
+        self.assertIn('pin input',lines[0])
 
     def test_explicit_board_exclusions_do_not_require_phantom_footprints(self):
         with tempfile.TemporaryDirectory() as temp:

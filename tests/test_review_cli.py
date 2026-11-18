@@ -19,6 +19,22 @@ def kfr(*args):
 
 
 class CliTests(BuildTests):
+    def test_verify_reconstructs_frozen_ledger_metadata(self):
+        from unittest.mock import patch
+        self.make_source()
+        policy = self.policy()
+        policy['page']['ledger'] = True
+        rec = self.write('in/policy.json', policy)
+        source = json.loads((self.root / 'review-source.json').read_bytes())
+        source['policy'] = rec
+        self.write('review-source.json', source)
+        self.assertEqual(kfr('review', 'refresh', '--root', str(self.root)), 0)
+        # Verification uses the delivered ledger, even if the live tool's path
+        # changes later. It still reports pending requirements through status.
+        with patch('kicad_fusion.ledger.LEDGER', self.root / 'missing-live-ledger.json'):
+            self.assertEqual(kfr('review', 'verify', '--root', str(self.root)), 0)
+            self.assertEqual(kfr('review', 'status', '--root', str(self.root)), 6)
+
     def test_refresh_status_verify_cycle(self):
         self.make_source()
         self.assertEqual(kfr('review', 'refresh', '--root', str(self.root)), 0)

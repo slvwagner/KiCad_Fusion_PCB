@@ -1068,6 +1068,17 @@ def _review(args):
         checks = json.loads((prep / 'gate-status.json').read_bytes())
         workflow = review_state.describe(json.loads((prep / 'review-context.json').read_bytes()),
                                          checks, policy.get('gates'))
+        # Preparation enriches the workflow with product-ledger metadata.
+        # Reconstruct it from the manifest-verified snapshot too, so verification
+        # compares the same full contract rather than rejecting every ledger review.
+        if policy.get('page', {}).get('ledger'):
+            from .review.prepare import ledger_view, LEDGER_FILE
+            ledger_path = prep / LEDGER_FILE
+            ledger = ledger_view(policy, ledger_path)
+            for gate in workflow['gates']:
+                gate.update(ledger[1].get(gate['id'], {'ledger_gates': [], 'features': []}))
+            workflow['ledger'] = {'file': LEDGER_FILE, 'sha256': review_build.sha(ledger_path),
+                                  'unmapped': ledger[2]}
         if args.review_kind == 'status':
             states = {c['status'] for c in checks}
             code = 5 if states & {'failed', 'blocked'} else (6 if states & {'pending', 'not_verified'} else 0)

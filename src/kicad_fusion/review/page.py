@@ -550,6 +550,12 @@ def write(root, prep, data, alias_names=()):
         raise ValueError('Guard marker substituted more than once or not at all')
     if '<iframe' in page.lower():
         raise ValueError('The combined page must never embed another page')
+    if data.get('schematic_review'):
+        from .schematic import render as render_schematic
+        anchor = '<main id="board-view"'
+        if anchor not in page:
+            raise ValueError('Schematic insertion anchor is missing')
+        page = page.replace(anchor, render_schematic(data['schematic_review']) + anchor, 1)
     if data.get('work_update'):
         from .work_update import render as render_work
         section = render_work(data['work_update'], (data.get('preparation_data') or {}).get('rows', []))

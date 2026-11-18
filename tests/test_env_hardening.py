@@ -20,8 +20,12 @@ import os
 import sys
 import tempfile
 import unittest
+import subprocess
+from pathlib import Path
+from unittest.mock import patch
 
 from kicad_fusion.env import run_hidden
+from kicad_fusion import env
 
 ENV_PROBE = ('import json, os;'
              "print(json.dumps({'config': os.environ.get('KICAD_CONFIG_HOME'),"
@@ -33,6 +37,33 @@ MASK = 0x8003  # SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILE
 
 
 class EnvHardeningTests(unittest.TestCase):
+    def test_profile_setup_version_probe_stays_in_the_same_private_profile(self):
+        result = subprocess.CompletedProcess([], 0, '10.0.6\n', '')
+        with tempfile.TemporaryDirectory() as temp, patch.object(env, 'kicad_cli', return_value=Path('engine')), \
+                patch.object(env.subprocess, 'run', return_value=result) as spawn:
+            run_hidden(['engine', 'sch', 'export', 'svg'], kicad_config_home=temp,
+                       crash_dialogs_suppressed=True)
+            self.assertEqual(spawn.call_count, 2)
+            probe, export = spawn.call_args_list
+            self.assertEqual(probe.args[0], ['engine', '--version'])
+            for call in (probe, export):
+                self.assertEqual(Path(call.kwargs['env']['KICAD_CONFIG_HOME']).resolve(), Path(temp).resolve()/'config')
+                self.assertEqual(Path(call.kwargs['env']['KICAD_DOCUMENTS_HOME']).resolve(), Path(temp).resolve()/'documents')
+            settings = json.loads((Path(temp)/'config/10.0/kicad_common.json').read_bytes())
+            self.assertEqual(settings['system']['language'], 'English')
+
+    def test_standalone_version_probe_is_private_and_crash_is_not_a_version(self):
+        with patch.object(env, 'kicad_cli', return_value=Path('engine')), patch.object(env, 'run_hidden') as run:
+            run.return_value = subprocess.CompletedProcess([], 0, '10.0.6\n', '')
+            self.assertEqual(env.kicad_version(), '10.0.6')
+            args = run.call_args.kwargs
+            self.assertTrue(args['crash_dialogs_suppressed'])
+            self.assertNotIn('kicad_config_home', args)  # no recursive profile setup
+            self.assertEqual(Path(args['extra_env']['KICAD_CONFIG_HOME']).name, 'config')
+            self.assertEqual(Path(args['extra_env']['KICAD_DOCUMENTS_HOME']).name, 'documents')
+            run.return_value = subprocess.CompletedProcess([], 0xC0000005, '', 'native crash')
+            self.assertIsNone(env.kicad_version())
+
     def test_config_isolation_reaches_the_child(self):
         base = tempfile.mkdtemp(prefix='kicad-isolated-')
         result = run_hidden([sys.executable, '-c', ENV_PROBE],
