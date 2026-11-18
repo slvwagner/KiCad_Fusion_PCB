@@ -55,7 +55,8 @@ def pad_polygon(pad):
     cx, cy = pad['x'], pad['y']
     a = math.radians(pad.get('degrees') or 0.0)
     cos, sin = math.cos(a), math.sin(a)
-    return Polygon([(cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
+    # KiCad's y-down frame: a positive angle turns counter-clockwise on screen
+    return Polygon([(cx + dx * cos + dy * sin, cy - dx * sin + dy * cos)
                     for dx, dy in ((-pad['w'] / 2, -pad['h'] / 2),
                                    (pad['w'] / 2, -pad['h'] / 2),
                                    (pad['w'] / 2, pad['h'] / 2),

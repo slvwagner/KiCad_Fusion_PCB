@@ -174,10 +174,13 @@ def copper(tree):
             pad_at = sexpr.child(pad, 'at')
             (px, py), prot = _xy_at(pad, 'at') if pad_at is not None else ((0.0, 0.0), None)
             prot = prot if prot is not None else 0.0
+            # KiCad's y-down frame (see autoroute.maze.pad_position): the y-up
+            # rotation mirrored every pad of a part at 90/270 degrees.  The
+            # pad angle in the file already includes the footprint's rotation.
             a = math.radians(frot)
-            ax = fx + px * math.cos(a) - py * math.sin(a)
-            ay = fy + px * math.sin(a) + py * math.cos(a)
-            degrees = (frot + prot) % 360
+            ax = fx + px * math.cos(a) + py * math.sin(a)
+            ay = fy - px * math.sin(a) + py * math.cos(a)
+            degrees = prot % 360
             size = sexpr.child(pad, 'size')
             vals = sexpr.atoms(size) if size is not None else []
             w = _number(vals[0]) if vals else None

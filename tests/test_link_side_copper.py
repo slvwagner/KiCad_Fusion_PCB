@@ -55,3 +55,17 @@ class SideCopperTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class OctilinearRouteTests(unittest.TestCase):
+    def test_a_maze_route_runs_at_0_45_90_degrees(self):
+        import math
+        m = model()
+        a = maze.Terminal(20.0, 15.0, 'F.Cu', None, 0.125)
+        b = maze.Terminal(31.0, 18.0, 'F.Cu', None, 0.125)
+        route, diag = maze.connect(m, 'P', [a], [b], step=0.25, layers=['F.Cu'])
+        self.assertIsNotNone(route, diag)
+        for _layer, pts in route.paths:
+            for p, q in zip(pts, pts[1:]):
+                angle = math.degrees(math.atan2(q[1] - p[1], q[0] - p[0])) % 45
+                self.assertTrue(angle < 0.01 or angle > 44.99, (p, q))

@@ -69,14 +69,19 @@ class CopperReaderTests(unittest.TestCase):
         self.assertEqual(vias[0]['size'], 0.6)
 
     def test_pad_transform_composes_footprint_rotation(self):
-        # the measured law (the J3 anchor, verified in the serving browser):
-        # x' = fx + ox*cos - oy*sin ; y' = fy + ox*sin + oy*cos
+        # KiCad's y-down frame, measured against the engine's own pad positions
+        # (worker op "pads", all 2,075 pads of a six-layer board with 90/270
+        # degree parts): x' = fx + ox*cos + oy*sin ; y' = fy - ox*sin + oy*cos.
+        # The earlier y-up law was read off a 2D view that was itself drawn
+        # upside down at the time, which hid the sign (docs/findings.md).
         objs = parse(board(pad(10, 10, frot=90, offset=(2, 0))))
         pads = [o for o in objs if o['kind'] == PAD]
         self.assertEqual(len(pads), 1)
         self.assertAlmostEqual(pads[0]['x'], 10.0)
-        self.assertAlmostEqual(pads[0]['y'], 12.0)
-        self.assertEqual(pads[0]['degrees'], 90.0)
+        self.assertAlmostEqual(pads[0]['y'], 8.0)
+        # the pad's own angle in the file is absolute (it already includes
+        # the footprint's rotation); this pad carries none
+        self.assertEqual(pads[0]['degrees'], 0.0)
         self.assertEqual(pads[0]['reference'], 'R1')
 
     def test_curved_tracks_are_refused_not_dropped(self):

@@ -475,14 +475,17 @@ class BoardModel:
                 if pat is None:
                     continue
                 # Pad position is local to the footprint: rotate the offset by
-                # the footprint's own angle before translating, or every pad in
-                # a rotated part lands mirrored off its true position.
-                c = math.cos(math.radians(frot))
-                sn = math.sin(math.radians(frot))
-                dx_local, dy_local = float(pat[1]), float(pat[2])
-                px = fx + dx_local * c - dy_local * sn
-                py = fy + dx_local * sn + dy_local * c
-                prot = (float(pat[3]) if len(pat) > 3 else 0.0) + frot
+                # the footprint's own angle before translating -- in KiCad's
+                # y-DOWN frame, where a positive angle turns counter-clockwise
+                # on screen (x' = x cos + y sin, y' = -x sin + y cos).  The
+                # y-up form agrees only at 0 and 180 degrees; at 90/270 every
+                # pad landed mirrored and routes crossed real pads (measured
+                # against the engine's own pad positions, worker op "pads").
+                # The pad's own angle in the file already includes the
+                # footprint's rotation (KiCad 6 and later): it is not added again.
+                pad_points = pad_position(fx, fy, frot, float(pat[1]), float(pat[2]))
+                px, py = pad_points
+                prot = float(pat[3]) if len(pat) > 3 else 0.0
                 size = child(pad, 'size')
                 drill = child(pad, 'drill')
                 drill_r = (float(drill[1]) / 2) if drill and len(drill) > 1 \
@@ -942,6 +945,16 @@ def _fmt(value):
     return f'{value:.4f}'.rstrip('0').rstrip('.') or '0'
 
 
+def pad_position(fx, fy, frot, dx, dy):
+    """A pad's board position from its footprint's (at) and its own local offset.
+
+    KiCad's board frame is y-down; a footprint angle turns counter-clockwise on
+    screen, so the local offset turns as ``x cos + y sin, -x sin + y cos``.
+    """
+    c, s = math.cos(math.radians(frot)), math.sin(math.radians(frot))
+    return fx + dx * c + dy * s, fy - dx * s + dy * c
+
+
 def _xy(node, tag):
     found = child(node, tag)
     return (float(found[1]), float(found[2])) if found is not None else None
@@ -1267,8 +1280,11 @@ def connect(model, net, starts, targets, *, step=None, max_seconds=None,
     for layer_name, pts in paths:
         if len(pts) < 2:
             continue
-        simplified.append((layer_name, _simplify(model, net, pts, layer_name,
-                                                 width)))
+        straight = _simplify(model, net, pts, layer_name, width)
+        # 0/45/90-degree legs where the exact check allows; the ends (terminal
+        # centres and via sites) never move
+        simplified.append((layer_name, octilinear(straight, lambda a, b, l=layer_name:
+                                                  model.segment_clear(net, l, a, b, width))))
     route = Route(paths=simplified, vias=vias)
     for layer_name, pts in simplified:
         for a, b in zip(pts, pts[1:]):
@@ -1327,6 +1343,50 @@ def _pad_reach(terminal):
     if terminal.pad is not None:
         return math.hypot(terminal.pad.size_x, terminal.pad.size_y) / 2
     return max(terminal.radius, 0.0)
+
+
+def clean_points(points):
+    """Drop repeated and collinear vertices."""
+    pts = [points[0]]
+    for p in points[1:]:
+        if math.dist(p, pts[-1]) > 1e-6:
+            pts.append(p)
+    out = [pts[0]]
+    for i in range(1, len(pts) - 1):
+        (x0, y0), (x1, y1), (x2, y2) = out[-1], pts[i], pts[i + 1]
+        if abs((x1 - x0) * (y2 - y1) - (y1 - y0) * (x2 - x1)) > 1e-6:
+            out.append(pts[i])
+    out.append(pts[-1])
+    return out
+
+
+def octilinear(points, clear=lambda a, b: True):
+    """Every off-angle leg becomes a straight run plus a 45-degree run.
+
+    The maze's simplifier returns any-angle legs; a designer's bus runs at
+    0/45/90 degrees.  Each off-angle leg is replaced by its two knee
+    variants (straight first, diagonal first), taking the first one
+    ``clear(a, b)`` accepts for both new legs; a leg with no clear variant
+    stays as it was.
+    """
+    out = [points[0]]
+    for a, b in zip(points, points[1:]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        adx, ady = abs(dx), abs(dy)
+        if adx < 1e-6 or ady < 1e-6 or abs(adx - ady) < 1e-6:
+            out.append(b)
+            continue
+        d = min(adx, ady)
+        sx, sy = math.copysign(1, dx), math.copysign(1, dy)
+        diag = (sx * d, sy * d)
+        knees = [(b[0] - diag[0], b[1] - diag[1]), (a[0] + diag[0], a[1] + diag[1])]
+        for knee in knees:
+            if clear(a, knee) and clear(knee, b):
+                out.extend([knee, b])
+                break
+        else:
+            out.append(b)
+    return clean_points(out)
 
 
 def _simplify(model, net, points, layer_name, width):

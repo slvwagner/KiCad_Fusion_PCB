@@ -109,7 +109,8 @@ def redundant_via_tail(wire_index, layer_wires, via_xy, radius):
     source = next((row for row in layer_wires if row[0] == wire_index), None)
     if source is None:
         return None
-    index, wire_obj, points, _line = source
+    # records are (index, obj, points, line, shape); the shape is unused here
+    index, wire_obj, points = source[:3]
     if not points:
         return None
     if min(math.dist(pt, via_xy) for pt in points) > CENTER_TOLERANCE:
@@ -117,7 +118,7 @@ def redundant_via_tail(wire_index, layer_wires, via_xy, radius):
     half_width = wire_obj['width'] / 2
     if max(math.dist(pt, via_xy) for pt in points) + half_width > radius + 1e-9:
         return None
-    for other_index, other_obj, other_points, _other_line in layer_wires:
+    for other_index, other_obj, other_points, *_rest in layer_wires:
         if other_index == wire_index:
             continue
         if min(math.dist(pt, via_xy) for pt in other_points) <= CENTER_TOLERANCE \

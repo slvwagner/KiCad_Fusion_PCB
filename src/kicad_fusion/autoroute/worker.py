@@ -591,7 +591,30 @@ def _write_back(pcbnew, board, libraries, edited):
     return done
 
 
+def op_pads(args):
+    """Every pad as the engine places it: position, orientation, bounding box (mm).
+
+    The ground truth for the repository's own board readers -- measured: both
+    readers rotated a pad's offset the y-up way and added the footprint angle
+    to a pad angle that already includes it, so every pad of a part at 90 or
+    270 degrees sat mirrored, and routes crossed real pads.  Read-only.
+    """
+    (board_path,) = args
+    board = _load(board_path)
+    out = []
+    for fp in board.GetFootprints():
+        for pad in fp.Pads():
+            pos, box = pad.GetPosition(), pad.GetBoundingBox()
+            out.append({'label': '%s.%s' % (fp.GetReference(), pad.GetNumber()),
+                        'x': pos.x / 1e6, 'y': pos.y / 1e6,
+                        'degrees': pad.GetOrientationDegrees(),
+                        'box': [box.GetLeft() / 1e6, box.GetTop() / 1e6,
+                                box.GetRight() / 1e6, box.GetBottom() / 1e6]})
+    return {'pads': out}
+
+
 OPS = {
+    'pads': op_pads,
     'silk-clear': op_silk_clear,
     'contact-via-sites': op_contact_via_sites, 'add-via': op_add_via,
     'delete-nets': op_delete_nets,

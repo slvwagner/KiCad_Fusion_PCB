@@ -57,48 +57,43 @@ def offset_polyline(points, d):
     return out
 
 
-def _clean(points):
-    """Drop repeated and collinear vertices."""
-    pts = [points[0]]
-    for p in points[1:]:
-        if math.dist(p, pts[-1]) > 1e-6:
-            pts.append(p)
+# 0/45/90-degree legs and point cleaning live in the maze, so every maze
+# route gets them (the bundle trunk was the first user).
+_clean = clean_points = maze.clean_points
+octilinear = maze.octilinear
+
+
+def chamfer(points, cut, clear=lambda a, b: True):
+    """Corners sharper than 45 degrees become two 45-degree bends.
+
+    A bus bends in 45-degree steps, and a mitred parallel offset of a 90-degree
+    corner pokes 41 % beyond a round-joined envelope.  Each such corner is cut
+    ``cut`` back along both legs (at most half of either leg) when
+    ``clear(a, b)`` accepts the three new legs; otherwise it stays.
+    """
+    pts = list(points)
     out = [pts[0]]
     for i in range(1, len(pts) - 1):
-        (x0, y0), (x1, y1), (x2, y2) = out[-1], pts[i], pts[i + 1]
-        if abs((x1 - x0) * (y2 - y1) - (y1 - y0) * (x2 - x1)) > 1e-6:
-            out.append(pts[i])
-    out.append(pts[-1])
-    return out
-
-
-def octilinear(points, clear=lambda a, b: True):
-    """Every off-angle leg becomes a straight run plus a 45-degree run.
-
-    The maze's simplifier returns any-angle legs; a designer's bus runs at
-    0/45/90 degrees.  Each off-angle leg is replaced by its two knee
-    variants (straight first, diagonal first), taking the first one
-    ``clear(a, b)`` accepts for both new legs; a leg with no clear variant
-    stays as it was.
-    """
-    out = [points[0]]
-    for a, b in zip(points, points[1:]):
-        dx, dy = b[0] - a[0], b[1] - a[1]
-        adx, ady = abs(dx), abs(dy)
-        if adx < 1e-6 or ady < 1e-6 or abs(adx - ady) < 1e-6:
+        a, b, c = out[-1], pts[i], pts[i + 1]
+        u = (b[0] - a[0], b[1] - a[1])
+        v = (c[0] - b[0], c[1] - b[1])
+        lu, lv = math.hypot(*u), math.hypot(*v)
+        if lu < 1e-9 or lv < 1e-9:
             out.append(b)
             continue
-        d = min(adx, ady)
-        sx, sy = math.copysign(1, dx), math.copysign(1, dy)
-        diag = (sx * d, sy * d)
-        knees = [(b[0] - diag[0], b[1] - diag[1]), (a[0] + diag[0], a[1] + diag[1])]
-        for knee in knees:
-            if clear(a, knee) and clear(knee, b):
-                out.extend([knee, b])
-                break
+        turn = math.degrees(math.acos(max(-1.0, min(1.0, (u[0] * v[0] + u[1] * v[1]) / (lu * lv)))))
+        if turn <= 45.0 + 1e-6:
+            out.append(b)
+            continue
+        k = min(cut, lu / 2, lv / 2)
+        p = (b[0] - u[0] / lu * k, b[1] - u[1] / lu * k)
+        q = (b[0] + v[0] / lv * k, b[1] + v[1] / lv * k)
+        if clear(a, p) and clear(p, q) and clear(q, c):
+            out.extend([p, q])
         else:
             out.append(b)
-    return _clean(out)
+    out.append(pts[-1])
+    return clean_points(out)
 
 
 def _trunk_end(pins, toward, half, margin, pad_reach=1.0, box=None):
@@ -315,6 +310,8 @@ def plan_trunk(model, group, pins, width, pitch, layers, step, max_seconds, marg
                 pts = _clean([a] + [p for _l, path in route.paths for p in path] + [b])
                 pts = octilinear(pts, lambda p, q, layer=layer: model.segment_clear(
                     _BUNDLE, layer, p, q, fat))
+                pts = chamfer(pts, half, lambda p, q, layer=layer: model.segment_clear(
+                    _BUNDLE, layer, p, q, fat))
                 length = sum(math.dist(p, q) for p, q in zip(pts, pts[1:]))
                 return (layer, pts, a, b, length), tries
     return best, tries
@@ -422,7 +419,12 @@ def route(board_path, work, out_board, profile, only=None):
 
     for gi, group in enumerate(found):
         n = len(group['order'])
-        fat = (n - 1) * pitch + width
+        # The lines are offset with mitred corners; at a 45-degree bend the
+        # outer line's corner sits 1/cos(22.5) further out than a round-joined
+        # fat track covers (measured: "line blocked" after a clear trunk on
+        # the six-layer board).  The search width covers the mitre, and
+        # sharper corners are chamfered to two 45-degree bends (chamfer()).
+        fat = ((n - 1) * pitch) / math.cos(math.radians(22.5)) + width
         tree = parse(current.read_text(encoding='utf-8'))
         model = maze.BoardModel(tree, {'Default': base(width), 'Bundle': base(fat)},
                                 class_of={_BUNDLE: 'Bundle'})

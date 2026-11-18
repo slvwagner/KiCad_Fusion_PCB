@@ -149,7 +149,8 @@ class ConvertedBoardTest(unittest.TestCase):
         pad = self.model.pads[0]
         self.assertAlmostEqual(pad.x, 10 - 1.15, places=4)
         self.assertAlmostEqual(pad.y, 12 + 0.5, places=4)
-        self.assertAlmostEqual(pad.rot % 360, 0.0, places=4)  # 180 + 180
+        # the file's pad angle is absolute (KiCad 6+): 180, not 180 + 180
+        self.assertAlmostEqual(pad.rot % 360, 180.0, places=4)
 
     def test_written_via_spans_real_outer_layers_not_a_zone_wildcard(self):
         root = parse(self.TEXT)

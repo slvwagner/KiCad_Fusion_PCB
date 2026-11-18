@@ -166,7 +166,8 @@ def _pad_corners(pad):
     hx, hy = pad.size_x / 2, pad.size_y / 2
     rad = math.radians(pad.rot)
     c, s = math.cos(rad), math.sin(rad)
-    return [(pad.x + dx * c - dy * s, pad.y + dy * c + dx * s)
+    # y-down, the inverse of maze._unrotate (the frame _dist_to_pad measures in)
+    return [(pad.x + dx * c + dy * s, pad.y - dx * s + dy * c)
             for dx, dy in ((hx, hy), (hx, -hy), (-hx, -hy), (-hx, hy))]
 
 

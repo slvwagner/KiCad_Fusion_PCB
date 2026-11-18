@@ -214,3 +214,16 @@ class RuleDefaultTests(unittest.TestCase):
         self.assertEqual(rules['hole_clearance'], 0.25)          # KiCad's DEFAULT_HOLECLEARANCE
         self.assertEqual(rules['hole_to_hole'], 0.1524)          # stated wins
         self.assertEqual(rules['defaulted'], ['min_hole_clearance'])
+
+
+class ChamferTests(unittest.TestCase):
+    def test_a_right_angle_becomes_two_45_degree_bends(self):
+        pts = bundle.chamfer([(0, 0), (10, 0), (10, 10)], 2.0)
+        self.assertEqual(pts, [(0, 0), (8.0, 0.0), (10.0, 2.0), (10, 10)])
+
+    def test_a_45_degree_bend_is_left_alone(self):
+        self.assertEqual(bundle.chamfer([(0, 0), (10, 0), (20, 10)], 2.0), [(0, 0), (10, 0), (20, 10)])
+
+    def test_a_blocked_chamfer_keeps_the_corner(self):
+        self.assertEqual(bundle.chamfer([(0, 0), (10, 0), (10, 10)], 2.0, lambda a, b: False),
+                         [(0, 0), (10, 0), (10, 10)])
