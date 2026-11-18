@@ -7,6 +7,7 @@ import path from 'node:path';
 export async function probeWorkspace({ev,until,reload,send,folder,taskActions}){
  const checks=[];
  await until(`!document.getElementById('sw-export').disabled`);
+ assert.equal(await ev(`document.querySelectorAll('#sw-findings [aria-selected=true]').length`),0,'workspace startup selects no findings');
  await ev(`new Promise(resolve=>requestAnimationFrame(()=>{window.scrollTo(0,0);requestAnimationFrame(resolve);})).then(()=>true)`);
  const geometry=await ev(`(()=>{const rect=id=>{const r=document.getElementById(id).getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,right:r.right};};return {left:rect('display-sidebar'),canvas:rect('board-column'),right:rect('findings-sidebar')};})()`);
  assert.ok(geometry.left.right<geometry.canvas.x&&geometry.canvas.right<geometry.right.x,'three separate columns');
@@ -28,6 +29,8 @@ export async function probeWorkspace({ev,until,reload,send,folder,taskActions}){
  assert.equal(await ev(`document.querySelectorAll('#sw-findings button').length`),findings.filter(f=>f.severity==='error').length);
  await ev(`document.getElementById('sw-select-all').click()`);
  assert.equal(await ev(`document.querySelectorAll('#sw-findings [aria-selected=true]').length`),findings.filter(f=>f.severity==='error').length);
+ await reload();await until(`!document.getElementById('sw-export').disabled`);
+ assert.equal(await ev(`document.querySelectorAll('#sw-findings [aria-selected=true]').length`),0,'workspace reload after Select all starts empty');
  await ev(`document.getElementById('sw-clear').click();document.getElementById('sw-reset').click()`);
  if(findings.length>=3){
   await ev(`(()=>{document.querySelectorAll('#sw-findings button')[0].click();document.querySelectorAll('#sw-findings button')[2].dispatchEvent(new MouseEvent('click',{shiftKey:true,bubbles:true}));})()`);
@@ -46,7 +49,7 @@ export async function probeWorkspace({ev,until,reload,send,folder,taskActions}){
  await ev(`document.getElementById('sw-issues').click()`);
  assert.equal(await ev(`getComputedStyle(document.querySelector('[data-issue-markers]')).display`),'none');
  await ev(`document.getElementById('sw-issues').click()`);
- checks.push('severity filter and multiselect','ERC component navigation','finding marker visibility');
+ checks.push('empty finding selection on startup and reload','severity filter and multiselect','ERC component navigation','finding marker visibility');
  if(taskActions){
   const task=()=>ev(`fetch('/api/tasks?review='+SCHEMATIC_WORKSPACE.report.review_id).then(r=>r.json()).then(s=>s.tasks.find(t=>t.id==='${target.id}'))`);
   const saved=()=>until(`document.getElementById('sw-task-status').textContent==='Saved to review history.'&&!document.getElementById('sw-export').disabled`);

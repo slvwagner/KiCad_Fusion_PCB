@@ -6,7 +6,7 @@ import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 
-const [url,folderArg,referenceArg]=process.argv.slice(2);
+const [url,folderArg,referenceArg]=process.argv.slice(2).filter(arg=>!arg.startsWith('--'));
 assert.ok(url?.startsWith('http://127.0.0.1:'));
 const folder=path.resolve(folderArg||'.tools/schematic-browser');fs.mkdirSync(folder,{recursive:true});
 const profile=fs.mkdtempSync(path.join(folder,'profile-'));
@@ -139,10 +139,20 @@ try{
   const {probeWorkspace}=await import('./probe_schematic_workspace.mjs');
   await probeWorkspace({ev,until,reload,send,folder,taskActions:process.argv.includes('--task-actions')});
  }else assert.ok(await ev(`!!document.getElementById('finding-panel')&&!!document.getElementById('prep-component-review')&&!!document.getElementById('release-checklist')`));
+ if(process.argv.includes('--component-selection')){
+  const {probeComponentSelection}=await import('./probe_component_selection.mjs');
+  await probeComponentSelection({ev,until,send,folder,port});
+ }
  assert.deepEqual(errors,[]);
  const shot=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(folder,'schematic-review.png'),Buffer.from(shot.data,'base64'));
  await ev(`document.getElementById('sch-search').value=${JSON.stringify(target)};document.getElementById('sch-search').dispatchEvent(new Event('input'));document.querySelector('#sch-results button').click();document.getElementById('schematic-review').scrollIntoView()`);
  const detail=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(folder,'schematic-detail.png'),Buffer.from(detail.data,'base64'));
+ if(process.argv.includes('--connection-check')){
+  await ev(`document.getElementById('sch-search').value='EP';document.getElementById('sch-search').dispatchEvent(new Event('input'))`);
+  assert.ok(await ev(`document.querySelectorAll('#sch-results button').length>=2`),'both exposed-pad labels are visible in the engine artwork');
+  await ev(`document.querySelector('#sch-results button').click()`);
+  const connection=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(folder,'schematic-pad-connection.png'),Buffer.from(connection.data,'base64'));
+ }
  // Miniature navigation must move the main viewport, not merely draw a rectangle.
  const previous=await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`);
  await ev(`(()=>{const o=document.getElementById('sch-overview'),r=o.getBoundingClientRect();o.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+r.width*.7,clientY:r.top+r.height*.7,button:0,bubbles:true}));})()`);

@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
+import zipfile
 import unittest
 from unittest.mock import patch
 
@@ -85,6 +86,24 @@ class DrcFindingsTests(unittest.TestCase):
         with patch('kicad_fusion.fab.gate.run_drc',side_effect=native):
             with self.assertRaisesRegex(ValueError,'could not be written'):
                 checks.kicad_runner({'board':{'path':str(self.board),'sha256':self.sha}},{'mode':'fresh_drc'})
+
+    def test_packaged_project_rules_and_schematic_travel_to_native_drc(self):
+        package=self.root/'project.zip';project=b'{"board":{"design_settings":{"rules":{"min_clearance":0.31}}}}'
+        content={'design.kicad_pcb':self.board.read_bytes(),'design.kicad_pro':project,'design.kicad_sch':b'schematic'}
+        manifest={'files':{p:hashlib.sha256(v).hexdigest() for p,v in content.items()},'board':'design.kicad_pcb','project':'design.kicad_pro','schematic':'design.kicad_sch'}
+        with zipfile.ZipFile(package,'w') as archive:
+            for name,raw in content.items():archive.writestr('project/'+name,raw)
+            archive.writestr('project/project-manifest.json',json.dumps(manifest))
+        inputs={'board':{'path':str(self.board),'sha256':self.sha},'kicad_package':{'path':str(package),'sha256':hashlib.sha256(package.read_bytes()).hexdigest()}}
+        def native(board,out,**options):
+            self.assertEqual(Path(board).with_suffix('.kicad_pro').read_bytes(),project)
+            self.assertEqual(Path(board).with_suffix('.kicad_sch').read_bytes(),b'schematic')
+            self.assertTrue(options['schematic_parity'])
+            Path(out).write_text(json.dumps(report()));return 5,'',''
+        with patch('kicad_fusion.fab.gate.run_drc',side_effect=native):result=checks.kicad_runner(inputs,{'mode':'fresh_drc'})
+        self.assertEqual(result['_native_drc']['report']['_review_project_context']['project_sha256'],hashlib.sha256(project).hexdigest())
+        inputs['board']['sha256']='f'*64
+        with self.assertRaisesRegex(ValueError,'board input changed'):checks.kicad_runner(inputs,{'mode':'fresh_drc'})
 
     def test_empty_bound_report_is_distinct_from_no_report(self):
         self.assertIsNone(page.merged_findings([],self.sha))

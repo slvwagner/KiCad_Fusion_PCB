@@ -4,7 +4,7 @@
  const doc=JSON.parse(document.getElementById('schematic-review-data').textContent);
  const el=id=>document.getElementById(id),canvas=el('sch-canvas'),select=el('sch-sheet');
  const key='schematic-notes-v1:'+doc.revision;
- let notes=[],selected=0,box,initial,location=null,drag=null,texts=[],readSize=1,viewMode='read',focusLabel=null;
+ let notes=[],selected=0,box,initial,location=null,drag=null,texts=[],readSize=1,viewMode='read',focusLabel=null,componentRefs=[];
  const stage=el('sch-stage'),overview=el('sch-overview');
  // Map KiCad plot colors explicitly. Original styles remain intact for light mode.
  const darkPalette={'#000000':'#e6edf3','#0f0f0f':'#e6edf3','#f5f4ef':'#0d1117',
@@ -64,6 +64,24 @@
   canvas.append(rect);
  }
  function focus(row){selectLabel(row);readAt({x:row.x+row.w/2,y:row.y+row.h/2});}
+ function components(){return window.COMPONENT_SELECTION_DATA?.components||[];}
+ function componentMarkers(){
+  canvas.querySelector('[data-component-selection]')?.remove();
+  const group=document.createElementNS(ns,'g');group.dataset.componentSelection='true';group.setAttribute('pointer-events','none');
+  for(const c of components().filter(c=>c.sheet===selected&&componentRefs.includes(c.reference))){
+   const b=c.bounds||[c.x-2,c.y-2,c.x+2,c.y+2],rect=document.createElementNS(ns,'rect');
+   for(const [k,v] of Object.entries({x:b[0],y:b[1],width:b[2]-b[0],height:b[3]-b[1],fill:'#ffd16622',stroke:'#ffd166','stroke-width':2,'vector-effect':'non-scaling-stroke','data-reference':c.reference}))rect.setAttribute(k,v);
+   const title=document.createElementNS(ns,'title');title.textContent=c.reference+(c.bounds?'':' (symbol anchor)');rect.append(title);group.append(rect);
+  }canvas.append(group);
+ }
+ function selectComponents(references,{focus=false}={}){
+  componentRefs=[...references];const matches=components().filter(c=>componentRefs.includes(c.reference));
+  if(focus&&matches.length){const c=matches.find(c=>c.sheet===selected)||matches[0];
+   if(c.sheet!==selected){select.value=String(c.sheet);showSheet();}readAt({x:c.x,y:c.y});
+  }
+  componentMarkers();
+  if(matches.length)el('sch-selected-text').textContent=matches.map(c=>[c.reference,c.value].filter(Boolean).join(' · ')).join('; ');
+ }
  function indexText(){
   const inverse=canvas.getScreenCTM().inverse();
   texts=[...canvas.querySelectorAll('[data-artwork] text')].map(t=>{
@@ -111,7 +129,7 @@
   const viewport=document.createElementNS(ns,'rect');viewport.dataset.viewport='true';overview.replaceChildren(miniature,viewport);overview.setAttribute('viewBox',initial.join(' '));
   indexText();search();focusLabel=null;el('sch-selected-text').textContent='Click a label to read its full text here.';
   const first=texts.filter(t=>/^[A-Z]{1,4}\d+[A-Z]?$/.test(t.text)).sort((a,b)=>a.y-b.y||a.x-b.x)[0];
-  readAt(first?{x:first.x+20,y:first.y+15}:null);markers();
+  readAt(first?{x:first.x+20,y:first.y+15}:null);markers();componentMarkers();
   location=null;el('sch-location').textContent='Enable “Mark a note location”, then click the sheet.';
   window.dispatchEvent(new CustomEvent('schematic-sheet-changed',{detail:{sheet:selected}}));
  }
@@ -149,7 +167,13 @@
   drag={point:point(event),screen:{x:event.clientX,y:event.clientY},moved:false};canvas.setPointerCapture(event.pointerId);
  };
  canvas.onpointermove=event=>{if(!drag)return;drag.moved ||= Math.hypot(event.clientX-drag.screen.x,event.clientY-drag.screen.y)>3;const p=point(event);box[0]+=drag.point.x-p.x;box[1]+=drag.point.y-p.y;update();};
- canvas.onpointerup=event=>{if(drag&&!drag.moved){const p=point(event),hit=texts.filter(t=>p.x>=t.x-.3&&p.x<=t.x+t.w+.3&&p.y>=t.y-.3&&p.y<=t.y+t.h+.3).sort((a,b)=>a.w*a.h-b.w*b.h)[0];if(hit)selectLabel(hit);}drag=null;};canvas.onpointercancel=()=>{drag=null;};
+ canvas.onpointerup=event=>{if(drag&&!drag.moved){
+  const p=point(event),hit=texts.filter(t=>p.x>=t.x-.3&&p.x<=t.x+t.w+.3&&p.y>=t.y-.3&&p.y<=t.y+t.h+.3).sort((a,b)=>a.w*a.h-b.w*b.h)[0];
+  const candidates=components().filter(c=>c.sheet===selected),label=hit&&candidates.find(c=>c.reference===hit.text);
+  const body=candidates.filter(c=>c.bounds&&p.x>=c.bounds[0]&&p.x<=c.bounds[2]&&p.y>=c.bounds[1]&&p.y<=c.bounds[3]).sort((a,b)=>(a.bounds[2]-a.bounds[0])*(a.bounds[3]-a.bounds[1])-(b.bounds[2]-b.bounds[0])*(b.bounds[3]-b.bounds[1]))[0];
+  if(hit)selectLabel(hit);const component=label||body;
+  if(component)window.reviewComponentSelection?.select(component.reference,{source:'schematic',focus:false,toggle:event.ctrlKey||event.metaKey});
+ }drag=null;};canvas.onpointercancel=()=>{drag=null;};
  el('sch-save').onclick=()=>{
   const text=el('sch-note').value.trim();if(!text||!location){feedback('Choose a location and enter a comment.');return;}
   notes.push({sheet:doc.sheets[selected].name,sheet_sha256:doc.sheets[selected].sha256,x:location.x,y:location.y,text,created_at:new Date().toISOString()});
@@ -172,6 +196,8 @@
  const nav=el('review-navigation'),link=document.createElement('a');link.href='#schematic-review';link.textContent='Schematic review';nav.prepend(link);
  window.schematicView={
   sheet:()=>selected,
+  selectComponents,
+  selectedComponents:()=>[...componentRefs],
   refresh:()=>{if(box)update();},
   navigate(location){
    if(location.sheet!==selected){select.value=String(location.sheet);showSheet();}

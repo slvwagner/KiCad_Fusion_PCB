@@ -60,6 +60,14 @@ class WorkspaceTests(unittest.TestCase):
         self.doc['revision']='c'*64
         self.assertNotEqual(before,self.model()['report']['review_id'])
 
+    def test_child_evidence_change_also_separates_component_selection(self):
+        data={'checklist_context':{'inputs':{'board':{'sha256':'a'*64}}},'schematic_review':self.doc}
+        before=workspace.selection_payload(data,self.model())
+        self.doc['revision']='c'*64
+        after=workspace.selection_payload(data,self.model())
+        self.assertEqual(before['schematic_sha256'],after['schematic_sha256'])
+        self.assertNotEqual(before['schematic_revision'],after['schematic_revision'])
+
     def test_linked_workspace_registers_erc_report_and_escapes_content(self):
         prep=self.root/'prep';prep.mkdir()
         self.doc['violations'][0]['description']='</script><script>unsafe</script>'

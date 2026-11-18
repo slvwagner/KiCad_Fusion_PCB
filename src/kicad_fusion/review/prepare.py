@@ -240,7 +240,21 @@ def _views3d_files(root, prep, context_inputs, policy, board_sha256):
         families = {'refs': fam_doc.get('families') or {},
                     'board_pivots': fam_doc.get('board_pivots') or {},
                     'board_origins': fam_doc.get('board_origins') or {}}
-    return {'views': views, 'model': model, 'families': families,
+    provenance={}
+    if doc.get('source_kind')=='step_assembly':
+        for role in ('source_step','alignment'):
+            bound=doc.get(role) or {};name=bound.get('path')
+            if not name:raise ValueError('STEP views3d missing '+role)
+            linked=(root/name).resolve();linked.relative_to(root)
+            if hashlib.sha256(linked.read_bytes()).hexdigest()!=bound.get('sha256'):
+                raise ValueError('STEP views3d '+role+' hash moved: '+name)
+            provenance[role]={'href':('../'*depth)+name,'sha256':bound['sha256'],'name':Path(name).name}
+        proof=json.loads((root/doc['alignment']['path']).read_bytes())
+        if (proof.get('board_sha256')!=board_sha256 or proof.get('model_sha256')!=model_rec['sha256']
+                or proof.get('step_sha256')!=doc['source_step']['sha256']):
+            raise ValueError('STEP alignment evidence belongs to different inputs')
+        provenance['source_kind']='step_assembly'
+    return {'views': views, 'model': model, 'families': families, **provenance,
             'coverage': coverage,
             'rows': doc.get('rows') or []}
 

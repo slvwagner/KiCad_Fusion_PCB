@@ -25,7 +25,7 @@
  window.addEventListener('board3d-xray-changed',()=>{const s=board3D.xrayState();xrayButton.setAttribute('aria-pressed',String(s.enabled));xrayRange.disabled=!s.enabled;xrayRange.value=String(Math.round(s.opacity*100));xrayValue.textContent=xrayRange.value+'%';});
  const displayToggle=$('display-toggle');mode.prepend(displayToggle);
  const sidebar=$('display-sidebar'),heading=sidebar.querySelector('h2'),threePanel=document.createElement('div');threePanel.id='display-3d';threePanel.hidden=true;sidebar.append(threePanel);threePanel.textContent='3D layer and component controls load with the model.';
- const refs=()=>selected?[selected]:chosenFinding?[...new Set([...selectedFindings].flatMap(id=>{const f=findingById.get(id);return f.kind==='routing_detour'?detourReferences(f):(f.references||[])}))]:[];
+ const refs=()=>window.reviewComponentSelection?.references().length?window.reviewComponentSelection.references().filter(r=>DATA.components.some(c=>c.reference===r)):selected?[selected]:chosenFinding?[...new Set([...selectedFindings].flatMap(id=>{const f=findingById.get(id);return f.kind==='routing_detour'?detourReferences(f):(f.references||[])}))]:[];
  const sync=(focus=false)=>{if(window.board3D?.ready){const current=refs();window.board3D.select(current,focus&&viewMode==='3d',side);if(viewMode==='3d')lastVisibleSelection=JSON.stringify(current)}};
  function switchMode(next){
   if(!['2d','3d',...(nativePanel?['kicad']:[])].includes(next))return;if(next===viewMode)return;const request=++switchRequest;viewMode=next;cameraButtons.hidden=next!=='3d';stage.hidden=next!=='2d';host.hidden=next!=='3d';$('board-view-2d').setAttribute('aria-pressed',String(next==='2d'));$('board-view-3d').setAttribute('aria-pressed',String(next==='3d'));
@@ -40,7 +40,7 @@
  }
  $('board-view-2d').onclick=()=>switchMode('2d');$('board-view-3d').onclick=()=>switchMode('3d');if(nativePanel)$('board-view-kicad').onclick=()=>switchMode('kicad');
  window.addEventListener('board3d-ready',()=>{
-  xrayButton.disabled=false;threePanel.replaceChildren();const note=document.createElement('p');note.className='display-selection-help';note.textContent='3D contains board surfaces, holes, pads, fiducials, silkscreen and component models. X-ray makes these surfaces transparent; tracks and copper pours are available in 2D.';threePanel.append(note);
+  xrayButton.disabled=false;threePanel.replaceChildren();const note=document.createElement('p');note.className='display-selection-help';note.textContent=BOARD3D_DATA.source_kind==='step_assembly'?'Supplied STEP geometry. Component XY origins and rotations match the PCB; the source and thickness note appear below the view. X-ray makes board surfaces transparent.':'3D contains board surfaces, holes, pads, fiducials, silkscreen and component models. X-ray makes these surfaces transparent; tracks and copper pours are available in 2D.';threePanel.append(note);
   // The rendered-coverage law, stated in numbers: a board whose parts did
   // not render is never silently shown done. Placement rows only (feature
   // rows are board geometry, not models).
@@ -67,6 +67,6 @@
  const oldChoose=choose;choose=function(ref,fit=viewMode==='2d'){const previousView=[...view],previousSide=side;const v=oldChoose(ref);if(viewMode==='3d'&&!fit){view=previousView;side=previousSide;updateView()}sync(fit);return v};
  function clearModelSelection(){selected=null;chosenFinding=null;sync(false)}
  window.addEventListener('board3d-clear-selection',clearModelSelection);
- window.addEventListener('board3d-picked',e=>{if(e.detail.reference===null){clearModelSelection();return}if(DATA.components.some(c=>c.reference===e.detail.reference))choose(e.detail.reference,!!e.detail.fit)});
+ window.addEventListener('board3d-picked',e=>{if(e.detail.reference===null){if(window.reviewComponentSelection)window.reviewComponentSelection.clear();else clearModelSelection();return}if(DATA.components.some(c=>c.reference===e.detail.reference)){if(window.reviewComponentSelection)window.reviewComponentSelection.select(e.detail.reference,{source:'3d',focus:!!e.detail.fit,toggle:!!e.detail.toggle});else choose(e.detail.reference,!!e.detail.fit)}});
  window.boardView={mode:()=>viewMode,set:switchMode};
 })();

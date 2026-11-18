@@ -285,20 +285,26 @@ def _views3d_html(views3d, board=None):
         'Package-wide rotation is the default.</small></details>'
         '<p>%s</p>')
         % (_esc(model['href']), _esc(coverage)))
+    origin = ('GLB tessellated from the supplied STEP assembly' if views3d.get('source_kind')=='step_assembly'
+              else 'GLB exported by the engine from the model-injected derived board')
     p_hint = ('<p>Drag to rotate, wheel to zoom, right-drag to pan. '
               'Interactive model: <a download href="%s" data-sha256="%s">%s</a> '
-              '(GLB exported by the engine from the model-injected derived board, hash-checked '
+              '(%s, hash-checked '
               'like downloads). The live view loads through the review server; from file:// '
               'download the GLB and open it in any glTF viewer. %s</p>'
               % (_esc(model['href']), _esc(model['sha256']),
-                 _esc(model['name']), _esc(model['note'])))
+                 _esc(model['name']), _esc(origin), _esc(model['note'])))
     out.append(p_hint)
+    for role,title in (('source_step','Source STEP'),('alignment','STEP placement evidence')):
+        if views3d.get(role):
+            rec=views3d[role];out.append('<p><a download href="%s" data-sha256="%s">%s</a></p>'%(_esc(rec['href']),_esc(rec['sha256']),title))
     out.append('</section>')
     if families:
         fam_json = json.dumps(families, separators=(',', ':'), sort_keys=True)
         out.append('<script type="application/json" id="views3d-families-data">'
                    + fam_json.replace('</', '<\\/') + '</script>')
     b3d = {'schema_version': 1,
+           'source_kind': views3d.get('source_kind','derived_board'),
            'board_sha256': (board or {}).get('board_sha256', ''),
            'model_sha256': model['sha256'],
            'rows': rows}
@@ -571,6 +577,12 @@ def write(root, prep, data, alias_names=()):
     if data.get('checklist_context'):
         from .checklist import attach as attach_checklist
         page = attach_checklist(page, {'context': data['checklist_context']})
+    if data.get('component_selection'):
+        from .schematic_workspace import selection_html
+        # Earlier occurrences may be HTML export strings inside existing scripts.
+        before,closing,after=page.rpartition('</body>')
+        if not closing:raise ValueError('Review page has no closing body')
+        page=before+selection_html(data['component_selection'])+closing+after
     out = prep / 'review.html'
     out.write_text(page, encoding='utf-8')
     for alias in alias_names:

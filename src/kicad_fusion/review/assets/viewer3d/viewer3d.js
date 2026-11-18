@@ -557,14 +557,23 @@ window.startBoard3D = function () {
     const groups=shownGroup?.getObjectByName('bodies')?.children||[];
     const chosen=groups.filter(g=>g.visible&&refs.includes(g.name)),box=new THREE.Box3();chosen.forEach(g=>box.union(new THREE.Box3().setFromObject(g)));
     if(chosen.length){const h=new THREE.Box3Helper(box,0xffd479);scene.add(h);helpers.push(h);}
-    hasSelectionBounds=chosen.length>0;
+    const anchors=[];
+    for(const ref of refs.filter(r=>!groups.some(g=>g.name===r))){
+      const p=window.BOARD3D_DATA.rows.find(r=>r.reference===ref)?.footprint_pivot_glb;
+      if(!Array.isArray(p)||p.length!==3||!p.every(Number.isFinite))continue;
+      // A location marker, never a substitute component solid.
+      const size=.001,vertices=[];for(let axis=0;axis<3;axis++){const a=[...p],b=[...p];a[axis]-=size;b[axis]+=size;vertices.push(...a,...b);}
+      const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+      const marker=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color:0xffd479,depthTest:false}));marker.userData.reviewSelectionAnchor=ref;marker.renderOrder=1000;scene.add(marker);helpers.push(marker);anchors.push(ref);box.expandByPoint(new THREE.Vector3(...p));
+    }
+    hasSelectionBounds=chosen.length>0||anchors.length>0;
     navigationAnchor=hasSelectionBounds?box.getCenter(new THREE.Vector3()):center.clone();
     retargetNavigation(navigationAnchor);
     const missing=refs.filter(r=>!groups.some(g=>g.name===r)),hidden=refs.filter(r=>groups.some(g=>g.name===r&&!g.visible));
-    status.textContent=refs.length?refs.map(r=>{const row=window.BOARD3D_DATA.rows.find(c=>c.reference===r);return r+(row?' — '+row.value+' ('+row.quality+')'+(row.contact_screen==='review needed'?' — contact bounds need review':''):'');}).join('; ')+(missing.length?' | No rendered model: '+missing.join(', '):'')+(hidden.length?' | Hidden model: '+hidden.join(', '):''):'Click a component, or select a finding in the list.';
+    status.textContent=refs.length?refs.map(r=>{const row=window.BOARD3D_DATA.rows.find(c=>c.reference===r);return r+(row?' — '+row.value+' ('+row.quality+')'+(row.contact_screen==='review needed'?' — contact bounds need review':''):'');}).join('; ')+(missing.length?' | No rendered model: '+missing.join(', '):'')+(anchors.length?' | Origin marked: '+anchors.join(', '):'')+(hidden.length?' | Hidden model: '+hidden.join(', '):''):'Click a component, or select a finding in the list.';
     if(window.board3D)window.board3D.selectedRefs=[...refs];
     window.dispatchEvent(new CustomEvent('board3d-selection-changed',{detail:{references:[...refs]}}));
-    if(focus&&chosen.length){framingOffset.identity();const target=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3()),distance=Math.max(size.x,size.y,size.z,.004)*2;camera.up.set(0,1,0);camera.position.copy(target).add(new THREE.Vector3(1,face==='bottom'?-1:1,1).normalize().multiplyScalar(distance));controls.target.copy(target);camera.lookAt(target);controls.update();}
+    if(focus&&hasSelectionBounds){framingOffset.identity();const target=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3()),distance=Math.max(size.x,size.y,size.z,.004)*2;camera.up.set(0,1,0);camera.position.copy(target).add(new THREE.Vector3(1,face==='bottom'?-1:1,1).normalize().multiplyScalar(distance));controls.target.copy(target);camera.lookAt(target);controls.update();}
   }
   function applyRotations(corrections) {
     const rows=new Map(window.BOARD3D_DATA.rows.map(r=>[r.reference,r]));
@@ -588,7 +597,7 @@ window.startBoard3D = function () {
     let hit=raycaster.intersectObjects(instanceMeshes.filter(m=>m.parent.visible),false)[0];
     if(hit&&!xray){const body=window.board3D.boardGroups().filter(g=>g.visible&&g.userData.role==='substrate');const block=raycaster.intersectObjects(body,true)[0];if(block&&block.distance<hit.distance-1e-7)hit=null;}
     const reference=hit?.object.parent?.userData.family?hit.object.parent.name:null;
-    window.dispatchEvent(new CustomEvent('board3d-picked',{detail:{reference,fit}}));
+    window.dispatchEvent(new CustomEvent('board3d-picked',{detail:{reference,fit,toggle:e.ctrlKey||e.metaKey}}));
   }
   renderer.domElement.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY]});
   renderer.domElement.addEventListener('pointerup',e=>{if(!down||e.button!==0||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5){down=null;return}down=null;pick(e,false)});

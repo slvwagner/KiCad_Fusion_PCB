@@ -32,5 +32,6 @@
 #sw-ignore-message{display:block;width:100%;min-width:320px}#sw-ignore-error{color:var(--red)}
 #sw-downloads{margin:24px 0}#sw-downloads .download-cards{display:flex;flex-wrap:wrap;gap:12px}#sw-downloads .review-download{padding:10px;border:1px solid var(--line);max-width:420px;overflow-wrap:anywhere}
 #sch-stage[data-show-issues=false] [data-issue-markers],#sch-stage[data-show-notes=false] [data-notes]{display:none}
+#sw-component-rows tr[aria-selected=true]{background:var(--control);outline:1px solid var(--accent)}
 @media(max-width:1050px){.schematic-workspace-page #sch-workspace{display:block}.schematic-workspace-page #display-sidebar,.schematic-workspace-page .review-sidebar{position:static;max-height:none}.schematic-workspace-page #sch-canvas{height:65vh}}
 @media print{.schematic-workspace-page .review-sidebar{display:none}.schematic-workspace-page #sch-canvas{height:90vh}}

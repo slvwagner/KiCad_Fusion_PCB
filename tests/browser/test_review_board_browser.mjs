@@ -80,6 +80,9 @@ try {
     firstRow: document.querySelector('.finding-row')?.dataset.findingId || null,
     side0: side, view0: view.slice(),
     comps: DATA.components.length,
+    selectedFindings: selectedFindings.size,
+    selectedRows: document.querySelectorAll('.finding-row[aria-selected="true"]').length,
+    chosenFinding,
   })`);
   const d = JSON.parse(probe);
   if (expect.parts != null) assert.equal(d.comps, expect.parts, 'component count');
@@ -88,6 +91,21 @@ try {
   assert.equal(d.routes, 2, 'two data-face groups');
   assert.equal(d.xray, true, 'x-ray defaults on');
   assert.equal(d.markers, d.leaders, 'every badge has a leader');
+  assert.equal(d.selectedFindings,0,'startup selects no findings');
+  assert.equal(d.selectedRows,0,'startup marks no finding rows selected');
+  assert.equal(d.chosenFinding,null,'startup has no active finding');
+  assert.equal(d.markers,0,'startup draws no finding markers');
+  await evalValue(`document.getElementById('finding-select-all').click()`);
+  assert.equal(await evalValue('selectedFindings.size'),d.findingsRows,'Select all remains an explicit action');
+  await evalValue(`document.documentElement.dataset.reloadPending='yes'`);
+  await send('Page.reload');
+  for(let i=0;i<100;i++){
+    if(await evalValue(`document.documentElement?.dataset.reloadPending!=='yes'&&document.readyState==='complete'&&typeof assignmentReady!=='undefined'&&assignmentReady`))break;
+    await sleep(100);
+  }
+  assert.equal(await evalValue('selectedFindings.size'),0,'reload after Select all also starts empty');
+  await evalValue('loadAssignments()');
+  assert.equal(await evalValue('selectedFindings.size'),0,'assignment polling does not select findings');
   const {checkBoardControls}=await import('./check_board_controls.mjs');
   await checkBoardControls({send,ev:evalValue});
   // Double-click the first finding: keep view, land on its bounds.

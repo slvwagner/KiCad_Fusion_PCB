@@ -24,7 +24,7 @@
   const row=selection(),value=current();
   for(const id of ['board3d-rotate-minus','board3d-rotate-plus','board3d-rotation-apply','board3d-rotation-reset','board3d-rotation-angle','board3d-rotation-pivot','board3d-rotation-scope'])$(id).disabled=!row||!ready;
   $('board3d-rotation-reload').disabled=busy||pending.size>0;
-  if(!row){formTarget=null;const refs=window.board3D?.selectedRefs||[],feature=refs.length===1?rows.get(refs[0]):null;target.textContent=feature?.feature_kind?feature.reference+' is fixed PCB copper; model rotation does not apply.':'Select one rendered component to adjust its model.';return}
+  if(!row){formTarget=null;const refs=window.board3D?.selectedRefs||[],feature=refs.length===1?rows.get(refs[0]):null;target.textContent=data.source_kind==='step_assembly'?'Supplied STEP assembly: pad-centre rotation calibration is not verified. Model adjustments are unavailable.':feature?.feature_kind?feature.reference+' is fixed PCB copper; model rotation does not apply.':'Select one rendered component to adjust its model.';return}
   const familyRows=data.rows.filter(r=>r.status==='modelled'&&r.family===row.family);
   scope.options[0].textContent='This component ('+row.reference+')';scope.options[1].textContent='Same package ('+familyRows.length+')';
   target.textContent=row.reference+' · '+row.family+' · '+row.side+' · Fusion PCB rotation '+(row.fusion_rotation||'unavailable')+' (already imported).';

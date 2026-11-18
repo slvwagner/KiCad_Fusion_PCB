@@ -12,7 +12,6 @@ const numberedFindings=[...findingRows.filter(f=>f.status!=='resolved'),...findi
 const findingNumbers=new Map(numberedFindings.map((f,i)=>[f.id,i+1]));
 let pendingIgnore=null;
 let findingKeyboardRange=null;
-let initialFindingSelection=true;
 let chosenFinding = null,selectionAnchor=null;const selectedFindings=new Set();
 let assignmentReady=false,assignmentBusy=false,assignmentToken=null,dispositionReady=false,instructionsReady=false;const assignedTasks=new Map();
 const findingById = new Map(findingRows.map(f => [f.id, f]));
@@ -72,8 +71,7 @@ function matchingFindings() {
 function renderFindingList() {
     const list=$('finding-list'),active=document.activeElement,hadFocus=list.contains(active),focusedId=active?.closest('.finding-row')?.dataset.findingId;
     const rows=matchingFindings(),visibleIds=new Set(rows.map(f=>f.id));
-    // Select the initial overview once. Queue polling must never undo a user selection.
-    if(initialFindingSelection){rows.forEach(f=>selectedFindings.add(f.id));initialFindingSelection=false;}
+    // Start empty. Filtering and queue polling retain only explicit selections.
     for(const id of selectedFindings)if(!visibleIds.has(id))selectedFindings.delete(id);
     if(chosenFinding&&!selectedFindings.has(chosenFinding)){chosenFinding=[...selectedFindings].at(-1)||null;if(chosenFinding)showFindingDetails(findingById.get(chosenFinding));else{$('finding-detail').textContent='Select a finding to see measurements.';$('finding-zoom').disabled=true;$('finding-previous').checked=false;$('previous-label').hidden=true;}}
     const scroll=$('finding-list').scrollTop;$('finding-list').replaceChildren();

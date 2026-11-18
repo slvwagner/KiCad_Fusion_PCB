@@ -128,6 +128,21 @@ class Views3dTests(BuildTests):
         with self.assertRaisesRegex(ValueError, 'model hash'):
             build_mod.build(self.root, 'review-source.json')
 
+    def test_step_model_binds_its_source_and_alignment_and_names_its_engine(self):
+        src=self.make_source();self.add_views(src,[],model=b'glb-bytes')
+        doc=json.loads(self._files['in/views3d.json'].read_bytes())
+        doc['source_kind']='step_assembly';doc['source_step']=self.write('in/source.step',b'STEP bytes')
+        doc['alignment']=self.write('in/alignment.json',{'board_sha256':doc['board_sha256'],
+            'model_sha256':doc['model']['sha256'],'step_sha256':doc['source_step']['sha256']})
+        cfg=json.loads(src.read_bytes());cfg['inputs']['views3d']=self.write('in/views3d.json',doc);src.write_text(json.dumps(cfg))
+        result=build_mod.build(self.root,'review-source.json')
+        text=(self.root/result['preparation']/'review.html').read_text(encoding='utf-8')
+        self.assertIn('GLB tessellated from the supplied STEP assembly',text)
+        self.assertNotIn('GLB exported by the engine from the model-injected derived board',text)
+        self.assertIn('STEP placement evidence',text)
+        (self.root/'in/source.step').write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError,'source_step hash moved'):build_mod.build(self.root,'review-source.json')
+
     def test_page_carries_no_viewer_without_a_model(self):
         src = self.make_source()
         self.add_views(src, [], model=None)

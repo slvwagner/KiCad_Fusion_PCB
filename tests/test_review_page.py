@@ -43,6 +43,12 @@ class PageTests(unittest.TestCase):
         stub = (self.prep / 'board-review.html').read_text()
         self.assertIn('url=review.html', stub)
 
+    def test_selection_script_does_not_replace_body_text_in_export_javascript(self):
+        data=dict(DATA,component_selection={'schema_version':1,'components':[]})
+        text=page_mod.write(self.root,self.prep,data).read_text(encoding='utf-8')
+        self.assertEqual(text.count('window.COMPONENT_SELECTION_DATA='),1)
+        self.assertGreater(text.index('window.COMPONENT_SELECTION_DATA='),text.index("$('#save-html').onclick"))
+
     def test_no_iframe_and_model_blob_round_trips(self):
         out = page_mod.write(self.root, self.prep, DATA)
         text = out.read_text()
