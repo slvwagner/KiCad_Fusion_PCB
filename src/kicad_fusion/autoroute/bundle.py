@@ -225,7 +225,9 @@ def _pin_layers_first(model, group, layers):
     members = set(group['order'])
     refs = set(group['refs'])
     pads = [p for p in model.pads if p.net in members and p.label.split('.')[0] in refs]
-    reach = [l for l in layers if all(l in p.layers or '*.Cu' in p.layers for p in pads)]
+    # an escaped pin reaches every layer its via spans (through vias: all)
+    reach = [l for l in layers if all(l in p.layers or '*.Cu' in p.layers
+                                      or escape_vias(model, p) for p in pads)]
     return reach + [l for l in layers if l not in reach]
 
 
@@ -330,12 +332,24 @@ def _fanout(model, net, ref, end, layer, layers, width, reach=3.0, seconds=20.0)
     goal = maze.Terminal(end[0], end[1], layer, None, width / 2)
     box = (min(pad.x, end[0]) - reach, min(pad.y, end[1]) - reach,
            max(pad.x, end[0]) + reach, max(pad.y, end[1]) + reach)
+    # An escaped pin (a BGA ball with its dogbone) starts from its escape via
+    # too, on every layer: an interior ball has no single-layer way out,
+    # the via is its exit (skills/bga-fanout).
+    escapes = [maze.Terminal(v.x, v.y, l, None, v.radius) for v in escape_vias(model, pad)
+               for l in layers]
     for seed in [l for l in layers if l in pad.layers or '*.Cu' in pad.layers]:
-        done, _diag = maze.connect(model, net, [maze.Terminal(pad.x, pad.y, seed, pad)], [goal],
+        starts = [maze.Terminal(pad.x, pad.y, seed, pad)] + escapes
+        done, _diag = maze.connect(model, net, starts, [goal],
                                    step=0.05, max_seconds=seconds, window=box, layers=layers)
         if done is not None:
             return done
     return None
+
+
+def escape_vias(model, pad, reach_mm=1.5):
+    """Same-net vias close to ``pad`` -- its escape (dogbone) vias."""
+    return [v for v in model.vias if v.net == pad.net
+            and math.hypot(v.x - pad.x, v.y - pad.y) <= reach_mm]
 
 
 OPTIONS = {'min_size': 3, 'trunk_step': 0.5, 'trunk_seconds': 180.0,

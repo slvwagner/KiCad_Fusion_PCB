@@ -122,6 +122,18 @@ class DesignRulesTest(unittest.TestCase):
         self.assertAlmostEqual(applied['rules']['min_hole_to_hole'], 0.1524, places=6)
         self.assertAlmostEqual(applied['rules']['min_copper_edge_clearance'], 1.016, places=6)
 
+    def test_the_smallest_via_and_the_hole_clearance_come_from_the_source(self):
+        # Left out, KiCad applies 0.5 mm and 0.25 mm and the design's own
+        # 0.4 mm BGA vias fail DRC (owner's decision 2026-11-18).
+        applied = apply_design_rules(self.project, self.eagle)
+        rules = {p.split('"')[1]: p.split('"')[3] for p in EAGLE_BOARD.split('<param ')[1:]
+                 if 'value="' in p}
+        def mm(v):
+            return float(v[:-3]) * 0.0254 if v.endswith('mil') else float(v.rstrip('m'))
+        self.assertAlmostEqual(applied['rules']['min_via_diameter'],
+                               mm(rules['msDrill']) + 2 * mm(rules['rlMinViaOuter']), places=4)
+        self.assertAlmostEqual(applied['rules']['min_hole_clearance'], mm(rules['mdDrill']), places=4)
+
     def test_does_not_leak_float_noise_into_the_project_file(self):
         apply_design_rules(self.project, self.eagle)
         text = self.project.read_text(encoding='utf-8')

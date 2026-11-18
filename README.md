@@ -142,6 +142,17 @@ python -m kicad_fusion.review.snapshot <board> <out.svg> both && node tests/brow
 python -m kicad_fusion.verify.route_quality <board> [<reference-board>]
 ```
 
+Design rules come from the project and are changed only by a person. Named fabrication
+profiles (`src/kicad_fusion/rule_profiles.json`: `high_bga`, `low_cost`) are applied with a
+record and checked against it; applying never lowers a stricter project rule, and an
+unconfirmed value keeps `check` at exit 6:
+
+```bash
+python -m kicad_fusion.rules list
+python -m kicad_fusion.rules apply <project.kicad_pro> high_bga --authorized-by NAME --date YYYY-MM-DD
+python -m kicad_fusion.rules check <project.kicad_pro>
+```
+
 The routing profile (JSON) carries preferences, never board rules: power nets
 and width, ground nets, pass schedule, and `autoroute_settings` with layer
 directions named `top`/`bottom`. `route-board` routes signal groups as bundles

@@ -2751,3 +2751,39 @@ too.
 
 Re-check: `boards._run_worker('pads', board)` against `maze.BoardModel(...).pads`
 (match by label, allowing duplicate names); `tests/test_pad_transform.py`.
+
+## A BGA escapes only under the design's own rules (2026-11-18)
+
+On the six-layer board most bundle fanouts failed at the MCU, a 0.8 mm-pitch
+BGA. Interior balls have no single-layer way out, so the escape planner
+(`autoroute/escape_slots.py`) has to place a dogbone via per ball first. Two
+things stopped it, both found by measuring, not assumed:
+
+1. **Round lands read as squares.** `verify/copper.py` took a pad's shape from
+   a `(shape ...)` child that KiCad does not write. The shape is the pad line's
+   third word (`(pad "A1" smd roundrect ...)`). Every pad fell back to `rect`
+   and `roundrect_rratio` was ignored, so the BGA's 0.4 mm round lands
+   (ratio 0.5) were 0.4 mm squares. A via at the diagonal between four squares
+   sits 0.28 mm from their corners, where 0.325 mm is needed. The planner
+   escaped 5 of 27 pins. With the shape and KiCad's corner law (radius =
+   min(w, h) × ratio, clipped at 0.5; the same law `review/boarddata.py`
+   already used for drawing) it escaped **27 of 27**, at the diagonal
+   positions the designer used for 228 of 254 vias in the ball field.
+2. **Two rules the conversion dropped.** The project file stated no minimum
+   via diameter and no hole clearance, so KiCad applied its own 0.5 mm and
+   0.25 mm. The design's own rules, from the Fusion source's EAGLE
+   `designrules`, are 0.4 mm (minimum drill 0.2 + 2 × annular ring 0.1) and
+   0.1524 mm (`mdDrill`, 6 mil). Under KiCad's defaults even the designer's
+   routed board failed DRC on every BGA via (199 each, the list cap). **On the
+   owner's decision of 2026-11-18** the conversion now carries both values
+   from the source (`emit/kicad_pcb.apply_design_rules`). After that the
+   designer's board has no `via_diameter` or `hole_clearance` finding, and the
+   27 seeded escapes add only their 27 `via_dangling` rows, which the routing
+   removes.
+
+Bundle fanouts now start from a pin's escape via on any layer, and an escaped
+pin counts as reaching every layer its via spans.
+
+Re-check: `python -m kicad_fusion.autoroute.escape_slots --source <board>
+--config <cfg> --output <out>` (plan); the DRC delta of the `--apply` copy
+against the bare board.

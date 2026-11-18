@@ -53,14 +53,31 @@ def pad_polygon(pad):
     if pad['pad_shape'] == 'circle':
         return Point(pad['x'], pad['y']).buffer(pad['w'] / 2, 16)
     cx, cy = pad['x'], pad['y']
+    # Rounded corners, KiCad's law (padstack.cpp RoundRectRadius, 10.0.6):
+    # radius = min(w, h) * ratio, ratio clipped to [0, 0.5]; an oval is the
+    # fully-rounded case.  The box with square corners over-claims copper at
+    # every corner -- enough to refuse a dogbone between round BGA lands.
+    radius = 0.0
+    if pad['pad_shape'] == 'roundrect':
+        radius = min(pad['w'], pad['h']) * max(0.0, min(0.5, pad.get('rratio', 0.25)))
+    elif pad['pad_shape'] == 'oval':
+        radius = min(pad['w'], pad['h']) / 2
     a = math.radians(pad.get('degrees') or 0.0)
     cos, sin = math.cos(a), math.sin(a)
     # KiCad's y-down frame: a positive angle turns counter-clockwise on screen
-    return Polygon([(cx + dx * cos + dy * sin, cy - dx * sin + dy * cos)
-                    for dx, dy in ((-pad['w'] / 2, -pad['h'] / 2),
-                                   (pad['w'] / 2, -pad['h'] / 2),
-                                   (pad['w'] / 2, pad['h'] / 2),
-                                   (-pad['w'] / 2, pad['h'] / 2))])
+    hw, hh = pad['w'] / 2 - radius, pad['h'] / 2 - radius
+    core = Polygon([(cx + dx * cos + dy * sin, cy - dx * sin + dy * cos)
+                    for dx, dy in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh))])
+    if radius <= 0:
+        return core
+    if hw <= 1e-9 and hh <= 1e-9:
+        return Point(cx, cy).buffer(radius, 16)
+    if hw <= 1e-9 or hh <= 1e-9:
+        # a stadium: the segment between its two end-cap centres, buffered
+        ends = [(max(hw, 0.0), max(hh, 0.0)), (-max(hw, 0.0), -max(hh, 0.0))]
+        return LineString([(cx + dx * cos + dy * sin, cy - dx * sin + dy * cos)
+                           for dx, dy in ends]).buffer(radius, 16)
+    return core.buffer(radius, 16)
 
 
 def via_shape(via):

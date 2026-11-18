@@ -32,13 +32,10 @@ def _key(layer, point):
 
 
 def _pad_shape(pad):
-    from shapely import affinity
-    from shapely.geometry import box
-    w, h = pad['w'], pad['h']
-    shape = box(pad['x'] - w / 2, pad['y'] - h / 2, pad['x'] + w / 2, pad['y'] + h / 2)
-    if pad.get('pad_shape') in ('circle', 'oval', 'roundrect'):
-        shape = shape.buffer(-min(w, h) / 2 * 0.99).buffer(min(w, h) / 2 * 0.99)
-    return affinity.rotate(shape, -pad.get('degrees', 0.0), origin=(pad['x'], pad['y']))
+    # One pad-outline law for the repository (verify/pad_anchors.pad_polygon:
+    # KiCad's rounded-corner radius, y-down rotation).
+    from .pad_anchors import pad_polygon
+    return pad_polygon(pad)
 
 
 def _stack(objects):

@@ -227,3 +227,18 @@ class ChamferTests(unittest.TestCase):
     def test_a_blocked_chamfer_keeps_the_corner(self):
         self.assertEqual(bundle.chamfer([(0, 0), (10, 0), (10, 10)], 2.0, lambda a, b: False),
                          [(0, 0), (10, 0), (10, 10)])
+
+
+class EscapeViaTests(unittest.TestCase):
+    def test_an_escaped_pin_reaches_every_layer_through_its_via(self):
+        from kicad_fusion.autoroute import maze
+        pad = maze.Pad(net='N', layers=frozenset({'F.Cu'}), x=0, y=0, size_x=0.4, size_y=0.4,
+                       rot=0, shape='roundrect', rratio=0.5, drill_r=0, label='U3.G11')
+        model = mock.Mock(pads=[pad], vias=[maze.Via(net='N', x=0.4, y=-0.4, radius=0.2, drill_r=0.1),
+                                            maze.Via(net='X', x=0.4, y=0.4, radius=0.2, drill_r=0.1)])
+        self.assertEqual(len(bundle.escape_vias(model, pad)), 1)
+        group = {'order': ['N'], 'refs': ['U3']}
+        self.assertEqual(bundle._pin_layers_first(model, group, ['F.Cu', 'In1.Cu', 'B.Cu']),
+                         ['F.Cu', 'In1.Cu', 'B.Cu'])
+        model.vias = []
+        self.assertEqual(bundle._pin_layers_first(model, group, ['B.Cu', 'F.Cu']), ['F.Cu', 'B.Cu'])

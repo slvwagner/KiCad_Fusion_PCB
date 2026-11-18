@@ -185,7 +185,15 @@ def copper(tree):
             vals = sexpr.atoms(size) if size is not None else []
             w = _number(vals[0]) if vals else None
             h = _number(vals[1]) if len(vals) > 1 else w
-            shape = str(sexpr.value(pad, 'shape', 'rect'))
+            # The shape is the pad node's third atom -- (pad NUMBER TYPE SHAPE ...);
+            # there is no (shape ...) child, so the old read fell back to 'rect'
+            # for every pad and a 0.4 mm round BGA land became a square
+            # (measured: the escape planner refused the designer's own dogbone
+            # sites).  review/boarddata.py learned the same law for drawing.
+            atoms = sexpr.atoms(pad)
+            shape = str(atoms[2]) if len(atoms) > 2 else 'rect'
+            rr_node = sexpr.child(pad, 'roundrect_rratio')
+            rratio = _number(sexpr.atoms(rr_node)[0]) if rr_node is not None else 0.25
             drill_n = sexpr.child(pad, 'drill')
             drill = _number(sexpr.atoms(drill_n)[0]) if drill_n is not None else 0.0
             layers_node = sexpr.child(pad, 'layers')
@@ -195,7 +203,7 @@ def copper(tree):
                 layer = 'F.Cu'
             pad_names = sexpr.atoms(pad)
             expanded.append(dict(kind=PAD, net=_net_name(pad, net_table=table),
-                                 x=ax, y=ay, w=w, h=h, pad_shape=shape,
+                                 x=ax, y=ay, w=w, h=h, pad_shape=shape, rratio=rratio,
                                  degrees=degrees, drill=drill if drill else 0.0,
                                  reference=reference, layer=layer,
                                  name=str(pad_names[0]) if pad_names else '',

@@ -179,6 +179,18 @@ def apply_design_rules(project_path, eagle_board):
         'min_copper_edge_clearance': _round(mm('mdCopperDimension')),
         'min_via_annular_width': _round(mm('rlMinViaOuter')),
     })
+    # Two rules the source states that KiCad otherwise fills with its own,
+    # stricter defaults (0.5 mm via, 0.25 mm hole clearance) -- measured: the
+    # designer's own 0.4 mm BGA dogbone vias then failed DRC by the hundred,
+    # and no BGA escape could pass.  Both are the design's own numbers:
+    # EAGLE's smallest via is its minimum drill with its minimum annular ring
+    # on each side, and ``mdDrill`` is its copper-to-drill distance.  Carried
+    # on the owner's decision of 2026-11-18 (docs/findings.md).
+    drill, ring, hole_gap = mm('msDrill'), mm('rlMinViaOuter'), mm('mdDrill')
+    if drill is not None and ring is not None:
+        settings['rules']['min_via_diameter'] = _round(drill + 2 * ring)
+    if hole_gap is not None:
+        settings['rules']['min_hole_clearance'] = _round(hole_gap)
 
     # EAGLE classes carry their own width/drill and per-class clearances.  Class 0
     # is the base class in both formats, but EAGLE spells it "default" and KiCad
