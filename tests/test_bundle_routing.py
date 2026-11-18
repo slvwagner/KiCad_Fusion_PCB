@@ -194,3 +194,23 @@ class GeneralizationTests(unittest.TestCase):
         self.assertEqual(bundle.options({'bundle': {'wide_fanout_seconds': 5}})['wide_fanout_seconds'], 5)
         with self.assertRaises(Exception):
             bundle.options({'bundle': {'clearance': 0.1}})       # rules are not options
+
+
+class RuleDefaultTests(unittest.TestCase):
+    def test_an_omitted_rule_takes_kicads_own_default_and_says_so(self):
+        import json, tempfile
+        from kicad_fusion.autoroute import campaign
+        with tempfile.TemporaryDirectory() as tmp:
+            board = Path(tmp) / 'b.kicad_pcb'
+            board.write_text('(kicad_pcb)', encoding='utf-8')
+            board.with_suffix('.kicad_pro').write_text(json.dumps({
+                'board': {'design_settings': {'rules': {'min_clearance': 0.125,
+                                                        'min_copper_edge_clearance': 1.016,
+                                                        'min_hole_to_hole': 0.1524}}},
+                'net_settings': {'classes': [{'name': 'Default', 'track_width': 0.2,
+                                              'clearance': 0.2, 'via_diameter': 0.6,
+                                              'via_drill': 0.3}]}}), encoding='utf-8')
+            rules = campaign.project_rules(board)
+        self.assertEqual(rules['hole_clearance'], 0.25)          # KiCad's DEFAULT_HOLECLEARANCE
+        self.assertEqual(rules['hole_to_hole'], 0.1524)          # stated wins
+        self.assertEqual(rules['defaulted'], ['min_hole_clearance'])

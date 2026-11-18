@@ -60,13 +60,28 @@ def load_profile(path):
     return profile
 
 
+# KiCad's own value for a rule the project file omits -- what the engine
+# applies, not a relaxation (KiCad 10.0.6 ``include/board_design_settings.h``:
+# DEFAULT_MINCLEARANCE, DEFAULT_COPPEREDGECLEARANCE, DEFAULT_HOLECLEARANCE,
+# DEFAULT_HOLETOHOLEMIN).  Measured: a project with no ``min_hole_clearance``
+# stopped every routing pass with a KeyError.
+KICAD_RULE_DEFAULTS = {'min_clearance': 0.0, 'min_copper_edge_clearance': 0.5,
+                       'min_hole_clearance': 0.25, 'min_hole_to_hole': 0.25}
+
+
 def project_rules(board_path):
-    """The board's own rules from its ``.kicad_pro``, in millimetres."""
+    """The board's own rules from its ``.kicad_pro``, in millimetres.
+
+    A rule the file omits takes KiCad's own default and is listed under
+    ``defaulted``, so a report says which numbers the project did not state.
+    """
     pro = Path(board_path).with_suffix('.kicad_pro')
     if not pro.is_file():
         raise AutorouteError('the board has no sibling project file: ' + str(pro))
     doc = json.loads(pro.read_text(encoding='utf-8'))
-    rules = doc['board']['design_settings']['rules']
+    stated = doc['board']['design_settings'].get('rules') or {}
+    rules = dict(KICAD_RULE_DEFAULTS, **stated)
+    defaulted = sorted(k for k in KICAD_RULE_DEFAULTS if k not in stated)
     classes = {c['name']: c for c in doc['net_settings']['classes']}
     if 'Default' not in classes:
         raise AutorouteError('the project declares no Default netclass')
@@ -80,6 +95,7 @@ def project_rules(board_path):
         'hole_to_hole': float(rules['min_hole_to_hole']),
         'via_diameter': float(default['via_diameter']),
         'via_drill': float(default['via_drill']),
+        'defaulted': defaulted,
     }
 
 
