@@ -5,11 +5,14 @@ row/sidecar emission; the engine export itself is exercised on the bench.
 """
 
 import unittest
+from unittest.mock import patch
+import json
+import shutil
 from pathlib import Path
 import tempfile
 
 from kicad_fusion.ir.sexpr import parse, children, child
-from kicad_fusion.review.board3d import derive, features_from_board
+from kicad_fusion.review.board3d import derive, features_from_board, build, to_glb, sha
 
 BOARD_TEXT = '''(kicad_pcb (version 20241229) (generator "test")
   (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
@@ -33,6 +36,30 @@ BOARD_TEXT = '''(kicad_pcb (version 20241229) (generator "test")
 
 
 class FeatureMeasureTest(unittest.TestCase):
+    def test_native_coordinate_frame_keeps_board_y_sign(self):
+        self.assertEqual(to_glb([12,-7]),[.012,0,-.007])
+
+    def test_build_does_not_reflect_asymmetric_exported_geometry(self):
+        from tests.test_review_derived3d import MirrorGlZTest
+        from kicad_fusion.review.glb_optimize import read,signature
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);board=root/'board.kicad_pcb';board.write_text(BOARD_TEXT)
+            (root/'review-source.json').write_text(json.dumps({'inputs':{'board':{'path':board.name,'sha256':sha(board)}}}))
+            original=root/'native.glb';MirrorGlZTest().build_glb(original)
+            from kicad_fusion.review.derived3d import _write_glb
+            fixture,binary=read(original);fixture['materials']=[];_write_glb(original,fixture,binary)
+            def enhance(source,target,features):
+                shutil.copyfile(source,target);return {}
+            with patch('kicad_fusion.review.board3d.export_model',side_effect=lambda board,out:shutil.copyfile(original,out)), \
+                 patch('kicad_fusion.review.board3d.enhance',side_effect=enhance), \
+                 patch('kicad_fusion.review.board3d.env.kicad_version',return_value='test'):
+                record=build(root)
+            before,data=read(original);after,result=read(root/record['model']['path'])
+            self.assertEqual(signature(before,data,before['meshes'][0]),signature(after,result,after['meshes'][0]))
+            self.assertEqual(before['nodes'],after['nodes'])
+            self.assertEqual(record['features']['mirrored_accessors'],0)
+            self.assertEqual(record['rows'][0]['footprint_pivot_glb'],[.04,0,-.008])
+
     def test_reference_model_does_not_replace_same_family_sibling(self):
         text='''(kicad_pcb (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
           (footprint "SHARED" (layer "F.Cu") (at 1 1)

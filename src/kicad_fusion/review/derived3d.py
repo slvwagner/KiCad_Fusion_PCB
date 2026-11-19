@@ -18,17 +18,11 @@ The removal report travels so callers can print exactly what was dropped,
 and consumers of the derived board re-check the outline against the bound
 board's own (the dedupe never adds or moves a shape).
 
-The engine's export also maps pcb y to glb z with the SAME sign (measured:
-an L-with-hole probe board exports its body at glb z -50..0 mm for a board
-drawn y 0..-50), while the review page's 2D board svg draws y mirrored
-(svg-y = -board-y).  A mirror cannot be undone by any camera rotation, so
-the exported geometry is converted to the page's frame: z negated in every
-position/normal accessor and conjugating nested transforms (:func:`mirror_gl_z`).  The
-viewing page flattens the model's vertex data into merged meshes, so the
-conversion has to change the geometry itself -- a root-node scale never
-reaches the render (measured: with a root scale [1,1,-1] the page still
-renders the unmirrored layout while its loader reports ready).  A baked
-mirror retains the mesh indices; the review renderer handles material sidedness.
+The native export maps pcb y to glb z with the SAME sign. This is the correct
+frame for the current 2D view and top/bottom camera presets. The historical
+mirror_gl_z utility remains for explicit legacy conversions, but board3d must
+not call it: reflecting a physical assembly reverses its silkscreen lettering.
+Correct reflection arithmetic does not establish that a reflection is wanted.
 """
 
 import json
@@ -170,11 +164,10 @@ def dedupe_edge_cuts(tree):
 
 
 def mirror_gl_z(path):
-    """Negate glb z in place: the review page's y-mirrored frame.
+    """Explicit legacy Z reflection; NOT part of native board review generation.
 
-    Measured engine law (2026-11-01): the exporter emits glb z = +pcb y,
-    while the 2D board svg draws svg-y = -board-y; the mirrored pair makes
-    every camera rotation of the 3D view disagree with the 2D page.  This
+    The earlier review used a y-mirrored 2D frame. That 2D defect was fixed;
+    this utility must not be used to align current native exports. It
     negates z across the whole file -- every VEC3 position and normal
     accessor, swapping reflected min/max bounds, and conjugating each node's
     transform by the reflection -- leaving indices untouched. Reading and

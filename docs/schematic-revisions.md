@@ -124,10 +124,13 @@ does not update native Fusion board documents.
 Source STEP occurrence positions and rotations must match retained parts. New
 parts use their declared library models; missing exact models remain explicit
 and selectable by origin markers. Source board thickness and enclosure fit are
-separate qualifications. The 3D mirror swaps reflected minimum/maximum bounds
-and conjugates nested transforms, so imported assemblies remain correctly placed
-and pickable. Regression coverage checks reflected world geometry as well as
-real browser selection.
+separate qualifications. Native KiCad GLB exports retain their right-handed
+frame: X is board X, Z is board Y, and model height is Y, all in metres.
+Do not mirror the assembly to match the current 2D view: it already displays
+KiCad coordinates directly. Selection pivots use the same native frame.
+Regression coverage checks unchanged asymmetric exported triangles and transforms,
+real browser selection, and top/bottom camera axes. Inspect readable lettering
+on both faces; matching placement centres alone cannot establish handedness.
 
 ## Verification commands
 

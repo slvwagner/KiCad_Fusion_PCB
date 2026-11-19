@@ -2480,6 +2480,15 @@ Re-check: run any `kfr pns-links` pass, then sum `timing_s` over
 
 ## The 2D review view drew every board upside down (2026-11-05)
 
+Follow-up (2026-11-19): the native 3D generator had retained its compensating
+Z reflection after this 2D fix. It reversed silkscreen text. `review.board3d`
+now preserves native GLB geometry and uses `[x/1000, 0, y/1000]` selection
+pivots. Earlier recommendations here to mirror native GLB output are superseded.
+Re-check: `python -m unittest tests.test_review_board3d`; the browser schematic
+probe with `--component-selection --native-frame-check` checks both face axes
+and captures silkscreen for visual inspection. Correct transform arithmetic and
+matching centres alone did not detect the handedness error.
+
 The board blob (`review/boarddata.py`) is in KiCad's own frame -- origin-shifted
 millimetres, y pointing down -- but `board_viewer.js` also flipped y
 (`scale(1 -1)`), so the top face showed as a vertical mirror of the PCB editor.

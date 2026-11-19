@@ -105,5 +105,24 @@ export async function probeComponentSelection({ev,until,send,folder,port}){
   assert.deepEqual(await ev('board3D.selectedRefs'),[]);
   checks.push('separate schematic tab restores and broadcasts selection','foreign revisions rejected','clear selection shared across tabs and 3D');
  }finally{socket.close();await send('Target.closeTarget',{targetId:page.id});}
+ if(process.argv.includes('--native-frame-check')){
+  assert.equal(await ev('BOARD3D_DATA.source_kind'),'derived_board');
+  const anchors=await ev(`BOARD3D_DATA.rows.filter(r=>r.status!=='modelled'&&r.footprint_pivot_glb?.length===3)`);
+  for(const row of anchors){
+   assert.ok(Math.abs(row.footprint_pivot_glb[0]-row.position[0]/1000)<1e-6);
+   assert.ok(Math.abs(row.footprint_pivot_glb[2]-row.position[1]/1000)<1e-6,'native Z keeps board Y sign');
+  }
+  await ev(`boardView.set('3d');board3D.setXray(false);board3D.groups().forEach(g=>g.visible=false);board3D.refreshVisibility();document.getElementById('views3d-canvas').scrollIntoView({block:'center'})`);
+  for(const side of ['top','bottom']){
+   await ev(`document.querySelector('[data-v3dlive="${side}"]').click();board3D.camera.zoom=1.6;board3D.camera.updateProjectionMatrix()`);
+   await ev(`new Promise(resolve=>setTimeout(resolve,250))`);
+   const axes=await ev(`(()=>{const c=board3D.controls.target.clone(),p=c.clone().project(board3D.camera),x=c.clone().add(new THREE.Vector3(.001,0,0)).project(board3D.camera),y=c.clone().add(new THREE.Vector3(0,0,.001)).project(board3D.camera);return {dx:x.x-p.x,dy:y.y-p.y};})()`);
+   assert.ok(side==='top'?axes.dx>0:axes.dx<0,'board X matches 2D face convention');
+   assert.ok(axes.dy<0,'board Y projects down on either face');
+   const shot=await send('Page.captureScreenshot',{format:'png'});
+   fs.writeFileSync(path.join(folder,'native-silkscreen-'+side+'.png'),Buffer.from(shot.data,'base64'));
+  }
+  checks.push(anchors.length?'native missing-model origins preserve board Y':'missing-model origin check not applicable: all placements modelled','top and bottom camera axes match 2D','silkscreen screenshots captured on both faces without component occlusion');
+ }
  fs.writeFileSync(path.join(folder,'component-selection-check.json'),JSON.stringify({status:'passed',board_sha256:data.board_sha256,schematic_sha256:data.schematic_sha256,first:first.reference,second:second.reference,rendered,checks},null,2));
 }

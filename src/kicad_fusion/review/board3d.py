@@ -21,13 +21,12 @@ vendor/PROVENANCE.md:
    copper are deliberately out -- the engine's writer emits one node per
    copper polygon and the full-copper export measured 91-152 MB, unusable
    in a browser (copper is inspectable in the 2D board view).
-4. FEATURES + OPTIMIZE + MIRROR, on the exported GLB (adopted sibling
+4. FEATURES + OPTIMIZE, on the exported GLB (adopted sibling
    tools): substrate naming + solder-mask bores over measured mounting
    holes (fiducials only when the board carries copper fiducial pads, else
-   honestly absent), the primitive merger for browser size, then the frame
-   mirror (:func:`...derived3d.mirror_gl_z`: the exporter's glb z = +pcb y
-   vs the page's y-flipped svg; a baked vertex mirror, because the viewer
-   flattens vertex data and no camera rotation undoes a mirror).
+   honestly absent), then the primitive merger for browser size. Keep the
+   native right-handed frame: glb z = +pcb y. The 2D view already draws
+   KiCad y-down coordinates directly; reflecting Z reverses silkscreen text.
 5. RECORD: ``review/views3d.json`` (schema_version 1: board_sha256, engine,
    derived copy, model pins, model, families sidecar, rows, features) and
    the ``views3d`` entry in review-source.json's inputs refreshed, so the
@@ -37,9 +36,8 @@ Rows: one per placed footprint occurrence (the engine's GLB writer
 deduplicates same-named nodes with ``_1``-suffixed names; rows carry the
 suffixed keys too, so every instance is addressable by its node name).
 Modelled rows carry their glb-space pivots (pin-pair centre / placed model
-origin, ``[x/1000, 0, -y/1000]`` in the mirrored frame); unmapped
-placements are honest ``missing model`` rows with empty pivots, never
-lookalikes.
+origin, ``[x/1000, 0, y/1000]`` in the native frame); unmapped placements
+are honest ``missing model`` rows with footprint-origin markers, never lookalikes.
 
 The model map (``review/model-map.json`` by default) is DATA, declared per
 project; its ``stock`` entries resolve against the KiCad installation's
@@ -55,7 +53,7 @@ from pathlib import Path
 
 from .. import env
 from ..ir.sexpr import Node, Q, children, dumps, parse
-from .derived3d import dedupe_edge_cuts, mirror_gl_z
+from .derived3d import dedupe_edge_cuts
 from .glb_features import enhance
 from .glb_optimize import optimize
 
@@ -313,8 +311,8 @@ def export_model(derived_path, out_path):
 
 
 def to_glb(pair):
-    """A board-mm [x, y] -> the review frame's glb metres [x, 0, -y]."""
-    return [round(pair[0] / 1000.0, 6), 0.0, round(-pair[1] / 1000.0, 6)]
+    """Board-mm [x, y] -> native KiCad GLB metres [x, 0, y]."""
+    return [round(pair[0] / 1000.0, 6), 0.0, round(pair[1] / 1000.0, 6)]
 
 
 def build(root, board_path=None, model_map_path=None, source_name='review-source.json'):
@@ -421,7 +419,7 @@ def build(root, board_path=None, model_map_path=None, source_name='review-source
     model = review / 'board3d.glb'
     # finalize on the exported GLB: substrate naming + mask bores over the
     # measured mounting holes (instances stay untouched), the primitive
-    # merger, then the frame mirror.  The enhance step needs the modelled
+    # merger, retaining native handedness. The enhance step needs the modelled
     # placement keys so it leaves every instance node alone.
     features = features_from_board(board_path)
     features['component_references'] = [p['reference'] for p in placements
@@ -429,8 +427,9 @@ def build(root, board_path=None, model_map_path=None, source_name='review-source
     raw = review / 'board3d-features-raw.glb'
     proof = enhance(model, raw, features)
     op = optimize(raw, model)
-    mirrored = mirror_gl_z(model)
     model_sha = sha(model)
+    if model_sha != op['output_sha256']:
+        raise ValueError('Final model differs from the geometry-preserving optimization')
     fam_doc = {'schema_version': SCHEMA_VERSION, 'model_sha256': model_sha,
                'families': families, 'board_pivots': pivots,
                'board_origins': origins,
@@ -444,6 +443,7 @@ def build(root, board_path=None, model_map_path=None, source_name='review-source
     record = {
         'schema_version': SCHEMA_VERSION,
         'board_sha256': board_sha,
+        'coordinate_frame': 'kicad-native-y-up; x=pcb.x, z=pcb.y; metres',
         'engine': env.kicad_version(),
         'coverage': {
             'placements_with_model': counts['placed'],
@@ -460,8 +460,7 @@ def build(root, board_path=None, model_map_path=None, source_name='review-source
         'model_pins': pins_path.name,
         'model': {
             'path': model.relative_to(root).as_posix(), 'sha256': model_sha,
-            'note': 'features + optimized + mirrored GLB of the derived board '
-                    '(%d accessors mirrored)' % mirrored['accessors_negated']},
+            'note': 'Native KiCad GLB frame, with display features and geometry-preserving optimization; no reflection'},
         'families': {
             'path': fam_path.relative_to(root).as_posix(), 'sha256': sha(fam_path),
             'note': 'reference -> family, lets the viewer rotate every instance '
@@ -473,7 +472,8 @@ def build(root, board_path=None, model_map_path=None, source_name='review-source
             'fiducials': ('measured from copper fiducial pads; none found' if not features['fiducials'] else features['fiducials']),
             'mask_removed_mm2': proof.get('mask_removed_mm2'),
             'optimized': op.get('after'),
-            'mirrored_accessors': mirrored['accessors_negated'],
+            'mirrored_accessors': 0,
+            'native_frame_preserved': True,
         },
         'views': [],
     }

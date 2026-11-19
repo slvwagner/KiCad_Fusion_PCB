@@ -15,7 +15,7 @@ CAD, models and generated reports belong in the external project.
 | Equal copper counts can conceal net reassignment. | An isolated candidate via was reassigned during native refill in the measured trial. `route_corridor.copper_signature` compares track/via geometry **and net membership** before and after refill. Create a transition via with its intended connection in the same candidate. | `tests.test_route_corridor` checks detection of reassignment with unchanged counts. Reproducing engine behavior requires the original candidate and pinned KiCad; the unit test does not simulate refill. |
 | A successful join can disconnect another part of a poured net. | Corridor acceptance checks uncapped opens, pad-cluster changes and native non-silkscreen findings for the complete candidate. | Run `route_corridor.route` on a declared plan; inspect `corridor-report.json` and native `drc.json`, not only its returned status. |
 | A footprint family does not uniquely identify an imported 3D model. | `board3d` prefers per-reference assignments over family mappings. `assembly_models` extracts supplied STEP products, checks occurrence placement and carries declared library models portably. | `python -m unittest tests.test_review_board3d`; inspect the generated `models.json` and supplied-model hashes. |
-| Mirrored geometry needs mirrored bounds and nested transforms. | The old mirror produced reversed Z bounds and misplaced nested parts. `derived3d.mirror_gl_z` swaps reflected bounds and conjugates transforms by the reflection. Loading without errors had not detected the defect; real picking did. | `python -m unittest tests.test_review_derived3d tests.test_review_step3d`; the regression compares world-space geometry through nested transforms. |
+| Correct reflection arithmetic does not prove a reflection is needed. | Fixing reflected bounds and nested transforms repaired picking, but still reversed the silkscreen. Native board review now retains KiCad's right-handed GLB frame and uses matching selection pivots. The old reflection utility is no longer in that pipeline. | `python -m unittest tests.test_review_board3d tests.test_review_derived3d`; the build regression preserves asymmetric native triangle streams and node transforms. Add `--native-frame-check` to the browser command to check both camera faces and capture lettering. |
 | Display rounding must not discard measured body outlines. | `board_delivery.publish` follows hash-bound body-evidence ancestry and accepts at most 0.0001 mm position rounding with unchanged rotation. Missing exact models get selection origins, not substitute bodies. | Inspect the new `views3d.json` body outlines and run the browser command below. |
 | Native launch depends on the server's environment. | A working export process does not configure a separately started review server. The server needs `KFR_KICAD_ROOT`; `/api/kicad` exposes availability. | Follow [schematic review setup](schematic-review.md), inspect `/api/kicad`, then exercise the button. |
 
@@ -34,6 +34,12 @@ themes. A connector's bounding-box centre can lie in a cavity; the probe chooses
 an exposed model surface using ray intersections. This still requires a real
 click to select the expected reference. Preserve the existing review controls
 and empty initial finding selection when extending the UI.
+
+The user's subsequent silkscreen correction exposed a gap in the earlier checks:
+the 2D Y-flip had already been removed, but the 3D generator still reflected Z.
+Matching component centres, corrected bounds and successful picking all passed
+while lettering remained reversed. Validate handedness with asymmetric artwork
+and native geometry, not only correspondence between generated views.
 
 ## Evidence boundaries and continuation
 
