@@ -74,7 +74,7 @@ def fills_of(fills_path):
 
 
 def _spans_all_copper(row):
-    return row['kind'] == PAD and any('*' in t for t in row.get('layers', []))
+    return row['kind'] == PAD and '*.Cu' in row.get('layers', [])
 
 
 def groups(board_path=None, fills_path=None, *, objects=None, fills=None):
@@ -166,27 +166,69 @@ def unstitched(board_path=None, fills_path=None, *, nets=None, net_groups=None):
     return out
 
 
+def source_connectivity(board_path=None, fills_path=None, *, net, source_pad, net_groups=None):
+    """Locate every copper group relative to an explicitly named source pad.
+
+    Unlike ``unstitched``, this includes floating groups that contain pads.
+    Filled polygons are real conductive members; no local via is required for
+    a pad already in the source-connected group. Separate same-net polygons
+    are not connected merely because their zone/net names match. Read-only;
+    fresh native refill and DRC remain the electrical referee.
+    """
+    mapping=net_groups if net_groups is not None else groups(board_path,fills_path)
+    gs=mapping.get(net,[])
+    label=lambda row:row['reference']+'.'+str(row['name'])
+    roots=[i for i,g in enumerate(gs) if any(o['kind']==PAD and label(o)==source_pad for o in g)]
+    if len(roots)!=1:raise ValueError('Source pad must identify exactly one copper group on the requested net')
+    connected=[];disconnected=[];rows=[]
+    for i,g in enumerate(gs):
+        pads=sorted({label(o) for o in g if o['kind']==PAD})
+        fills=[]
+        for o in g:
+            if o['kind']!=FILL:continue
+            shape=o['shape']
+            fills.append(dict(layer=o['layer'],area_mm2=round(shape.area,6),
+                bounds_mm=list(shape.bounds),outline_mm=[list(p) for p in shape.exterior.coords],
+                holes_mm=[[list(p) for p in ring.coords] for ring in shape.interiors]))
+        is_connected=i==roots[0]
+        (connected if is_connected else disconnected).extend(pads)
+        rows.append(dict(group=i,connected_to_source=is_connected,pads=pads,
+            layers=sorted({o['layer'] for o in g}),fill_islands=fills,
+            via_count=len({(o['x'],o['y']) for o in g if o['kind']==VIA})))
+    return dict(net=net,source_pad=source_pad,groups=rows,
+        connected_pads=sorted(connected),disconnected_pads=sorted(disconnected),
+        disconnected_groups=[r['group'] for r in rows if not r['connected_to_source']],
+        native_verification='not_verified',
+        scope='Saved-fill copper connectivity evidence; fresh native refill/DRC required. No vias proposed or added.')
+
+
 def _cli():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('board', type=Path)
-    ap.add_argument('--fills', type=Path, required=True,
-                    help='the fills artifact (verify.fills export format)')
+    ap.add_argument('--fills', type=Path,
+                    help='fills artifact for a board without embedded fills; otherwise use saved board fills')
     ap.add_argument('--net', action='append',
                     help='limit the unstitched report to named nets')
+    ap.add_argument('--source-pad', help='report connectivity to REF.PAD; requires exactly one --net')
     args = ap.parse_args()
+    if args.source_pad and len(args.net or [])!=1:ap.error('--source-pad requires exactly one --net')
     groups_map = groups(args.board, args.fills)
     summary = {net: [{"pad_group": any(o['kind'] == PAD for o in g),
                       "sizes": len(g)} for g in gs]
                for net, gs in sorted(groups_map.items())}
-    print(json.dumps({'schema_version': 1,
+    report={'schema_version': 1,
                       'board_sha256': hashlib.sha256(
                           args.board.read_bytes()).hexdigest(),
                       'fills_sha256': hashlib.sha256(
-                          args.fills.read_bytes()).hexdigest(),
+                          args.fills.read_bytes()).hexdigest() if args.fills else None,
                       'groups': summary,
                       'unstitched': unstitched(net_groups=groups_map,
                                                nets=set(args.net) if args.net else None),
-                      }, indent=2) + '\n')
+                      }
+    if args.source_pad:
+        report['source_connectivity']=source_connectivity(net=args.net[0],source_pad=args.source_pad,net_groups=groups_map)
+    print(json.dumps(report, indent=2) + '\n')
+    if args.source_pad:return 5 if report['source_connectivity']['disconnected_groups'] else 6
     return 0
 
 

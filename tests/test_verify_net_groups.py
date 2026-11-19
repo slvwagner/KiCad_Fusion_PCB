@@ -7,6 +7,9 @@ finding case.
 import json
 import tempfile
 import unittest
+import contextlib
+import io
+from unittest.mock import patch
 from pathlib import Path
 
 from kicad_fusion.verify import net_groups
@@ -27,7 +30,7 @@ def pad(x, y, *, net='GND', ref='U1', name='1'):
 def smd(x, y, *, net='GND', ref='U1', name='1'):
     return (f'(footprint "PKG:P" (layer "F.Cu") (at {x} {y})\n'
             f'(property "Reference" "{ref}")\n'
-            f'(pad "{name}" smd rect (at 0 0) (size 1 1) (layer "F.Cu")'
+            f'(pad "{name}" smd rect (at 0 0) (size 1 1) (layers "F.Cu")'
             f' (net "{net}")))\n')
 
 
@@ -53,6 +56,69 @@ def parse(text):
 
 
 class NetGroupTests(unittest.TestCase):
+    def source_report(self,*elements):
+        mapping=net_groups.groups(objects=self.rows(board(*elements)))
+        return net_groups.source_connectivity(net='GND',source_pad='J1.1',net_groups=mapping)
+
+    def test_pour_alone_connects_two_pads_without_a_via(self):
+        report=self.source_report(smd(2,2,ref='J1'),smd(8,8),
+            zone_fill('GND','F.Cu',[(0,0),(10,0),(10,10),(0,10)]))
+        self.assertEqual(report['connected_pads'],['J1.1','U1.1'])
+        self.assertEqual(report['disconnected_groups'],[])
+        self.assertEqual(report['groups'][0]['via_count'],0)
+
+    def test_same_net_floating_pad_island_is_reported(self):
+        report=self.source_report(smd(2,2,ref='J1'),smd(22,2),
+            zone_fill('GND','F.Cu',[(0,0),(5,0),(5,5),(0,5)]),
+            zone_fill('GND','F.Cu',[(20,0),(25,0),(25,5),(20,5)]))
+        self.assertEqual(report['disconnected_pads'],['U1.1'])
+        floating=next(g for g in report['groups'] if not g['connected_to_source'])
+        self.assertEqual(floating['fill_islands'][0]['bounds_mm'],[20,0,25,5])
+
+    def test_source_group_is_not_assumed_to_be_the_largest(self):
+        report=self.source_report(smd(2,2,ref='J1'),smd(22,2),smd(23,3,ref='U2'),
+            zone_fill('GND','F.Cu',[(0,0),(5,0),(5,5),(0,5)]),
+            zone_fill('GND','F.Cu',[(20,0),(25,0),(25,5),(20,5)]))
+        self.assertEqual(report['connected_pads'],['J1.1'])
+        self.assertEqual(report['disconnected_pads'],['U1.1','U2.1'])
+
+    def test_existing_via_can_join_pours_on_different_layers(self):
+        rear=smd(8,8).replace('F.Cu','B.Cu')
+        fills=[zone_fill('GND',layer,[(0,0),(10,0),(10,10),(0,10)]) for layer in ('F.Cu','B.Cu')]
+        before=self.source_report(smd(2,2,ref='J1'),rear,*fills)
+        self.assertEqual(before['disconnected_pads'],['U1.1'])
+        after=self.source_report(smd(2,2,ref='J1'),rear,*fills,via(5,5))
+        self.assertEqual(after['disconnected_pads'],[])
+
+    def test_wildcard_mask_does_not_bridge_copper_layers(self):
+        front=smd(2,2,ref='J1').replace('(layers "F.Cu")','(layers "F.Cu" "*.Mask")')
+        rear=smd(8,8).replace('F.Cu','B.Cu')
+        fills=[zone_fill('GND',layer,[(0,0),(10,0),(10,10),(0,10)]) for layer in ('F.Cu','B.Cu')]
+        self.assertEqual(self.source_report(front,rear,*fills)['disconnected_pads'],['U1.1'])
+
+    def test_pad_in_pour_void_remains_disconnected(self):
+        from shapely.geometry import Polygon
+        fill=dict(kind='fill',net='GND',layer='F.Cu',shape=Polygon(
+            [(0,0),(10,0),(10,10),(0,10)],holes=[[(4,4),(6,4),(6,6),(4,6)]]))
+        mapping=net_groups.groups(objects=self.rows(board(smd(2,2,ref='J1'),smd(5,5))),fills=[fill])
+        report=net_groups.source_connectivity(net='GND',source_pad='J1.1',net_groups=mapping)
+        self.assertEqual(report['disconnected_pads'],['U1.1'])
+        self.assertEqual(len(report['groups'][0]['fill_islands'][0]['holes_mm']),1)
+
+    def test_missing_source_is_not_guessed(self):
+        with self.assertRaisesRegex(ValueError,'Source pad'):
+            self.source_report(smd(2,2))
+
+    def test_source_cli_preserves_findings_and_native_unverified_exit_codes(self):
+        path=self.tmp/'board.kicad_pcb'
+        for extra,expected in [('',6),(smd(20,20),5)]:
+            with self.subTest(expected=expected):
+                path.write_text(board(smd(2,2,ref='J1'),extra))
+                output=io.StringIO()
+                with patch('sys.argv',['net_groups',str(path),'--net','GND','--source-pad','J1.1']),contextlib.redirect_stdout(output):
+                    self.assertEqual(net_groups._cli(),expected)
+                self.assertEqual(json.loads(output.getvalue())['source_connectivity']['native_verification'],'not_verified')
+
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix='netgroups-'))
 
