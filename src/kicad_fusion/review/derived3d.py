@@ -23,12 +23,12 @@ an L-with-hole probe board exports its body at glb z -50..0 mm for a board
 drawn y 0..-50), while the review page's 2D board svg draws y mirrored
 (svg-y = -board-y).  A mirror cannot be undone by any camera rotation, so
 the exported geometry is converted to the page's frame: z negated in every
-position/normal accessor and node translation (:func:`mirror_gl_z`).  The
+position/normal accessor and conjugating nested transforms (:func:`mirror_gl_z`).  The
 viewing page flattens the model's vertex data into merged meshes, so the
 conversion has to change the geometry itself -- a root-node scale never
 reaches the render (measured: with a root scale [1,1,-1] the page still
 renders the unmirrored layout while its loader reports ready).  A baked
-mirror keeps winding and normals self-consistent without touching indices.
+mirror retains the mesh indices; the review renderer handles material sidedness.
 """
 
 import json
@@ -176,9 +176,8 @@ def mirror_gl_z(path):
     while the 2D board svg draws svg-y = -board-y; the mirrored pair makes
     every camera rotation of the 3D view disagree with the 2D page.  This
     negates z across the whole file -- every VEC3 position and normal
-    accessor, every accessor's min/max bound, and every node translation's
-    z -- leaving indices untouched (a mirrored closed solid keeps its own
-    consistent winding, so rendering needs no index surgery).  Reading and
+    accessor, swapping reflected min/max bounds, and conjugating each node's
+    transform by the reflection -- leaving indices untouched. Reading and
     writing stay exact-structure; anything unexpected in the buffer fails
     loudly instead of passing a half-mirrored model.
     """
@@ -211,14 +210,21 @@ def mirror_gl_z(path):
             vals[k] = -vals[k]
         binary[off:off + len(vals) * 4] = struct.pack('<%df' % len(vals), *vals)
         n_touched += 1
-        if 'min' in acc:
-            acc['min'] = [acc['min'][0], acc['min'][1], -acc['min'][2]]
-        if 'max' in acc:
-            acc['max'] = [acc['max'][0], acc['max'][1], -acc['max'][2]]
+        if 'min' in acc and 'max' in acc:
+            low,high=acc['min'][2],acc['max'][2]
+            acc['min'][2],acc['max'][2]=-high,-low
     for node in doc.get('nodes', []):
         tr = node.get('translation')
         if tr and len(tr) == 3:
             node['translation'] = [tr[0], tr[1], -tr[2]]
+        # With reflected local vertices each nested transform must be S*M*S.
+        # Merely changing translations misplaces rotated assembly subparts.
+        rotation=node.get('rotation')
+        if rotation:
+            x,y,z,w=rotation;node['rotation']=[-x,-y,z,w]
+        matrix=node.get('matrix')
+        if matrix:
+            node['matrix']=[v*(-1 if (i%4==2) != (i//4==2) else 1) for i,v in enumerate(matrix)]
     _write_glb(path, doc, binary)
     return {'accessors_negated': n_touched}
 

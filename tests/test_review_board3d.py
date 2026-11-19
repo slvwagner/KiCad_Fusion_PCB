@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 import tempfile
 
-from kicad_fusion.ir.sexpr import parse
+from kicad_fusion.ir.sexpr import parse, children, child
 from kicad_fusion.review.board3d import derive, features_from_board
 
 BOARD_TEXT = '''(kicad_pcb (version 20241229) (generator "test")
@@ -33,6 +33,19 @@ BOARD_TEXT = '''(kicad_pcb (version 20241229) (generator "test")
 
 
 class FeatureMeasureTest(unittest.TestCase):
+    def test_reference_model_does_not_replace_same_family_sibling(self):
+        text='''(kicad_pcb (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+          (footprint "SHARED" (layer "F.Cu") (at 1 1)
+            (property "Reference" "J1") (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")))
+          (footprint "SHARED" (layer "F.Cu") (at 5 1)
+            (property "Reference" "J2") (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))))'''
+        with tempfile.TemporaryDirectory() as tmp:
+            board=Path(tmp)/'board.kicad_pcb';out=Path(tmp)/'derived.kicad_pcb';board.write_text(text)
+            mapping={ref:(model,[0,0,0],[0,0,0],[1,1,1]) for ref,model in (('@J1','first.step'),('@J2','second.step'))}
+            derive(board,mapping,out)
+            models=[str(child(fp,'model')[1]) for fp in children(parse(out.read_text()),'footprint')]
+            self.assertEqual(models,['first.step','second.step'])
+
     def setUp(self):
         with tempfile.TemporaryDirectory() as tmp:
             board = Path(tmp) / 'b.kicad_pcb'

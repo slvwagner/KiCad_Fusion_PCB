@@ -240,7 +240,7 @@ def derive(board_path, mapping, derived_path):
     for fp in children(tree, 'footprint'):
         existing_model = _first_child(fp, ('model',))
         name = str(fp[1]) if len(fp) > 1 else ''
-        spec = mapping.get(name)
+        spec = mapping.get('@'+str(_reference(fp)), mapping.get(name))
         if spec is None:
             continue
         path, rot, off, scl = spec
@@ -366,7 +366,7 @@ def build(root, board_path=None, model_map_path=None, source_name='review-source
             item = _first_child(node, (tag,))
             xyz = _first_child(item, ('xyz',)) if item is not None else None
             return list(map(float, xyz[1:])) if xyz is not None else default
-        mapping[str(fp[1])] = (model_path, vector('rotate',[0,0,0]),
+        mapping['@'+str(_reference(fp))] = (model_path, vector('rotate',[0,0,0]),
                                vector('offset',[0,0,0]), vector('scale',[1,1,1]))
     review = root / 'review'
     review.mkdir(parents=True, exist_ok=True)
@@ -401,7 +401,7 @@ def build(root, board_path=None, model_map_path=None, source_name='review-source
                 value_of.setdefault(ref, str(prop[2]))
         side = 'B' if layer is not None and str(layer[1]).startswith('B.') else 'top'
         name = str(fp[1]) if len(fp) > 1 else ''
-        modelled = name in mapping
+        modelled = '@'+str(ref) in mapping or name in mapping
         fam = family_of.get(key)
         pl = pivots.get(key)
         ol = origins.get(key)
@@ -414,7 +414,7 @@ def build(root, board_path=None, model_map_path=None, source_name='review-source
             'rotation': float(at[3]) if len(at) > 3 else 0.0,
             'fusion_rotation': None, 'rotation_error_deg': None,
             'pads_pivot_glb': to_glb(pl[0]) if pl else [],
-            'footprint_pivot_glb': to_glb(ol[0]) if ol else [],
+            'footprint_pivot_glb': to_glb(ol[0]) if ol else to_glb([float(at[1]),float(at[2])]),
             'feature_kind': '',
         })
 

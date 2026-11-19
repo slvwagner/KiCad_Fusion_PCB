@@ -52,6 +52,7 @@ try{
   paper:style(root.querySelector('[data-paper]')).fill,text:style(root.querySelector('[data-artwork] text')).fill,
   wire:style(root.querySelector('[data-sch-stroke="#009600"]')).stroke,
   symbol:style(root.querySelector('[data-sch-stroke="#840000"]')).stroke,
+  symbolFill:root.querySelector('[data-sch-fill="#ffffc2"]')?style(root.querySelector('[data-sch-fill="#ffffc2"]')).fill:null,
   miniature:style(document.querySelector('#sch-overview [data-paper]')).fill,
   filter:style(root.querySelector('[data-artwork]')).filter};})()`);
  const theme=await readTheme();
@@ -59,12 +60,14 @@ try{
  assert.equal(theme.paper,theme.background);assert.equal(theme.miniature,theme.background);
  assert.equal(theme.text,'rgb(230, 237, 243)');assert.equal(theme.wire,'rgb(63, 185, 80)');
  assert.equal(theme.symbol,'rgb(255, 123, 114)');assert.equal(theme.filter,'none');
+ if(theme.symbolFill!==null)assert.equal(theme.symbolFill,'rgb(32, 42, 54)','filled symbols retain dark-theme text contrast');
  const themeView=await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`);
  await ev(`localStorage.setItem('kfr-schematic-theme-v1','dark');document.getElementById('theme-toggle').click()`);
  await until(`document.getElementById('sch-stage').dataset.dark==='false'`);
  const light=await readTheme();assert.equal(light.page,'light');assert.equal(light.checked,false);assert.equal(light.background,'rgb(255, 255, 255)');
  assert.equal(light.wire,'rgb(0, 150, 0)');assert.equal(light.symbol,'rgb(132, 0, 0)');
  assert.equal(light.text,'rgb(32, 37, 44)');assert.equal(light.miniature,light.paper);
+ if(light.symbolFill!==null)assert.equal(light.symbolFill,'rgb(255, 255, 194)','light mode restores original symbol fill');
  assert.equal(await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`),themeView,'theme change preserves the view');
  const lightShot=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(folder,'schematic-light.png'),Buffer.from(lightShot.data,'base64'));
  await reload();assert.deepEqual(await readTheme(),light,'saved page light mode overrides stale drawing-only dark mode');

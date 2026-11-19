@@ -11,6 +11,11 @@ commands are for.
 
 Set `KFR_KICAD_ROOT` to the pinned install before running anything below.
 
+Schematic-to-PCB review work has a separate, executable-evidence handoff:
+[schematic/PCB review findings](schematic-pcb-review-findings.md). It covers
+power-symbol consistency, refill net membership, footprint cutouts, 3D transforms,
+review behavior and the unresolved Fusion/hardware qualification boundaries.
+
 ---
 
 ## The sheet grammar moved between KiCad 9 and 10; the shipped templates did not

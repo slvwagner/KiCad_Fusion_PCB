@@ -80,6 +80,23 @@ class DedupeEdgeCutsTest(unittest.TestCase):
 
 
 class MirrorGlZTest(unittest.TestCase):
+    def test_nested_rotations_and_matrices_preserve_reflected_world_bounds(self):
+        from kicad_fusion.review.derived3d import _write_glb
+        from kicad_fusion.review.step3d import glb_component_bounds
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'nested.glb';self.build_glb(path)
+            raw=path.read_bytes();length=struct.unpack('<I',raw[12:16])[0]
+            doc=json.loads(raw[20:20+length]);binary=raw[28+length:]
+            doc['nodes'][0].pop('translation')
+            doc['nodes'][0]['matrix']=[0,1,0,0,0,0,1,0,1,0,0,0,.001,0,-.002,1]
+            doc['nodes'].append({'children':[0], 'matrix':[1,0,0,0,0,0,1,0,0,-1,0,0,3,4,5,1]})
+            doc['scenes'][0]['nodes']=[1];_write_glb(path,doc,binary)
+            before=glb_component_bounds(path,{'part'})['part']
+            mirror_gl_z(path)
+            after=glb_component_bounds(path,{'part'})['part']
+            expected=[before[0],before[1],-before[5],before[3],before[4],-before[2]]
+            for actual,want in zip(after,expected):self.assertAlmostEqual(actual,want,places=6)
+
     def build_glb(self, path):
         positions = [10.0, 0.0, -5.0, 20.0, 0.0, 5.0, 30.0, 0.0, 0.0]
         normals = [0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0]
@@ -129,6 +146,10 @@ class MirrorGlZTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             glb = Path(tmp) / 'm.glb'
             self.build_glb(glb)
+            from kicad_fusion.review.derived3d import _write_glb
+            raw=glb.read_bytes();length=struct.unpack('<I',raw[12:16])[0]
+            doc=json.loads(raw[20:20+length]);doc['nodes'][0]['rotation']=[0.5,0.5,0.5,0.5]
+            _write_glb(glb,doc,raw[28+length:])
             result = mirror_gl_z(glb)
             self.assertEqual(result['accessors_negated'], 2)
             data = glb.read_bytes()
@@ -141,9 +162,10 @@ class MirrorGlZTest(unittest.TestCase):
                              [10.0, 0.0, 5.0, 20.0, 0.0, -5.0, 30.0, 0.0, 0.0])
             self.assertEqual([round(v, 6) for v in norm],
                              [0.0, 0.0, 1.0, 0.0, 0.0, -1.0, 1.0, 0.0, 0.0])
-            self.assertEqual(doc['accessors'][0]['min'], [0.01, 0.0, 0.005])
-            self.assertEqual(doc['accessors'][0]['max'], [0.03, 0.0, -0.005])
+            self.assertEqual(doc['accessors'][0]['min'], [0.01, 0.0, -0.005])
+            self.assertEqual(doc['accessors'][0]['max'], [0.03, 0.0, 0.005])
             self.assertEqual(doc['nodes'][0]['translation'][2], 0.002)
+            self.assertEqual(doc['nodes'][0]['rotation'], [-0.5,-0.5,0.5,0.5])
             # indices untouched
             ind = struct.unpack('<3I', data[bin_start + 72:bin_start + 84])
             self.assertEqual(list(ind), [0, 1, 2])

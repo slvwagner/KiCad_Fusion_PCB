@@ -7,7 +7,7 @@
  let notes=[],selected=0,box,initial,location=null,drag=null,texts=[],readSize=1,viewMode='read',focusLabel=null,componentRefs=[];
  const stage=el('sch-stage'),overview=el('sch-overview');
  // Map KiCad plot colors explicitly. Original styles remain intact for light mode.
- const darkPalette={'#000000':'#e6edf3','#0f0f0f':'#e6edf3','#f5f4ef':'#0d1117',
+ const darkPalette={'#000000':'#e6edf3','#0f0f0f':'#e6edf3','#f5f4ef':'#0d1117','#ffffc2':'#202a36',
   '#009600':'#3fb950','#008000':'#3fb950','#840000':'#ff7b72','#a90000':'#ff9b91',
   '#006464':'#79c0ff','#008484':'#79c0ff','#0000c2':'#a5b4fc','#0000ff':'#a5b4fc'};
  function themeArtwork(svg){

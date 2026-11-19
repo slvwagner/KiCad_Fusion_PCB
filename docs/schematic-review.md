@@ -1,15 +1,28 @@
 # Schematic review starting point
 
+For electrical changes to an existing project, use the
+[explicit schematic revision workflow](schematic-revisions.md). It verifies the
+declared terminal changes and connector contract while keeping the retained PCB
+and 3D assembly visibly identified as baseline evidence until implemented.
+
 The combined review has an optional schematic panel and links to a dedicated
 schematic workspace generated from the same evidence. Build a data-only
 playground using `kfr review playground --fusion <archive> --root <new-root>`;
 use `--no-publish` while preparing its first review. Then:
 
 ```powershell
+$env:KFR_KICAD_ROOT='<KiCad installation directory>'
 python -m kicad_fusion.review.schematic --root <playground> --out evidence/schematic-r1 --source project/source/design.sch --library <library.flbr>
 python -m kicad_fusion.cli review refresh --root <playground>
 python -m kicad_fusion.cli review serve --root <playground> --port <port>
 ```
+
+The server process must inherit `KFR_KICAD_ROOT` too, including when launched in
+the background. Setting it only for an earlier export does not configure a later
+server. `GET /api/kicad` reports `available: false` and disables the launch button
+when the configured installation's `bin/kicad.exe` cannot be found. Restart the
+server with the setting and reload the page; existing editable workspaces are
+preserved.
 
 The schematic command exports every sheet through the configured KiCad engine,
 runs ERC without exclusions or severity changes, and compares source terminal

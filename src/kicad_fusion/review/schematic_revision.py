@@ -1,0 +1,544 @@
+"""Apply an explicit, hash-bound schematic revision to an isolated project copy.
+
+The JSON recipe declares every removed drawing object, changed property, added
+library part and intended terminal move. Existing PCB geometry and electrical
+rules remain byte-identical: this is the schematic review stage, and the report
+explicitly leaves PCB implementation and physical qualification not_verified.
+KiCad exports both netlists; complete terminal multisets must equal the declared
+revision. The source Fusion drawing remains baseline evidence, never a claimed
+equivalent of an electrically revised KiCad schematic.
+"""
+import argparse
+from collections import Counter
+import copy
+import csv
+import hashlib
+import json
+from pathlib import Path
+import uuid
+
+from .. import env
+from ..emit import kicad_sch
+from ..emit.linked_import import _run
+from ..ir.sexpr import Node, Q, child, children, dumps, parse, value
+from ..libs.symbol_index import SymbolIndex
+from ..synth.quantize import symbol_transform, direction_transform
+from ..verify.parity import parse_netlist
+from . import build as delivery
+from .playground import copy_electronics, project_entrypoints
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def save(path, data):
+    Path(path).write_text(json.dumps(data, indent=2, ensure_ascii=False)+'\n', encoding='utf-8')
+
+
+def props(node):
+    return {str(p[1]): str(p[2]) for p in children(node, 'property')}
+
+
+def uid(seed, *parts):
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, ':'.join(map(str, ('schematic-revision', seed, *parts)))))
+
+
+def point(p):
+    return tuple(round(float(v), 6) for v in p[:2])
+
+
+def terminal_multiset(path):
+    """Retain open-terminal identities without depending on engine-generated net names."""
+    return Counter((None if n.net.startswith('unconnected-(') else n.net, n.ref, n.pin)
+                   for n, count in parse_netlist(path).nodes.items() for _ in range(count))
+
+
+def expected_terminals(before, recipe):
+    result = before.copy()
+    for move in recipe['terminal_moves']:
+        old = (move.get('from'), move['reference'], str(move['pin']))
+        if result[old] != 1:
+            raise ValueError('Terminal move does not match baseline: '+str(old))
+        result[old] -= 1
+        if not result[old]: del result[old]
+        result[(move['to'], move['reference'], str(move['pin']))] += 1
+    for entry in recipe['parts']:
+        for pin, net in entry['nets'].items():
+            result[(recipe['net_prefix']+net if net is not None else None,
+                    entry['ref'], str(pin))] += 1
+    renamed = Counter()
+    for (net, ref, pin), count in result.items():
+        renamed[(recipe.get('net_renames', {}).get(net, net), ref, pin)] += count
+    return renamed
+
+
+def replace_power_labels(tree, recipe, project, index):
+    """Replace selected local labels with native power symbols; net scope is explicit."""
+    hashes = {}
+    library_path = project/'RevisionParts.kicad_sym'
+    library = parse(library_path.read_text(encoding='utf-8'))
+    context = child(child(children(tree, 'symbol')[0], 'instances'), 'project')
+    instance_path = str(child(context, 'path')[1])
+    references = {props(s).get('Reference') for s in children(tree, 'symbol')}
+    ordinal = 90000
+    for net, spec in recipe.get('power_symbols', {}).items():
+        # Imported supply annotations may already draw this net's symbol.
+        # Retain those instances and remove redundant labels on their physical
+        # wire component, rather than placing another glyph over them.
+        existing_refs = {props(s).get('Reference') for s in children(tree, 'symbol')
+                         if props(s).get('Value') == net}
+        existing_pins = pin_map(tree, existing_refs)
+        segments = [tuple(point(p[1:]) for p in children(child(w, 'pts'), 'xy'))
+                    for w in children(tree, 'wire')]
+        occupied = {p['at'] for p in existing_pins.values()}
+        def connected_to_existing(at):
+            reached = {at}
+            pending = segments.copy()
+            while True:
+                joined = []
+                for a, b in pending:
+                    if any(abs((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0])) < 1e-7
+                           and all(min(a[k], b[k])-1e-7 <= p[k] <= max(a[k], b[k])+1e-7 for k in (0, 1))
+                           for p in reached):
+                        joined.append((a,b)); reached.update((a,b))
+                if reached & occupied: return True
+                if not joined: return False
+                for segment in joined: pending.remove(segment)
+        definition = index.get(spec['symbol'])
+        if definition is None or not definition.power or len(definition.pins) != 1:
+            raise ValueError('Label replacement requires a single-pin power symbol')
+        pin = definition.pins[0]
+        if pin.at[:2] != (0, 0):
+            raise ValueError('Power symbol must connect at its origin')
+        source = index.library_names()[definition.library]; hashes[str(source)] = sha(source)
+        name = spec['symbol'].replace(':', '_'); lib_id = 'RevisionParts:'+name
+        embedded = kicad_sch.sheet_symbol(definition); embedded[1] = Q(lib_id)
+        for body in children(embedded, 'symbol'):
+            body[1] = Q(name+'_'+str(body[1]).rsplit('_', 2)[1]+'_'+str(body[1]).rsplit('_', 2)[2])
+        child(tree, 'lib_symbols').append(embedded)
+        portable = copy.deepcopy(embedded); portable[1] = Q(name); library.append(portable)
+        # Imported supply artwork was deliberately passive during conversion.
+        # Promote that existing one-pin annotation to a native power symbol
+        # before removing its explicit net label, preserving its pin identity.
+        converted = {}
+        for instance in children(tree, 'symbol'):
+            if props(instance).get('Reference') not in existing_refs: continue
+            old_id = str(value(instance, 'lib_id'))
+            if old_id not in converted:
+                old = next(s for s in children(child(tree, 'lib_symbols'), 'symbol') if str(s[1]) == old_id)
+                old_pins = [p for body in children(old, 'symbol') for p in children(body, 'pin')]
+                if len(old_pins) != 1: raise ValueError('Existing supply annotation must have one pin')
+                upgraded = copy.deepcopy(embedded)
+                new_pin = next(p for body in children(upgraded, 'symbol') for p in children(body, 'pin'))
+                child(new_pin, 'number')[1] = Q(str(value(old_pins[0], 'number')))
+                new_name = 'Supply_'+old_id.replace(':', '_')
+                new_id = 'RevisionParts:'+new_name
+                upgraded[1] = Q(new_id)
+                if child(upgraded, 'power') is None: upgraded.insert(2, Node(['power']))
+                for body in children(upgraded, 'symbol'):
+                    body[1] = Q(new_name+'_'+'_'.join(str(body[1]).rsplit('_', 2)[1:]))
+                child(tree, 'lib_symbols').append(upgraded)
+                portable = copy.deepcopy(upgraded); portable[1] = Q(new_name); library.append(portable)
+                converted[old_id] = new_id
+            child(instance, 'lib_id')[1] = Q(converted[old_id])
+            ref = props(instance)['Reference']
+            anchors = [p['at'] for key,p in existing_pins.items() if key.rsplit('.',1)[0] == ref]
+            if len(anchors) != 1: raise ValueError('Supply needs one preserved pin anchor')
+            x,y = anchors[0]
+            child(instance,'at')[1:] = [kicad_sch.mm(x),kicad_sch.mm(y),'0']
+            for field in children(instance,'property'):
+                if field[1] not in ('Reference','Value'): continue
+                hide=field[1]=='Reference' or not spec.get('show_value',False)
+                field[:]=[v for v in field if not(isinstance(v,Node) and v[0] in ('at','effects'))]
+                field.extend([Node(['at',kicad_sch.mm(x),kicad_sch.mm(y-5.08),'0']),kicad_sch._effects(hidden=hide)])
+        for label in list(children(tree, 'label')):
+            if str(label[1]) != net: continue
+            at = point(child(label, 'at')[1:])
+            if connected_to_existing(at):
+                tree.remove(label)
+                continue
+            identity = str(value(label, 'uuid'))
+            ordinal += 1
+            ref = '#PWR'+str(ordinal)
+            if ref in references: raise ValueError('Power-symbol reference already exists')
+            references.add(ref)
+            symbol = kicad_sch._symbol_instance(dict(ref=ref, at=at, lib_id=lib_id,
+                value=net, pin_numbers=[pin.number]), str(context[1]), 'unused')
+            child(symbol, 'uuid')[1] = Q(uid(recipe['id'], 'power', identity))
+            child(child(child(symbol, 'instances'), 'project'), 'path')[1] = Q(instance_path)
+            child(symbol, 'in_bom')[1] = 'no'; child(symbol, 'on_board')[1] = 'no'
+            for field in children(symbol, 'property'):
+                if field[1] == 'Reference' or (field[1] == 'Value' and not spec.get('show_value', False)):
+                    child(field, 'effects').append(Node(['hide', 'yes']))
+            tree.remove(label); tree.append(symbol)
+            occupied.add(at)
+    library_path.write_text(dumps(library)+'\n', encoding='utf-8')
+    return hashes
+
+
+def audit_power_symbols(tree, recipe):
+    """One graphical power-symbol convention per net, without duplicate anchors."""
+    definitions={str(n[1]):n for n in children(child(tree,'lib_symbols'),'symbol')}
+    report={}
+    for net in recipe.get('power_symbols',{}):
+        signatures=set();anchors=[];refs=[]
+        for instance in children(tree,'symbol'):
+            if props(instance).get('Value')!=net: continue
+            definition=definitions[str(value(instance,'lib_id'))]
+            artwork=[]
+            for body in children(definition,'symbol'):
+                for item in body[1:]:
+                    if not isinstance(item,Node): continue
+                    item=copy.deepcopy(item)
+                    if isinstance(item,Node) and item[0]=='pin':
+                        item[:]=[v for v in item if not(isinstance(v,Node) and v[0] in ('number','name'))]
+                    artwork.append(dumps(item) if isinstance(item,Node) else str(item))
+            signatures.add(tuple(sorted(artwork)))
+            anchors.append(point(child(instance,'at')[1:]));refs.append(props(instance)['Reference'])
+        labels=[l for l in children(tree,'label') if str(l[1])==net]
+        if len(signatures)>1 or len(set(anchors))!=len(anchors) or labels:
+            raise ValueError('Inconsistent or duplicate power symbols for net '+net+
+                ': variants='+str(len(signatures))+', duplicate anchors='+str([a for a in anchors if anchors.count(a)>1])+', labels='+str(len(labels)))
+        report[net]=dict(references=refs,graphical_variants=len(signatures),duplicate_anchors=0,plain_labels=0)
+    return report
+
+
+def edit_objects(tree, recipe):
+    """Explicit UUID/preimage guards prevent cuts from drifting onto another revision."""
+    for operation in recipe.get('objects', []):
+        found = [n for n in tree if isinstance(n, Node) and value(n, 'uuid') == operation['uuid']]
+        if len(found) != 1: raise ValueError('Drawing object absent or duplicated')
+        node = found[0]
+        if hashlib.sha256(dumps(node).encode()).hexdigest() != operation['sha256']:
+            raise ValueError('Drawing object preimage changed')
+        action = operation['action']
+        if action == 'remove':
+            if node[0] not in ('wire', 'junction', 'label', 'text', 'no_connect'):
+                raise ValueError('Only declared drawing objects can be removed')
+            tree.remove(node)
+        elif action == 'label':
+            if node[0] != 'label': raise ValueError('Only plain labels can be renamed')
+            node[1] = Q(operation['value'])
+        elif action == 'property':
+            if node[0] != 'symbol': raise ValueError('Property owner is not a symbol')
+            field = next((p for p in children(node, 'property') if p[1] == operation['name']), None)
+            if field is None: raise ValueError('Property absent')
+            field[2] = Q(operation['value'])
+        else: raise ValueError('Unsupported drawing operation')
+
+
+def pin_map(tree, wanted_refs=None):
+    """Verified library-to-sheet transform, restricted to unmirrored orthogonal instances."""
+    definitions = {str(n[1]): n for n in children(child(tree, 'lib_symbols'), 'symbol')}
+    result = {}
+    for symbol in children(tree, 'symbol'):
+        ref = props(symbol).get('Reference'); at = child(symbol, 'at')
+        if wanted_refs is not None and ref not in wanted_refs: continue
+        if child(symbol, 'mirror') is not None or len(at) > 4:
+            raise ValueError('Mirrored symbols require a qualified pin transform')
+        angle = float(at[3]) if len(at) > 3 else 0
+        unit = int(value(symbol, 'unit', 1)); lib = definitions[str(value(symbol, 'lib_id'))]
+        for body in children(lib, 'symbol'):
+            body_unit, style = map(int, str(body[1]).rsplit('_', 2)[1:])
+            if body_unit not in (0, unit) or style not in (0, 1): continue
+            for pin in children(body, 'pin'):
+                p = child(pin, 'at'); number = str(value(pin, 'number'))
+                key = ref+'.'+number
+                xy = point(symbol_transform(angle, None, float(at[1]), float(at[2]), float(p[1]), float(p[2])))
+                vectors = {0: (-1, 0), 90: (0, -1), 180: (1, 0), 270: (0, 1)}
+                # Pin angle is in library coordinates; these vectors point away from its body.
+                dx, dy = vectors[int(float(p[3])) % 360]
+                out = direction_transform(angle, None, dx, dy)
+                if key in result and result[key]['at'] != xy:
+                    raise ValueError('Repeated pin has different landings: '+key)
+                result[key] = dict(at=xy, out=out)
+    return result
+
+
+def add_parts(tree, recipe, project, index):
+    """Copy the selected library definitions and footprints into a portable project."""
+    seed = recipe['id']; lib = child(tree, 'lib_symbols')
+    context = children(tree, 'symbol')[0]
+    context_project = child(child(context, 'instances'), 'project')
+    project_name = str(context_project[1]); instance_path = str(child(context_project, 'path')[1])
+    existing = {(props(s).get('Reference'), int(value(s, 'unit', 1))) for s in children(tree, 'symbol')}
+    selected = {}; source_hashes = {}; footprint_library = project/'RevisionFootprints.pretty'
+    footprint_library.mkdir(exist_ok=True)
+    for part in recipe['parts']:
+        ref, unit = part['ref'], int(part.get('unit', 1))
+        if (ref, unit) in existing: raise ValueError('Duplicate reference/unit: '+ref)
+        existing.add((ref, unit))
+        definition = index.get(part['symbol'])
+        if definition is None: raise ValueError('Library symbol missing: '+part['symbol'])
+        source = index.library_names()[definition.library]; source_hashes[str(source)] = sha(source)
+        numbers = {p.number for p in definition.pins if p.unit in (0, unit)}
+        if set(part['nets']) != numbers: raise ValueError('Every part pin needs explicit net or NC: '+ref)
+        name = part['symbol'].replace(':', '_'); lib_id = 'RevisionParts:'+name
+        if name not in selected:
+            node = kicad_sch.sheet_symbol(definition); node[1] = Q(lib_id)
+            for sub in children(node, 'symbol'):
+                sub[1] = Q(name+'_'+str(sub[1]).rsplit('_', 2)[1]+'_'+str(sub[1]).rsplit('_', 2)[2])
+            lib.append(node); selected[name] = copy.deepcopy(node); selected[name][1] = Q(name)
+        footprint = part.get('footprint', '')
+        if footprint:
+            nick, bare = footprint.split(':', 1)
+            directory = next((p for p in env.footprint_libraries() if p.stem == nick), None)
+            if directory is None: raise ValueError('Footprint library missing: '+nick)
+            source_fp = directory/(bare+'.kicad_mod')
+            if not source_fp.is_file(): raise ValueError('Footprint missing: '+footprint)
+            source_hashes[str(source_fp)] = sha(source_fp)
+            local_name = nick+'_'+bare
+            target = footprint_library/(local_name+'.kicad_mod')
+            footprint_node = parse(source_fp.read_text(encoding='utf-8-sig')); footprint_node[1] = Q(local_name)
+            target.write_text(dumps(footprint_node)+'\n', encoding='utf-8')
+            footprint = 'RevisionFootprints:'+local_name
+        entry = dict(ref=ref, at=part['at'], angle=part.get('angle', 0), unit=unit,
+                     lib_id=lib_id, value=part['value'], footprint=footprint,
+                     datasheet=part.get('datasheet', definition.properties.get('Datasheet', '')),
+                     description=part.get('description', ''), pin_numbers=sorted(numbers))
+        node = kicad_sch._symbol_instance(entry, project_name, 'unused')
+        child(node, 'uuid')[1] = Q(uid(seed, 'part', ref, unit))
+        path = child(child(child(node, 'instances'), 'project'), 'path'); path[1] = Q(instance_path)
+        for p in children(node, 'pin'): child(p, 'uuid')[1] = Q(uid(seed, 'pin', ref, unit, p[1]))
+        for p in children(node, 'property'):
+            if p[1] in part.get('fields', {}):
+                pos = part['fields'][str(p[1])]; a = child(p, 'at'); a[1:3] = list(map(kicad_sch.mm, pos))
+            if p[1] in part.get('hide_fields', []):
+                effects = child(p, 'effects')
+                if child(effects, 'hide') is None: effects.append(Node(['hide', 'yes']))
+        if not footprint:
+            child(node, 'on_board')[1] = 'no'; child(node, 'in_bom')[1] = 'no'
+        for key, val in part.get('metadata', {}).items():
+            node.append(kicad_sch._property(key, val, *part['at'], hidden=True))
+        tree.append(node)
+    library = Node(['kicad_symbol_lib', Node(['version', '20241209']), Node(['generator', Q('kfr')]), *selected.values()])
+    (project/'RevisionParts.kicad_sym').write_text(dumps(library)+'\n', encoding='utf-8')
+    for filename, tag, nickname, kind, location in (
+            ('sym-lib-table', 'sym_lib_table', 'RevisionParts', 'KiCad', '${KIPRJMOD}/RevisionParts.kicad_sym'),
+            ('fp-lib-table', 'fp_lib_table', 'RevisionFootprints', 'KiCad', '${KIPRJMOD}/RevisionFootprints.pretty')):
+        path = project/filename
+        table = parse(path.read_text(encoding='utf-8-sig')) if path.exists() else Node([tag, Node(['version', '7'])])
+        if any(value(n, 'name') == nickname for n in children(table, 'lib')):
+            raise ValueError('Revision library already registered; use a fresh baseline')
+        table.append(Node(['lib', Node(['name', Q(nickname)]), Node(['type', Q(kind)]),
+                           Node(['uri', Q(location)]), Node(['options', Q('')]), Node(['descr', Q('')])]))
+        path.write_text(dumps(table)+'\n', encoding='utf-8')
+    return source_hashes
+
+
+def draw(tree, recipe):
+    wanted = {p['ref'] for p in recipe['parts']} | {p.split('.', 1)[0] for p in recipe.get('pin_connections', {})}
+    wanted.update(p.split('.', 1)[0] for path in recipe.get('paths', []) for p in path if isinstance(p, str))
+    wanted.update(l['at'].split('.', 1)[0] for l in recipe.get('labels', []) if isinstance(l['at'], str))
+    pins = pin_map(tree, wanted); seed = recipe['id']; wires = set()
+    def xy(p): return pins[p]['at'] if isinstance(p, str) else point(p)
+    def wire(a, b):
+        a, b = point(a), point(b)
+        if a == b: return
+        key = tuple(sorted((a, b)))
+        if key in wires: return
+        wires.add(key)
+        tree.append(Node(['wire', Node(['pts', Node(['xy', *map(kicad_sch.mm, a)]), Node(['xy', *map(kicad_sch.mm, b)])]),
+                          Node(['stroke', Node(['width', '0']), Node(['type', 'default'])]),
+                          Node(['uuid', Q(uid(seed, 'wire', *key))])]))
+    handled = set()
+    for path in recipe.get('paths', []):
+        points = [xy(p) for p in path]
+        for a, b in zip(points, points[1:]): wire(a, b)
+        handled.update(p for p in path if isinstance(p, str))
+    labels = list(recipe.get('labels', []))
+    declared = {p['ref']+'.'+pin: net for p in recipe['parts'] for pin, net in p['nets'].items()}
+    declared.update(recipe.get('pin_connections', {}))
+    labelled = set()
+    for terminal, net in declared.items():
+        pin = pins[terminal]; a = pin['at']
+        if net is None:
+            tree.append(Node(['no_connect', Node(['at', *map(kicad_sch.mm, a)]), Node(['uuid', Q(uid(seed, 'nc', terminal))])]))
+        elif terminal not in handled:
+            out = pin['out']; b = point((a[0]+out[0]*5.08, a[1]+out[1]*5.08))
+            wire(a, b)
+            if (net, b) not in labelled:
+                labels.append(dict(net=net, at=b, angle=0, justify='right bottom' if out[0]<0 else 'left bottom')); labelled.add((net, b))
+    for number, label in enumerate(labels):
+        a = xy(label['at'])
+        tree.append(Node(['label', Q(label['net']), Node(['at', *map(kicad_sch.mm, a), str(label.get('angle', 0))]),
+                          kicad_sch._effects(justify=label.get('justify', 'left bottom')), Node(['uuid', Q(uid(seed, 'label', number))])]))
+    for number, text in enumerate(recipe.get('notes', [])):
+        tree.append(Node(['text', Q(text['text']), Node(['at', *map(kicad_sch.mm, text['at']), '0']),
+                          Node(['effects', Node(['font', Node(['size', str(text.get('size', 1.27)), str(text.get('size', 1.27))])]), Node(['justify', 'left'])]),
+                          Node(['uuid', Q(uid(seed, 'note', number))])]))
+    # Explicit T junctions; crossings without an endpoint remain unconnected.
+    segments = []
+    for w in children(tree, 'wire'):
+        pts = children(child(w, 'pts'), 'xy'); segments.append((point(pts[0][1:]), point(pts[1][1:])))
+    existing = {point(child(j, 'at')[1:]) for j in children(tree, 'junction')}
+    for p in set(q for segment in segments for q in segment):
+        hits = 0
+        for a, b in segments:
+            if abs((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0])) < 1e-7 and all(min(a[k], b[k])-1e-7 <= p[k] <= max(a[k], b[k])+1e-7 for k in (0, 1)):
+                hits += 1 if p in (a, b) else 2
+        if hits >= 3 and p not in existing:
+            tree.append(Node(['junction', Node(['at', *map(kicad_sch.mm, p)]), Node(['diameter', '0']),
+                              Node(['color', '0', '0', '0', '0']), Node(['uuid', Q(uid(seed, 'junction', *p))])]))
+
+
+def build(root, recipe_path, output):
+    root, recipe_path = Path(root).resolve(), Path(recipe_path).resolve()
+    recipe = json.loads(recipe_path.read_bytes()); output = delivery.local(root, str(output))
+    if output.exists(): raise ValueError('Revision output must be new')
+    source = delivery.require_record(root, recipe['source']); cfg = json.loads(source.read_bytes())
+    publication_source_sha = sha(root/'review-source.json')
+    board = delivery.require_record(root, cfg['inputs']['board'])
+    schematic = delivery.require_record(root, cfg['inputs']['schematic'])
+    if env.kicad_version() != recipe['expected_version']: raise ValueError('KiCad engine version mismatch')
+    output.mkdir(parents=True); project = output/'project'
+    copied = copy_electronics(board.parent, project)
+    pins = {str(board.parent/name): sha(board.parent/name) for name in copied}
+    pins.update({str(recipe_path): sha(recipe_path), str(source): sha(source)})
+    for rec in recipe.get('evidence', []):
+        path = delivery.require_record(root, rec); pins[str(path)] = sha(path)
+    save(output/'baseline-review-source.json', cfg); save(output/'revision-plan.json', recipe)
+    new_board, new_sch, _ = project_entrypoints(project)
+    _run([env.kicad_cli(), 'sch', 'export', 'netlist', '--format', 'kicadxml', '-o', output/'before.xml', schematic], output/'before-netlist.log')
+    target = delivery.local(project, recipe['sheet']); tree = parse(target.read_text(encoding='utf-8-sig'))
+    if sha(target) != recipe['sheet_sha256']: raise ValueError('Baseline sheet changed')
+    edit_objects(tree, recipe)
+    pins.update(add_parts(tree, recipe, project, SymbolIndex()))
+    draw(tree, recipe)
+    if recipe.get('power_symbols'):
+        pins.update(replace_power_labels(tree, recipe, project, SymbolIndex()))
+    power_symbol_audit = audit_power_symbols(tree, recipe)
+    if recipe.get('paper'): child(tree, 'paper')[1] = Q(recipe['paper'])
+    target.write_text(dumps(tree)+'\n', encoding='utf-8')
+    _run([env.kicad_cli(), 'sch', 'export', 'netlist', '--format', 'kicadxml', '-o', output/'after.xml', new_sch], output/'after-netlist.log')
+    expected = expected_terminals(terminal_multiset(output/'before.xml'), recipe)
+    after = terminal_multiset(output/'after.xml')
+    missing, extra = expected-after, after-expected
+    delta = dict(missing=[[*n, c] for n, c in missing.items()], extra=[[*n, c] for n, c in extra.items()])
+    save(output/'terminal-comparison.json', delta)
+    if missing or extra: raise ValueError('Native terminal multiset differs from declared revision; see terminal-comparison.json')
+    for ref, contract in recipe['connector_contract'].items():
+        for pin, net in contract.items():
+            if after[(recipe.get('net_renames', {}).get(net, net), ref, pin)] != 1:
+                raise ValueError('Connector contract changed: '+ref+'.'+pin)
+    for name in copied:
+        if Path(name).suffix in ('.kicad_pcb', '.kicad_pro', '.kicad_dru', '.step', '.stp', '.wrl') and sha(project/name) != pins[str(board.parent/name)]:
+            raise ValueError('Retained board/rules/model changed: '+name)
+    _run([env.kicad_cli(), 'sch', 'erc', '--format', 'json', '--severity-all', '--exit-code-violations', '-o', output/'erc.json', new_sch], output/'erc.log')
+    _run([env.kicad_cli(), 'pcb', 'drc', '--schematic-parity', '--format', 'json', '--severity-all', '--exit-code-violations', '-o', output/'drc.json', new_board], output/'drc.log')
+    if any(sha(path) != pin for path, pin in pins.items()): raise ValueError('Revision input changed during build')
+    if sha(root/'review-source.json') != publication_source_sha: raise ValueError('Current review advanced during build')
+    origin_inputs = {str(recipe_path): pins.pop(str(recipe_path)), str(source): pins.pop(str(source))}
+    pins.update({str(output/'revision-plan.json'): sha(output/'revision-plan.json'),
+                 str(output/'baseline-review-source.json'): sha(output/'baseline-review-source.json')})
+    erc = json.loads((output/'erc.json').read_bytes()); drc = json.loads((output/'drc.json').read_bytes())
+    findings = sum(len(s.get('violations', [])) for s in erc.get('sheets', [])) + sum(len(drc.get(k, [])) for k in ('violations', 'unconnected_items', 'schematic_parity'))
+    report = dict(schema_version=1, inputs=pins, source_provenance=origin_inputs,
+                  publication_source_sha256=publication_source_sha, engine=recipe['expected_version'], findings=findings,
+                  board_sha256=sha(new_board), schematic_sha256=sha(new_sch),
+                  declared_terminal_revision_verified=True, retained_board_and_rules_unchanged=True,
+                  connector_contract=recipe['connector_contract'], engineering=recipe['engineering'],power_symbol_audit=power_symbol_audit,
+                  pcb_implementation='not_verified', fusion_return='not_verified', bench_noise='not_verified',
+                  outputs={p.relative_to(output).as_posix(): sha(p) for p in project.rglob('*') if p.is_file() and p.suffix in ('.kicad_sch', '.kicad_pcb', '.kicad_pro', '.kicad_sym', '.kicad_mod')})
+    if recipe.get('placement_envelope'):
+        from .placement_envelope import build as envelope
+        report['placement_envelope'] = envelope(new_board, project, recipe, output)
+    save(output/'revision-report.json', report)
+    with (output/'added-components.csv').open('w', encoding='utf-8', newline='') as handle:
+        writer = csv.writer(handle); writer.writerow(['Reference', 'Value', 'Symbol', 'Footprint', 'For component', 'Package exception'])
+        seen = set()
+        for part in recipe['parts']:
+            if not part.get('footprint') or part['ref'] in seen: continue
+            seen.add(part['ref']); metadata = part.get('metadata', {})
+            writer.writerow([part['ref'], part['value'], part['symbol'], part['footprint'], metadata.get('FOR_COMPONENT', ''), metadata.get('PACKAGE_EXCEPTION', '')])
+    return report
+
+
+def publish(root, output):
+    """Publish the schematic revision with the retained PCB explicitly identified as baseline."""
+    from . import checks, kicad_package, prepare, schematic
+    from .tasks import review_id
+    root = Path(root).resolve(); output = delivery.local(root, str(output))
+    report = json.loads((output/'revision-report.json').read_bytes())
+    recipe = json.loads((output/'revision-plan.json').read_bytes())
+    for path, pin in report['inputs'].items():
+        if sha(path) != pin: raise ValueError('Revision input changed before publication: '+path)
+    for path, pin in report['outputs'].items():
+        if sha(output/path) != pin: raise ValueError('Revision output changed before publication: '+path)
+    cfg_path = root/'review-source.json'; previous = cfg_path.read_bytes(); cfg = json.loads(previous)
+    if sha(cfg_path) != report['publication_source_sha256']: raise ValueError('Current review advanced')
+    project = output/'project'; board, sch, _ = project_entrypoints(project)
+    scope = ('Schematic revision: declared terminal changes and connector pinout verified by native netlist. '
+             'PCB and supplied 3D assembly are the retained baseline: new circuitry is not placed or routed there. '
+             'Machine supply capacity, capacitor qualification, startup, thermal and noise measurements remain not_verified. '
+             'Existing ERC/DRC findings remain open. Fusion source is historical baseline evidence.')
+    prior = json.loads(delivery.require_record(root, cfg['inputs']['findings']).read_bytes())
+    rows = copy.deepcopy(prior.get('findings', []))
+    for key, title, description in [
+            ('pcb-implementation', 'Schematic revision awaits PCB implementation', 'The PCB/3D views retain the baseline. Added parts, power-net separation and routing must be implemented before use.'),
+            ('supply-capacity', 'Machine supply current and flex capacity not verified', 'The revision plan states the additional supply-current budget. Upstream source, cable drop and startup current still require confirmation.'),
+            ('analog-qualification', 'Analog supply qualification not verified', 'Effective capacitor values, stability, noise and temperature performance require component qualification and bench measurements.'),
+            ('sensor-calibration', 'Excitation and force calibration remain open', 'The excitation voltage used for the sensor measurement and the required bandwidth are not yet confirmed. Gain values have not been finalized.')]:
+        identity = recipe['id']+'-'+key
+        if not any(row['id'] == identity for row in rows):
+            rows.append(dict(id=identity, kind='schematic_revision', status='open', severity='warning', references=[], title=title, description=description))
+    findings = dict(schema_version=1, board_sha256=sha(board), engine=report['engine'], findings=rows,
+                    input_hashes={'revision_report': sha(output/'revision-report.json')}, scope=scope)
+    findings['review_id'] = review_id(findings); save(output/'findings.json', findings)
+    package, _ = kicad_package.build(root, project, out_zip=(output/'KiCad-project.zip').relative_to(root),
+                                    doc_path=(output/'kicad-review.json').relative_to(root), source_id=cfg['review_id'])
+    policy = json.loads(delivery.require_record(root, cfg['policy']).read_bytes())
+    # Keep historical artifacts downloadable, but label their role as baseline evidence.
+    for role in ('connection_report', 'connection_plan', 'corrected_fusion_archive', 'native_drc_report', 'previous_native_drc_report'):
+        if role in cfg['inputs']:
+            alias = 'baseline_'+role; cfg['inputs'].setdefault(alias, cfg['inputs'][role]); cfg['inputs'].pop(role)
+            policy['downloads'] = [alias if r == role else r for r in policy['downloads']]
+    for role, path in [('board', board), ('schematic', sch), ('findings', output/'findings.json'),
+                       ('kicad_review', output/'kicad-review.json'), ('schematic_revision_report', output/'revision-report.json'),
+                       ('schematic_revision_plan', output/'revision-plan.json'), ('added_components', output/'added-components.csv'),
+                       ('native_drc_report', output/'drc.json')]:
+        cfg['inputs'][role] = delivery.record(root, path)
+        if role not in policy['downloads']: policy['downloads'].append(role)
+    cfg['inputs']['kicad_package'] = package['archive']; cfg['scope'] = scope
+    for filename in ('placement-envelope.json', 'placement-envelope.svg'):
+        path=output/filename
+        if path.exists():
+            role=filename.replace('.','_').replace('-','_'); cfg['inputs'][role]=delivery.record(root,path)
+            if role not in policy['downloads']:policy['downloads'].append(role)
+    policy['downloads'] = list(dict.fromkeys(policy['downloads']))
+    cfg['title'] = recipe.get('review_title', 'Schematic revision - PCB implementation pending')
+    cfg['evidence_binding'] = dict(board_sha256=sha(board), schematic_sha256=sha(sch))
+    if 'views3d' in cfg['inputs']:
+        view = json.loads(delivery.require_record(root, cfg['inputs']['views3d']).read_bytes())
+        note = ' Retained PCB baseline: newly added schematic circuitry is not included in this assembly.'
+        if note not in view['model']['note']:
+            view['model']['note'] += note
+        save(output/'baseline-views3d.json', view); cfg['inputs']['views3d'] = delivery.record(root, output/'baseline-views3d.json')
+    policy_path = output/'review-policy.json'; save(policy_path, policy); cfg['policy'] = delivery.record(root, policy_path)
+    try:
+        save(cfg_path, cfg)
+        schematic.build(root, (output/'schematic').relative_to(root))
+        return delivery.build(root, 'review-source.json', publish=True,
+            prepare=lambda r,c,p,pl,publish=False: prepare.build_preparation(r,c,p,pl,publish=publish,runner=checks.kicad_runner))
+    except Exception:
+        cfg_path.write_bytes(previous)
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--root', required=True, type=Path); parser.add_argument('--plan', required=True, type=Path)
+    parser.add_argument('--out', required=True, type=Path)
+    parser.add_argument('--publish', action='store_true')
+    args = parser.parse_args()
+    try:
+        result = build(args.root, args.plan, args.out)
+        if args.publish: publish(args.root, args.out)
+        print(json.dumps(dict(declared_terminal_revision_verified=True, output=str(args.out), pcb_implementation=result['pcb_implementation'])))
+        return 5 if result['findings'] else 6
+    except (ValueError, OSError, KeyError, env.ConfigError) as error:
+        print(json.dumps({'error': str(error)})); return 2
+
+
+if __name__ == '__main__': raise SystemExit(main())

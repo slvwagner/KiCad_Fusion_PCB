@@ -58,11 +58,13 @@ export async function probeComponentSelection({ev,until,send,folder,port}){
  assert.ok(await ev(`board3D.scene.children.some(c=>c.type==='Box3Helper')`));
  const rendered=await ev(`board3D.groups().map(g=>g.name).sort()`);
  assert.deepEqual(rendered,[...modelled,...await ev(`BOARD3D_DATA.rows.filter(r=>r.status==='modelled'&&r.side!=='top').map(r=>r.reference)`)].sort());
- assert.ok(await ev(`document.getElementById('views3d-live').textContent.includes('supplied STEP')`));
- checks.push('lazy 3D load preserves multi-selection','rendered reference set equals STEP evidence','3D has actual selection outline');
+ assert.ok(await ev(`BOARD3D_DATA.model_sha256&&document.getElementById('views3d-canvas').querySelector('canvas')`),'bound assembly has a live rendered canvas');
+ checks.push('lazy 3D load preserves multi-selection','rendered reference set equals bound model evidence','3D has actual selection outline');
  await ev(`reviewComponentSelection.set([${JSON.stringify(first.reference)}],{focus:false});document.querySelector('[data-v3dlive="top"]').click();document.getElementById('views3d-canvas').scrollIntoView({block:'center'})`);
  await ev(`new Promise(resolve=>setTimeout(resolve,350))`);
- const pick=await ev(`(()=>{const g=board3D.groups().find(g=>g.name===${JSON.stringify(second.reference)}),b=new THREE.Box3().setFromObject(g),p=b.getCenter(new THREE.Vector3());p.y=b.max.y;p.project(board3D.camera);const r=board3D.renderer.domElement.getBoundingClientRect();return {x:r.x+(p.x+1)*r.width/2,y:r.y+(1-p.y)*r.height/2};})()`);
+ const modelShot=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(folder,'model-before-pick.png'),Buffer.from(modelShot.data,'base64'));
+ fs.writeFileSync(path.join(folder,'model-bounds.json'),JSON.stringify(await ev(`board3D.groups().map(g=>({reference:g.name,visible:g.visible,bounds:new THREE.Box3().setFromObject(g)}))`),null,2));
+ const pick=await ev(`(()=>{const g=board3D.groups().find(g=>g.name===${JSON.stringify(second.reference)}),b=new THREE.Box3().setFromObject(g),r=board3D.renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();const meshes=board3D.groups().filter(g=>g.visible).flatMap(g=>g.children.filter(m=>m.isMesh)),substrate=board3D.boardGroups().filter(g=>g.visible&&g.userData.role==='substrate');for(const x of [.5,.25,.75,.1,.9])for(const z of [.5,.25,.75,.1,.9]){const p=new THREE.Vector3(b.min.x+x*(b.max.x-b.min.x),b.max.y,b.min.z+z*(b.max.z-b.min.z)).project(board3D.camera);ray.setFromCamera(new THREE.Vector2(p.x,p.y),board3D.camera);const hit=ray.intersectObjects(meshes,false)[0],block=ray.intersectObjects(substrate,true)[0];if(hit?.object.parent===g&&(!block||block.distance>=hit.distance-1e-7))return {x:r.x+(p.x+1)*r.width/2,y:r.y+(1-p.y)*r.height/2};}throw Error('No exposed model surface for '+g.name);})()`);
  await click(pick);
  assert.deepEqual(await ev('reviewComponentSelection.references()'),[second.reference]);
  assert.deepEqual(await ev('schematicView.selectedComponents()'),[second.reference]);
