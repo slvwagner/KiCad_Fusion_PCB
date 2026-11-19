@@ -2922,3 +2922,25 @@ stub, one segment per DRC run, so deep stubs need many rounds.
 
 Re-check: `boards._run_worker` passes `crash_dialogs_suppressed=True`;
 `campaign.route` report `cleanup` / `cleanup_left`.
+
+## Peel dangling stubs from the geometry; a failed step does not end the chain (2026-11-19)
+
+The six-layer general-router step ran through for the first time and was refused
+(opens fell; non-silk rose and a net split). Its half-finished 10-minute
+Freerouting result left about 3,000 dangling pieces. The DRC-driven cleanup peels
+only stub ends per round and sees at most 199 findings per type, so it needed
+**31 rounds**. `boards.peel_dangling` peels every net's track graph to a
+fixpoint in Python first, using the law of `pns.detour_rip_set`. On the same
+result it removed **2,999 pieces (590 vias) in 13 s**, leaving 12 small DRC
+rounds (at most 28 items) for the poured nets it deliberately skips.
+
+The next step, pour stitching, then outran its 15-minute worker limit in the
+via-site search, and the exception ended the chain. Two changes. The site search
+skips each layer's largest island, its main plane, which needs no stitch to
+itself and was most of the cost (now 34 s on the same board). And a pipeline
+step that raises is recorded as `failed`, while its input board stays the next
+step's input.
+
+The profile now gives Freerouting 30 minutes (`job_timeout`) on this board.
+
+Re-check: `tests/test_peel_dangling.py`; `campaign.route` report `peel`.

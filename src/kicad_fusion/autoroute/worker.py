@@ -373,8 +373,16 @@ def op_contact_via_sites(args):
         others = [o for other, polys in fills.items() if other != layer for o in polys]
         if not others:
             continue
+        # The largest island on a layer is its main plane: it needs no stitch
+        # to itself, and sampling it is most of the cost (measured: the site
+        # search outran 15 minutes on a 505-zone six-layer board).
+        areas = [(polys.Outline(i).Area(), zi, i) for zi, polys in enumerate(island_sets)
+                 for i in range(polys.OutlineCount())]
+        main = max(areas)[1:] if areas else None
         for zi, polys in enumerate(island_sets):
             for index in range(polys.OutlineCount()):
+                if (zi, index) == main:
+                    continue
                 outline = polys.Outline(index)
                 island = pcbnew.SHAPE_POLY_SET(); island.AddOutline(outline)
                 for h in range(polys.HoleCount(index)):

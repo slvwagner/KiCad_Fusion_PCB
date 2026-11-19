@@ -257,8 +257,14 @@ def route(board_path, work, out_board, profile):
     ses = work / 'route.ses'
     extra = ['--router.result_json=' + str(work / 'freerouting-result.json'),
              '--router.job_timeout=' + str(profile.get('job_timeout', '00:10:00'))]
+    # The process limit follows the router's own job limit, with room to start
+    # and write its session (measured: a 30-minute job killed at the fixed
+    # 20-minute process limit).
+    job = str(profile.get('job_timeout', '00:10:00')).split(':')
+    job_s = sum(int(v) * f for v, f in zip(reversed(job), (1, 60, 3600)))
     report['router'] = freerouting.run(dsn_path, ses, max_passes=int(profile.get('passes', 8)),
-                                       threads=int(profile.get('threads', 0)), extra_args=extra)
+                                       threads=int(profile.get('threads', 0)), extra_args=extra,
+                                       timeout_s=max(1200, job_s + 600))
     report['width_floor'] = {k: v for k, v in
                              dsn_keepouts.floor_session_widths(ses, dsn_path).items()}
     report['session'] = {'path': ses.name, 'sha256': sha(ses)}
@@ -270,6 +276,8 @@ def route(board_path, work, out_board, profile):
     from ..verify import copper as copper_reader
     existing = {o['uuid'] for o in copper_reader.read_copper(base)
                 if o['kind'] in ('wire', 'via') and o.get('uuid')}
+    # one geometric pass first (deep stubs in one go), then DRC rounds confirm
+    report['peel'] = boards.peel_dangling(candidate, candidate, keep=existing)
     cleanup = []
     for _ in range(int(profile.get('cleanup_rounds', 8))):
         cleaned = boards.clean_dangling_round(candidate, candidate, keep=existing)

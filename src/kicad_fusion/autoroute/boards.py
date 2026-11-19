@@ -261,6 +261,40 @@ def strip_copper(board_path, out, keep_pours=False):
     return report
 
 
+def peel_dangling(board_path, out, keep=()):
+    """Delete every dangling stub in one pass, from the geometry.
+
+    The DRC-driven cleanup removes only the outer end of each stub per round,
+    and kicad-cli lists at most 199 findings per type: a six-layer general-
+    router result needed 31 rounds (one DRC run each) to remove ~3,000 pieces
+    (measured).  Here each net's track graph is peeled to a fixpoint in Python
+    -- the law of :func:`pns.detour_rip_set` (ends that are not a pad or a
+    junction go, a via left on one layer goes; poured nets are skipped because
+    a track ending in a pour is connected) -- and everything is deleted in one
+    worker call.  ``keep`` -- uuids on the board before the pass -- is never
+    touched.  The DRC rounds then only confirm.  Returns ``{'removed': n}``.
+    """
+    from ..verify import copper
+    from .pns import detour_rip_set
+    objects = copper.read_copper(board_path)
+    keep = {str(k).strip('{}').lower() for k in keep}
+    nets = sorted({o['net'] for o in objects if o['kind'] in ('wire', 'via') and o.get('net')})
+    doomed = []
+    for net in nets:
+        doomed += [u for u in detour_rip_set(objects, net, [])
+                   if str(u).strip('{}').lower() not in keep]
+    if not doomed:
+        if str(board_path) != str(out):
+            import shutil
+            shutil.copyfile(board_path, out)
+        return {'removed': 0}
+    with tempfile.TemporaryDirectory() as tmp:
+        uuids_path = Path(tmp) / 'uuids.json'
+        uuids_path.write_text(json.dumps(sorted(set(doomed))), encoding='utf-8')
+        result = _run_worker('clean-dangling', board_path, out, uuids_path)
+    return {'removed': result.get('removed', 0), 'removed_vias': result.get('removed_vias', 0)}
+
+
 def clean_dangling_round(board_path, out, kinds=('track_dangling', 'via_dangling'),
                          refill_zones=True, cli=None, keep=()):
     """Delete copper that reaches nothing -- exactly one round.

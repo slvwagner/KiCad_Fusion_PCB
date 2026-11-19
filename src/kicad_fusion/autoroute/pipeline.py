@@ -47,7 +47,15 @@ def run(board, work, profile, publish_root=None, distro=pns.DEFAULT_DISTRO, log=
         nonlocal current
         folder = work / ('%02d-%s' % (len(steps) + 1, name))
         out = folder / 'accepted' / current.name
-        _code, report = fn(current, folder, out, *args, **kwargs)
+        try:
+            _code, report = fn(current, folder, out, *args, **kwargs)
+        except Exception as error:
+            # One step failing (a worker timeout, a refused input) is that
+            # step's verdict, not the end of the chain: the board it was given
+            # stays the input of the next step (measured: a pour-stitch site
+            # search timeout ended a six-layer chain after its first step).
+            report = {'verdict': 'failed', 'error': '%s: %s' % (type(error).__name__,
+                                                               str(error)[:300])}
         accepted = bool(report.get('output'))
         if accepted:
             current = _carry(current, report['output']['path'], folder / 'board')
@@ -55,7 +63,7 @@ def run(board, work, profile, publish_root=None, distro=pns.DEFAULT_DISTRO, log=
                 playground.promote(publish_root, current, folder)
         opens = boards.unconnected_count(current)
         steps.append({'step': name, 'verdict': report.get('verdict'), 'accepted': accepted,
-                      'opens': opens})
+                      'opens': opens, **({'error': report['error']} if report.get('error') else {})})
         log(json.dumps(steps[-1]))
         return accepted, opens
 
