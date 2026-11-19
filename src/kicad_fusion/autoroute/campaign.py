@@ -265,12 +265,22 @@ def route(board_path, work, out_board, profile):
 
     candidate = candidate_dir / board_path.name
     report['import'] = boards.import_ses(base, ses, candidate)
+    # The router's own leftovers are cleaned; copper the board already had
+    # (escape vias dangling until routed, say) is kept.
+    from ..verify import copper as copper_reader
+    existing = {o['uuid'] for o in copper_reader.read_copper(base)
+                if o['kind'] in ('wire', 'via') and o.get('uuid')}
     cleanup = []
     for _ in range(int(profile.get('cleanup_rounds', 8))):
-        cleaned = boards.clean_dangling_round(candidate, candidate)
+        cleaned = boards.clean_dangling_round(candidate, candidate, keep=existing)
         if cleaned['findings'] == 0:
             break
         cleanup.append(cleaned)
+        if cleaned.get('removed', 0) == 0:
+            # DRC still names dangling items, but none this pass may delete:
+            # more rounds change nothing -- report them, do not loop
+            report['cleanup_left'] = cleaned['findings']
+            break
     else:
         raise AutorouteError('dangling cleanup did not converge')
     report['cleanup'] = cleanup
@@ -294,7 +304,7 @@ def route(board_path, work, out_board, profile):
         return 5, _finish(work, report)
 
     out_board.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(candidate, out_board)
+    write_output(candidate, out_board)
     report['output'] = {'path': str(out_board), 'sha256': sha(out_board)}
     report['verdict'] = 'accepted_complete' if gate['unconnected'] == 0 else 'accepted_partial'
     return (0 if gate['unconnected'] == 0 else 5), _finish(work, report)

@@ -58,20 +58,48 @@ def op_import(args):
     """Import a session, refill, save -- or fail before anything is written."""
     import pcbnew
     board_path, ses_path, out = args
+    import time
     board = pcbnew.LoadBoard(board_path)
     before = _census(board)
+    started = time.perf_counter()
     if not pcbnew.ImportSpecctraSES(board, ses_path):
         raise SystemExit3(
             f'ImportSpecctraSES refused {ses_path}; the board was not saved '
             f'and the previous stage stays the input')
     after = _census(board)
+    imported = time.perf_counter()
+    # Refill a *reloaded* board, never the one the session was imported into:
+    # on a six-layer board the in-memory fill after ImportSpecctraSES sat idle
+    # for 50 minutes (0.7 CPU s, a wait, not work), while saving, reloading
+    # and filling the same copper took 4.9 s (measured 2026-11-19).
+    board.Save(out)
+    board = _load(out)
     board.BuildConnectivity()
     if not pcbnew.ZONE_FILLER(board).Fill(board.Zones()):
         raise SystemExit3('zone refill failed after import; the board was not '
                           'saved')
+    filled = time.perf_counter()
     board.Save(out)
     return {'before': before, 'after': after,
-            'zones': len(list(board.Zones())), 'out': out}
+            'zones': len(list(board.Zones())), 'out': out,
+            'seconds': {'import': round(imported - started, 1),
+                        'refill': round(filled - imported, 1)}}
+
+
+def op_import_only(args):
+    """Import a session and save it -- no refill.  A diagnostic step: on a
+    six-layer board the full import sat idle for 50 minutes (0.7 CPU s), and
+    splitting import from refill says which one waits."""
+    import pcbnew
+    import time
+    board_path, ses_path, out = args
+    board = pcbnew.LoadBoard(board_path)
+    started = time.perf_counter()
+    if not pcbnew.ImportSpecctraSES(board, ses_path):
+        raise SystemExit3('ImportSpecctraSES refused ' + ses_path)
+    imported = time.perf_counter()
+    board.Save(out)
+    return {'after': _census(board), 'seconds': {'import': round(imported - started, 1)}}
 
 
 def _load(path, attempts=3):
@@ -614,7 +642,7 @@ def op_pads(args):
 
 
 OPS = {
-    'pads': op_pads,
+    'pads': op_pads, 'import-only': lambda args: op_import_only(args),
     'silk-clear': op_silk_clear,
     'contact-via-sites': op_contact_via_sites, 'add-via': op_add_via,
     'delete-nets': op_delete_nets,

@@ -43,7 +43,11 @@ def _run_worker(op, *args, timeout=900):
         result_path = Path(tmp) / 'result.json'
         command = [str(env.kicad_python()), '-I', '-X', 'utf8', str(WORKER), op,
                    '--result', str(result_path)] + [str(arg) for arg in args]
-        run = env.run_hidden(command, timeout=timeout)
+        # A hidden child that hits an OS error box (critical error, fault,
+        # "cannot open file") waits on it forever, using no CPU -- measured on
+        # a six-layer board's session import, intermittently.  The box is
+        # suppressed so the child fails and says so instead.
+        run = env.run_hidden(command, timeout=timeout, crash_dialogs_suppressed=True)
         if run.returncode != 0:
             # An engine crash can leave stderr empty (a hard abort carries
             # nothing through the pipe); an empty message taught nothing and
@@ -163,7 +167,26 @@ def import_ses(board_path, ses_path, out):
     Returns before/after track and via counts -- measured numbers, so the
     caller compares copper instead of trusting the log.
     """
-    return _run_worker('import', board_path, ses_path, out)
+    # The refill after import grows with the pours: a six-layer board with 488
+    # zones outran a flat 15-minute limit (measured).  The limit scales; the
+    # worker reports how long the import and the refill each took.
+    board = Path(board_path)
+    # count zone *nodes*, not the substring: every pad's (zone_connect ...)
+    # also contains "(zone" (measured: the limit came out in hours)
+    import re
+    zones = len(re.findall(r'\(zone[\s\n]', board.read_text(encoding='utf-8'))) \
+        if board.is_file() else 0
+    # The import normally takes ~10 s on a 505-zone board, but it can hang
+    # without using CPU (measured: one of five identical runs, never in four
+    # parallel probes or a hidden launch).  A tight limit plus a retry turns
+    # a hang into minutes, not hours.
+    limit = 120 + 0.5 * zones
+    for attempt in range(3):
+        try:
+            return _run_worker('import', board_path, ses_path, out, timeout=limit)
+        except subprocess.TimeoutExpired:
+            if attempt == 2:
+                raise
 
 
 def net_clusters(board_path):
@@ -239,7 +262,7 @@ def strip_copper(board_path, out, keep_pours=False):
 
 
 def clean_dangling_round(board_path, out, kinds=('track_dangling', 'via_dangling'),
-                         refill_zones=True, cli=None):
+                         refill_zones=True, cli=None, keep=()):
     """Delete copper that reaches nothing -- exactly one round.
 
     One round per call: the engine cannot load a board twice in one process
@@ -254,8 +277,13 @@ def clean_dangling_round(board_path, out, kinds=('track_dangling', 'via_dangling
     (the parameter that carries what the source hardcoded).  Zones themselves
     are never touched -- ``isolated_copper`` points at a fill, and reshaping a
     pour is a design change, not cleanup.
+
+    ``keep`` -- uuids that were on the board before the pass: a pass cleans its
+    own leftovers, never copper that was there by design (measured: a BGA's
+    escape vias, dangling until routed, were deleted by the cleanup).
     """
     board_path, out = str(board_path), str(out)
+    keep = {str(k).strip('{}').lower() for k in keep}
     with tempfile.TemporaryDirectory() as tmp:
         report_path = Path(tmp) / 'drc.json'
         gate_module.run_drc(board_path, report_path, cli=cli,
@@ -270,7 +298,7 @@ def clean_dangling_round(board_path, out, kinds=('track_dangling', 'via_dangling
         if violation.get('type') in kinds:
             for item in violation.get('items') or []:
                 key = (item.get('uuid') or '').strip('{}').lower()
-                if key:
+                if key and key not in keep:
                     found[key] = violation['type']
 
     with tempfile.TemporaryDirectory() as tmp:

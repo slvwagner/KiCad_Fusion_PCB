@@ -2826,3 +2826,99 @@ an extension is now made only when the exact check accepts it.
 Re-check: escape plans on `routing/start-v2` (pours kept); DRC delta of the
 `--apply` copy against the same board without escapes;
 `tests/test_autoroute_escape_slots.py` (`PourAwareEscapeTests`).
+
+## A cheap pre-check cannot fail routing candidates fast; parallel trials can (2026-11-18)
+
+Asked: can a candidate be refused early, before the 30-90 s engine check? Replayed
+on 788 recorded native-router candidates of the two-layer board (327 accepted by
+the engine) with `autoroute/fastfail.py`, at 0.1-0.3 s each:
+
+| pre-check | good refused (of 327) | bad caught (of 461) |
+|---|---|---|
+| exact clearance of the new copper (maze model) | 4 | 6 |
+| + thermal-spoke corridors | 292 | 461 |
+| + "net has fewer pad-holding pieces" | never fired | -- |
+
+The engine refuses candidates for two reasons almost only. 318 did not lower the
+open count, although their own net joined: something else opened, usually a
+pour split. 370 of 371 added non-silk findings were `starved_thermal`. Both
+show only after the pours are refilled. A corridor ring flags nearly every
+candidate, good or bad. So a geometric pre-check is either unsafe or useless
+here, and the routers do not use it. The speed lever is running candidates in
+parallel, since each must pass the engine anyway.
+
+Two model defects surfaced on the way, both fixed. The maze applied hole
+clearance to a track running into its **own** via, refusing 127
+engine-accepted candidates. And checking an existing via with `via_clear`
+(made for *proposed* vias) collided the via with itself.
+
+Re-check: `python -m kicad_fusion.autoroute.fastfail replay <out.json> <pns.json>... --jobs 16`.
+
+## WSL refuses parallel launches past three; router calls queue, engine checks don't (2026-11-19)
+
+Running native-router candidates in parallel (`pns.close`, batches of
+`search.jobs`, default half the cores, at most 8) first failed outright. Two
+side-by-side passes launched up to 16 `wsl.exe` processes at once, and every
+call came back "Catastrophic failure" or "A connection attempt failed". Measured
+directly with `wsl.exe -- echo ok`:
+
+| simultaneous launches | failed |
+|---|---|
+| 2, 3 | 0 |
+| 4 | 1 |
+| 8 | 5 |
+| 16 | 14 |
+
+A single call always succeeded, and so did four calls staggered by 1.5 s. So every WSL
+call now holds one of two machine-wide slots (lock files, shared across
+processes) and retries WSL's transient service errors with back-off. 16
+parallel calls through `pns._wsl`: 0 failures. Routing inside WSL takes about
+10 s per candidate and the Windows-side engine check 30-90 s, so queueing the
+router calls costs little while the checks keep running in parallel.
+
+Re-check: `tests/test_parallel_wsl.py`; for the limit itself, launch N
+`wsl.exe -d <distro> -- echo ok` at once and count non-zero exits.
+
+## A pour refill after a session import hangs; after a reload it takes 5 s (2026-11-19)
+
+On the six-layer board the general-router step stopped twice at "import": first
+on the old 15-minute limit, then, with a longer limit, after 50 minutes. The
+worker had used 0.7 CPU seconds in that time, so it was waiting, not
+working. Splitting the step measured the cause. Loading the board took 0.6 s,
+and `ImportSpecctraSES` took 7 s (5,760 tracks, 742 vias). The pour refill
+(`ZONE_FILLER.Fill`) in the **same process right after the import** never
+returned, while refilling the saved board after a fresh load took 4.9 s. It
+also dropped the opens from 1,126 to 572. `op_import` now saves, reloads and
+refills: the whole step takes 9.8 s.
+
+The import limit now scales with the zone count. The first version counted the
+substring `(zone`, which every pad's `(zone_connect ...)` also contains (724
+against 505 real zones), so it counts zone nodes instead.
+
+Re-check: `boards._run_worker('import-only', board, ses, out)` (no refill) next
+to `import`.
+
+## The six-layer import hang was an invisible error box; cleanup kept its own leftovers only (2026-11-19)
+
+The import hang reappeared after the reload fix: once in a chain, and three times in
+a row in the next. Every standalone run, including ones writing into a copy of the
+chain's own folder, finished in about 8 s, so data, folder and launch context
+were all ruled out. The worker was spawned without `crash_dialogs_suppressed`.
+A hidden child that hits an OS error box (critical error, fault, "cannot open
+file", say a scanner briefly holding a freshly saved 4.7 MB board) waits on it
+forever, using no CPU, which is exactly what was measured. Every worker now runs
+with those boxes suppressed, so it fails and says why. The next chain passed
+the import. The import also has a tight limit (about 6 min) with two retries,
+so any hang costs minutes.
+
+The general-router step then stopped on "dangling cleanup did not converge",
+for two reasons. The cleanup deleted *every* dangling item, including copper
+that was on the board by design: the BGA's escape vias, dangling until routed.
+And it raised instead of stopping when a round removed nothing. It now keeps
+pre-existing copper (`keep=` the input board's track and via uuids) and stops
+when nothing removable is left. Each round removes only the outer end of a
+stub, one segment per DRC run, so deep stubs need many rounds.
+`cleanup_rounds` is a profile setting.
+
+Re-check: `boards._run_worker` passes `crash_dialogs_suppressed=True`;
+`campaign.route` report `cleanup` / `cleanup_left`.

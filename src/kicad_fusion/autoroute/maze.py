@@ -737,7 +737,10 @@ class BoardModel:
                 if gap > 0.0 and math.hypot(x - obj.x, y - obj.y) < \
                         obj.radius + margin_needed + gap - _EPS:
                     return False
-                if math.hypot(x - obj.x, y - obj.y) < obj.drill_r + \
+                # hole clearance is to *other* nets' holes: a track runs into
+                # its own via (measured: 127 engine-accepted candidates refused
+                # because a track met its own net's via)
+                if gap > 0.0 and math.hypot(x - obj.x, y - obj.y) < obj.drill_r + \
                         margin_needed + self.profile_of(net).hole_clearance - _EPS:
                     return False
         for keepout in self.keepouts:
@@ -776,8 +779,8 @@ class BoardModel:
             elif kind == 'via':
                 gap = self.required(net, obj.net)
                 d = math.hypot(x - obj.x, y - obj.y)
-                if (gap and d < obj.radius + half + gap - _EPS) or \
-                        d < obj.drill_r + half + self.profile_of(net).hole_clearance - _EPS:
+                if gap and (d < obj.radius + half + gap - _EPS or
+                            d < obj.drill_r + half + self.profile_of(net).hole_clearance - _EPS):
                     found.append((kind, obj))
         for keepout in self.keepouts:
             if keepout.no_tracks and (not keepout.layers or layer in keepout.layers) and \
@@ -836,7 +839,7 @@ class BoardModel:
                 if gap > 0.0 and _seg_point(a, b, (obj.x, obj.y)) < \
                         obj.radius + half + gap - _EPS:
                     return False
-                if _seg_point(a, b, (obj.x, obj.y)) < obj.drill_r + half + \
+                if gap > 0.0 and _seg_point(a, b, (obj.x, obj.y)) < obj.drill_r + half + \
                         self.profile_of(net).hole_clearance - _EPS:
                     return False
         for keepout in self.keepouts:

@@ -55,15 +55,69 @@ def linux_paths(distro, *paths):
     return lines
 
 
-def _wsl(distro, script, timeout):
+WSL_SLOTS = 2
+_WSL_SERVICE_ERRORS = ('Catastrophic failure', 'connection attempt failed', 'Wsl/Service')
+
+
+def _wsl_slot():
+    """Hold one of ``WSL_SLOTS`` machine-wide slots for a wsl.exe launch.
+
+    WSL refuses simultaneous launches past about three (measured: 1 of 4,
+    5 of 8, 14 of 16 failed with "Catastrophic failure" / "A connection
+    attempt failed"; 2 and 3 never did).  Parallel candidates -- threads in
+    one pass and several passes side by side -- share these slots through
+    lock files, so router calls queue while the Windows-side engine checks
+    stay parallel.
+    """
+    import contextlib
+    import os
+    import tempfile
+    try:
+        import msvcrt
+    except ImportError:                              # not Windows: nothing to share
+        return contextlib.nullcontext()
+
+    @contextlib.contextmanager
+    def held():
+        folder = Path(tempfile.gettempdir()) / 'kfr-wsl-slots'
+        folder.mkdir(exist_ok=True)
+        while True:
+            for i in range(WSL_SLOTS):
+                handle = open(folder / ('slot-%d' % i), 'a+b')
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                except OSError:
+                    handle.close()
+                    continue
+                try:
+                    yield i
+                finally:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                    handle.close()
+                return
+            time.sleep(0.2)
+    return held()
+
+
+def _wsl(distro, script, timeout, attempts=4):
     # The script travels on stdin: wsl.exe mangles a multi-line argument
     # (measured: only fragments of the first build script ran).
     # Bytes, not text: Windows text mode turns '\n' into '\r\n' on stdin.
-    run = subprocess.run(['wsl.exe', '-d', distro, '--', 'bash', '-s'],
-                         input=script.replace('\r\n', '\n').encode('utf-8'),
-                         capture_output=True, timeout=timeout)
-    return (run.returncode, run.stdout.decode('utf-8', 'replace'),
-            run.stderr.decode('utf-8', 'replace'))
+    for attempt in range(attempts):
+        with _wsl_slot():
+            run = subprocess.run(['wsl.exe', '-d', distro, '--', 'bash', '-s'],
+                                 input=script.replace('\r\n', '\n').encode('utf-8'),
+                                 capture_output=True, timeout=timeout)
+        out = run.stdout.decode('utf-8', 'replace')
+        err = run.stderr.decode('utf-8', 'replace')
+        # WSL writes its own service errors as UTF-16; a transient one is retried
+        said = (out + err).replace('\x00', '')
+        if run.returncode != 0 and any(m in said for m in _WSL_SERVICE_ERRORS) \
+                and attempt + 1 < attempts:
+            time.sleep(2.0 * (attempt + 1))
+            continue
+        return run.returncode, out, err
 
 
 def build(distro=DEFAULT_DISTRO, jobs=6):
@@ -210,6 +264,7 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
     power = set(profile.get('power_nets') or [])
     ground = set(stack.ground_nets(profile, board_path))
     _use_layers(board_path, profile)
+    jobs = parallel_jobs(profile)
     power_width = float(profile.get('power_width_mm') or rules['track_width'])
     work.mkdir(parents=True, exist_ok=True)
     current = work / 'input' / board_path.name
@@ -259,69 +314,85 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
         tracked = _track_nets(current)
         movable = sorted(n for n in tracked if n not in ground and n != net)
         link = {'net': net, 'from': row['from'], 'to': row['to'], 'tries': []}
-        for variant in list(_variants(row, pads, snap=snap))[:max_variants]:
-            for mode in modes:
-                attempt_no += 1
-                trial_dir = work / ('try-%02d' % attempt_no)
-                copy_electronics(current.parent, trial_dir)
-                trial = trial_dir / ('candidate-' + board_path.name)
-                shutil.copyfile(current.with_suffix('.kicad_pro'), trial.with_suffix('.kicad_pro'))
-                request = trial_dir / 'request.json'
-                request.write_text(json.dumps(dict(
-                    variant, width_nm=int(round(width * 1e6)), movable_nets=movable, mode=mode,
-                    via_diameter_nm=int(round(rules['via_diameter'] * 1e6)),
-                    via_drill_nm=int(round(rules['via_drill'] * 1e6))), indent=2),
-                    encoding='utf-8')
-                code, run = route(trial_dir / board_path.name, request, trial,
-                                  trial_dir / 'run.json', distro)
-                entry = {'layer': variant['layer'], 'mode': mode, 'exit': code,
-                         'from': variant['from'], 'transitions': variant.get('transitions', []),
-                         'failure': run.get('failure_reason') or run.get('error'),
-                         'timing_s': run.get('timing_s'),
-                         'changes': len(run.get('changes') or [])}
-                if code == 0:
-                    before_clusters = boards.net_clusters(current)
-                    after, _ = _measure(trial)
-                    clusters = boards.clusters_differ(before_clusters, boards.net_clusters(trial))
-                    if after['unconnected'] >= state['unconnected'] and net in clusters['closed'] \
-                            and ground:
-                        # The link closed but its copper cut a pour into a
-                        # stranded piece (measured: a B.Cu route split the GND
-                        # pour at two connectors).  Re-stitch the pour with
-                        # gated contact vias and judge the *combined* move.
-                        from . import contact_via
-                        stitched = trial_dir / 'stitched' / trial.name
-                        # The stitched board is measured beside its own project
-                        # and libraries, like every other candidate.
-                        copy_electronics(trial_dir, stitched.parent)
-                        # Undecorated: a candidate is not a verified checkpoint yet.
-                        _code, stitch = contact_via.stitch.__wrapped__(trial, trial_dir / 'stitch', stitched,
-                                                           net=sorted(ground)[0])
-                        entry['stitch'] = {'kept_vias': stitch['kept_vias'],
-                                           'verdict': stitch['verdict']}
-                        if stitch['kept_vias']:
-                            trial = stitched
-                            after, _ = _measure(trial)
-                            clusters = boards.clusters_differ(before_clusters,
-                                                              boards.net_clusters(trial))
-                    clauses = {'unconnected_falls': after['unconnected'] < state['unconnected'],
-                               'non_silk_held': after['non_silk'] <= state['non_silk'],
-                               'no_net_opened': not clusters['opened'] and not clusters['only_before']}
-                    entry.update(after=after, clauses=clauses, accepted=all(clauses.values()),
-                                 board=str(trial), sha256=campaign.sha(trial))
+        def trial(variant, mode, number):
+            """One candidate, start to verdict, in its own folder -- safe to run
+            beside others (each owns try-NN; the engine runs per process)."""
+            trial_dir = work / ('try-%02d' % number)
+            copy_electronics(current.parent, trial_dir)
+            cand = trial_dir / ('candidate-' + board_path.name)
+            shutil.copyfile(current.with_suffix('.kicad_pro'), cand.with_suffix('.kicad_pro'))
+            request = trial_dir / 'request.json'
+            request.write_text(json.dumps(dict(
+                variant, width_nm=int(round(width * 1e6)), movable_nets=movable, mode=mode,
+                via_diameter_nm=int(round(rules['via_diameter'] * 1e6)),
+                via_drill_nm=int(round(rules['via_drill'] * 1e6))), indent=2),
+                encoding='utf-8')
+            code, run = route(trial_dir / board_path.name, request, cand,
+                              trial_dir / 'run.json', distro)
+            entry = {'layer': variant['layer'], 'mode': mode, 'exit': code,
+                     'from': variant['from'], 'transitions': variant.get('transitions', []),
+                     'failure': run.get('failure_reason') or run.get('error'),
+                     'timing_s': run.get('timing_s'),
+                     'changes': len(run.get('changes') or [])}
+            if code == 0:
+                before_clusters = boards.net_clusters(current)
+                after, _ = _measure(cand)
+                clusters = boards.clusters_differ(before_clusters, boards.net_clusters(cand))
+                if after['unconnected'] >= state['unconnected'] and net in clusters['closed']                         and ground:
+                    # The link closed but its copper cut a pour into a
+                    # stranded piece (measured: a B.Cu route split the GND
+                    # pour at two connectors).  Re-stitch the pour with
+                    # gated contact vias and judge the *combined* move.
+                    from . import contact_via
+                    stitched = trial_dir / 'stitched' / cand.name
+                    copy_electronics(trial_dir, stitched.parent)
+                    # Undecorated: a candidate is not a verified checkpoint yet.
+                    _code, stitch = contact_via.stitch.__wrapped__(cand, trial_dir / 'stitch', stitched,
+                                                                   net=sorted(ground)[0])
+                    entry['stitch'] = {'kept_vias': stitch['kept_vias'],
+                                       'verdict': stitch['verdict']}
+                    if stitch['kept_vias']:
+                        cand = stitched
+                        after, _ = _measure(cand)
+                        clusters = boards.clusters_differ(before_clusters,
+                                                          boards.net_clusters(cand))
+                clauses = {'unconnected_falls': after['unconnected'] < state['unconnected'],
+                           'non_silk_held': after['non_silk'] <= state['non_silk'],
+                           'no_net_opened': not clusters['opened'] and not clusters['only_before']}
+                entry.update(after=after, clauses=clauses, accepted=all(clauses.values()),
+                             board=str(cand), sha256=campaign.sha(cand))
+            return entry, cand
+
+        # Candidates in parallel batches: every candidate must pass the engine
+        # (a geometric pre-check cannot predict its refusals -- fastfail.py), so
+        # the time saved is running them side by side.  The first accepted
+        # candidate *in the original order* wins, so the result does not
+        # depend on which process finished first.
+        pairs = [(v, m) for v in list(_variants(row, pads, snap=snap))[:max_variants] for m in modes]
+        for batch_start in range(0, len(pairs), jobs):
+            batch = pairs[batch_start:batch_start + jobs]
+            numbers = list(range(attempt_no + 1, attempt_no + 1 + len(batch)))
+            attempt_no += len(batch)
+            if jobs > 1 and len(batch) > 1:
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                    results = list(pool.map(lambda a: trial(*a), [(v, m, n) for (v, m), n in zip(batch, numbers)]))
+            else:
+                results = [trial(v, m, n) for (v, m), n in zip(batch, numbers)]
+            won = None
+            for (entry, cand), number in zip(results, numbers):
                 link['tries'].append(entry)
                 if entry.get('accepted'):
-                    # The accepted candidate becomes the next input, under the
-                    # board's own name so the next run finds its project.
-                    nxt = work / ('accepted-%02d' % attempt_no)
-                    copy_electronics(current.parent, nxt)
-                    shutil.copyfile(trial, nxt / board_path.name)
-                    current, state = nxt / board_path.name, entry['after']
+                    won = (entry, cand, number)
                     break
-                if code == 2 and 'blocked' not in str(entry['failure']).lower() \
-                        and 'rejected' not in str(entry['failure']).lower():
-                    break     # a refused request is refused in both modes
-            if link['tries'] and link['tries'][-1].get('accepted'):
+            if won:
+                entry, cand, number = won
+                # The accepted candidate becomes the next input, under the
+                # board's own name so the next run finds its project.
+                nxt = work / ('accepted-%02d' % number)
+                copy_electronics(current.parent, nxt)
+                shutil.copyfile(cand, nxt / board_path.name)
+                current, state = nxt / board_path.name, entry['after']
                 break
         link['accepted'] = bool(link['tries'] and link['tries'][-1].get('accepted'))
         if link['accepted'] and row.get('join') is not None:
@@ -556,6 +627,65 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
 
 
 @telemetry.routing_pass('autoroute.pns_ripup')
+@telemetry.routing_pass('autoroute.pns_shorten_ripup')
+def shorten_with_ripup(board_path, work, out_board, profile, net, distro=DEFAULT_DISTRO):
+    """Shorten a *connected* but detoured net by clearing its corridor first.
+
+    :func:`shorten` re-routes the net alone and keeps the old route when no
+    shorter one fits (measured: two signal detours "kept, no shorter gated
+    route").  :func:`rip_and_route` clears blockers, but only for an *open*
+    net.  This composes them: delete the net (it becomes open), let
+    :func:`rip_and_route` rip the corridor's blockers and route the net and
+    them again, and keep the result only when it beats the board it started
+    from -- opens not up, non-silk DRC not up, no net split, and this net
+    shorter.  Returns ``(code, report)``; the input is never written.
+    """
+    from ..review.playground import copy_electronics
+    from ..verify import copper, route_quality
+    board_path, work, out_board = Path(board_path), Path(work), Path(out_board)
+    work.mkdir(parents=True, exist_ok=True)
+    start = work / 'input' / board_path.name
+    copy_electronics(board_path.parent, start.parent)
+    state, _drc = _measure(start)
+    before_len = route_quality.analyze(copper.read_copper(start))['per_net'][net]['length_mm']
+    report = {'schema_version': 1, 'net': net, 'baseline': state,
+              'length_before_mm': before_len}
+    opened = work / 'opened' / board_path.name
+    copy_electronics(start.parent, opened.parent)
+    boards._run_worker('delete-nets', start, opened, json.dumps([net]))
+    try:
+        _code, ripped = getattr(rip_and_route, '__wrapped__', rip_and_route)(opened, work / 'ripup',
+                                                 work / 'ripup' / 'out' / board_path.name,
+                                                 profile, net, distro=distro)
+    except AutorouteError as error:
+        ripped = {'error': str(error)}
+    report['ripup'] = {k: ripped.get(k) for k in ('verdict', 'blockers', 'final', 'error')}
+    candidate = Path(ripped['output']['path']) if ripped.get('output') else None
+    if candidate is None:
+        report['verdict'] = 'no_shorter_route'
+        (work / 'shorten-ripup.json').write_text(json.dumps(report, indent=2, default=str) + '\n',
+                                                 encoding='utf-8')
+        return 5, report
+    after, _ = _measure(candidate)
+    length = route_quality.analyze(copper.read_copper(candidate))['per_net'].get(net, {}).get(
+        'length_mm', float('inf'))
+    clusters = boards.clusters_differ(boards.net_clusters(start), boards.net_clusters(candidate))
+    clauses = {'opens_not_increased': after['unconnected'] <= state['unconnected'],
+               'non_silk_held': after['non_silk'] <= state['non_silk'],
+               'no_net_opened': not clusters['opened'] and not clusters['only_before'],
+               'shorter': length < before_len - 0.5}
+    report.update(after=after, length_after_mm=round(length, 2), clauses=clauses)
+    if all(clauses.values()):
+        campaign.write_output(candidate, out_board)
+        report['output'] = {'path': str(out_board), 'sha256': campaign.sha(out_board)}
+        report['verdict'] = 'shortened'
+    else:
+        report['verdict'] = 'refused'
+    (work / 'shorten-ripup.json').write_text(json.dumps(report, indent=2, default=str) + '\n',
+                                             encoding='utf-8')
+    return (0 if report.get('output') else 5), report
+
+
 def rip_and_route(board_path, work, out_board, profile, net, distro=DEFAULT_DISTRO,
                   band_mm=3.0, max_blockers=6):
     """Close one stubborn link by ripping one blocking net, then re-routing it.
@@ -616,7 +746,7 @@ def rip_and_route(board_path, work, out_board, profile, net, distro=DEFAULT_DIST
         report['attempts'].append(attempt)
         if attempt.get('accepted'):
             out_board.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(judged, out_board)
+            campaign.write_output(judged, out_board)
             report['output'] = {'path': str(out_board), 'sha256': campaign.sha(out_board)}
             report['final'] = attempt['after']
             break
@@ -827,6 +957,16 @@ def _via_snapper(board, profile_by_net):
                     return (round(cx, 4), round(cy, 4))
         return None
     return snap
+
+
+def parallel_jobs(profile):
+    """Candidates run side by side: the profile's ``search.jobs``, else half the
+    cores (at most 8 -- each candidate also runs the engine and a WSL router)."""
+    import os
+    given = ((profile or {}).get('search') or {}).get('jobs')
+    if given:
+        return max(1, int(given))
+    return max(1, min(8, (os.cpu_count() or 2) // 2))
 
 
 def _variants(row, pads, escapes_mm=(3, 6, 10, 16, 24, 32, 40), snap=None):
