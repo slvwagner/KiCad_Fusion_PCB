@@ -13,7 +13,7 @@ candidates it removes early, and it is only safe if it never refuses one the
 engine would have accepted -- :func:`replay` measures exactly that on the
 recorded trials of earlier runs.
 
-**Measured verdict (2026-11-18): not used by the routers.**  Replayed on 788
+**Measured verdict (2026-11-18): not qualified as a router pre-check; not used by the routers.**  Replayed on 788
 recorded native-router candidates (327 engine-accepted), at 0.1-0.3 s each
 against 30-90 s for the engine:
 
