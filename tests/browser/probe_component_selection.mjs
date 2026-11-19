@@ -124,5 +124,19 @@ export async function probeComponentSelection({ev,until,send,folder,port}){
   }
   checks.push(anchors.length?'native missing-model origins preserve board Y':'missing-model origin check not applicable: all placements modelled','top and bottom camera axes match 2D','silkscreen screenshots captured on both faces without component occlusion');
  }
+ const requestedModel=process.argv.find(a=>a.startsWith('--model-reference='))?.split('=')[1];
+ if(requestedModel){
+  assert.ok(rendered.includes(requestedModel),'requested reference has rendered model geometry');
+  await ev(`boardView.set('3d');board3D.groups().forEach(g=>g.visible=true);board3D.refreshVisibility();reviewComponentSelection.select(${JSON.stringify(requestedModel)},{focus:false});board3D.select([${JSON.stringify(requestedModel)}],true);board3D.camera.zoom=1;board3D.camera.updateProjectionMatrix();document.getElementById('views3d-canvas').scrollIntoView({block:'center'})`);
+  await until(`board3D.selectedRefs.includes(${JSON.stringify(requestedModel)})`);
+  assert.deepEqual(await ev('schematicView.selectedComponents()'),[requestedModel]);
+  const shape=await ev(`(()=>{const g=board3D.groups().find(g=>g.name===${JSON.stringify(requestedModel)}),b=new THREE.Box3().setFromObject(g);return {reference:g.name,size:b.getSize(new THREE.Vector3()).toArray()};})()`);
+  assert.ok(shape.size.every(v=>v>0),'requested model is a three-dimensional body');
+  await ev('new Promise(resolve=>setTimeout(resolve,250))');
+  const shot=await send('Page.captureScreenshot',{format:'png'});
+  fs.writeFileSync(path.join(folder,'requested-model.png'),Buffer.from(shot.data,'base64'));
+  fs.writeFileSync(path.join(folder,'requested-model.json'),JSON.stringify(shape,null,2));
+  checks.push('requested reference '+requestedModel+' has rendered solid geometry and shared selection');
+ }
  fs.writeFileSync(path.join(folder,'component-selection-check.json'),JSON.stringify({status:'passed',board_sha256:data.board_sha256,schematic_sha256:data.schematic_sha256,first:first.reference,second:second.reference,rendered,checks},null,2));
 }

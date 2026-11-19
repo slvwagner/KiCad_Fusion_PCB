@@ -132,10 +132,91 @@ Regression coverage checks unchanged asymmetric exported triangles and transform
 real browser selection, and top/bottom camera axes. Inspect readable lettering
 on both faces; matching placement centres alone cannot establish handedness.
 
+### Explicit manufacturer models
+
+The delivery plan can supply `model_assignments`, keyed by reference. Each entry
+names the exact `footprint`, a hash-bound `source` STEP record, its `source_url`,
+and `bounds_mm` in local STEP coordinates. Optional `contact_bounds_mm` maps pin
+numbers to the expected bounds of individual contact solids. The model checker
+requires a unique solid match for each declared contact and checks that its centre
+lands on the correspondingly numbered copper pad. This currently supports
+unrotated models on rectangular pads; it refuses unsupported contact transforms.
+Full solid-shape qualification and solder-joint suitability remain separate.
+
+The model is copied into the portable project's `models/` directory. Both the
+placed footprint and its project library entry receive the same project-relative
+assignment, so opening the archive or refreshing from the library retains it.
+The source URL, hash, measured dimensions and numbered-contact checks travel in
+`models.json`. The KiCad archive includes the STEP bytes. The browser probe's
+optional `--model-reference=<reference>` checks actual rendered geometry and shared
+selection for that component and captures a close-up.
+
+For a saved, connected KiCad revision, set `model_mode: "preserve"` and point the
+plan's board and schematic records at a verified intake's `saved/` project.
+Include the hash-bound `intake.json` record as `intake`. The delivery builder
+verifies the complete intake, retains its project rules and model assignments,
+and packages those saved files; it does not replay the earlier circuit recipe.
+The existing zero-open/zero-parity delivery checks still apply, and other DRC
+findings remain visible. This is a KiCad review update, not a Fusion return.
+
+A verified whole-board translation also translates measured body-selection
+outlines. The STEP outline Y axis points opposite to PCB Y. Reuse requires the
+same model bytes and transforms (allowing only numerical serialization noise),
+footprint family, side and orientation. Translation evidence is accumulated
+through earlier reviews so a later refresh does not lose the original outlines.
+
+A footprint's model filename does not establish that the model is installed.
+Check the file itself before classifying a gap. For TI parts, the public CAD
+catalogue at `https://webench.ti.com/cad/cad.cgi?partno=<MPN>` can provide a direct
+package STEP link even when the current product page routes through an embedded
+provider. Use the manufacturer's actual link, verify the package variant and
+numbered contacts, and retain its source page and file hash as project evidence.
+
+## Repairing F8 library and pad warnings
+
+`python -m kicad_fusion.review.f8_cleanup --root <project> --plan <json>
+--out <new-directory>` operates on a verified saved-project intake. The plan
+provides hash-bound `intake` and matching native `native` archive records,
+the new footprint-library nickname, explicit `support_references`, and `nc_pins`
+declarations (library, symbol, number, name, local pin position/length and affected
+references). Missing NC pin declarations must be grounded in the device drawing;
+an unconnected pad is not automatically an NC pin or a mechanical land.
+
+The native footprint writer exports per-reference templates so local footprint
+overrides are preserved. Only unqualified board/schematic footprint identifiers
+are replaced. The existing `f8_project` adapter is scoped to the declared support
+references and requires native evidence that their mechanical pads are unmapped
+and unconnected. Their pad UUIDs and native names remain in `pad-projection.json`.
+Physical NC pins retain their actual numbers and gain explicit schematic pins
+and no-connect markers instead of becoming anonymous mechanical lands.
+
+Both native netlists are compared as complete terminal multisets; only declared
+NC terminal additions are permitted. The entire PCB is compared after reversing
+only those declared logical edits. Geometry, tracks, vias, models, placement,
+existing nets and rules must remain unchanged. A separate audit checks library
+resolution, schematic/board footprint assignments and every numbered pad's pin
+coverage. Native ERC and DRC reports retain unrelated findings.
+
+The hash-bound cleanup report can be supplied as `f8_cleanup_report` to the
+delivery builder. This preserves measured body-selection outlines across the
+verified footprint-identifier changes. The report distinguishes an automated
+warning-cause audit from an actual GUI F8 rerun; producing it returns exit `6`
+while the GUI check remains `not_verified`. Do not claim a clean GUI update from
+a structural audit alone.
+
+Session verification, 2026-11-19: the original F8 report had 26 warnings and
+zero errors. The repaired copy's automated warning-cause audit reported zero,
+with native terminal-delta and physical-geometry checks passing. After opening
+the repaired project, the user reported: "good no erros anymore". Record this
+as user-reported native F8 success, separate from the automated checks; a new
+machine-readable GUI report was not captured. This does not close the remaining
+PCB DRC findings or change the builder's default `not_verified` GUI status for
+future projects.
+
 ## Verification commands
 
 ```powershell
-python -m unittest tests.test_schematic_revision tests.test_placement_envelope tests.test_no_literals
+python -m unittest tests.test_schematic_revision tests.test_placement_envelope tests.test_f8_cleanup tests.test_f8_project tests.test_no_literals
 python -m kicad_fusion.cli review verify --root <playground>
 node tests/browser/probe_schematic_review.mjs <loopback-url> <evidence-directory> <new-reference> --component-selection
 ```

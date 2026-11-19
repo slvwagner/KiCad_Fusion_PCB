@@ -1,4 +1,4 @@
-"""Attach portable models from a verified source STEP and stock library parts.
+"""Attach portable models from checked vendor STEP, source assemblies and libraries.
 
 Existing component occurrence origins/rotations must match the PCB. Extract the
 unplaced product with its attributes, not a guessed replacement body. Added parts
@@ -11,6 +11,131 @@ import os
 from pathlib import Path
 import shutil
 import sys
+import math
+
+
+def inventory(board_path):
+    """Verify saved project-relative models without changing assignments or CAD."""
+    from ..ir.sexpr import parse,children,child
+    from .step3d import board_parts
+    board_path=Path(board_path).resolve();parts,thickness=board_parts(board_path)
+    records=[]
+    for fp in children(parse(board_path.read_text(encoding='utf-8-sig')),'footprint'):
+        ref=next(str(p[2]) for p in children(fp,'property') if p[1]=='Reference')
+        nodes=children(fp,'model')
+        if not nodes:continue
+        if len(nodes)!=1:raise ValueError('Saved review requires one model per footprint: '+ref)
+        node=nodes[0];raw=str(node[1]);prefix='${KIPRJMOD}/'
+        if not raw.startswith(prefix):raise ValueError('Saved review model must be portable: '+ref)
+        path=(board_path.parent/raw[len(prefix):]).resolve();path.relative_to(board_path.parent)
+        if not path.is_file():raise ValueError('Saved model missing: '+ref)
+        transform={}
+        for key,default in [('offset',[0,0,0]),('rotate',[0,0,0]),('scale',[1,1,1])]:
+            vector=child(child(node,key) or [],'xyz')
+            transform[key]=list(map(float,vector[1:])) if vector else default
+        records.append(dict(reference=ref,path=path.relative_to(board_path.parent).as_posix(),
+            sha256=hashlib.sha256(path.read_bytes()).hexdigest(),transform=transform,
+            origin='Saved KiCad model assignment preserved; qualification separate'))
+    return dict(models=records,missing_models=sorted(set(parts)-{row['reference'] for row in records}),
+        kicad_board_thickness_mm=thickness,source_thickness_reconciliation='not_verified',
+        enclosure_clearance='not_verified',board_sha256=hashlib.sha256(board_path.read_bytes()).hexdigest())
+
+
+def check_contact_landings(footprint, contact_bounds, offset=(0,0,0), rotation=(0,0,0)):
+    """Named STEP contact centres must land on the correspondingly numbered pad.
+
+    This screen currently supports unrotated STEP assignments on rectangular pads.
+    STEP is Y-up; the footprint's local Y points down. It is not a solder-joint test.
+    """
+    from ..ir.sexpr import children,child
+    if any(rotation):raise ValueError('Contact verification requires an unrotated model assignment')
+    result={}
+    for pin,bounds in contact_bounds.items():
+        x=(bounds[0]+bounds[3])/2+offset[0];y=-((bounds[1]+bounds[4])/2+offset[1])
+        matches=[]
+        for pad in children(footprint,'pad'):
+            if str(pad[1])!=pin or not any('.Cu' in str(l) for l in child(pad,'layers')[1:]):continue
+            if pad[3] not in ('rect','roundrect'):raise ValueError('Contact screen requires rectangular pads')
+            at=child(pad,'at');a=math.radians(float(at[3]) if len(at)>3 else 0)
+            dx,dy=x-float(at[1]),y-float(at[2]);px=dx*math.cos(a)-dy*math.sin(a);py=dx*math.sin(a)+dy*math.cos(a)
+            w,h=map(float,child(pad,'size')[1:3])
+            if abs(px)<=w/2 and abs(py)<=h/2:matches.append(math.hypot(dx,dy))
+        if not matches:raise ValueError('STEP contact misses its numbered copper pad: '+pin)
+        result[pin]=dict(centre_local_board_mm=[x,y],pad_centre_distance_mm=min(matches))
+    return result
+
+
+def check_step_geometry(path, expected_bounds, contact_bounds, tolerance=0.002):
+    """Check declared package dimensions and each named contact against STEP solids.
+
+    Contact boxes come from the qualified package drawing in STEP's local frame.
+    This is a dimensional/placement screen, not complete manufacturer qualification.
+    """
+    from ..emit.fab_outlines import _ocp
+    _ocp()
+    from OCP.STEPControl import STEPControl_Reader
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopAbs import TopAbs_SOLID
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    reader=STEPControl_Reader()
+    if int(reader.ReadFile(str(path)))!=1 or not reader.TransferRoots():raise ValueError('Cannot read assigned STEP')
+    box=Bnd_Box();BRepBndLib.AddOptimal_s(reader.OneShape(),box,False,False)
+    bounds=list(box.Get())
+    if len(expected_bounds)!=6 or max(abs(a-b) for a,b in zip(bounds,expected_bounds))>tolerance:
+        raise ValueError('Assigned model dimensions differ from declared package')
+    solids=[];ex=TopExp_Explorer(reader.OneShape(),TopAbs_SOLID)
+    while ex.More():
+        box=Bnd_Box();BRepBndLib.AddOptimal_s(ex.Current(),box,False,False);solids.append(list(box.Get()));ex.Next()
+    found={};used=set()
+    for pin,expected in contact_bounds.items():
+        matches=[i for i,b in enumerate(solids) if len(expected)==6 and max(abs(a-c) for a,c in zip(b,expected))<=tolerance]
+        if len(matches)!=1 or matches[0] in used:raise ValueError('Assigned model contact absent or ambiguous: '+pin)
+        found[pin]=solids[matches[0]];used.add(matches[0])
+    return dict(bounds_mm=bounds,contact_solids_mm=found,solid_count=len(solids),
+        scope='Declared package bounds and individual contact-solid bounds checked; full shape qualification separate')
+
+
+def assign_models(root, board_path, assignments, geometry_check=check_step_geometry):
+    """Attach explicit hash-bound vendor models to board and portable footprint library."""
+    import copy
+    from . import build as delivery
+    from ..ir.sexpr import parse,children,Node,Q,dumps
+    from ..autoroute.silk import project_libraries
+    root=Path(root).resolve();board_path=Path(board_path)
+    tree=parse(board_path.read_text(encoding='utf-8-sig'));libraries=project_libraries(board_path.parent)
+    fps={next(str(p[2]) for p in children(fp,'property') if p[1]=='Reference'):fp for fp in children(tree,'footprint')}
+    prepared=[]
+    for ref,spec in assignments.items():
+        if ref not in fps or str(fps[ref][1])!=spec['footprint']:raise ValueError('Model assignment footprint mismatch: '+ref)
+        source=delivery.require_record(root,spec['source'])
+        if source.suffix.lower() not in ('.step','.stp'):raise ValueError('Explicit model must be STEP')
+        proof=geometry_check(source,spec['bounds_mm'],spec.get('contact_bounds_mm',{}))
+        nick,name=spec['footprint'].split(':',1)
+        if nick not in libraries:raise ValueError('Model assignment needs a portable footprint library')
+        library_path=Path(libraries[nick])/(name+'.kicad_mod')
+        library=parse(library_path.read_text(encoding='utf-8-sig'))
+        proof['numbered_contact_landings']=check_contact_landings(library,proof['contact_solids_mm'],
+            spec.get('offset_mm',[0,0,0]),spec.get('rotate_deg',[0,0,0]))
+        relative='models/'+spec['source']['sha256'][:16]+'.step'
+        node=Node(['model',Q('${KIPRJMOD}/'+relative),
+            Node(['offset',Node(['xyz',*spec.get('offset_mm',[0,0,0])])]),
+            Node(['scale',Node(['xyz','1','1','1'])]),
+            Node(['rotate',Node(['xyz',*spec.get('rotate_deg',[0,0,0])])])])
+        for target in (fps[ref],library):
+            for old in list(children(target,'model')):target.remove(old)
+            target.append(copy.deepcopy(node))
+        prepared.append((ref,spec,source,relative,proof,library_path,library))
+    records=[]
+    for ref,spec,source,relative,proof,library_path,library in prepared:
+        target=board_path.parent/relative;target.parent.mkdir(exist_ok=True)
+        if source.resolve()!=target.resolve():shutil.copyfile(source,target)
+        if hashlib.sha256(target.read_bytes()).hexdigest()!=spec['source']['sha256']:raise ValueError('Model changed during copy')
+        library_path.write_text(dumps(library)+'\n',encoding='utf-8')
+        records.append(dict(reference=ref,source=spec['source'],source_url=spec['source_url'],
+            path=relative,geometry=proof,offset_mm=spec.get('offset_mm',[0,0,0]),rotate_deg=spec.get('rotate_deg',[0,0,0])))
+    if prepared:board_path.write_text(dumps(tree)+'\n',encoding='utf-8')
+    return records
 
 
 def attach(board_path, source_step, output_report, missing_models=(), board_product='Board'):

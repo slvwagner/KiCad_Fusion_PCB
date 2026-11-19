@@ -20,7 +20,7 @@ def put(node,key,item):
     if old is not None:node.remove(old)
     node.append(item)
 
-def repair(project,native,netlist,observed_board=None):
+def repair(project,native,netlist,observed_board=None,references=None):
     project=Path(project);tree=ET.parse(netlist).getroot()
     comps={x.get('ref'):x for x in tree.findall('components/comp')}
     libs={(x.get('lib'),x.get('part')):x for x in tree.findall('libparts/libpart')}
@@ -37,7 +37,9 @@ def repair(project,native,netlist,observed_board=None):
             if ref in observed:raise ValueError('Duplicate observed reference')
             observed[ref]=fp
     for fp in children(pcb,'footprint'):
-        props={str(x[1]):str(x[2]) for x in children(fp,'property')};ref=props['Reference'];comp=comps[ref];source=comp.find('libsource')
+        props={str(x[1]):str(x[2]) for x in children(fp,'property')};ref=props['Reference']
+        if references is not None and ref not in references:continue
+        comp=comps[ref];source=comp.find('libsource')
         lib=libs[(source.get('lib'),source.get('part'))]
         pins={x.get('num'):x for x in lib.findall('pins/pin')}
         part=nativesch.find("parts/part[@name='%s']"%ref)
