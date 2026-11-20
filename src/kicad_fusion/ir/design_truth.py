@@ -1,0 +1,154 @@
+"""Immutable KiCad-native ground-truth revisions with a checked library catalog.
+
+An accepted project seeds a revision. Its placed symbol/footprint definitions
+are authoritative for this revision, including intentional local overrides.
+Both CAD exporters consume that same revision. No CAD editor has an independently
+advancing library pointer; future edits must enter the accepted intake first.
+"""
+import copy
+import hashlib
+import json
+from pathlib import Path
+import shutil
+from .. import env
+from ..emit import footprint_library_worker
+from ..emit.linked_import import _run
+from ..review.kicad_package import PROJECT_SUFFIXES,PROJECT_TABLES,project_models
+from ..review import build as delivery
+from ..review.schematic_revision import save,sha,props
+from .sexpr import parse,child,children,value,dumps,Node,Q
+
+
+def leaf(name):
+    if not name or any(v in name for v in ('/','\\',':')) or name in ('.','..'):
+        raise ValueError('Library identifier cannot be used as a local filename')
+    return name
+
+
+def symbols(project):
+    """Current embedded definitions, keyed by stable library identifier."""
+    definitions={};instances=[]
+    for path in sorted(Path(project).rglob('*.kicad_sch')):
+        tree=parse(path.read_text(encoding='utf-8-sig'))
+        used={str(value(s,'lib_id')) for s in children(tree,'symbol')}
+        for definition in children(child(tree,'lib_symbols') or [],'symbol'):
+            identity=str(definition[1])
+            if identity not in used:continue
+            if identity in definitions and dumps(definitions[identity])!=dumps(definition):
+                raise ValueError('One library identity has conflicting embedded definitions: '+identity)
+            definitions[identity]=definition
+        for instance in children(tree,'symbol'):
+            instances.append(dict(reference=props(instance).get('Reference'),symbol=str(value(instance,'lib_id')),
+                                  unit=int(value(instance,'unit',1)),sheet=path.relative_to(project).as_posix()))
+    return definitions,instances
+
+
+def materialize_symbols(project,definitions):
+    """Make project-local libraries agree with the accepted embedded definitions."""
+    by_library={};records={}
+    for identity,definition in definitions.items():
+        nick,name=identity.split(':',1);leaf(nick)
+        out=copy.deepcopy(definition);out[1]=Q(name)
+        for body in children(out,'symbol'):
+            body[1]=Q(name+'_'+'_'.join(str(body[1]).rsplit('_',2)[1:]))
+        by_library.setdefault(nick,[]).append(out)
+        records[identity]=dict(id='symbol-'+hashlib.sha256(identity.encode()).hexdigest()[:20],
+                               definition_sha256=hashlib.sha256(dumps(out).encode()).hexdigest(),
+                               library=nick+'.kicad_sym',name=name,
+                               pins=[dict(number=str(value(p,'number')),name=str(value(p,'name')),electrical_type=str(p[1]))
+                                     for b in children(out,'symbol') for p in children(b,'pin')])
+    table=Node(['sym_lib_table',Node(['version','7'])])
+    for nick,entries in sorted(by_library.items()):
+        lib=Node(['kicad_symbol_lib',Node(['version','20251024']),Node(['generator',Q('kicad_fusion')]),*entries])
+        (project/(nick+'.kicad_sym')).write_text(dumps(lib),encoding='utf-8')
+        table.append(Node(['lib',Node(['name',Q(nick)]),Node(['type',Q('KiCad')]),Node(['uri',Q('${KIPRJMOD}/'+nick+'.kicad_sym')]),Node(['options',Q('')]),Node(['descr',Q('Ground-truth definitions')])]))
+    (project/'sym-lib-table').write_text(dumps(table),encoding='utf-8')
+    return records
+
+
+def footprint_definition(definition,name):
+    """Separate placed-field/UUID identity from reusable footprint geometry."""
+    definition=copy.deepcopy(definition);definition[1]=Q(name)
+    definition[:]=[v for v in definition if not isinstance(v,list) or v[0]!='property']
+    def strip(node):
+        if not isinstance(node,list):return
+        node[:]=[v for v in node if not isinstance(v,list) or v[0]!='uuid']
+        for v in node:strip(v)
+    strip(definition)
+    for field,text,y,layer in [('Reference','REF**',-2,'F.SilkS'),('Value',name,2,'F.Fab')]:
+        definition.append(Node(['property',Q(field),Q(text),Node(['at','0',str(y),'0']),Node(['layer',Q(layer)]),Node(['effects',Node(['font',Node(['size','1','1'])])])]))
+    return definition
+
+
+def capture(root,cfg):
+    root=Path(root).resolve();board=delivery.require_record(root,cfg['inputs']['board']);sch=delivery.require_record(root,cfg['inputs']['schematic'])
+    if sch.parent!=board.parent:raise ValueError('Ground truth requires one complete paired project')
+    source=board.parent
+    files=[p for p in source.rglob('*') if p.is_file() and (p.suffix in PROJECT_SUFFIXES or p.name in PROJECT_TABLES or p.name=='pad-projection.json')]
+    for name in project_models(source,[p for p in files if p.suffix in ('.kicad_pcb','.kicad_mod')]):
+        model=(source/name).resolve();model.relative_to(source)
+        if not model.is_file():raise ValueError('Ground-truth model is missing')
+        if model not in files:files.append(model)
+    pins={p.relative_to(source).as_posix():sha(p) for p in sorted(files)}
+    identity=hashlib.sha256(delivery.encode(dict(files=pins,tool=sha(Path(__file__)),worker=sha(Path(footprint_library_worker.__file__)),engine=env.kicad_version()))).hexdigest()
+    folder=root/'ground-truth'/identity;receipt=folder/'ground-truth.json'
+    if not folder.exists():
+        project=folder/'project';project.mkdir(parents=True)
+        for name in pins:
+            target=project/name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source/name,target)
+        definitions,instances=symbols(project)
+        symbol_catalog=materialize_symbols(project,definitions)
+        native=folder/'footprint-export';native.mkdir()
+        _run([env.kicad_python(),'-I',str(Path(footprint_library_worker.__file__)),board,native,'TruthFootprints',env.kicad_version(),folder/'footprint-map.json'],folder/'footprint-export.log')
+        exported=json.loads((folder/'footprint-map.json').read_bytes())
+        tree=parse(board.read_text());fp_catalog={};tables={};written={}
+        for fp in children(tree,'footprint'):
+            ref=props(fp)['Reference'];identity_fp=str(fp[1]);nick,name=identity_fp.split(':',1);leaf(nick);leaf(name)
+            generated=exported[ref]['footprint'].split(':',1)[1]
+            definition=parse((native/'TruthFootprints.pretty'/(generated+'.kicad_mod')).read_text())
+            definition=footprint_definition(definition,name);data=dumps(definition)
+            if identity_fp in written and written[identity_fp]!=data:
+                raise ValueError('One footprint identity has distinct placed overrides: '+identity_fp)
+            written[identity_fp]=data
+            target=project/(nick+'.pretty')/(name+'.kicad_mod');target.parent.mkdir(exist_ok=True);target.write_text(data,encoding='utf-8')
+            tables[nick]=nick+'.pretty'
+            fp_catalog[ref]=dict(id='device-'+hashlib.sha256(ref.encode()).hexdigest()[:20],footprint=identity_fp,
+                                 footprint_file=target.relative_to(project).as_posix(),
+                                 instance_properties=props(fp),
+                                 pins=[dict(number=str(p[1]),net=str(child(p,'net')[-1]) if child(p,'net') else None) for p in children(fp,'pad')],
+                                 models=[str(m[1]) for m in children(fp,'model')])
+        table=Node(['fp_lib_table',Node(['version','7'])])
+        for nick,directory in sorted(tables.items()):
+            table.append(Node(['lib',Node(['name',Q(nick)]),Node(['type',Q('KiCad')]),Node(['uri',Q('${KIPRJMOD}/'+directory)]),Node(['options',Q('')]),Node(['descr',Q('Ground-truth footprints')])]))
+        (project/'fp-lib-table').write_text(dumps(table),encoding='utf-8')
+        catalog=dict(schema_version=1,source_format='KiCad-native',symbols=symbol_catalog,devices=fp_catalog,instances=instances)
+        save(folder/'library-catalog.json',catalog)
+        validation=[]
+        for kind,paths in [('sym',sorted({project/r['library'] for r in symbol_catalog.values()})),
+                           ('fp',[project/d for d in sorted(tables.values())])]:
+            for library in paths:
+                out=folder/'library-validation'/(kind+'-'+library.stem)
+                out.mkdir(parents=True)
+                _run([env.kicad_cli(),kind,'export','svg','--output',out,library],out/'native-export.log')
+                plots=list(out.glob('*.svg'))
+                if not plots:raise ValueError('Native engine produced no library validation plots')
+                validation.append(dict(kind=kind,library=library.relative_to(project).as_posix(),
+                                       native_load='passed',plots={p.name:sha(p) for p in plots}))
+        save(folder/'library-validation.json',validation)
+        for name,pin in pins.items():
+            if sha(source/name)!=pin:raise ValueError('Accepted source changed during capture')
+        if sha(project/board.name)!=sha(board) or sha(project/sch.name)!=sha(sch):raise ValueError('Ground-truth capture changed design geometry')
+        save(receipt,dict(schema_version=1,id=identity,source_format='KiCad-native accepted design',
+             source_files=pins,board='project/'+board.name,schematic='project/'+sch.name,
+             project='project/'+board.with_suffix('.kicad_pro').name,library_catalog='library-catalog.json',
+             files={p.relative_to(folder).as_posix():sha(p) for p in folder.rglob('*') if p.is_file()}))
+    if not receipt.exists():raise ValueError('Incomplete ground-truth revision; inspect diagnostics')
+    bound=cfg['inputs'].get('ground_truth')
+    if bound and delivery.local(root,bound['path'])==receipt:delivery.require_record(root,bound)
+    report=json.loads(receipt.read_bytes())
+    if report['source_files']!=pins:raise ValueError('Ground-truth source manifest changed')
+    if {p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file()}!=set(report['files'])|{'ground-truth.json'}:
+        raise ValueError('Ground-truth file set changed')
+    for name,pin in report['files'].items():
+        if sha(delivery.local(folder,name))!=pin:raise ValueError('Ground-truth revision changed: '+name)
+    return folder,report

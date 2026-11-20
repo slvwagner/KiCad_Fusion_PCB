@@ -149,7 +149,9 @@ def _downloads_html(downloads):
     if not downloads:
         return '<p class="muted">No files declared for this review.</p>'
     names={'fusion_bundle':'Current Fusion design — F3Z bundle', 'fusion_sync_report':'Current Fusion export verification and limitations',
+           'fusion_library':'Current shared library — Fusion LBR', 'ground_truth':'Ground-truth revision manifest', 'library_catalog':'Ground-truth library catalog',
            'fusion_import_project':'Alternative KiCad import package — ZIP, not F3Z',
+           'historical_fusion_import_project':'Historical import workaround — not the current project',
            'fusion_routing_verification':'Fusion/KiCad routing verification', 'kicad_package':'KiCad project package', 'board_project':'KiCad board and project',
            'board_step':'3D assembly — STEP', 'model_glb':'Interactive 3D model — GLB',
            'fusion_source_archive':'Original Fusion source — F3Z',
@@ -159,7 +161,7 @@ def _downloads_html(downloads):
             ('standalone-downloads','Reports and evidence',[])]
     for d in downloads:
         role=d['role'];suffix=Path(d['name']).suffix.lower()
-        index=2 if role.startswith('fusion_source_') else 1 if suffix in ('.step','.stp','.glb','.gltf') else 0 if role in ('board','schematic','kicad_package','board_project','project') or suffix in ('.kicad_pcb','.kicad_sch','.kicad_pro','.f3z','.flbr','.brd','.sch') else 3
+        index=2 if role.startswith('fusion_source_') else 1 if suffix in ('.step','.stp','.glb','.gltf') else 0 if role in ('board','schematic','kicad_package','board_project','project') or suffix in ('.kicad_pcb','.kicad_sch','.kicad_pro','.f3z','.flbr','.lbr','.brd','.sch') else 3
         groups[index][2].append(d)
     rows=[]
     for id_,title,items in groups:

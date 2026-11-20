@@ -62,7 +62,10 @@ class NativeSyncCacheTests(unittest.TestCase):
         def generate(root,cfg,config,out):
             self.calls.append(out);out.mkdir(parents=True)
             (out/'Current-design.f3z').write_bytes(b'fixture')
+            for name in ('CurrentDesign.lbr','Current-KiCad-project.zip','kicad-review.json','truth.json','catalog.json'):
+                (out/name).write_bytes(b'fixture')
             report=dict(inputs=dict(self.input),native_archive_sha256=sync.sha(out/'Current-design.f3z'))
+            report.update(ground_truth=delivery.record(root,out/'truth.json'),library_catalog=delivery.record(root,out/'catalog.json'))
             sync.save(out/'fusion-sync-report.json',report)
             sync.save(out/'export-manifest.json',dict(files={p.name:sync.sha(p) for p in out.iterdir()}))
         for target,value in (('input_records',lambda *a:dict(self.input)),('generate',generate)):

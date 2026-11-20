@@ -16,6 +16,43 @@ python -m kicad_fusion.cli step --help
 
 ## Automatically generate a native Fusion archive for the current review
 
+The accepted design now seeds an explicit **ground-truth revision**, implemented
+by `ir.design_truth`. This follows the repository's KiCad-native architecture;
+it is not a new format-neutral CAD language or two independently edited libraries.
+The selected review binds one immutable revision manifest and library catalog.
+Both output sets are built from that revision:
+
+- KiCad project, project-local symbol libraries, footprint libraries and portable
+  model files, with the revision identity embedded in the package manifest.
+- Fusion F3Z with both electronics documents and `CurrentDesign.lbr`, containing
+  the exact symbols, packages and devices embedded in the native design.
+
+The seed takes current embedded schematic definitions and normalizes placed
+footprints through the pinned KiCad engine. Placed reference positions, values,
+UUIDs and other instance metadata remain on the board/in the catalog; they do not
+create conflicting reusable footprint definitions. Different actual geometry
+under one footprint identity is refused. Model assignments and source pin/net
+identities remain explicit. Generated local libraries are loaded by native KiCad
+library export before the revision is accepted. Existing board/schematic bytes,
+rules, no-connect declarations and saved exclusions remain unchanged.
+
+GND and named supply symbols are shared package-free Fusion devices with `sup`
+pins. Power flags are separate package-free devices with an `out` pin and do not
+rename their attached net. Every occurrence is a real part/instance with a net
+pinref. Same-signal artwork mismatches fail. KiCad's leading `#` on hidden power
+references is projected explicitly into a native reference; both names are in
+the report. No supply annotation becomes a PCB footprint. The library file uses
+Fusion's supported local `.lbr` import format; no stale FLBR cloud identity is
+reused. Native Fusion library opening still requires application testing.
+
+Editor changes are candidate inputs. Once accepted through readback, they seed
+a new ground-truth revision and regenerate both output sets. Arbitrary reverse
+library edits/conflict merging are not implemented and must not be described as
+automatic bidirectional synchronization. The immutable revision itself is never
+patched in place. The old KiCad-import workaround is labelled historical.
+
+Regression: `python -m unittest tests.test_design_truth_library tests.test_fusion_native_sync`.
+
 Declare a hash-bound `fusion_export_config` input in `review-source.json`. Its
 JSON contains a hash-bound native `template`, the existing `return_policy`
 (native copper layers, through-via extent and via constraints), and an optional

@@ -13,6 +13,7 @@ from ..ir.sexpr import parse, child, children, value
 from ..review.schematic_revision import props
 from ..review.fusion_schematic_revision import connected_groups
 from .fusion_geometry import element, graphic, text, wire, number, hidden, font_size
+from ..roundtrip.policy import native_canonical
 
 
 def sheets(root):
@@ -59,12 +60,12 @@ def build(template, root_schematic, packages, netlist, net_names, pad_aliases=()
             key=(node.get('ref'),node.get('pin'))
             if key in expected:raise ValueError('Duplicate engine terminal')
             expected[key]=None if name.startswith('unconnected-(') else net_names[name]
-    actual=Counter();components=set();landings={};notes=[]
+    actual=Counter();components=set();landings={};supply_definitions={};supply_instances=[];annotation_references=set()
     for path,tree in sheets(root_schematic):
         sheet=element(sch.find('sheets'),'sheet');plain=element(sheet,'plain')
         instances=element(sheet,'instances');nets=element(sheet,'nets')
         definitions={str(n[1]):n for n in children(child(tree,'lib_symbols'),'symbol')}
-        terminals={};pins=[];supplies=[]
+        terminals={};pins=[];supplies=[];annotation_pins=[]
         for placed in children(tree,'symbol'):
             ref=props(placed).get('Reference');physical=ref in packages
             if physical and ref in components:raise ValueError('Multi-unit/repeated component unsupported: '+ref)
@@ -73,6 +74,50 @@ def build(template, root_schematic, packages, netlist, net_names, pad_aliases=()
             trans=transform(placed);origin=tuple(map(float,child(placed,'at')[1:3]))
             local=lambda p: (trans(p)[0]-origin[0],origin[1]-trans(p)[1])
             absolute=lambda p: (trans(p)[0],-trans(p)[1])
+            if not physical:
+                native_reference=ref.lstrip('#')
+                if not native_reference or native_reference in packages or native_reference in annotation_references:
+                    raise ValueError('Native power reference collision: '+ref)
+                annotation_references.add(native_reference)
+                signal=props(placed).get('Value','')
+                bodies=[b for b in children(definition,'symbol') if int(str(b[1]).rsplit('_',2)[1]) in (0,unit)]
+                power_pins=[p for b in bodies for p in children(b,'pin')]
+                if len(power_pins)!=1:raise ValueError('Package-free device requires one explicit power pin: '+ref)
+                pin=power_pins[0];is_supply=signal in net_names
+                if not is_supply and pin[1]!='power_out':raise ValueError('Unmapped package-free device: '+ref)
+                device_name=net_names[signal] if is_supply else signal
+                if device_name in packages:raise ValueError('Power device name collides with physical device')
+                native_pin=net_names[signal] if is_supply else 'P'
+                candidate=ET.Element('symbol',{'name':device_name})
+                for body in bodies:
+                    for item in body[1:]:
+                        if isinstance(item,list) and item[0]!='pin':graphic(candidate,item,local,'94')
+                anchor=tuple(map(float,child(pin,'at')[1:3]));landing=trans(anchor);px,py=local(anchor)
+                element(candidate,'pin',name=native_pin,x=number(px),y=number(py),length='point',visible='off',direction='sup' if is_supply else 'out')
+                signature=native_canonical(candidate)
+                if device_name in supply_definitions:
+                    if supply_definitions[device_name]!=signature:raise ValueError('Inconsistent power artwork for '+device_name)
+                else:
+                    supply_definitions[device_name]=signature
+                    field=next((f for f in children(placed,'property') if f[1]=='Value'),None)
+                    if field is not None and is_supply:
+                        label_at=child(field,'at')
+                        text(candidate,'>VALUE',(float(label_at[1])-origin[0],origin[1]-float(label_at[2])),font_size(field),'96')
+                    lib.find('symbols').append(candidate)
+                    ds=element(lib.find('devicesets'),'deviceset',name=device_name,prefix='SUPPLY' if is_supply else 'PWR',uservalue='no')
+                    element(element(ds,'gates'),'gate',name='G$1',symbol=device_name,x='0',y='0')
+                    dev=element(element(ds,'devices'),'device',name='')
+                    element(element(dev,'technologies'),'technology',name='')
+                element(sch.find('parts'),'part',name=native_reference,library='CurrentDesign',deviceset=device_name,device='',value=signal)
+                instance=element(instances,'instance',part=native_reference,gate='G$1',x=number(origin[0]),y=number(-origin[1]),smashed='yes')
+                for field in children(placed,'property'):
+                    if field[1] not in ('Reference','Value') or (field[1]=='Reference' and hidden(field)):continue
+                    at=child(field,'at')
+                    element(instance,'attribute',name='NAME' if field[1]=='Reference' else 'VALUE',x=number(at[1]),y=number(-float(at[2])),size=number(font_size(field)),layer='95' if field[1]=='Reference' else '96',align='center',display='off' if hidden(field) else 'value')
+                key=(native_reference,'G$1',native_pin);terminals[key]=(landing,[]);annotation_pins.append(key)
+                if is_supply:supplies.append((landing,net_names[signal]))
+                supply_instances.append(dict(reference=ref,native_reference=native_reference,device=device_name,pin=native_pin,supply=is_supply,landing=landing))
+                continue
             symbol=element(lib.find('symbols'),'symbol',name=ref) if physical else plain
             draw=local if physical else absolute
             connects=[]
@@ -143,6 +188,10 @@ def build(template, root_schematic, packages, netlist, net_names, pad_aliases=()
             if name!=expected.get((key[0],pin)):raise ValueError('Pin landing differs from engine: '+str(key))
             if seg is not None:
                 element(seg,'pinref',part=key[0],gate=key[1],pin=key[2]);actual[(name,key[0],pin)]+=1
+        for key in annotation_pins:
+            seg=segment(terminals[key][0])
+            if seg is None:raise ValueError('Power device has no connected net: '+key[0])
+            element(seg,'pinref',part=key[0],gate=key[1],pin=key[2])
         for a,b in segments:
             seg=segment(a)
             if seg is None:raise ValueError('Unassigned drawn wire needs explicit mapping')
@@ -155,4 +204,4 @@ def build(template, root_schematic, packages, netlist, net_names, pad_aliases=()
     wanted=Counter((name,ref,pin) for (ref,pin),name in expected.items() if ref in packages and name is not None)
     if actual!=wanted:raise ValueError('Native schematic terminal multiset differs from engine')
     if components!=set(packages):raise ValueError('Native schematic/board component coverage differs')
-    return result,dict(components=len(components),connected_terminals=sum(actual.values()),terminal_multiset_verified=True,pin_landings=landings)
+    return result,dict(components=len(components),connected_terminals=sum(actual.values()),terminal_multiset_verified=True,pin_landings=landings,power_devices=sorted(supply_definitions),power_instances=supply_instances)

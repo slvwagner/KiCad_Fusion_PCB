@@ -58,7 +58,7 @@ def project_models(project_dir, files):
 
 
 def build(root, project_dir, *, out_zip, doc_path, models_dir=None, source_id='',
-          derived_from_schematic_sha=None, fusion_source=None):
+          derived_from_schematic_sha=None, fusion_source=None, ground_truth=None):
     """(doc, archive record): copy -> manifest -> zip -> linking document.
 
     The outputs must be new; nothing under the source project is touched."""
@@ -97,6 +97,10 @@ def build(root, project_dir, *, out_zip, doc_path, models_dir=None, source_id=''
     pro_candidates = [rel for rel in copies if rel.endswith('.kicad_pro')]
     prefix = (pro_candidates[0] if pro_candidates else 'project').rsplit('.', 1)[0] + '/'
     blob = {'schema_version': 1, 'files': {}}
+    if ground_truth is not None:
+        if set(ground_truth)!={'id','sha256'} or any(not re.fullmatch('[0-9a-f]{64}',v) for v in ground_truth.values()):
+            raise ValueError('Ground-truth provenance requires exact revision and manifest hashes')
+        blob['ground_truth']=dict(ground_truth)
     fusion_pin = None
     if fusion_source is not None:
         from ..ir.fusion import FusionArchive
@@ -143,6 +147,7 @@ def build(root, project_dir, *, out_zip, doc_path, models_dir=None, source_id=''
            'board_sha256': board_sha, 'schematic_sha256': schematic_sha,
            'derived_from_schematic_sha256': derived_from_schematic_sha,
            'identity': audit}
+    if ground_truth is not None:doc['ground_truth']=dict(ground_truth)
     doc_path.write_text(json.dumps(doc, indent=1, sort_keys=True) + '\n',
                         encoding='utf-8')
     return doc, audit

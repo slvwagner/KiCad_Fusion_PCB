@@ -14,6 +14,8 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 from .. import env
 from ..emit import fusion_board, fusion_schematic, fusion_geometry, legacy_sch
+from ..emit import fusion_library
+from ..ir import design_truth
 from ..emit.fusion import repack
 from ..emit.linked_import import _run
 from ..emit.kicad_pcb import import_board
@@ -102,7 +104,8 @@ def generate(root,cfg,config,output):
     root=Path(root).resolve();output=Path(output).resolve();output.relative_to(root)
     if output.exists():raise ValueError('Native export output must be new')
     pins=input_records(root,cfg,config);output.mkdir(parents=True)
-    board=delivery.require_record(root,cfg['inputs']['board']);sch=delivery.require_record(root,cfg['inputs']['schematic']);template=delivery.require_record(root,config['template'])
+    truth_folder,truth=design_truth.capture(root,cfg)
+    board=truth_folder/truth['board'];sch=truth_folder/truth['schematic'];template=delivery.require_record(root,config['template'])
     _run([env.kicad_cli(),'sch','export','netlist','--format','kicadxml','-o',output/'engine.xml',sch],output/'netlist.log')
     netlist=ET.parse(output/'engine.xml').getroot();names=net_names(netlist);original=documents(template)
     rule_changes=authorized_rules(original['brd'],config.get('native_rule_updates',[]))
@@ -111,6 +114,7 @@ def generate(root,cfg,config,output):
     pcb_report['source_stack_preserved']=True
     pcb_report['rules_unchanged_except_authorized_updates']=True
     schematic,sch_report=fusion_schematic.build(original['sch'],sch,packages,netlist,names,pcb_report['mechanical_pad_aliases'])
+    library_report=fusion_library.build(schematic,brd,output/'CurrentDesign.lbr')
     for filename,doc in [('current.brd',brd),('current.sch',schematic)]:
         (output/filename).write_bytes(ET.tostring(doc,encoding='utf-8',xml_declaration=True))
     # Verify actual native pinrefs/contactrefs, not counters supplied by writers.
@@ -137,11 +141,19 @@ def generate(root,cfg,config,output):
     roundtrip=documents(target)
     if native_canonical(roundtrip['brd'])!=native_canonical(brd) or native_canonical(roundtrip['sch'])!=native_canonical(schematic):raise ValueError('F3Z documents differ after repacking')
     if input_records(root,cfg,config)!=pins:raise ValueError('Source project changed during native export')
+    from . import kicad_package
+    package_doc,_=kicad_package.build(root,board.parent,out_zip=(output/'Current-KiCad-project.zip').relative_to(root),
+        doc_path=(output/'kicad-review.json').relative_to(root),source_id=cfg['review_id'],fusion_source=target,
+        ground_truth=dict(id=truth['id'],sha256=sha(truth_folder/'ground-truth.json')))
     report=dict(schema_version=1,inputs=pins,board_sha256=sha(board),schematic_sha256=sha(sch),
         native_archive_sha256=sha(target),native_documents_current=True,board=pcb_report,schematic=sch_report,
         native_archive=exchange,forward_import=imported,copper=copper,pads=pads,schematic_forward_parity=parity,
         net_names=names,engine_version=env.kicad_version(),fusion_native_reopen='not_verified',
         authorized_native_rule_changes=rule_changes,
+        ground_truth=delivery.record(root,truth_folder/'ground-truth.json'),
+        library_catalog=delivery.record(root,truth_folder/'library-catalog.json'),
+        fusion_library=dict(library_report,sha256=sha(output/'CurrentDesign.lbr')),
+        kicad_package=package_doc['archive'],
         fusion_refill='not_verified',fusion_rules='not_verified',fusion_3d='retained_template_cache_requires_sync',manufacturing_approved=False)
     save(output/'fusion-sync-report.json',report)
     save(output/'export-manifest.json',dict(schema_version=1,inputs=pins,
@@ -168,9 +180,17 @@ def ensure_current(root,source,cfg):
     report=json.loads(report_path.read_bytes())
     if report['inputs']!=inputs or sha(output/'Current-design.f3z')!=report['native_archive_sha256']:raise ValueError('Native export inputs/output changed')
     updated=copy.deepcopy(cfg);policy=delivery.load_policy(root,cfg)
-    for role,name in [('fusion_bundle','Current-design.f3z'),('fusion_sync_report','fusion-sync-report.json')]:
+    for role in list(updated['inputs']):
+        if role.startswith('fusion_import_'):
+            historical='historical_'+role
+            updated['inputs'][historical]=updated['inputs'].pop(role)
+            policy['downloads']=[historical if r==role else r for r in policy['downloads']]
+    for role,name in [('fusion_bundle','Current-design.f3z'),('fusion_library','CurrentDesign.lbr'),('fusion_sync_report','fusion-sync-report.json'),
+                      ('kicad_package','Current-KiCad-project.zip'),('kicad_review','kicad-review.json')]:
         updated['inputs'][role]=delivery.record(root,output/name)
-    policy['downloads']=['fusion_bundle','fusion_sync_report']+[r for r in policy['downloads'] if r not in ('fusion_bundle','fusion_sync_report')]
+    for role in ('ground_truth','library_catalog'):updated['inputs'][role]=report[role]
+    new_roles=['fusion_bundle','fusion_library','fusion_sync_report','ground_truth','library_catalog']
+    policy['downloads']=new_roles+[r for r in policy['downloads'] if r not in new_roles]
     policy_path=output/('review-policy-'+hashlib.sha256(delivery.encode(policy)).hexdigest()[:16]+'.json')
     if not policy_path.exists():save(policy_path,policy)
     elif json.loads(policy_path.read_bytes())!=policy:raise ValueError('Cached export policy changed')
