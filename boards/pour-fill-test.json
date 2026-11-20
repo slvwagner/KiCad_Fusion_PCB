@@ -1,6 +1,7 @@
 {
   "name": "pour-fill-test",
   "purpose": "A two-layer board whose only job is to be filled by two engines and compared. Every feature is labelled in silkscreen with the id used in the comparison report. Coordinates are millimetres from the board's top-left corner, x to the right, y down.",
+  "title": {"text": "POUR FILL TEST", "at": [27, 27.6]},
   "origin_mm": [100, 80],
   "size_mm": [50, 30],
   "parameters": {

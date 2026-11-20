@@ -1420,7 +1420,7 @@ def markdown(report):
                        'are printed below and say nothing about the two fill engines.'
                        % (len(returned['changes']), ', '.join(returned['affected_layers']) or 'no copper layer'))
             out += ['', _table(['what', 'change', 'exported', 'returned', 'at (KiCad mm)', 'layers'],
-                               [['%s %s' % (c['kind'], c['what'] or ''), c['change'], c['exported'], c['returned'],
+                               [[('%s %s' % (c['kind'], c['what'] or '')).strip(), c['change'], c['exported'], c['returned'],
                                  '-' if c['at_kicad_mm'] is None else '%s, %s' % tuple(_cell(v) for v in c['at_kicad_mm']),
                                  ', '.join(c['layers'])] for c in returned['changes']])]
         else:
