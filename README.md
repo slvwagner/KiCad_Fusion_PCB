@@ -160,6 +160,11 @@ python -m kicad_fusion.review.snapshot <board> <out.svg> both && node tests/brow
 python -m kicad_fusion.verify.route_quality <board> [<reference-board>]
 ```
 
+Read-only inspection commands (what a Fusion design file holds, two connectors pin by
+pin, the keepout census through a project's history, a Markdown draft as a page,
+screenshots at given sizes) are listed with one example each in
+[`docs/inspect-tools.md`](docs/inspect-tools.md).
+
 Design rules come from the project and are changed only by a person. Named fabrication
 profiles (`src/kicad_fusion/rule_profiles.json`: `high_bga`, `low_cost`) are applied with a
 record and checked against it; applying never lowers a stricter project rule, and an

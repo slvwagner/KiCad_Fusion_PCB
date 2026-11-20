@@ -3352,6 +3352,11 @@ needs `KFR_KICAD_ROOT`); `python -m kicad_fusion.verify.keepouts <board>
 2 on unreadable input, which includes a board without a copper layer table);
 `python -m kicad_fusion.autoroute.boards dedupe-rule-areas <board> <out>` (exit 0
 nothing to remove, 5 rule areas removed and listed, 2 refused or unreadable).
+The same census of a native board (`.brd`, `.fbrd`, `.f3z`: restrict shapes by kind and
+resolved layer set, with the drawn forms) comes from the same command, and
+`python -m kicad_fusion.verify.keepout_history <project-root> [--archives]` lists, in
+modification order and bound by sha256, the board files where that census changes (exit
+0 none, 5 changes, 6 a board could not be read, 2 bad root); `tests/test_keepout_history.py`.
 
 ## Pairs in the routing chain: five passes would undo a routed pair (2026-11-20)
 

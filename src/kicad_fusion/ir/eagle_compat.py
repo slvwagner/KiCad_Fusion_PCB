@@ -83,7 +83,8 @@ import xml.etree.ElementTree as ET
 
 __all__ = ['EagleCompatError', 'normalize_for_kicad', 'LAYER_RENAMES',
            'MAX_STANDARD_LAYER', 'EXTENDED_COPPER_MIN',
-           'RESTRICT_TOP', 'RESTRICT_BOTTOM', 'RESTRICT_VIAS']
+           'RESTRICT_TOP', 'RESTRICT_BOTTOM', 'RESTRICT_VIAS',
+           'copper_stack', 'copper_faces']
 
 # KiCad's EAGLE importer knows the standard stack: 1..16, top to bottom.
 MAX_STANDARD_LAYER = 16
@@ -200,6 +201,13 @@ def _copper_faces(drawing):
             faces[stack[0]] = 'top'
             return faces
     return None
+
+
+# Public names for the two stack readers, for read-only tools that list a board
+# (``ir/inspect_design.py``, ``verify/keepouts.py``).  One reading of ``layerSetup``:
+# a second one would have to rediscover the blind-via bracket case recorded above.
+copper_stack = _copper_stack
+copper_faces = _copper_faces
 
 
 def _where(shape, parents):

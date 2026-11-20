@@ -39,6 +39,32 @@ What cannot be read is refused, not read as empty: a board with no copper layer 
 its layer table (``*.Cu`` would expand to nothing) and a rule area that does not
 state all five rules are a :class:`ValueError`, exit 2 from the command.
 
+**A native board has the same census.**  A Fusion or EAGLE board states a keepout
+as a shape on a restrict layer (41 and 42 copper, 43 vias), and which copper
+layers a copper restrict binds in ``restrictlayers``.  :func:`read_native` reads
+those into the same rows -- so :func:`kind` and :func:`summary` say "copper
+B.Cu+F.Cu" of a native board in the words they use for its conversion, and the
+two can be read side by side.  Three things make that an honest comparison and
+not a flattering one:
+
+* copper layers are named by **position** in the board's own ``layerSetup``
+  (``F.Cu``, ``In1.Cu``, ..., ``B.Cu``), read by the one stack reader
+  (:mod:`kicad_fusion.ir.eagle_compat`);
+* a package's restrict is counted once per element that places the package, in
+  board coordinates, and on the other face for a mirrored element -- the
+  footprint's own frame, which ``docs/findings.md`` records as consistent with
+  the one measured design and not checked against the native tool's display;
+* every drawn shape is counted, with its ``form``.  Which forms an importer
+  keeps is a different question (a wire on a restrict layer becomes nothing),
+  so a native census can be *larger* than the conversion's without either being
+  wrong; ``forms`` in the report is there to explain exactly that difference.
+
+The rows of a native board carry the rules KiCad's importer gives the same
+restrict (a copper restrict forbids tracks, vias, pads and pours; a via restrict
+forbids vias), so the labels agree.  Coordinates do not: a native board's y axis
+points up and a KiCad board's down, so the two formats are compared by census
+and never by :func:`compare`, which the command refuses for a mixed pair.
+
 Read-only.  Nothing here edits a board; removing duplicates is
 :func:`kicad_fusion.autoroute.boards.dedupe_rule_areas`, which deletes exactly
 the uuids :func:`duplicates` names.
@@ -50,15 +76,27 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from ..ir import sexpr
+from .. import evidence
+from ..ir import eagle_compat, fusion, inspect_design, sexpr
 
-__all__ = ['RULES', 'read', 'key', 'multiset', 'shifted', 'compare',
-           'duplicates', 'kind', 'summary']
+__all__ = ['RULES', 'read', 'read_native', 'read_payload', 'key', 'multiset',
+           'shifted', 'compare', 'duplicates', 'kind', 'summary', 'forms',
+           'NATIVE_RULES']
 
 # The five things a rule area can forbid, in the order the file writes them.
 RULES = ('tracks', 'vias', 'pads', 'copperpour', 'footprints')
 
 ENGINE_RESOLUTION_NM = 1
+
+# What a native restrict forbids, in the five-rule vocabulary: the rules KiCad's
+# importer gives the same shape (measured, and stated again by the importer
+# model in tests/test_keepouts.py).
+NATIVE_RULES = {
+    'copper': dict(tracks='not_allowed', vias='not_allowed', pads='not_allowed',
+                   copperpour='not_allowed', footprints='allowed'),
+    'via': dict(tracks='allowed', vias='not_allowed', pads='allowed',
+                copperpour='allowed', footprints='allowed'),
+}
 
 
 def _board_copper(tree):
@@ -168,6 +206,149 @@ def read(board):
             for zone in sexpr.children(item, 'zone'):
                 take(zone, item)
     return rows
+
+
+def _native_ring(shape, element, where):
+    """One restrict shape as a ring in board coordinates.
+
+    ``element`` places a package's shape; ``None`` leaves a board-level shape
+    where it is.  A polygon keeps its vertices; the other forms keep what
+    identifies them -- a circle its outer box, a wire its two ends -- under a tag
+    that also carries the width or curve, so two shapes that differ in either
+    never compare equal.
+    """
+    mirrored = element is not None and inspect_design.rotation(element.get('rot'))[1]
+
+    def at(x, y):
+        return (x, y) if element is None else inspect_design.place(element, x, y)
+
+    def numbers(*names):
+        values = [inspect_design._number(shape.get(name)) for name in names]
+        if None in values:
+            raise ValueError(f'{where} has no usable coordinates')
+        return values
+
+    if shape.tag == 'circle':
+        x, y, radius = numbers('x', 'y', 'radius')
+        reach = radius + (inspect_design._number(shape.get('width')) or 0.0) / 2
+        cx, cy = at(x, y)
+        return [('circle', cx - reach, cy - reach, cx + reach, cy + reach)]
+    if shape.tag == 'wire':
+        x1, y1, x2, y2 = numbers('x1', 'y1', 'x2', 'y2')
+        curve = inspect_design._number(shape.get('curve')) or 0.0
+        tag = 'wire w=%s c=%s' % (shape.get('width', '0'), -curve if mirrored else curve)
+        return [(tag, *at(x1, y1), *at(x2, y2))]
+    if shape.tag == 'rectangle':
+        corners = eagle_compat._polygon_from_rectangle(shape, where).findall('vertex')
+    elif shape.tag == 'polygon':
+        corners = shape.findall('vertex')
+    elif shape.tag == 'polygonshape':
+        corners = shape.findall('polygonoutlineobjects/vertex')
+    else:
+        raise ValueError(f'{where} is a form this cannot read as a keepout')
+    if len(corners) < 3:
+        raise ValueError(f'{where} has no closed boundary')
+    ring = []
+    for corner in corners:
+        x, y = (inspect_design._number(corner.get(name)) for name in ('x', 'y'))
+        if x is None or y is None:
+            raise ValueError(f'{where} has a vertex without coordinates')
+        curve = inspect_design._number(corner.get('curve')) or 0.0
+        tag = 'xy' if not curve else 'xy~%s' % (-curve if mirrored else curve)
+        ring.append((tag, *at(x, y)))
+    return ring
+
+
+def read_native(drawing):
+    """Every restrict of a native board as rule-area rows, one per *placed* shape.
+
+    ``drawing`` is the board's ``<drawing>`` element
+    (:func:`kicad_fusion.ir.inspect_design.load`).  Rows have the shape
+    :func:`read` returns, plus ``form``, ``level`` (``board`` / ``package``),
+    ``source_layer`` and ``restrictlayers`` as written.  ``owner`` names the
+    placing element for a package's restrict.
+
+    Raises :class:`ValueError` for a restrict whose copper layers cannot be
+    resolved or whose geometry cannot be read -- with the shape named, because a
+    census that silently leaves one out is how a keepout goes missing.
+    """
+    board = drawing.find('board') if drawing is not None else None
+    if board is None:
+        raise ValueError('no board document to read restricts from')
+    placed = {}
+    for element in board.findall('elements/element'):
+        placed.setdefault(element.get('name'), element)
+    rows = []
+
+    def take(listed, shape, element, layers):
+        where = '<%s> on layer %s of %s' % (
+            shape.tag, shape.get('layer'),
+            'the board' if element is None else 'package %r (element %r)'
+            % (listed['package'], element.get('name')))
+        if listed['unresolved'] or layers is None:
+            raise ValueError(f"{where}: {listed['unresolved'] or 'layers not resolved'}")
+        rows.append({
+            'uuid': '',
+            'owner': '' if element is None else 'footprint:%s:%s' % (
+                element.get('name'), listed['package']),
+            'name': '',
+            'layers': tuple(sorted(layers)),
+            'rules': dict(NATIVE_RULES[listed['kind']]),
+            'rings': [_native_ring(shape, element, where)],
+            'form': shape.tag, 'level': listed['owner'],
+            'source_layer': shape.get('layer'),
+            'restrictlayers': shape.get('restrictlayers'),
+        })
+
+    # The listing and the shapes come from one walk each, in the same order:
+    # board level first, then every library's packages.
+    listing = inspect_design.restricts(drawing)
+    shapes = [shape for shape in board.findall('plain/*')
+              if shape.get('layer') in inspect_design.RESTRICT_KINDS]
+    for library in board.findall('libraries/library'):
+        for package in library.findall('packages/package'):
+            shapes.extend(shape for shape in package
+                          if shape.get('layer') in inspect_design.RESTRICT_KINDS)
+    if len(shapes) != len(listing):
+        raise ValueError('restrict listing and shapes disagree (%d rows, %d shapes)'
+                         % (len(listing), len(shapes)))
+    for listed, shape in zip(listing, shapes):
+        if listed['owner'] == 'board':
+            take(listed, shape, None, listed['copper'])
+        else:
+            for instance in listed['instances']:
+                take(listed, shape, placed[instance['element']], instance['copper'])
+    return rows
+
+
+def read_payload(payload, label='board'):
+    """``(format, rows)`` for a board's bytes: ``'kicad'`` or ``'native'``.
+
+    Decided by what the bytes are -- an s-expression is a KiCad board; anything
+    else is handed to the native loader, which reads an archive, a document
+    container or bare XML and refuses the rest.  A native input without a board
+    document is a :class:`ValueError`, not an empty census.
+    """
+    if payload[:64].lstrip(b'\xef\xbb\xbf \t\r\n').startswith(b'('):
+        return 'kicad', read(payload.decode('utf-8-sig'))
+    documents = fusion.documents_from_bytes(payload, label)
+    if documents['board'] is None:
+        raise ValueError(f'{label} holds no board document')
+    return 'native', read_native(
+        fusion.parse_eagle(documents['board'], label).find('drawing'))
+
+
+def _read_file(path):
+    """``(format, rows, sha256)`` of one board file, read once."""
+    payload = Path(path).read_bytes()
+    form, rows = read_payload(payload, Path(path).name)
+    return form, rows, evidence.digest_bytes(payload)
+
+
+def forms(rows):
+    """``{'board circle': n, 'package polygon': n, ...}`` for native rows; ``{}`` otherwise."""
+    return dict(sorted(Counter('%s %s' % (row['level'], row['form'])
+                               for row in rows if 'form' in row).items()))
 
 
 def _canonical_ring(ring, resolution_nm):
@@ -343,13 +524,22 @@ def main(argv=None):
     if tuple(args.offset_mm) != (0.0, 0.0) and not args.against:
         parser.error('--offset-mm shifts the --against board; it needs one')
     try:
-        rows = read(args.board)
-        report = {'board': str(args.board), 'summary': summary(rows),
+        form, rows, digest = _read_file(args.board)
+        report = {'board': str(args.board), 'sha256': digest, 'format': form,
+                  'summary': summary(rows),
                   'duplicates': duplicates(rows, args.resolution_nm)}
+        if form == 'native':
+            report['forms'] = forms(rows)
         findings = bool(report['duplicates'])
         if args.against:
-            other = read(args.against)
-            report['against'] = {'board': str(args.against), 'summary': summary(other),
+            other_form, other, other_digest = _read_file(args.against)
+            if other_form != form:
+                raise ValueError(
+                    f'{args.board} is a {form} board and {args.against} a {other_form} '
+                    f'one: their y axes point opposite ways, so the two are compared '
+                    f'by census (run each alone), never vertex by vertex')
+            report['against'] = {'board': str(args.against), 'sha256': other_digest,
+                                 'format': other_form, 'summary': summary(other),
                                  'duplicates': duplicates(other, args.resolution_nm)}
             report['comparison'] = compare(rows, other, args.resolution_nm,
                                            args.offset_mm)
