@@ -8,7 +8,9 @@
 // never scrolls, that clicking a requirement that names a part selects that
 // part in the board viewer through the existing selection bus, and that
 // selecting a part lists the requirements naming it. Writes one screenshot per
-// size. Reads only: no assignment, ignore or save is sent to the task API.
+// size, then opens the review page beside it and checks that its link and its
+// own selection are intact. Reads only: no assignment, ignore or save is sent
+// to the task API.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -146,6 +148,21 @@ try {
     fs.writeFileSync(file, Buffer.from(shot.data, 'base64'));
     checks.push(size.name + ': screenshot ' + file);
   }
+  // The review page beside it: linked both ways, and its own selection still works.
+  exceptions.length = 0;
+  const back = await ev(`document.querySelector('#review-navigation a[href="review.html"]').href`);
+  await send('Page.navigate', {url: back});
+  await until(`typeof DATA!=='undefined'&&!!window.reviewComponentSelection&&document.readyState==='complete'`, 'the review page');
+  await sleep(800);
+  assert.equal(await ev(`document.querySelectorAll('a[href="workbench.html"]').length`), 1, 'the review page links the workbench once');
+  assert.equal(await ev(`!!document.getElementById('wb-app')`), false, 'the review page carries no workbench shell');
+  const reviewPart = await ev('DATA.components[0].reference');
+  await ev(`window.reviewComponentSelection.set([${JSON.stringify(reviewPart)}],{source:'probe',focus:true})`);
+  assert.equal(await ev('selected'), reviewPart, 'review page: the board viewer takes the selection');
+  assert.ok(await ev(`document.querySelectorAll('#selection [data-component-reference]').length>0`), 'review page: the selection outline is drawn');
+  await ev('window.reviewComponentSelection.clear()');
+  assert.deepEqual(exceptions, [], 'review page: no page exception');
+  checks.push('review page: links the workbench, selection of ' + reviewPart + ' works, no page exception');
 } catch (error) { failed = error; }
 finally { chrome.kill('SIGKILL'); }
 for (const line of checks) console.log('ok  ' + line);
