@@ -39,6 +39,11 @@ These files are synthetic and are named so.
     python -m kicad_fusion.verify.pour_fill_fixture package <description.json> <template.f3z> <new folder>
     python -m kicad_fusion.verify.pour_fill_fixture import-compare <fusion file> <new folder>
 
+``package`` exits 6 when everything it can check has passed: whether Fusion
+opens the file, and how it fills, stays not verified until a filled file comes
+back.  It exits 5 when KiCad's fill is not what the description intends or the
+dry run did not reach its three verdicts, and 2 on a tooling failure.
+
 ``import-compare`` asks the same question of a real design with no export at
 all: the Fusion board is imported (the importer rebuilds its pours), the source
 design rules are applied, KiCad fills, and that fill is compared with the fill
@@ -504,9 +509,13 @@ def reference(filled, features_path, out_dir, fill_record=None):
 def pictures(filled, out_dir):
     """KiCad's own plot of the filled copper, top and bottom, with the labels."""
     from ..review.snapshot import copper_svg
-    out_dir = Path(out_dir)
-    return [str(copper_svg(filled, out_dir / name, layers, fills=True))
-            for name, layers in (('kicad-fill-top.svg', 'F.Cu,F.SilkS'), ('kicad-fill-bottom.svg', 'B.Cu,F.SilkS'))]
+    out_dir, before = Path(out_dir), _sha(filled)
+    shots = [str(copper_svg(filled, out_dir / name, layers, fills=True))
+             for name, layers in (('kicad-fill-top.svg', 'F.Cu,F.SilkS'), ('kicad-fill-bottom.svg', 'B.Cu,F.SilkS'))]
+    Path(filled).with_suffix('.kicad_prl').unlink(missing_ok=True)      # the plot's local view state, not data
+    if _sha(filled) != before:
+        raise FixtureError('plotting changed the board')
+    return shots
 
 
 # --- the Fusion file -----------------------------------------------------------------
@@ -816,12 +825,12 @@ No Gerber export is needed: Fusion saves the filled copper in the file.
 - any pad, track, via or text: do not move, route or delete
 
 If Fusion asks or warns about anything when opening, note what it said.
-The archive carries the schematic of the template it was made from; a message
-that board and schematic do not match is expected.
+The archive carries the schematic of the design it was made from, not one of
+this board; a message that board and schematic do not match is expected.
 
 ## Then
 
-Tell us the file is there. We run:
+Tell us the file is there. We run, with the files of this folder:
 
     python -m kicad_fusion.verify.pour_fill {board} <Downloads>/{returned} --export-report export-report.json --features {features} --exported {f3z}
 
@@ -842,6 +851,7 @@ features A to K side by side.
 | `{features}` | where each feature is probed |
 | `export-report.json` | hashes and the coordinate frame of the export |
 | `dry-run/` | the comparison run on files we made ourselves (not from Fusion) |
+| `real-design/` | if present: the same comparison already run on a design Fusion saved; nothing to do |
 '''
 
 

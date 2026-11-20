@@ -478,6 +478,8 @@ class EngineTest(unittest.TestCase):
                        'pour-fill-test.kicad_pcb', 'pour-fill-test.kicad_pro', 'dry-run/dry-run.json'):
             self.assertIn(wanted, names)
         self.assertFalse([n for n in names if n.endswith(('.py', '.sh', '.js', '.mjs', '.bat', '.ps1', '.cmd'))])
+        self.assertFalse([n for n in names if n.endswith(('.kicad_prl', '.drc.json'))])       # engine leftovers
+        self.assertEqual(sorted(self.package['files']), [n for n in names if n != 'package.json'])
         instructions = (self.folder / 'INSTRUCTIONS.md').read_text(encoding='utf-8')
         for name in ('pour-fill-test.f3z', 'pour-fill-test.brd', 'pour-fill-test-return.f3z', 'Do not change'):
             self.assertIn(name, instructions)

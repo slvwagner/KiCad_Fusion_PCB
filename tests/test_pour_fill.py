@@ -247,6 +247,12 @@ class FusionReaderTest(_Files):
         four, _ = pour_fill.fusion_document(self.write('y.brd', _fusion(None, stack=('1', '2', '303', '304'))))
         self.assertEqual(pour_fill.layer_names(four, ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'])['303'], 'In2.Cu')
 
+    def test_a_document_without_a_stack_table_is_two_layers_or_bad_input(self):
+        bare, _ = pour_fill.fusion_document(self.write('z.brd', _fusion(None, stack=())))
+        self.assertEqual(pour_fill.layer_names(bare, ['F.Cu', 'B.Cu']), {'1': 'F.Cu', '16': 'B.Cu', '304': 'B.Cu'})
+        with self.assertRaises(pour_fill.PourFillError):
+            pour_fill.layer_names(bare, ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'])
+
     def test_fills_arrive_in_the_kicad_frame(self):
         root, _ = pour_fill.fusion_document(self.write('x.brd', _fusion([(FILL, [HOLE])])))
         fills, stored, islands = pour_fill.fusion_fills(pour_fill.fusion_pours(root), {'1': 'F.Cu'}, FRAME)
@@ -285,7 +291,15 @@ class EdgeDistanceTest(unittest.TestCase):
         self.assertEqual(found['p50'], 0.0)
         self.assertEqual(found['kicad_to_fusion_max'], found['max'])
         self.assertEqual(found['fusion_to_kicad_max'], 0.0)
+        self.assertIsNone(found['beyond_pct'])                           # no tolerance was stated
         self.assertEqual(found['max_at'][0], 122.0)                      # on the far side of the piece
+
+    def test_the_share_of_the_edge_beyond_the_tolerance(self):
+        a = box(0, 0, 10, 10)
+        moved = box(0, 0, 10, 10.2)                                      # one of four sides is 0.2 away
+        share = pour_fill.edge_distance(a, moved, tolerance=0.05)['beyond_pct']
+        self.assertAlmostEqual(share, 25.0, delta=1.5)
+        self.assertEqual(pour_fill.edge_distance(a, a, tolerance=0.05)['beyond_pct'], 0.0)
 
     def test_a_hole_only_one_side_has_is_measured_too(self):
         a = box(0, 0, 10, 10)

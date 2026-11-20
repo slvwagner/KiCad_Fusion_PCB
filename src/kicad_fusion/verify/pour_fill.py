@@ -177,12 +177,14 @@ def _directed(points, segments):
     return distance
 
 
-def edge_distance(a, b, step=SAMPLE_MM):
+def edge_distance(a, b, step=SAMPLE_MM, tolerance=None):
     """How far apart the edges of two fills are, in both directions.
 
     Points every ``step`` along each boundary, each measured to the other
     boundary.  ``max`` is the Hausdorff distance between the edges, to within
-    the sampling; ``p50`` and ``p95`` say whether it is everywhere or in one place.
+    the sampling; ``p50`` and ``p95`` say whether it is everywhere or in one
+    place, and ``beyond_pct`` is the share of the edge farther away than
+    ``tolerance``.
     """
     if a.is_empty or b.is_empty:
         return None
@@ -195,6 +197,7 @@ def edge_distance(a, b, step=SAMPLE_MM):
     where = points_a[int(from_a.argmax())] if from_a.max() >= from_b.max() else points_b[int(from_b.argmax())]
     return {'max': round(float(both.max()), 4), 'p95': round(float(numpy.percentile(both, 95)), 4),
             'p50': round(float(numpy.percentile(both, 50)), 4),
+            'beyond_pct': None if tolerance is None else round(100 * float((both > tolerance).mean()), 3),
             'kicad_to_fusion_max': round(float(from_a.max()), 4),
             'fusion_to_kicad_max': round(float(from_b.max()), 4),
             'max_at': [round(float(where[0]), 4), round(float(where[1]), 4)],
@@ -384,10 +387,15 @@ def fusion_copper(root):
 
 
 def layer_names(root, copper):
-    """Fusion layer number -> KiCad layer name, stack position by stack position."""
+    """Fusion layer number -> KiCad layer name, stack position by stack position.
+
+    A document without a stack table is taken as two layers, and only against a
+    two-layer KiCad board: top is 1, bottom is 16 in the plain numbering and 304
+    in the extended one.
+    """
     native = fusion_copper(root)
     if not native and len(copper) == 2:
-        native = ['1', '16']                 # a plain two-layer document without a stack table
+        return {'1': copper[0], '16': copper[1], '304': copper[1]}
     if len(native) != len(copper):
         raise PourFillError('the copper stacks differ: KiCad has %d layers (%s), the Fusion file %d (%s)'
                             % (len(copper), ', '.join(copper), len(native), ', '.join(native) or 'none stated'))
@@ -675,7 +683,7 @@ def compare_fills(kicad_fills, fusion_fills_, stored, tolerances, step=SAMPLE_MM
             continue
         larger = max(a.area, b.area)
         difference = a.symmetric_difference(b).area
-        edges = edge_distance(a, b, step)
+        edges = edge_distance(a, b, step, tolerances['edge_mm'])
         row.update(
             fusion_area_mm2=round(b.area, 4), fusion_islands=len(_parts(b)),
             area_difference_mm2=round(b.area - a.area, 4),
@@ -897,10 +905,11 @@ def markdown(report):
         rows.append([row['layer'], row['net'], row['kicad_area_mm2'], row.get('fusion_area_mm2'),
                      row.get('area_difference_pct'), row.get('symmetric_difference_mm2'),
                      row.get('symmetric_difference_pct'), edges.get('max'), edges.get('p95'), edges.get('p50'),
+                     edges.get('beyond_pct'),
                      row['kicad_islands'], row.get('fusion_islands'), row['status'].replace('_', ' ')])
     out.append(_table(['layer', 'net', 'KiCad mm2', 'Fusion mm2', 'area diff %', 'sym. diff mm2', 'sym. diff %',
-                       'edge max mm', 'edge p95 mm', 'edge p50 mm', 'KiCad islands', 'Fusion islands', 'verdict'],
-                      rows))
+                       'edge max mm', 'edge p95 mm', 'edge p50 mm', 'edge beyond tol. %', 'KiCad islands',
+                       'Fusion islands', 'verdict'], rows))
     rows = [[row['layer'], row['net'], piece['only_in'], piece['area_mm2'], piece['thickness_mm'],
              piece['at'][0], piece['at'][1]]
             for row in report['layers'] for piece in row.get('largest_differences', [])]
