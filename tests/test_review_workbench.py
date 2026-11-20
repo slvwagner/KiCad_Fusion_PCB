@@ -166,8 +166,13 @@ class WorkbenchBuildTests(Project):
         found, dupes = ids_of(html)
         self.assertEqual(dupes, [], 'duplicate element ids: ' + ', '.join(sorted(set(dupes))))
         for needed in ('review-navigation', 'theme-toggle', 'board-view', 'finding-panel',
-                       'component-inspector', 'wb-rows', 'wb-inspector', 'wb-status'):
+                       'component-inspector', 'wb-rows', 'wb-inspector', 'wb-status',
+                       'wb-scope', 'wb-profiles', 'wb-profiles-all'):
             self.assertIn(needed, found)
+        # the board pane states the review page's own scope note, once
+        title, note = page_mod.scope_note()
+        self.assertEqual(html.count('<p class="wb-scope-note">' + note + '</p>'), 1)
+        self.assertEqual(html.count('<strong>' + title + '</strong>'), 1)
         # the hostile statement text cannot leave its script element
         self.assertNotIn('</script> and U90', html)
         self.assertIn('<\\/script> and U90', html)
@@ -261,6 +266,9 @@ class WorkbenchBuildTests(Project):
         self.assertIn('No board is bound to this review.', html)
         self.assertNotIn('const DATA = ', html)
         self.assertNotIn('<main', html)
+        # no board, so no board view scope note
+        self.assertNotIn('id="wb-scope"', html)
+        self.assertNotIn(page_mod.scope_note()[1], html)
         self.assertEqual(len(blob['specification']['rows']), 2)
         self.assertEqual([r['named'] for r in blob['specification']['rows']], [[], []])
 
@@ -351,6 +359,35 @@ class FragmentTests(unittest.TestCase):
         for needed in ('id="board"', 'id="finding-panel"', 'id="component-inspector"',
                        'id="ignore-dialog"', 'class="stage"'):
             self.assertEqual(fragment.count(needed), 1, needed)
+
+    def test_scope_note_is_the_review_templates_own_wording(self):
+        title, note = page_mod.scope_note()
+        template = page_mod._load('release_review.html')
+        self.assertIn('<summary>' + title + '</summary>', template)
+        collapsed = ' '.join(template.split())
+        self.assertEqual(collapsed.count('<p class="note">' + note + '</p>'), 1)
+        self.assertGreater(len(note), 100)
+        for text in (title, note):
+            self.assertNotRegex(text, r'[<>&]')
+        popover = workbench.scope_html()
+        self.assertEqual(popover.count(note), 1)
+        self.assertTrue(popover.startswith('<details class="wb-menu wb-scope" id="wb-scope">'))
+        self.assertTrue(popover.endswith('</details>'))
+
+    def test_kicad_menu_link_is_shown_only_for_a_bound_kicad_package(self):
+        template = page_mod._load('workbench.html')
+        self.assertRegex(template, r'<a href="review\.html#board-view" id="wb-menu-kicad"[^>]* hidden>')
+        self.assertIn("by('wb-menu-kicad').hidden=!data.has_kicad", page_mod._load('workbench.js'))
+        data = {'checklist_context': {'inputs': {}}, 'source': {}}
+        self.assertFalse(workbench.model({}, {}, data)['has_kicad'])
+        self.assertTrue(workbench.model({}, {}, dict(data, kicad_review={'archive': {}}))['has_kicad'])
+
+    def test_profiles_button_is_hidden_until_the_script_has_profiles_to_count(self):
+        template = page_mod._load('workbench.html')
+        self.assertEqual(template.count('id="wb-profiles-all" hidden'), 1)
+        script = page_mod._load('workbench.js')
+        # the label is the total of the build's list, never a count of drawn chips
+        self.assertIn("all.textContent='Profiles '+spec.profiles.length", script)
 
     def test_blob_lines_are_empty_without_a_board(self):
         self.assertEqual(page_mod.board_blob_lines({}), '')

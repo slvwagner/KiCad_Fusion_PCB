@@ -22,6 +22,7 @@
       <a href="review.html#downloads">Files and downloads</a>
       <a href="review.html#release-checklist">Release review</a>
       <a href="review.html#work-update">Work update</a>
+      <a href="review.html#board-view" id="wb-menu-kicad" title="KiCad mode is on the review page in this version" hidden>KiCad project (review page)</a>
     </div>
   </details>
 </header>
@@ -36,8 +37,8 @@
   <span class="wb-gate" data-wb-state="not-started"><b>PG6</b><i>not started</i><small>Validation and close</small></span>
   <span class="wb-gate-note" title="Gate states are fixed text in this version of the page. They are not read from gate records.">static: not read from gate records</span>
   <span class="wb-chip wb-chip-nv" id="wb-headline-chip" hidden></span>
-  <span class="wb-grow"></span>
   <span class="wb-profiles" id="wb-profiles"></span>
+  <button type="button" class="wb-button" id="wb-profiles-all" hidden></button>
 </div>
 <div class="wb-wait" id="wb-wait" aria-label="Waiting on you">
   <span class="wb-wait-lead"><b id="wb-wait-count">0</b> Waiting on you</span>
@@ -66,6 +67,7 @@
   </section>
   <section class="wb-pane" id="wb-pane-board" data-wb-pane="board" aria-label="Board">
     <div class="wb-pane-head"><h2>Board</h2><code id="wb-hash-board-pane"></code><span id="wb-board-facts"></span>
+/*__WB_SCOPE_LINE__*/
       <span class="wb-grow"></span><button type="button" class="wb-button" id="wb-findings-toggle" aria-pressed="false">Findings</button></div>
     <div class="wb-pane-body" id="wb-board-body">
 /*__WB_BOARD_LINE__*/

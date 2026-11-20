@@ -5,7 +5,8 @@
 //
 // Opens the served page at 3440x1440 and 1366x768. Fails on any page exception.
 // Asserts the regions exist, which panes each class shows, that the document
-// never scrolls, that clicking a requirement that names a part selects that
+// never scrolls, that no gate, chip or card is cut off mid-item, that the
+// profiles button and the Scope note work, that clicking a requirement that names a part selects that
 // part in the board viewer through the existing selection bus, and that
 // selecting a part lists the requirements naming it. Writes one screenshot per
 // size, then opens the review page beside it and checks that its link and its
@@ -89,6 +90,45 @@ try {
     assert.equal(await ev(`document.getElementById('wb-headline-count').textContent`), String(blob.specification.headline.not_verified), 'the headline is the not-verified count of the build');
     assert.equal(await ev(`document.querySelectorAll('#wb-rows .wb-row').length`), blob.specification.rows.length, 'every requirement is listed');
     checks.push(size.name + ': regions, panes of the class, no document scroll, all ' + blob.specification.rows.length + ' requirements');
+
+    // Nothing on the two rails is cut off mid-item: an item is whole, ends in an
+    // ellipsis, or is not drawn, and a button states the total and opens the rest.
+    const rails = await ev(`(()=>{
+      const state=(node,host)=>{const r=node.getBoundingClientRect(),h=host.getBoundingClientRect();
+        if(getComputedStyle(node).display==='none'||getComputedStyle(host).display==='none'||r.width<1||r.top>=h.bottom-1)return 'hidden';
+        return r.left<h.left-1||r.right>h.right+1||r.bottom>h.bottom+1?'cut':'whole';};
+      const gates=document.getElementById('wb-gates'),profiles=document.getElementById('wb-profiles'),cards=document.getElementById('wb-wait-cards');
+      const all=document.getElementById('wb-profiles-all'),more=document.getElementById('wb-wait-all');
+      return {rail:gates.scrollWidth<=gates.clientWidth,
+        gateWords:[...gates.querySelectorAll('.wb-gate b,.wb-gate i')].every(n=>n.scrollWidth<=n.clientWidth+1),
+        fixed:[...gates.querySelectorAll('.wb-gate,.wb-chip'),all].filter(n=>!n.hidden).map(n=>state(n,gates)),
+        profiles:[...profiles.children].map(n=>state(n,profiles)),profilesButton:all.hidden?null:all.textContent,
+        cards:[...cards.querySelectorAll('.wb-card')].map(n=>state(n,cards)),cardsButton:more?more.textContent:null};})()`);
+    assert.ok(rails.rail && rails.gateWords, size.name + ': the gate rail fits and no gate ID or status word is cut');
+    assert.ok(!rails.fixed.includes('cut') && !rails.fixed.includes('hidden'), size.name + ': gates, the not-verified count and the profiles button are whole: ' + rails.fixed.join(','));
+    assert.ok(!rails.profiles.includes('cut'), size.name + ': no profile chip is cut: ' + rails.profiles.join(','));
+    assert.ok(!rails.cards.includes('cut'), size.name + ': no waiting card is cut: ' + rails.cards.join(','));
+    if (blob.specification.profiles.length) {
+      assert.equal(rails.profilesButton, 'Profiles ' + blob.specification.profiles.length, 'the profiles button states the total');
+      await click(await centre('#wb-profiles-all'));
+      const listed = await ev(`[...document.querySelectorAll('#wb-inspector-selection dl dt')].map((n,i)=>[n.textContent,n.nextElementSibling.textContent])`);
+      assert.deepEqual(listed, blob.specification.profiles.map(p => [p.name, p.text || '(no value)']), 'the inspector lists every profile with its full text');
+      assert.ok(await shown('wb-inspector'), size.name + ': the inspector is shown for the profiles');
+      if (size.name === 'laptop') await ev(`document.getElementById('wb-inspector-close').click()`);
+      checks.push(size.name + ': profile chips ' + (rails.profiles.filter(s => s === 'whole').length) + ' drawn, none cut; "' + rails.profilesButton + '" lists all with full text');
+    }
+    if (blob.questions && blob.questions.rows.length) {
+      assert.equal(rails.cardsButton, 'All ' + blob.questions.rows.length, 'the waiting strip states the total');
+      checks.push(size.name + ': waiting cards ' + rails.cards.filter(s => s === 'whole').length + ' of ' + rails.cards.length + ' drawn whole, none cut');
+    }
+    // The board view's scope note is one click from the board pane header.
+    await click(await centre('#wb-scope > summary'));
+    const scope = await ev(`(()=>{const d=document.getElementById('wb-scope'),r=d.querySelector('.wb-menu-body').getBoundingClientRect(),p=document.getElementById('wb-pane-board').getBoundingClientRect();return {open:d.open,text:d.querySelector('.wb-scope-note').textContent.length,inside:r.width>200&&r.height>40&&r.left>=p.left&&r.right<=p.right&&r.bottom<=p.bottom,top:document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)?.closest('#wb-scope')!==null};})()`);
+    assert.ok(scope.open && scope.text > 100 && scope.inside && scope.top, size.name + ': Scope opens the note inside the board pane, on top: ' + JSON.stringify(scope));
+    await send('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
+    await send('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
+    assert.equal(await ev(`document.getElementById('wb-scope').open`), false, size.name + ': Escape closes the scope note');
+    checks.push(size.name + ': Scope opens the board view note and Escape closes it');
 
     // Requirement -> viewers. Pick a row that names a part of the bound board.
     const boardRefs = await ev('DATA.components.map(c=>c.reference)');

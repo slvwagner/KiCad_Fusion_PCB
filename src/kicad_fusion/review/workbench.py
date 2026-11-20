@@ -42,6 +42,7 @@ BOARD_CSS_MARKER = '/*__WB_BOARD_CSS_LINE__*/'
 SHELL_CSS_MARKER = '/*__WB_SHELL_CSS_LINE__*/'
 SCHEMATIC_MARKER = '/*__WB_SCHEMATIC_LINE__*/'
 BOARD_MARKER = '/*__WB_BOARD_LINE__*/'
+SCOPE_MARKER = '/*__WB_SCOPE_LINE__*/'
 GUARD_MARKER = '/*__WB_GUARD_LINE__*/'
 BLOBS_MARKER = '/*__WB_BLOBS_LINE__*/'
 DATA_MARKER = '/*__WB_DATA_LINE__*/'
@@ -50,7 +51,7 @@ VIEWS3D_MARKER = '/*__WB_VIEWS3D_LINE__*/'
 SELECTION_MARKER = '/*__WB_SELECTION_LINE__*/'
 SCRIPT_MARKER = '/*__WB_SCRIPT_LINE__*/'
 MARKERS = (BASE_CSS_MARKER, BOARD_CSS_MARKER, SHELL_CSS_MARKER, SCHEMATIC_MARKER,
-           BOARD_MARKER, GUARD_MARKER, BLOBS_MARKER, DATA_MARKER, BOARD_ASSETS_MARKER,
+           SCOPE_MARKER, BOARD_MARKER, GUARD_MARKER, BLOBS_MARKER, DATA_MARKER, BOARD_ASSETS_MARKER,
            VIEWS3D_MARKER, SELECTION_MARKER, SCRIPT_MARKER)
 
 NO_SCHEMATIC = '<p class="wb-empty">No schematic evidence is bound to this review.</p>'
@@ -102,6 +103,7 @@ def model(context_inputs, policy, data):
                        'specification': '', 'decision_sheet': '', 'findings_review': ''},
             'has_board': data.get('board') is not None,
             'has_schematic': bool(data.get('schematic_review')),
+            'has_kicad': bool(data.get('kicad_review')),
             'specification': None, 'questions': None}
     if data.get('findings_review'):
         blob['hashes']['findings_review'] = data['findings_review'].get('review_id', '')
@@ -150,6 +152,15 @@ def selection_payload(data):
             'has_3d': bool((data.get('views3d') or {}).get('model'))}
 
 
+def scope_html():
+    """The board pane's ``Scope`` popover: the review page's own disclosure text."""
+    title, note = page.scope_note()
+    return ('<details class="wb-menu wb-scope" id="wb-scope"><summary class="wb-button" title="'
+            + page._esc(title) + '">Scope</summary><div class="wb-menu-body"><strong>'
+            + page._esc(title) + '</strong><p class="wb-scope-note">' + page._esc(note)
+            + '</p></div></details>')
+
+
 def write(root, prep, data, blob):
     """Write ``workbench.html`` into the preparation from the owned template."""
     from . import schematic
@@ -171,6 +182,7 @@ def write(root, prep, data, blob):
         SHELL_CSS_MARKER: page._load('workbench.css'),
         SCHEMATIC_MARKER: (schematic.render(data['schematic_review'])
                            if data.get('schematic_review') else NO_SCHEMATIC),
+        SCOPE_MARKER: scope_html() if has_board else '',
         BOARD_MARKER: page.board_fragment() if has_board else NO_BOARD,
         GUARD_MARKER: page._load('download_guard.js'),
         BLOBS_MARKER: page.board_blob_lines(data),

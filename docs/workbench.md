@@ -59,6 +59,17 @@ it the pane says so and the board still takes selections.
   decision sheet from the build, and of the page itself from the server
   (`/health` `page_hashes`).
 - **Findings** tab: the review page's findings panel, moved as a node.
+- **Scope** button in the board pane header: the review page's own *Board view
+  scope and limitations* note (`page.scope_note()`), as a popover that closes
+  on a click outside and on Escape.
+- **Profiles**: read from the specification. The gate rail draws a chip only
+  when it fits whole (a chip longer than its maximum ends in an ellipsis); the
+  `Profiles N` button is on every layout, states the total and lists every
+  profile with its full text in the inspector. Below 2200 px only the button
+  is drawn.
+- **Nothing on the rails is cut mid-item.** Gate names give way first (they end
+  in an ellipsis); a waiting card or profile chip that does not fit is not
+  drawn, and `All N` / `Profiles N` state the total and open the rest.
 
 ## What is empty, and says so
 
@@ -77,7 +88,8 @@ step*.
 - Recording a decision; the later-statements addendum; mapping a question's
   "unblocks" text to requirement rows.
 - Parts, Release, Work and Files views (they are links to `review.html`),
-  KiCad mode, splitters and per-screen layout memory.
+  KiCad mode and its *Open KiCad project* shortcut (the menu links to the
+  review page instead), splitters and per-screen layout memory.
 - A live *stale* mark. The page is a frozen build: a changed specification is
   caught by the next refresh and by the hash in the status bar.
 
@@ -102,9 +114,30 @@ PYTHONPATH=src python -m unittest tests.test_review_workbench tests.test_spec_fl
 node tests/browser/probe_workbench.mjs http://127.0.0.1:<port>/workbench <screenshot folder>
 ```
 
-The probe opens the page at 3440x1440 and 1366x768, clicks a requirement and
+The probe opens the page at 3440x1440 and 1366x768, asserts that no gate, chip
+or card is cut, that `Profiles N` and Scope work, clicks a requirement and
 asserts the named part is selected in the board and schematic viewers, then
 checks the review page beside it. It sends nothing to the task API.
+
+The viewers' own selection contract (real clicks on board, schematic and 3D,
+the separate schematic tab) is the check exported by
+`tests/browser/probe_component_selection.mjs`. `probe_schematic_review.mjs`
+reaches it only after theme, notes and workspace assertions that need a
+schematic with wires of the default colour, so on a project without them it
+stops first. `probe_review_selection.mjs` runs that same unedited check alone:
+
+```bash
+node tests/browser/probe_review_selection.mjs <served review.html URL> <folder>
+node tests/browser/probe_review_selection.mjs <served workbench.html URL> <folder> --window=2000x1100
+```
+
+On the workbench it needs a window that shows schematic and board side by side
+(1600 px of page width or more); in a narrower one the page shows one view at a
+time, the check's schematic clicks land on the board, and it fails.
+
+`tests/browser/eval_page.mjs <URL> <W>x<H> <ready expression> [expression ...]
+[--shot=out.png]` prints values measured on the served page at a window size;
+it is the instrument behind the "nothing is cut" statements above.
 
 ## Next
 

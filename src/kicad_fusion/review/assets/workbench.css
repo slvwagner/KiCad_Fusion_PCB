@@ -43,6 +43,8 @@ body.wb-body>aside#review-download-status{position:fixed;left:0;right:0;top:0;z-
 .wb-nav a{font-size:12px;white-space:nowrap;border:1px solid var(--line);border-radius:4px;padding:2px 9px;text-decoration:none;background:var(--control);color:var(--text)}
 .wb-menu{position:relative}
 .wb-menu>summary::-webkit-details-marker{display:none}
+.wb-scope .wb-menu-body{left:0;right:auto;width:min(460px,70vw);font-size:12.5px;white-space:normal}
+.wb-scope-note{margin:0;color:var(--muted)}
 .wb-menu-body{position:absolute;right:0;top:calc(100% + 4px);z-index:60;display:grid;gap:6px;min-width:200px;padding:10px;background:var(--surface);border:1px solid var(--line);border-radius:6px;box-shadow:0 8px 30px #0009}
 
 /* gate rail */
@@ -58,17 +60,26 @@ body.wb-body>aside#review-download-status{position:fixed;left:0;right:0;top:0;z-
 .wb-gate-order{border-style:dashed}
 .wb-gate-order::before{border-radius:0}
 .wb-gate-note{font-size:11px;color:var(--muted);border-bottom:1px dotted var(--muted)}
-.wb-profiles{display:inline-flex;gap:4px;min-width:0;overflow:hidden}
-.wb-profile{display:inline-flex;gap:4px;border:1px solid var(--line);border-radius:10px;padding:0 8px;font-size:11.5px;color:var(--muted);max-width:260px;overflow:hidden;text-overflow:ellipsis}
+.wb-gate-note,.wb-gates>.wb-chip,#wb-profiles-all{flex:none}
+#wb-profiles-all{margin-left:auto}
+/* Profile chips: a chip is whole, or ends in an ellipsis at its maximum width,
+   or is not drawn. Chips that do not fit wrap to a second line that the fixed
+   height hides; the empty first item makes that true for the first chip too.
+   The "Profiles N" button always states the total and opens the full list. */
+.wb-profiles::before{content:"";flex:none;width:0;height:20px}
+.wb-profiles{display:flex;flex-wrap:wrap;justify-content:flex-end;align-content:flex-start;gap:10px 4px;height:20px;flex:1 1 0;min-width:0;overflow:hidden}
+.wb-profile{flex:none;display:block;box-sizing:border-box;height:20px;line-height:18px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid var(--line);border-radius:10px;padding:0 8px;font:inherit;font-size:11.5px;color:var(--muted);background:none;cursor:pointer}
 .wb-profile b{color:var(--text);font-weight:600}
 .wb-profile[data-wb-open="true"]{border:1px dashed var(--wb-nv);color:var(--wb-nv)}
+.wb-inspector dd.wb-open{color:var(--wb-nv);font-weight:700}
 
 /* waiting strip: amber means it waits on the owner */
 .wb-wait{grid-area:wait;display:flex;align-items:center;gap:8px;padding:4px 10px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--wb-own) 9%,var(--page));min-width:0}
 .wb-wait-lead{color:var(--wb-own);font-weight:700;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
 .wb-wait-lead b{display:inline-grid;place-items:center;min-width:22px;height:22px;border-radius:11px;background:var(--wb-own);color:var(--wb-ink);padding:0 5px}
-.wb-wait-cards{display:flex;gap:6px;flex:1 1 0;min-width:0;overflow:hidden}
-.wb-card{flex:0 1 300px;min-width:150px;text-align:left;background:var(--surface);color:var(--text);border:1px solid var(--line);border-left:3px solid var(--wb-own);border-radius:4px;padding:3px 8px;cursor:pointer;font-size:12px;overflow:hidden}
+.wb-wait-cards{display:flex;flex-wrap:wrap;align-content:flex-start;gap:12px 6px;height:40px;flex:1 1 0;min-width:0;overflow:hidden}
+.wb-wait-cards:not(:has(.wb-card)){height:auto}
+.wb-card{flex:1 1 190px;min-width:0;max-width:320px;box-sizing:border-box;height:40px;text-align:left;background:var(--surface);color:var(--text);border:1px solid var(--line);border-left:3px solid var(--wb-own);border-radius:4px;padding:3px 8px;cursor:pointer;font-size:12px;overflow:hidden}
 .wb-card b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wb-card small{display:block;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11.5px}
 .wb-card[aria-pressed="true"]{outline:2px solid var(--wb-sel);outline-offset:-2px}
@@ -186,7 +197,10 @@ body.wb-body>aside#review-download-status{position:fixed;left:0;right:0;top:0;z-
 
 /* layout classes, set by the shell script from the window size */
 .wb-app[data-wb-layout="ultra"]{--wb-chat:440px;--wb-bottom:380px}
-.wb-app[data-wb-layout="ultra"] .wb-gate small,.wb-app[data-wb-layout="wide"] .wb-gate small{display:inline}
+/* with names, a gate is a grid whose last track may shrink to nothing: the
+   name ends in an ellipsis before the ID, the status word or a later chip is cut */
+.wb-app:is([data-wb-layout="ultra"],[data-wb-layout="wide"]) .wb-gate{display:grid;grid-template-columns:auto auto auto minmax(0,1fr);flex:0 1 auto}
+.wb-app:is([data-wb-layout="ultra"],[data-wb-layout="wide"]) .wb-gate small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wb-app[data-wb-layout="ultra"] .wb-tabs{display:none}
 .wb-app[data-wb-layout="ultra"] #wb-strip-findings{flex:0 0 640px}
 .wb-app[data-wb-layout="ultra"] #wb-strip-cost{flex:0 0 320px}

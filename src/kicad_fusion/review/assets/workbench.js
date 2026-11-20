@@ -151,6 +151,18 @@
    make('p','wb-muted','From the decision sheet '+questions.name+'.'));
   chip.hidden=false;chip.textContent='Selected question '+row.number;
  }
+ // Every profile with its full text: the chips on the gate rail may be shortened or absent.
+ function inspectProfiles(){
+  const list=make('dl','');let open=0;
+  for(const profile of spec.profiles){
+   const value=make('dd',profile.open?'wb-open':'',profile.text||'(no value)');if(profile.open)open+=1;
+   list.append(make('dt','',profile.name),value);
+  }
+  inspector.replaceChildren(make('p','wb-inspector-title','Profiles · '+spec.profiles.length),list,
+   make('p','wb-muted',open+' of '+spec.profiles.length+' not decided yet. Read from the specification '+spec.name+'.'));
+  state.requirement=null;state.question=null;state.inspector=true;
+  chip.hidden=false;chip.textContent='Profiles';markRows();apply();
+ }
  function inspectParts(references){
   const nodes=[make('p','wb-inspector-title',(references.length===1?'Part ':'Parts ')+references.join(', '))];
   if(!spec)nodes.push(make('p','wb-empty','No project specification'));
@@ -236,10 +248,11 @@
    selectRequirement(next,true);
   };
   if(spec.notes.length){const notes=by('wb-spec-notes');notes.hidden=false;notes.textContent='Read as written, probably not as meant: '+spec.notes.join(' · ');}
-  const profiles=by('wb-profiles');
+  const profiles=by('wb-profiles'),all=by('wb-profiles-all');
+  if(spec.profiles.length){all.hidden=false;all.textContent='Profiles '+spec.profiles.length;all.onclick=inspectProfiles;}
   for(const profile of spec.profiles){
-   const item=make('span','wb-profile');item.dataset.wbOpen=String(profile.open);item.title=profile.name+': '+profile.text;
-   item.append(make('b','',profile.name),' '+profile.text);profiles.append(item);
+   const item=make('button','wb-profile');item.type='button';item.dataset.wbOpen=String(profile.open);item.title=profile.name+': '+profile.text;
+   item.append(make('b','',profile.name),' '+profile.text);item.onclick=inspectProfiles;profiles.append(item);
   }
  }
 
@@ -270,6 +283,7 @@
  // Status bar: hashes come from the build; the page's own hash from the server.
  function buildStatus(){
   by('wb-title').textContent=data.title;document.title='Product workbench · '+data.title;
+  by('wb-menu-kicad').hidden=!data.has_kicad;
   hashInto('wb-hash-review',data.review.fingerprint);
   for(const id of ['wb-hash-board','wb-hash-board-pane'])hashInto(id,data.hashes.board);
   for(const id of ['wb-hash-schematic','wb-hash-schematic-pane'])hashInto(id,data.hashes.schematic);
@@ -284,6 +298,11 @@
    if(hash){page.textContent=short(hash);page.title=hash;}else page.textContent='not reported by this server';
   }).catch(()=>{server.textContent='server unavailable';});
  }
+
+ // Popovers (Menu, Scope) close on a click outside and on Escape.
+ const popovers=[...document.querySelectorAll('details.wb-menu')];
+ document.addEventListener('click',event=>{for(const node of popovers)if(node.open&&!node.contains(event.target))node.open=false;});
+ document.addEventListener('keydown',event=>{if(event.key==='Escape')for(const node of popovers)node.open=false;});
 
  window.addEventListener('review-component-selection',event=>{
   const references=event.detail.references;

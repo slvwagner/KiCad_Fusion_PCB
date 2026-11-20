@@ -7,7 +7,9 @@ policy/evidence inputs bound by the preparation, nothing is computed in the
 browser.  The page must also open from ``file://`` -- the download guard is
 inlined, not referenced.
 """
+import html
 import json
+import re
 from pathlib import Path
 
 ASSETS = Path(__file__).resolve().parent / 'assets'
@@ -542,6 +544,28 @@ def board_fragment():
     if '/*__' in body:
         raise ValueError('The board fragment must not contain a template marker')
     return '<main id="board-view">' + body + BOARD_FRAGMENT_END
+
+
+SCOPE_NOTE_START = '<details id="artwork-notes">'
+
+
+def scope_note():
+    """``(title, text)`` of the board view's scope disclosure, from the owned template.
+
+    The summary line and the note paragraph of ``<details id="artwork-notes">``,
+    as markup-free text with its whitespace collapsed.  Another page that hosts
+    the board viewer states the same limits by taking them from here, not by
+    carrying a second wording; a template that lost the disclosure fails loudly.
+    """
+    template = _load('release_review.html')
+    if template.count(SCOPE_NOTE_START) != 1:
+        raise ValueError('Review template lost or duplicated its scope disclosure')
+    body = template.split(SCOPE_NOTE_START, 1)[1].split('</details>', 1)[0]
+    title = re.search(r'<summary>(.*?)</summary>', body, re.S)
+    note = re.search(r'<p class="note">(.*?)</p>', body, re.S)
+    if not title or not note or '<' in title.group(1) or '<' in note.group(1):
+        raise ValueError('Review template scope disclosure is not a summary and one plain note')
+    return tuple(' '.join(html.unescape(part.group(1)).split()) for part in (title, note))
 
 
 def write(root, prep, data, alias_names=(), workbench_href=None):
