@@ -171,6 +171,23 @@ python -m kicad_fusion.rules apply <project.kicad_pro> high_bga --authorized-by 
 python -m kicad_fusion.rules check <project.kicad_pro>
 ```
 
+A board's thickness is a board constraint, and is set the same way: by a person, into a
+new board file, with a record beside it. A spec states it as `board_thickness_mm`; a
+spec that states none still builds, with the engine default written out and reported
+`not_verified` (gate clause `F11_board_thickness`, exit 6). An imported board carries the
+importer's default whatever its source says, and the import says so. `set` scales nothing:
+a detailed stackup that sums to another total is refused (exit 5) until a
+`--dielectric-plan` says which dielectric layers change:
+
+```bash
+python -m kicad_fusion.board_thickness show <board.kicad_pcb>      # what the file declares
+python -m kicad_fusion.board_thickness source <board.brd>          # what a source document states
+python -m kicad_fusion.board_thickness set <board.kicad_pcb> 1.0 --out <new.kicad_pcb> \
+    --authorized-by NAME --date YYYY-MM-DD [--dielectric-plan plan.json]
+python -m kicad_fusion.board_thickness check <new.kicad_pcb>       # 0 match, 5 differs, 6 no record
+python -m kicad_fusion.review.thickness3d <board.kicad_pcb> --out <new dir> [--compare <other.kicad_pcb>]
+```
+
 The routing profile (JSON) carries preferences, never board rules: power nets
 and width, ground nets, pass schedule, and `autoroute_settings` with layer
 directions named `top`/`bottom`. `route-board` routes signal groups as bundles

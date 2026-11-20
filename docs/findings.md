@@ -3426,3 +3426,120 @@ Limits:
 Re-check: `tests/test_pipeline_pairs.py` (order, protection, the guard, exit codes, the
 unchanged plain chain); `tests/test_pns_once_per_board.py`; a chain run with
 `diff_pairs` in its profile lists `pairs` and `length_match` in `pipeline.json`.
+
+## Board thickness: the 1.6 mm nobody decided, and which face the 3D heights hang from (2026-11-20)
+
+A board whose owner states 1.0 mm carried 1.6 mm everywhere, and nothing reported it as
+a default. The value had three independent origins, none of them a decision:
+
+- **The synthesis writer held a literal.** `emit/kicad_pcb.py` wrote
+  `(general (thickness 1.6))` for every spec, and the generated facts file printed
+  "board thickness: 1.6 mm" as a fact about the board.
+- **The importer writes its default whatever the source says.** Measured with three
+  invented two-layer sources: one stating no stack, one whose legacy parameters sum to
+  0.536 mm, one whose layer stack table sums to 0.77 mm. All three arrived at 1.6 mm,
+  with no `(stackup ...)` section. The importer does not read either statement.
+- **A board file that states no thickness is exported at 1.6 mm too.** The engine
+  supplies the default silently.
+
+A source document can state its stack twice, and the two need not agree:
+
+- The legacy design-rule parameters: `layerSetup` names the copper layers, entry *n* of
+  `mtCopper` is layer *n*, entry *n* of `mtIsolate` the isolation below it. That rule is
+  the documented one; it has not been checked against the source tool here.
+- A native document numbers its layers past the end of those 16-entry lists
+  (`(1+2*63+64)`), so the rule has no entry to read. That is reported as
+  `not_resolvable`, with the same figures read by stack position given beside it and
+  labelled as a reading. On one native four-layer document: 1.99 mm by position.
+- The per-layer `layerstackup` table of a native document. On the same document:
+  0.14 mm copper + 0.967 mm dielectric = 1.107 mm, 1.1978 mm with solder mask and
+  surface finish. The slab of that document's 3D assembly is recorded as 1.037 mm (not
+  re-measured here): the table's total less its two 0.035 mm outer copper layers.
+  Whether the table is a designer's stack or a template default cannot be told from
+  the file; the owner's stated value was neither.
+
+What the engine does with a thickness (measured on synthetic boards, one stock model on
+each face, through `kicad-cli pcb export glb`):
+
+- Board thickness is copper + dielectric + solder mask of the stack. A board with no
+  `(stackup ...)` gets a default stack around its general thickness: 0.035 mm per copper
+  layer, 0.01 mm per mask.
+- The exported body is everything between the two outer copper layers. Inner copper is
+  inside it: a four-layer stack with 0.07 mm inner copper exports the same 0.91 mm body
+  as one with 0.035 mm. Outer copper is not: 0.07 mm outer copper on a 1.0 mm board
+  gives 0.84 mm. So the body is thinner than the declared thickness by the outer copper
+  and both masks, 0.09 mm on the default stack. A check that compares a declared
+  thickness with a measured slab is comparing two different lengths.
+- **A detailed stack wins over the general thickness.** General 1.6 mm beside a stack
+  summing to 1.0 mm exports a 0.91 mm body. Setting the general value alone on such a
+  board changes nothing the export follows.
+- **The export hangs the board upward from its bottom face.** The bottom dielectric face
+  is at up = 0 for every thickness. A thinner board keeps every bottom-side height and
+  lowers its top:
+
+  | declared | body bottom | body top | top model origin | bottom model origin |
+  |---|---|---|---|---|
+  | 1.6 mm | 0 | 1.51 | 1.595 | -0.085 |
+  | 1.0 mm | 0 | 0.91 | 0.995 | -0.085 |
+  | 0.4 mm | 0 | 0.31 | 0.395 | -0.085 |
+
+  The two model-origin planes are one board thickness plus 0.08 mm apart. This is the
+  board-independent form of the "1.595 / -0.085" figures recorded above for a 1.6 mm
+  stack; only the first of them depends on the thickness.
+- The engine leaves a `.kicad_prl` beside any board it exports. Measuring a board in
+  place writes into its project.
+
+What changed:
+
+- A spec states `board_thickness_mm` (a positive plain decimal; no default is filled
+  in). The writer writes that value and the facts file prints it with its origin.
+- A spec that states none still builds. Refusing it would stop every existing spec over
+  a value that changes no netlist and no DRC result, and the engine applies its default
+  to a silent file anyway. So the default is written explicitly and reported for what
+  it is: the facts file says `not_verified`, `kfr route` exits 6 on an otherwise clean
+  board, and the gate's new hard clause `F11_board_thickness` is `not_verified`. A hard
+  clause takes no waiver; the way through is a person stating the value in the spec.
+  The clause fails (exit 5) when the board carries another value than the spec, or when
+  its stack and its general thickness disagree.
+- An import reports `board_thickness` in its report and in
+  `<board>.import-thickness.json`: the value the importer wrote, what the board
+  carries (`engine default`), and either `not stated by source: engine default` or
+  `source stack sum X mm` with the basis. `verified` is always false. The source sum is
+  not applied to the board.
+- `python -m kicad_fusion.board_thickness set` writes a new board with the thickness a
+  person decided and a record beside it (who, when, old and new value, both hashes);
+  `check` compares a board with its record (0 match, 5 differs, 6 no record). The stack
+  rule: nothing is scaled. A detailed stack that sums to another total is refused with
+  every layer named, until `--dielectric-plan` names the new thickness of each
+  dielectric layer that changes; copper and mask are not changed by this command. The
+  rewrite is confined to the thickness tokens and that is checked by parsing both files.
+- The import repair `thickness_mm` now refuses the same disagreement instead of writing
+  a general value the export would not follow.
+- `review/thickness3d.py` measures where an export puts the faces and each placed
+  model, on a copy in a new directory, and compares two boards.
+
+Limits, none of them repaired here:
+
+- `review/glb_features.py` finds the board body as "taller than 0.5 mm". Measured on the
+  default stack: boards declared 1.0, 0.6 and 0.59 mm pass that step, a 0.4 mm board
+  (0.31 mm body) stops it with an assertion, and with it the review's 3D build.
+  `thickness3d` takes the tallest non-metal surface instead.
+- `review/step3d.py` and `review/assembly_models.py` compare the board's general
+  thickness with a source assembly's slab. By the measurement above those are different
+  lengths, and a board with a detailed stack is read by its general value there.
+- A model offset taken from a source assembly as "origin above the slab" is added on
+  top of the engine's own 0.085 mm. On one board with such offsets (0.0804 mm each) the
+  model origins sit 0.1654 mm off the body faces, on both sides, at either thickness.
+- The STEP export was not measured, only the GLB export.
+- The record is the designer's requirement. A fabricator's confirmation of the stack is
+  a separate fact and stays `not_verified`.
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_board_thickness            # no KiCad
+KFR_KICAD_ROOT=<kicad> PYTHONPATH=src python -m unittest tests.test_board_thickness_engine
+python -m kicad_fusion.board_thickness source <source board document>   # both statements
+python -m kicad_fusion.board_thickness check <board.kicad_pcb>          # 6 without a record
+python -m kicad_fusion.review.thickness3d <board> --out <new dir> --compare <other board>
+```

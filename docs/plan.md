@@ -212,7 +212,8 @@ stub for any net it refuses, so the oracle has to agree either way.
 netlist parity · ERC clean · DRC clean (`violations == 0`, `unconnected_items == 0`) ·
 fresh fills · export set complete + sha256'd · closed outline · drill table classified
 PTH/NPTH · PnP rows == placed refs · the designer's fab-notes.md travels with the set · geometry audits recorded
-with checked-item counts. **`not_verified` clauses** (each needs an explicit human
+with checked-item counts · the board carries the thickness the spec states (a spec that
+states none is `not_verified`, and no waiver moves a hard clause). **`not_verified` clauses** (each needs an explicit human
 waiver or `fabrication_ready` stays `false`): impedance, ampacity, thermal, assembly DFM,
 mechanical fit.
 
