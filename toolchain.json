@@ -22,11 +22,27 @@
       "url": "https://codeload.github.com/KiCad/kicad-source-mirror/tar.gz/refs/tags/10.0.6",
       "sha256": "8b236345688d4f2a3d37a9ba8ab4efb4ce6651da40f40b835966df40fd17014c"
     },
+    "swigwin": {
+      "scope": "windows-native-build",
+      "version": "SWIG 4.3.1 for Windows (swigwin), build tool for the native PNS adapter (KiCad requires SWIG >= 4.0)",
+      "url": "https://downloads.sourceforge.net/project/swig/swigwin/swigwin-4.3.1/swigwin-4.3.1.zip",
+      "sha256": "7ea5197c557af20b2f7780ffcfe803bbe0e2009f5846874112aea37e5f693417",
+      "note": "pinned on first download 2026-11-20; SourceForge publishes no checksum to compare against",
+      "install": "swigwin-4.3.1/swig.exe"
+    },
     "pns_route_probe": {
       "scope": "wsl",
       "version": "native/pns adapter built against kicad_source by autoroute.pns build (Ubuntu-24.04)",
       "install": "/home/slvwagner/.cache/kfr-pns-10.0.6/build/qa/tools/pns/pns_route_probe",
       "sha256": "311768f6f4d84342148415766ee5c618cd8773597c4b365c883bcfc43d6ba831"
+    },
+    "pns_route_probe_windows": {
+      "scope": "windows-native",
+      "version": "native/pns adapter built against kicad_source on Windows by autoroute.pns_windows (VS 2026, x64-windows)",
+      "install": "build/qa/tools/pns/pns_route_probe.exe",
+      "install_root": "KFR_NATIVE_ROOT",
+      "sha256": "31743ebaf25aaaf150bdbf896c307599b17ceaef5b3366452a1d91d09ecfca34",
+      "note": "equivalence 2026-11-20 on this sha256: 24/24 recorded WSL trials replayed with the same exit code and the same new-copper multiset (pns_windows.equivalence)"
     }
   }
 }

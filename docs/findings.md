@@ -2970,3 +2970,59 @@ uses `python -m kicad_fusion.review.fusion_sync --root <project> --config <confi
 trial compared routed copper multisets, engine-measured pad centres/extents and
 forward-imported schematic terminals. It did **not** establish Fusion reopening,
 per-zone thermal-gap equivalence, native refill, or 3D-cache synchronization.
+
+## The router builds natively on Windows and replays WSL trials identically (2026-11-20)
+
+`autoroute.pns_windows` builds the push-and-shove adapter from the same pinned
+KiCad source and `attach.cmake` as the WSL build, with Visual Studio 2026's
+bundled CMake, Ninja and vcpkg (KiCad's own manifest and baseline,
+`x64-windows`). First build: dependencies 73 min and 9.8 GB, the target
+itself a few minutes. Four things were not in any guide and each stopped the build:
+
+- SWIG is required but not in KiCad's manifest, and the pinned vcpkg baseline
+  has no `swig` port. It now comes from the official swigwin 4.3.1 zip, pinned by
+  sha256 in `toolchain.json`. SourceForge publishes no checksum, so the pin is first-download.
+- The adapter target exists only with `KICAD_BUILD_PNS_DEBUG_TOOL=ON`. The
+  switches are now the same as the WSL build's.
+- Linking failed with LNK2005 on `nlohmann::json`, because `kicommon.dll` exports
+  those instances. The adapter now includes KiCad's `<json_common.h>`, as KiCad's
+  own sources do.
+- Two modal wx boxes blocked an unattended run: a debug assert during static
+  property registration, and the "no Common Controls v6 manifest" warning. The
+  adapter now sends asserts to stderr and sets `msw.no-manifest-check` from a
+  `#pragma init_seg(lib)` initialiser, before KiCad's own statics run.
+
+Equivalence was checked by replaying all 24 recorded trials of a cartridge
+native-link pass on binary `31743eba…` (`pns_windows.equivalence`). All 24 matched:
+the same exit code, and the same multiset of new copper (7-32 objects) in the 8
+trials where both builds wrote a candidate. The replay works folder by folder: each
+`try-NN` holds its own input board, request, the WSL adapter's raw `candidate-*` and
+`timing.json`.
+
+Three instrument errors were caught before the result stood:
+
+- The first comparison used the pass's `stitched/` board. That board gains pour vias
+  after the router runs, so it showed 5 false mismatches, each one GND via.
+- Counting report entries to find `try-NN` numbers goes wrong after the first
+  parallel batch whose winner was not last. The batch-mates after the winner stay
+  on disk but are left out of the report. `fastfail.recorded_trials` had the same
+  bug and now reads the trial folder from the candidate's path. `pns.close` now
+  records `trial` in every entry.
+- A forward-slash path (`E:/…`) makes the adapter fail with "Project load failed",
+  because KiCad looks the project up by its `E:\…` string. `route_native` now passes
+  resolved Windows paths.
+
+Concurrency (`pns_windows.concurrency`, a 3.2 s routing trial): one call took 3.3 s,
+and 8 calls side by side took 3.7 s, all 8 with the recorded exit 3. WSL fails four
+or more simultaneous launches (see the entry above). `pns.backend()` picks the Windows
+build when `KFR_NATIVE_ROOT` is set and the binary is recorded. A hash that moved is
+a tooling failure, not a fallback to WSL. A native timeout raises, as on WSL. Only
+the `.exe` is hashed, not its DLLs, the same as for the WSL binary. The adapter
+source changed (`json_common.h`, an `_MSC_VER` block); the WSL binary recorded in
+`toolchain.json` was built before that change and has not been rebuilt.
+
+Re-check, with `KFR_NATIVE_ROOT` set:
+`python -c "from kicad_fusion.autoroute import pns_windows as w; print(w.equivalence('<pass dir>', '<out>'))"`
+(`agree` must equal `trials`, and `native_sha256` must match `toolchain.json`), and
+`w.concurrency('<try-NN>/<board>', '<try-NN>/request.json', '<out>')`.
+Tests: `tests/test_pns_windows.py`.

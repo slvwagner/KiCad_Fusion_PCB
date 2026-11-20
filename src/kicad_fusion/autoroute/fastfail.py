@@ -193,27 +193,27 @@ def replay(trial_dirs):
 def recorded_trials(pns_report):
     """``[(before, candidate, engine_accepted)]`` from a native-link pass report.
 
-    The pass numbers its trials ``try-NN`` in order and moves its current board
-    to ``accepted-NN`` after each accepted trial; that order rebuilds which
-    board every candidate was made from.  Trials the router refused (no
-    candidate) are skipped -- the pre-check sees only written candidates.
+    Each candidate's own ``try-NN`` folder (named by its ``board`` path, also
+    under ``stitched/``) holds the board it was made from.  Counting report
+    entries does not work: a parallel batch's trials after the winner are on
+    disk but not in the report, which shifts every later number (found in
+    review, 2026-11-20).  Trials the router refused (no candidate) are
+    skipped -- the pre-check sees only written candidates.
     """
-    report_path = Path(pns_report)
-    work = report_path.parent
-    report = json.loads(report_path.read_text(encoding='utf-8'))
+    report = json.loads(Path(pns_report).read_text(encoding='utf-8'))
     name = Path(report['input']['path']).name
-    current = work / 'input' / name
-    out, attempt = [], 0
+    out = []
     for link in report.get('links') or []:
         for entry in link.get('tries') or []:
-            attempt += 1
             board = entry.get('board')
-            if entry.get('exit') == 0 and board and Path(board).is_file() and current.is_file():
-                out.append((current, Path(board), bool(entry.get('accepted')), link.get('net')))
-            if entry.get('accepted'):
-                nxt = work / ('accepted-%02d' % attempt) / name
-                if nxt.is_file():
-                    current = nxt
+            if entry.get('exit') != 0 or not board or not Path(board).is_file():
+                continue
+            trial = Path(board).parent
+            if trial.name == 'stitched':
+                trial = trial.parent
+            before = trial / name
+            if before.is_file():
+                out.append((before, Path(board), bool(entry.get('accepted')), link.get('net')))
     return out
 
 

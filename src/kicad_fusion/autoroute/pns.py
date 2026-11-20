@@ -14,6 +14,9 @@ taken from another checkout -- and its sha256 is checked before every run
 against ``toolchain.json`` (``pns_route_probe``).
 
     python -m kicad_fusion.autoroute.pns build [--distro Ubuntu-24.04]
+
+A Windows build of the same adapter (``autoroute.pns_windows``) replaces WSL
+when ``KFR_NATIVE_ROOT`` is set and it is recorded (:func:`backend`).
 """
 
 import json
@@ -190,6 +193,64 @@ def resolve(distro=DEFAULT_DISTRO):
     return asset['install']
 
 
+def backend():
+    """``'windows'`` or ``'wsl'``: which build of the adapter runs the trials.
+
+    ``KFR_PNS_BACKEND`` chooses explicitly.  Unset, the Windows build is used
+    when ``KFR_NATIVE_ROOT`` is set and ``toolchain.json`` records it
+    (``pns_route_probe_windows``) -- it replays recorded WSL trials identically
+    and has no WSL launch limit.  There is no silent fallback: a chosen build
+    that is missing or whose hash moved is a tooling failure.
+    """
+    import os
+    chosen = os.environ.get('KFR_PNS_BACKEND', '').strip().lower()
+    if chosen in ('wsl', 'windows'):
+        return chosen
+    if chosen:
+        raise AutorouteError('KFR_PNS_BACKEND must be "wsl" or "windows", not %r' % chosen)
+    if os.name == 'nt' and os.environ.get('KFR_NATIVE_ROOT') and _record().get('pns_route_probe_windows'):
+        return 'windows'
+    return 'wsl'
+
+
+def resolve_windows():
+    """The recorded Windows binary, re-hashed now; raises if it is missing or moved."""
+    import hashlib
+    from . import pns_windows
+    asset = _record().get('pns_route_probe_windows')
+    if not asset:
+        raise AutorouteError('no pns_route_probe_windows in toolchain.json; run '
+                             '"python -m kicad_fusion.autoroute.pns_windows all"')
+    try:
+        exe, _dirs = pns_windows.native_binary()
+    except Exception as error:                       # unset root or not built
+        raise AutorouteError(str(error))
+    if hashlib.sha256(exe.read_bytes()).hexdigest() != asset['sha256']:
+        raise AutorouteError('pns_route_probe.exe changed since it was recorded: %s' % exe)
+    return exe
+
+
+def _route_windows(board, request, candidate, report, timeout):
+    from . import pns_windows
+    with telemetry.span('autoroute.pns.call', category='analysis',
+                        attributes={'backend': 'windows'}) as span:
+        started = time.perf_counter()
+        resolve_windows()
+        timing = {'resolve': time.perf_counter() - started}
+        code, data, call = pns_windows.route_native(board, request, candidate, report, timeout)
+        timing['call'] = call
+        routing_ms = data.get('routing_ms')
+        timing['routing'] = routing_ms / 1000.0 if isinstance(routing_ms, (int, float)) else None
+        data['timing_s'] = timing
+        Path(report).with_name('timing.json').write_text(
+            json.dumps({'schema_version': 1, 'exit': code, 'backend': 'windows',
+                        'timing_s': timing}, indent=2) + '\n', encoding='utf-8')
+        span['attributes']['exit'] = code
+        span['measurements'].update({'pns.%s_seconds' % key: telemetry.measurement(value, 's')
+                                     for key, value in timing.items() if value is not None})
+    return code, data
+
+
 def route(board, request, candidate, report, distro=DEFAULT_DISTRO, timeout=120):
     """Run the adapter once; return ``(exit_code, report_dict)``.
 
@@ -203,7 +264,12 @@ def route(board, request, candidate, report, distro=DEFAULT_DISTRO, timeout=120)
     (the routing call's wall time outside its own shell), ``inside`` (virtual
     display + process start + board load + routing + save, timed by the shell
     in WSL), and ``routing`` (the adapter's own ``routing_ms``).
+
+    On the Windows build (:func:`backend`) the same contract holds; its
+    timing is ``resolve`` (re-hash), ``call`` and ``routing``.
     """
+    if backend() == 'windows':
+        return _route_windows(board, request, candidate, report, timeout)
     with telemetry.span('autoroute.pns.call', category='analysis',
                         attributes={'distro': distro}) as span:
         timing = {}
@@ -329,7 +395,9 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
                 encoding='utf-8')
             code, run = route(trial_dir / board_path.name, request, cand,
                               trial_dir / 'run.json', distro)
-            entry = {'layer': variant['layer'], 'mode': mode, 'exit': code,
+            # 'trial' names the folder: a batch's entries after the winner are
+            # not reported, so entry order does not give the number
+            entry = {'trial': trial_dir.name, 'layer': variant['layer'], 'mode': mode, 'exit': code,
                      'from': variant['from'], 'transitions': variant.get('transitions', []),
                      'failure': run.get('failure_reason') or run.get('error'),
                      'timing_s': run.get('timing_s'),

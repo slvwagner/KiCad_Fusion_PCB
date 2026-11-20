@@ -123,6 +123,11 @@ DRC object, no net's copper splits), never writes its input, and takes
 Tools are fetched and hash-checked by `python -m kicad_fusion.toolchain fetch`;
 KiCad's own push-and-shove router is built once with
 `python -m kicad_fusion.autoroute.pns build` (WSL, pinned KiCad source).
+On Windows it can also be built natively (Visual Studio with C++, about 75 min
+and 10 GB the first time): set `KFR_NATIVE_ROOT` to a drive with room and run
+`python -m kicad_fusion.autoroute.pns_windows all`. With `KFR_NATIVE_ROOT` set
+and the build recorded in `toolchain.json`, trials use it instead of WSL;
+`KFR_PNS_BACKEND=wsl|windows` chooses explicitly.
 
 ```bash
 kfr() { PYTHONPATH=src python -m kicad_fusion.cli "$@"; }

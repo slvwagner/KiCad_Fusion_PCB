@@ -11,7 +11,7 @@
 #include <stdexcept>
 #include <wx/init.h>
 #include <wx/log.h>
-#include <nlohmann/json.hpp>
+#include <json_common.h>          // not <nlohmann/json.hpp>: on Windows kicommon.dll exports the json instances; a second copy fails the link (LNK2005, measured)
 #include <pgm_base.h>
 #include <settings/settings_manager.h>
 #include <project.h>
@@ -34,6 +34,37 @@
 
 using json = nlohmann::json;
 namespace fs = std::filesystem;
+
+#ifdef _MSC_VER
+// Two wx paths open a modal box that blocks an unattended run until someone
+// clicks it.  A wx assert opens "wxWidgets Debug Alert" (measured: one fires
+// during KiCad's static property registration in the code linked into this
+// exe, before main); it is printed to stderr instead, as a console build does
+// on Linux.  init_seg(lib) runs this before the exe's own user-level static
+// initialisers -- not before those of KiCad's DLLs (kicommon.dll and others),
+// which run when the DLL loads; an assert there would still use wx's default.
+#include <wx/debug.h>
+#include <wx/sysopt.h>
+#pragma warning(disable : 4073)
+#pragma init_seg(lib)
+static void ProbeAssertToStderr(const wxString& file, int line, const wxString& func,
+                                const wxString& cond, const wxString& msg)
+{
+    std::cerr << "wx assert: " << file.ToStdString() << ":" << line << " "
+              << func.ToStdString() << ": " << cond.ToStdString() << " "
+              << msg.ToStdString() << "\n";
+}
+static const struct PROBE_ASSERT_HANDLER
+{
+    PROBE_ASSERT_HANDLER()
+    {
+        wxSetAssertHandler(ProbeAssertToStderr);
+        // wxInitializer otherwise opens a modal "no Common Controls v6
+        // manifest" warning (measured); a console adapter uses no controls.
+        wxSystemOptions::SetOption("msw.no-manifest-check", 1);
+    }
+} probeAssertHandler;
+#endif
 
 class PROBE_IFACE : public PNS_KICAD_IFACE_BASE
 {

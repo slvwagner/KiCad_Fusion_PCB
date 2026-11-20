@@ -19,6 +19,10 @@ Environment:
 ``KFR_KICAD_SYMBOLS``, ``KFR_KICAD_FOOTPRINTS``
     Optional overrides for the library directories; default to the copies under
     ``KFR_KICAD_ROOT``.
+``KFR_NATIVE_ROOT``
+    Where the Windows build of the native router adapter lives (KiCad source,
+    vcpkg dependencies, build tree; tens of GB).  Required only by
+    ``autoroute.pns_windows``; created if it does not exist yet.
 """
 
 import os
@@ -159,6 +163,15 @@ def _require(name):
 def kicad_root():
     """The KiCad installation root."""
     return _require('KFR_KICAD_ROOT')
+
+
+def native_build_root():
+    """``KFR_NATIVE_ROOT``: the Windows native-adapter build directory (created on use)."""
+    raw = os.environ.get('KFR_NATIVE_ROOT')
+    if not raw:
+        raise ConfigError('KFR_NATIVE_ROOT is not set. Point it at a directory with tens '
+                          'of GB free for the native router build. Nothing here guesses a path.')
+    return Path(raw)
 
 
 def kicad_cli():
