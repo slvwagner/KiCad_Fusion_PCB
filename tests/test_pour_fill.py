@@ -1,0 +1,658 @@
+"""The pour-fill comparison on invented polygons: what it reads, measures and decides.
+
+No KiCad and no Fusion here.  A KiCad board is a few lines of text with saved
+``filled_polygon`` rings; a Fusion board is XML written by hand in Fusion's own
+frame (y up, another origin) and layer numbers.  The two are written
+independently, so a reader that mirrored or shifted one of them would show --
+nothing in these tests writes a file with the code that reads it.
+
+What is pinned down: a saved ring with slits becomes a polygon with holes of the
+same area, and a ring that cannot be is refused; the stored Fusion fill is read
+from ``polygonfilldetails`` and never from the drawn outline; a file without a
+stored fill is ``not_verified`` (exit 6) and never an agreement; the measures are
+the numbers they say (area, symmetric difference, edge distance); every probe
+kind reads a constructed geometry correctly; and each exit code is reachable.
+"""
+
+import io
+import json
+import math
+import tempfile
+import unittest
+import zipfile
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+from shapely.geometry import Point, Polygon, box
+from shapely.ops import unary_union
+
+from kicad_fusion.verify import pour_fill
+
+# The KiCad board is drawn at (100..140, 50..80), y down.  The Fusion board has
+# its origin at the lower-left corner, y up: Fusion (x, y) = KiCad (x + 100, 80 - y).
+FRAME = (100.0, 80.0)
+ZONE = [(101, 51), (139, 51), (139, 79), (101, 79)]
+FILL = [(102, 52), (138, 52), (138, 78), (102, 78)]          # the copper, 36 x 26
+HOLE = [(110, 60), (110, 64), (114, 64), (114, 60)]          # a 4 x 4 clearance hole
+
+
+def _pts(ring):
+    return ' '.join('(xy %s %s)' % (x, y) for x, y in ring)
+
+
+def _slit(outer, hole):
+    """One ring that walks the outer boundary, goes in to the hole and comes back."""
+    return list(outer) + [outer[0], hole[0]] + list(hole[1:]) + [hole[0], outer[0]]
+
+
+def _kicad(fills=None, scope='(layer "F.Cu")', zone=ZONE, net='(net "GND")', extra='', settings=None):
+    """A board with one zone; ``fills`` is a list of rings saved as its islands."""
+    settings = dict({'clearance': 0.3, 'min': 0.25, 'gap': 0.254, 'spoke': 0.4, 'priority': 1, 'islands': 0},
+                    **(settings or {}))
+    saved = ' '.join('(filled_polygon (layer "F.Cu") (pts %s))' % _pts(ring) for ring in (fills or []))
+    return ('(kicad_pcb (version 20260206) (generator "pcbnew") '
+            '(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user)) '
+            '(zone %s %s (uuid "aaaaaaaa-0000-0000-0000-000000000001") (hatch edge 0.5) (priority %d) '
+            '(connect_pads (clearance %s)) (min_thickness %s) (filled_areas_thickness no) '
+            '(fill yes (thermal_gap %s) (thermal_bridge_width %s) (island_removal_mode %d)) '
+            '(polygon (pts %s)) %s) %s)'
+            % (net, scope, settings['priority'], settings['clearance'], settings['min'], settings['gap'],
+               settings['spoke'], settings['islands'], _pts(zone), saved, extra))
+
+
+def _native(ring):
+    """KiCad points in the Fusion frame, written here and not by the code under test."""
+    return [(x - FRAME[0], FRAME[1] - y) for x, y in ring]
+
+
+def _vertices(ring, close=False):
+    ring = list(ring) + ([ring[0]] if close else [])
+    return ''.join('<vertex x="%s" y="%s"/>' % (x, y) for x, y in ring)
+
+
+def _fusion(shapes=None, layer='1', net='GND', attributes='width="0.25" thermalwidth="0.4" isolate="0.3" rank="5"',
+            stack=('1', '304'), zone=ZONE, rules='', more=''):
+    """A Fusion board with one pour.  ``shapes`` is ``None`` for no stored fill, else
+    ``[(outer ring, [hole rings])]`` in KiCad coordinates."""
+    details = ''
+    if shapes is not None:
+        body = ''
+        for outer, holes in shapes:
+            body += ('<polygonshape layer="%s"><polygonoutlineobjects>%s</polygonoutlineobjects>'
+                     '<polygonoutlinesegments>%s</polygonoutlinesegments><polygonholelist>%s</polygonholelist>'
+                     '</polygonshape>' % (layer, _vertices(_native(outer)), _vertices(_native(outer), True),
+                                          ''.join('<polygonholesegments>%s</polygonholesegments>'
+                                                  % _vertices(_native(hole), True) for hole in holes)))
+        details = '<polygonfilldetails>%s</polygonfilldetails>' % body
+    layers = ''.join('<layerdef layer="%s" type="Signal"/>' % number for number in stack)
+    return ('<?xml version="1.0" encoding="utf-8"?><eagle version="9.7.0"><drawing><board><plain/>'
+            '<designrules name="d"><param name="slThermalIsolate" value="10mil"/>'
+            '<param name="mdCopperDimension" value="40mil"/>%s<layerstackup>%s</layerstackup></designrules>'
+            '<signals><signal name="%s"><polygonpour layer="%s" %s><polygonoutlineobjects>%s</polygonoutlineobjects>'
+            '%s</polygonpour>%s</signal></signals></board></drawing></eagle>'
+            % (rules, layers, net, layer, attributes, _vertices(_native(zone)), details, more))
+
+
+class _Files(unittest.TestCase):
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.work = Path(self._tmp.name)
+
+    def write(self, name, text):
+        path = self.work / name
+        if isinstance(text, bytes):
+            path.write_bytes(text)
+        else:
+            path.write_text(text, encoding='utf-8')
+        return path
+
+    def pair(self, kicad, fusion, **options):
+        return pour_fill.compare(self.write('board.kicad_pcb', kicad), self.write('fusion.brd', fusion),
+                                 frame=FRAME, **options)
+
+
+class RingTest(unittest.TestCase):
+
+    def test_a_ring_with_a_slit_becomes_a_polygon_with_a_hole_of_the_same_area(self):
+        polygon = pour_fill.polygon_from_ring(_slit(FILL, HOLE))
+        self.assertTrue(polygon.is_valid)
+        self.assertAlmostEqual(polygon.area, 36 * 26 - 16, places=6)
+        self.assertEqual(len(polygon.interiors), 1)
+        self.assertFalse(polygon.contains(Point(112, 62)))        # inside the hole
+        self.assertTrue(polygon.contains(Point(105, 55)))
+
+    def test_two_slits_two_holes(self):
+        second = [(120, 60), (120, 64), (124, 64), (124, 60)]
+        ring = list(FILL) + [FILL[0], HOLE[0]] + HOLE[1:] + [HOLE[0], second[0]] + second[1:] \
+            + [second[0], HOLE[0], FILL[0]]
+        polygon = pour_fill.polygon_from_ring(ring)
+        self.assertAlmostEqual(polygon.area, 36 * 26 - 32, places=6)
+        self.assertEqual(len(polygon.interiors), 2)
+
+    def test_a_plain_ring_is_itself(self):
+        self.assertAlmostEqual(pour_fill.polygon_from_ring(FILL + FILL[:1]).area, 36 * 26, places=9)
+
+    def test_a_ring_that_crosses_itself_is_refused_not_guessed(self):
+        # A bow-tie: its signed area is zero, no polygon has that area and its shape.
+        with self.assertRaises(pour_fill.PourFillError):
+            pour_fill.polygon_from_ring([(0, 0), (2, 2), (2, 0), (0, 2)])
+
+    def test_too_few_points_is_refused(self):
+        with self.assertRaises(pour_fill.PourFillError):
+            pour_fill.polygon_from_ring([(0, 0), (1, 1)])
+
+
+class KicadReaderTest(_Files):
+
+    def test_fills_are_read_per_layer_and_net_with_their_holes(self):
+        board = pour_fill.kicad_board(self.write('b.kicad_pcb', _kicad([_slit(FILL, HOLE)])))
+        self.assertEqual(board['copper'], ['F.Cu', 'B.Cu'])
+        self.assertEqual(list(board['fills']), [('F.Cu', 'GND')])
+        self.assertAlmostEqual(board['fills'][('F.Cu', 'GND')].area, 36 * 26 - 16, places=6)
+        self.assertEqual(board['islands'], {('F.Cu', 'GND'): 1})
+        zone = board['zones'][0]
+        self.assertEqual((zone['clearance'], zone['min_thickness'], zone['thermal_gap'],
+                          zone['thermal_bridge_width'], zone['priority'], zone['island_removal_mode']),
+                         (0.3, 0.25, 0.254, 0.4, 1, 0))
+        self.assertEqual(zone['outlines'], [[tuple(map(float, p)) for p in ZONE]])
+
+    def test_both_layer_spellings_and_both_net_spellings_are_read(self):
+        for scope in ('(layer "F.Cu")', '(layers "F.Cu")'):
+            for net in ('(net "GND")', '(net 3) (net_name "GND")'):
+                with self.subTest(scope=scope, net=net):
+                    board = pour_fill.kicad_board(self.write('b.kicad_pcb', _kicad([FILL], scope=scope, net=net)))
+                    self.assertEqual(board['zones'][0]['layers'], ['F.Cu'])
+                    self.assertEqual(list(board['fills']), [('F.Cu', 'GND')])
+
+    def test_two_islands_are_two_parts_and_a_rule_area_is_not_a_pour(self):
+        second = [(120, 60), (124, 60), (124, 64), (120, 64)]
+        keepout = ('(zone (layer "F.Cu") (uuid "b") (hatch edge 0.5) (connect_pads (clearance 0)) '
+                   '(min_thickness 0.25) (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) '
+                   '(copperpour not_allowed) (footprints allowed)) (polygon (pts %s)))' % _pts(HOLE))
+        board = pour_fill.kicad_board(self.write('b.kicad_pcb', _kicad([HOLE, second], extra=keepout)))
+        self.assertEqual(len(board['zones']), 1)
+        self.assertEqual(board['islands'], {('F.Cu', 'GND'): 2})
+        self.assertEqual(len(pour_fill._parts(board['fills'][('F.Cu', 'GND')])), 2)
+
+    def test_the_project_file_gives_the_edge_clearance(self):
+        path = self.write('b.kicad_pcb', _kicad([FILL]))
+        self.assertEqual(pour_fill.kicad_board(path)['rules'], {})
+        path.with_suffix('.kicad_pro').write_text(json.dumps({
+            'board': {'design_settings': {'rules': {'min_copper_edge_clearance': 1.016}}},
+            'net_settings': {'classes': [{'name': 'Default', 'clearance': 0.1524}]}}), encoding='utf-8')
+        self.assertEqual(pour_fill.kicad_board(path)['rules'],
+                         {'edge_clearance': 1.016, 'net_class_clearance': 0.1524})
+
+    def test_what_is_not_a_board_is_bad_input(self):
+        for text in ('(kicad_sch (version 1))', 'not a board at all (', '(kicad_pcb (version 1))'):
+            with self.subTest(text=text), self.assertRaises(pour_fill.PourFillError):
+                pour_fill.kicad_board(self.write('b.kicad_pcb', text))
+
+
+class FusionReaderTest(_Files):
+
+    def _zip(self, members):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w') as archive:
+            for name, payload in members.items():
+                archive.writestr(name, payload)
+        return buffer.getvalue()
+
+    def test_the_three_containers_hold_the_same_board(self):
+        xml = _fusion([(FILL, [HOLE])]).encode('utf-8')
+        board = self._zip({'PCB Document Asset[Active]/electron.BlobParts/ExtFile.1.brd': xml,
+                           'Manifest.dat': b'x'})
+        archive = self._zip({'a.fbrd': board, 'b.fsch': b'<eagle/>', 'Manifest.json': b'{}'})
+        found = {}
+        for name, payload in (('x.brd', xml), ('x.fbrd', board), ('x.f3z', archive)):
+            root, kind = pour_fill.fusion_document(self.write(name, payload))
+            found[kind] = pour_fill.fusion_pours(root)
+        self.assertEqual(sorted(found), ['brd', 'f3z', 'fbrd'])
+        self.assertEqual(found['brd'], found['fbrd'])
+        self.assertEqual(found['brd'], found['f3z'])
+
+    def test_a_container_with_two_boards_or_none_is_bad_input(self):
+        xml = _fusion([(FILL, [])]).encode('utf-8')
+        two = self._zip({'A/electron.BlobParts/ExtFile.1.brd': xml, 'A/electron.BlobParts/ExtFile.2.brd': xml})
+        none = self._zip({'readme.txt': b'x'})
+        for name, payload in (('two.fbrd', two), ('none.fbrd', none), ('text.brd', b'not xml'),
+                              ('other.brd', b'<svg/>')):
+            with self.subTest(name=name), self.assertRaises(pour_fill.PourFillError):
+                pour_fill.fusion_document(self.write(name, payload))
+        with self.assertRaises(pour_fill.PourFillError):
+            pour_fill.fusion_document(self.work / 'absent.f3z')
+
+    def test_the_stored_fill_is_the_fill_and_the_direct_ring_is_the_drawing(self):
+        root, _ = pour_fill.fusion_document(self.write('x.brd', _fusion([(FILL, [HOLE])])))
+        pour = pour_fill.fusion_pours(root)[0]
+        self.assertEqual(pour['outline'], _native(ZONE))                 # 4 drawn points, not the fill
+        boundary, holes = pour['shapes'][0]
+        self.assertEqual(boundary, _native(FILL + FILL[:1]))
+        self.assertEqual(holes, [_native(HOLE + HOLE[:1])])
+        self.assertEqual(pour['attributes']['isolate'], '0.3')
+
+    def test_no_fill_element_means_no_stored_fill(self):
+        root, _ = pour_fill.fusion_document(self.write('x.brd', _fusion(None)))
+        self.assertIsNone(pour_fill.fusion_pours(root)[0]['shapes'])
+        root, _ = pour_fill.fusion_document(self.write('y.brd', _fusion([])))
+        self.assertEqual(pour_fill.fusion_pours(root)[0]['shapes'], [])       # computed, and empty
+
+    def test_layers_map_by_stack_position_and_a_stack_mismatch_is_bad_input(self):
+        root, _ = pour_fill.fusion_document(self.write('x.brd', _fusion(None, layer='304')))
+        self.assertEqual(pour_fill.layer_names(root, ['F.Cu', 'B.Cu']), {'1': 'F.Cu', '304': 'B.Cu'})
+        with self.assertRaises(pour_fill.PourFillError):
+            pour_fill.layer_names(root, ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'])
+        four, _ = pour_fill.fusion_document(self.write('y.brd', _fusion(None, stack=('1', '2', '303', '304'))))
+        self.assertEqual(pour_fill.layer_names(four, ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'])['303'], 'In2.Cu')
+
+    def test_fills_arrive_in_the_kicad_frame(self):
+        root, _ = pour_fill.fusion_document(self.write('x.brd', _fusion([(FILL, [HOLE])])))
+        fills, stored, islands = pour_fill.fusion_fills(pour_fill.fusion_pours(root), {'1': 'F.Cu'}, FRAME)
+        fill = fills[('F.Cu', 'GND')]
+        self.assertEqual(tuple(round(v, 6) for v in fill.bounds), (102, 52, 138, 78))
+        self.assertAlmostEqual(fill.area, 36 * 26 - 16, places=6)
+        self.assertFalse(fill.contains(Point(112, 62)))
+        self.assertEqual(stored, {('F.Cu', 'GND'): [True]})
+        self.assertEqual(islands, {('F.Cu', 'GND'): 1})
+
+    def test_rule_lengths_are_read_in_millimetres(self):
+        self.assertEqual(pour_fill._length('10mil'), 0.254)
+        self.assertEqual(pour_fill._length('40mil'), 1.016)
+        self.assertEqual(pour_fill._length('0.35mm'), 0.35)
+        self.assertEqual(pour_fill._length('0.3'), 0.3)
+        self.assertIsNone(pour_fill._length('wide'))
+        self.assertIsNone(pour_fill._length(None))
+
+
+class EdgeDistanceTest(unittest.TestCase):
+
+    def test_identical_fills_are_zero_apart(self):
+        a = box(0, 0, 10, 10)
+        self.assertEqual(pour_fill.edge_distance(a, a)['max'], 0.0)
+
+    def test_a_uniform_shrink_is_that_far_everywhere(self):
+        a = box(0, 0, 10, 10)
+        found = pour_fill.edge_distance(a, a.buffer(-0.2, join_style='mitre'))
+        self.assertAlmostEqual(found['p50'], 0.2, places=3)
+        self.assertAlmostEqual(found['max'], 0.2 * math.sqrt(2), places=3)     # the corners
+
+    def test_one_missing_piece_shows_in_the_maximum_only(self):
+        big = box(0, 0, 100, 100)
+        found = pour_fill.edge_distance(unary_union([big, box(120, 0, 122, 2)]), big)
+        self.assertAlmostEqual(found['max'], 22.0, places=2)
+        self.assertEqual(found['p50'], 0.0)
+        self.assertEqual(found['kicad_to_fusion_max'], found['max'])
+        self.assertEqual(found['fusion_to_kicad_max'], 0.0)
+        self.assertEqual(found['max_at'][0], 122.0)                      # on the far side of the piece
+
+    def test_a_hole_only_one_side_has_is_measured_too(self):
+        a = box(0, 0, 10, 10)
+        b = a.difference(Point(5, 5).buffer(1))
+        # the point of the hole's edge farthest from the square's edge lies on a diagonal
+        self.assertAlmostEqual(pour_fill.edge_distance(a, b)['max'], 5 - math.sqrt(0.5), places=2)
+
+    def test_nothing_on_one_side_has_no_distance(self):
+        self.assertIsNone(pour_fill.edge_distance(box(0, 0, 1, 1), pour_fill.EMPTY))
+
+    def test_difference_pieces_name_the_side_and_the_thickness(self):
+        a = unary_union([box(0, 0, 10, 10), box(20, 0, 22, 2)])
+        b = box(0, 0, 10, 10.1)
+        pieces = pour_fill.difference_pieces(a, b)
+        self.assertEqual([(p['only_in'], p['area_mm2']) for p in pieces], [('kicad', 4.0), ('fusion', 1.0)])
+        self.assertAlmostEqual(pieces[0]['thickness_mm'], 1.0, places=3)        # a 2 x 2 square
+        self.assertAlmostEqual(pieces[1]['thickness_mm'], 0.099, places=3)      # a 10 x 0.1 band
+
+
+class ProbeTest(unittest.TestCase):
+    """Each probe kind on a geometry whose answer is known by construction."""
+
+    def setUp(self):
+        self.plane = box(0, 0, 40, 30)
+
+    def fills(self, geometry, layer='F.Cu', net='GND'):
+        return {(layer, net): geometry}
+
+    def values(self, fills, spec):
+        return {name: value for name, (value, _unit) in pour_fill.measure(fills, spec).items()}
+
+    def relief(self, pad, gap, spokes):
+        return {'kind': 'relief', 'layer': 'F.Cu', 'net': 'GND', 'pad': pad, 'gap_mm': gap}
+
+    def test_a_thermal_relief_is_four_spokes_of_the_drawn_width(self):
+        pad = box(9.2, 9.4, 10.8, 10.6)
+        cross = unary_union([box(8, 9.8, 12, 10.2), box(9.8, 8, 10.2, 12)])       # 0.4 wide, plus-shaped
+        copper = self.plane.difference(pad.buffer(0.254)).union(cross)
+        found = self.values(self.fills(copper), {'kind': 'relief', 'layer': 'F.Cu', 'net': 'GND',
+                                                 'pad': {'rect': [10, 10, 1.6, 1.2]}, 'gap_mm': 0.254})
+        self.assertTrue(found['connected'])
+        self.assertEqual(found['spokes'], 4)
+        self.assertAlmostEqual(found['spoke_width_mm'], 0.4, places=3)
+        self.assertAlmostEqual(found['gap_mm'], 0.254, places=3)
+        self.assertLess(found['covered'], 0.5)
+
+    def test_a_round_pad_with_two_spokes(self):
+        copper = self.plane.difference(Point(10, 10).buffer(0.9 + 0.3, quad_segs=64)).union(box(8, 9.85, 12, 10.15))
+        found = self.values(self.fills(copper), {'kind': 'relief', 'layer': 'F.Cu', 'net': 'GND',
+                                                 'pad': {'circle': [10, 10, 1.8]}, 'gap_mm': 0.3})
+        self.assertEqual(found['spokes'], 2)
+        self.assertAlmostEqual(found['spoke_width_mm'], 0.3, places=2)
+        self.assertAlmostEqual(found['gap_mm'], 0.3, places=2)
+
+    def test_a_solid_connection_has_no_spoke_and_no_gap(self):
+        found = self.values(self.fills(self.plane), {'kind': 'relief', 'layer': 'F.Cu', 'net': 'GND',
+                                                     'pad': {'rect': [10, 10, 1.6, 1.2]}, 'gap_mm': 0.254})
+        self.assertEqual((found['connected'], found['spokes'], found['spoke_width_mm']), (True, 0, None))
+        self.assertAlmostEqual(found['covered'], 1.0, places=3)
+        self.assertEqual(found['gap_mm'], 0.0)
+
+    def test_an_unconnected_pad_has_a_gap_and_no_spoke(self):
+        copper = self.plane.difference(box(9.2, 9.4, 10.8, 10.6).buffer(0.254))
+        found = self.values(self.fills(copper), {'kind': 'relief', 'layer': 'F.Cu', 'net': 'GND',
+                                                 'pad': {'rect': [10, 10, 1.6, 1.2]}, 'gap_mm': 0.254})
+        self.assertEqual((found['connected'], found['spokes'], found['covered']), (False, 0, 0.0))
+        self.assertAlmostEqual(found['gap_mm'], 0.254, places=3)
+
+    def test_clearance_to_a_pad_a_via_and_a_track(self):
+        pad = box(19.2, 9.4, 20.8, 10.6)
+        track = {'segment': [25, 5, 25, 15, 0.25]}
+        copper = self.plane.difference(pad.buffer(0.3)).difference(Point(30, 10).buffer(0.4 + 0.2, quad_segs=64)) \
+            .difference(pour_fill.shape_geometry(track).buffer(0.15))
+        fills = self.fills(copper)
+        probe = lambda shape: self.values(fills, {'kind': 'clearance', 'layer': 'F.Cu', 'net': 'GND',
+                                                  'shape': shape})['distance_mm']
+        self.assertAlmostEqual(probe({'rect': [20, 10, 1.6, 1.2]}), 0.3, places=3)
+        self.assertAlmostEqual(probe({'circle': [30, 10, 0.8]}), 0.2, places=3)
+        self.assertAlmostEqual(probe(track), 0.15, places=3)
+
+    def test_clearance_with_an_inset_sees_copper_inside_a_shape_as_negative(self):
+        area = {'box': [10, 10, 16, 16]}
+        probe = lambda copper: self.values(self.fills(copper), {
+            'kind': 'clearance', 'layer': 'F.Cu', 'net': 'GND', 'shape': area, 'inset_mm': 1.0})['distance_mm']
+        self.assertAlmostEqual(probe(self.plane.difference(box(10, 10, 16, 16))), 0.0, places=4)
+        self.assertAlmostEqual(probe(self.plane.difference(box(9.8, 9.8, 16.2, 16.2))), 0.2, places=4)
+        self.assertAlmostEqual(probe(self.plane.difference(box(10.3, 10.3, 15.7, 15.7))), -0.3, places=4)
+
+    def test_no_copper_on_the_layer_has_no_distance(self):
+        found = self.values({}, {'kind': 'clearance', 'layer': 'F.Cu', 'net': 'GND', 'shape': {'box': [0, 0, 1, 1]}})
+        self.assertIsNone(found['distance_mm'])
+
+    def test_a_section_measures_the_copper_along_a_line(self):
+        copper = unary_union([box(0, 0, 40, 10), box(0, 10.3, 40, 30)])          # a 0.3 slot at y 10..10.3
+        found = self.values(self.fills(copper), {'kind': 'section', 'layer': 'F.Cu', 'net': 'GND',
+                                                 'from': [5, 9], 'to': [5, 12]})
+        self.assertAlmostEqual(found['copper_mm'], 2.7, places=4)
+        self.assertEqual(found['pieces'], 2)
+        empty = self.values(self.fills(copper), {'kind': 'section', 'layer': 'F.Cu', 'net': 'GND',
+                                                 'from': [5, 10.05], 'to': [5, 10.25]})
+        self.assertEqual((empty['copper_mm'], empty['pieces']), (0.0, 0))
+
+    def test_present_measures_area_and_share(self):
+        found = self.values(self.fills(box(0, 0, 12, 30)), {'kind': 'present', 'layer': 'F.Cu', 'net': 'GND',
+                                                            'region': {'box': [10, 10, 14, 14]}})
+        self.assertEqual((found['copper'], found['area_mm2'], found['covered']), (True, 8.0, 0.5))
+        none = self.values(self.fills(box(0, 0, 5, 5)), {'kind': 'present', 'layer': 'F.Cu', 'net': 'GND',
+                                                         'region': {'box': [10, 10, 14, 14]}})
+        self.assertEqual((none['copper'], none['area_mm2']), (False, 0.0))
+
+    def test_the_gap_between_two_nets(self):
+        fills = {('F.Cu', 'GND'): box(0, 0, 20, 30), ('F.Cu', 'VCC'): box(20.3, 0, 40, 30)}
+        spec = {'kind': 'net_gap', 'layer': 'F.Cu', 'nets': ['GND', 'VCC']}
+        self.assertAlmostEqual(self.values(fills, spec)['distance_mm'], 0.3, places=6)
+        self.assertIsNone(self.values({('F.Cu', 'GND'): box(0, 0, 20, 30)}, spec)['distance_mm'])
+
+    def test_connected_means_one_piece_of_copper_holds_both_points(self):
+        joined = unary_union([box(0, 0, 10, 10), box(10, 4, 20, 4.3), box(20, 0, 30, 10)])
+        apart = unary_union([box(0, 0, 10, 10), box(20, 0, 30, 10)])
+        spec = {'kind': 'connected', 'layer': 'F.Cu', 'net': 'GND', 'points': [[5, 5], [25, 5]]}
+        self.assertTrue(self.values(self.fills(joined), spec)['connected'])
+        self.assertFalse(self.values(self.fills(apart), spec)['connected'])
+        outside = {'kind': 'connected', 'layer': 'F.Cu', 'net': 'GND', 'points': [[5, 5], [15, 8]]}
+        self.assertFalse(self.values(self.fills(joined), outside)['connected'])
+
+    def test_a_closed_path_is_a_ring_of_track(self):
+        ring = pour_fill.shape_geometry({'path': {'points': [[0, 0], [6, 0], [6, 6], [0, 6]], 'width': 0.25,
+                                                  'closed': True}})
+        self.assertFalse(ring.contains(Point(3, 3)))
+        self.assertTrue(ring.contains(Point(0, 3)))
+        self.assertEqual(len(ring.interiors), 1)
+
+    def test_an_unknown_probe_or_shape_is_bad_input(self):
+        with self.assertRaises(pour_fill.PourFillError):
+            pour_fill.measure({}, {'kind': 'colour', 'layer': 'F.Cu', 'net': 'GND'})
+        with self.assertRaises(pour_fill.PourFillError):
+            pour_fill.shape_geometry({'star': [1, 2, 3]})
+
+    def test_a_summary_says_whether_the_intent_is_met(self):
+        features = [{'id': 'E', 'title': 'neck', 'measures': [
+            {'name': 'across', 'kind': 'section', 'layer': 'F.Cu', 'net': 'GND', 'from': [5, 9], 'to': [5, 12],
+             'intended': {'copper_mm': 2.7, 'pieces': 1}}]}]
+        copper = unary_union([box(0, 0, 40, 10), box(0, 10.3, 40, 30)])
+        rows = pour_fill.summarise(self.fills(copper), features)[0]['values']
+        self.assertEqual([(r['value_name'], r['as_intended']) for r in rows],
+                         [('copper_mm', True), ('pieces', False)])
+
+
+class CompareTest(_Files):
+
+    def test_the_same_fill_on_both_sides_is_within_tolerance(self):
+        report = self.pair(_kicad([_slit(FILL, HOLE)]), _fusion([(FILL, [HOLE])]))
+        self.assertEqual((report['status'], report['exit_code']), ('within_tolerance', 0))
+        row = report['layers'][0]
+        self.assertEqual((row['layer'], row['net']), ('F.Cu', 'GND'))
+        self.assertEqual(row['kicad_area_mm2'], row['fusion_area_mm2'])
+        self.assertEqual(row['kicad_area_mm2'], 36 * 26 - 16)
+        self.assertEqual(row['symmetric_difference_mm2'], 0.0)
+        self.assertEqual(row['edge_distance_mm']['max'], 0.0)
+        self.assertEqual(report['pours'][0]['outline'], 'same')
+        self.assertEqual(report['fusion_fill']['pours_with_stored_fill'], 1)
+
+    def test_a_fill_that_is_smaller_all_round_is_beyond_tolerance(self):
+        smaller = [(102.1, 52.1), (137.9, 52.1), (137.9, 77.9), (102.1, 77.9)]
+        report = self.pair(_kicad([FILL]), _fusion([(smaller, [])]))
+        self.assertEqual((report['status'], report['exit_code']), ('differs', 5))
+        row = report['layers'][0]
+        self.assertAlmostEqual(row['symmetric_difference_mm2'], 36 * 26 - 35.8 * 25.8, places=3)
+        self.assertAlmostEqual(row['edge_distance_mm']['p50'], 0.1, places=3)
+        self.assertEqual(row['largest_differences'][0]['only_in'], 'kicad')
+        self.assertIn('largest edge distance', report['findings'][0])
+
+    def test_the_tolerance_is_the_boundary(self):
+        smaller = [(102.04, 52.04), (137.96, 52.04), (137.96, 77.96), (102.04, 77.96)]     # 0.04 in, 0.057 at corners
+        loose = self.pair(_kicad([FILL]), _fusion([(smaller, [])]), tolerances={'edge_mm': 0.06})
+        tight = self.pair(_kicad([FILL]), _fusion([(smaller, [])]), tolerances={'edge_mm': 0.05})
+        self.assertEqual((loose['exit_code'], tight['exit_code']), (0, 5))
+
+    def test_a_hole_only_one_engine_cut_is_found(self):
+        report = self.pair(_kicad([FILL]), _fusion([(FILL, [HOLE])]))
+        self.assertEqual(report['exit_code'], 5)
+        self.assertEqual(report['layers'][0]['only_kicad_mm2'], 16.0)
+        self.assertEqual(report['layers'][0]['only_fusion_mm2'], 0.0)
+
+    def test_an_island_only_one_engine_kept_is_found(self):
+        island = [(120, 60), (124, 60), (124, 64), (120, 64)]
+        outer = [(102, 52), (110, 52), (110, 78), (102, 78)]
+        report = self.pair(_kicad([outer]), _fusion([(outer, []), (island, [])]))
+        row = report['layers'][0]
+        self.assertEqual((row['kicad_islands'], row['fusion_islands']), (1, 2))
+        self.assertEqual(report['exit_code'], 5)
+
+    def test_no_stored_fill_is_not_verified_and_never_agreement(self):
+        report = self.pair(_kicad([FILL]), _fusion(None))
+        self.assertEqual((report['status'], report['exit_code']), ('not_verified', 6))
+        self.assertEqual(report['layers'][0]['status'], 'not_verified')
+        self.assertIsNone(report['layers'][0]['fusion_area_mm2'])
+        self.assertIn('stores no computed fill', report['not_verified'])
+        self.assertEqual(report['findings'], [])
+
+    def test_neither_side_filled_is_still_not_verified(self):
+        # The first equivalence instrument in this repository agreed on two unfilled
+        # boards; this one must not.
+        report = self.pair(_kicad(None), _fusion(None))
+        self.assertEqual(report['exit_code'], 6)
+
+    def test_a_stored_fill_that_is_empty_is_a_difference_not_a_gap_in_the_evidence(self):
+        report = self.pair(_kicad([FILL]), _fusion([]))
+        self.assertEqual(report['exit_code'], 5)
+        self.assertIn('filled by one engine only', report['findings'][0])
+
+    def test_a_pour_missing_on_one_side_is_a_finding(self):
+        other = _fusion([(FILL, [])], net='VCC')
+        report = self.pair(_kicad([FILL]), other)
+        self.assertEqual(report['exit_code'], 5)
+        self.assertEqual(report['pours_only_in_kicad'][0]['net'], 'GND')
+        self.assertEqual(report['pours_only_in_fusion'][0]['net'], 'VCC')
+
+    def test_a_changed_setting_is_a_finding_and_is_named(self):
+        changed = _fusion([(FILL, [])], attributes='width="0.25" thermalwidth="0.4" isolate="0.5" rank="5"')
+        report = self.pair(_kicad([FILL]), changed)
+        self.assertEqual(report['exit_code'], 5)
+        self.assertTrue(any('clearance of the pour' in finding and '0.5' in finding for finding in report['findings']))
+        verdicts = {row['setting']: row['verdict'] for row in report['pours'][0]['settings']}
+        self.assertEqual(verdicts['clearance'], 'differs')
+        self.assertEqual(verdicts['minimum width'], 'same')
+        self.assertEqual(verdicts['thermal gap'], 'same')                       # 10mil is 0.254
+        self.assertEqual(verdicts['priority'], 'same')                          # rank 5 is priority 1
+        self.assertEqual(verdicts['edge clearance'], 'unknown')                 # no project file here
+
+    def test_orphans_and_rank_are_read_back_into_kicad_terms(self):
+        kept = _fusion([(FILL, [])], attributes='width="0.25" thermalwidth="0.4" isolate="0.3" rank="6" orphans="yes"')
+        report = self.pair(_kicad([FILL], settings={'priority': 0, 'islands': 1}), kept)
+        self.assertEqual(report['exit_code'], 0)
+        wrong = self.pair(_kicad([FILL], settings={'priority': 0, 'islands': 0}), kept)
+        self.assertTrue(any('islands kept' in finding for finding in wrong['findings']))
+
+    def test_an_attribute_fusion_adds_is_listed_and_is_not_a_finding(self):
+        added = _fusion([(FILL, [])], attributes='width="0.25" thermalwidth="0.4" isolate="0.3" rank="5" '
+                                                 'hatchspacing="1.27"')
+        exported = self.write('exported.brd', _fusion(None))
+        report = self.pair(_kicad([FILL]), added, exported=exported)
+        self.assertEqual(report['exit_code'], 0)
+        changes = report['returned_against_exported']['pour_changes']
+        self.assertEqual([(c['attribute'], c['change']) for c in changes], [('hatchspacing', 'added by Fusion')])
+        rows = [row for row in report['pours'][0]['settings'] if row['verdict'] == 'no_kicad_counterpart']
+        self.assertEqual([row['fusion'] for row in rows], ['1.27'])
+
+    def test_an_attribute_changed_since_the_export_is_a_finding(self):
+        exported = self.write('exported.brd', _fusion(None, attributes='width="0.2" thermalwidth="0.4" '
+                                                                       'isolate="0.3" rank="5"'))
+        report = self.pair(_kicad([FILL]), _fusion([(FILL, [])]), exported=exported)
+        self.assertEqual(report['exit_code'], 5)
+        self.assertTrue(any('width: 0.2 -> 0.25' in finding for finding in report['findings']))
+
+    def test_a_rule_changed_since_the_export_is_a_finding(self):
+        exported = self.write('exported.brd', _fusion(None, rules='<param name="mdWireWire" value="6mil"/>'))
+        returned = _fusion([(FILL, [])], rules='<param name="mdWireWire" value="8mil"/>')
+        report = self.pair(_kicad([FILL]), returned, exported=exported)
+        self.assertTrue(any('mdWireWire' in finding for finding in report['findings']))
+
+    def test_a_wrong_frame_shows_as_a_moved_outline_not_only_as_a_bad_fill(self):
+        report = pour_fill.compare(self.write('board.kicad_pcb', _kicad([FILL])),
+                                   self.write('fusion.brd', _fusion([(FILL, [])])), frame=(100.0, 81.0))
+        self.assertEqual(report['pours'][0]['outline'], 'moved')
+        self.assertEqual(report['pours'][0]['outline_distance_mm'], 1.0)
+        self.assertTrue(any('away from the KiCad outline' in finding for finding in report['findings']))
+
+    def test_a_stack_mismatch_is_bad_input(self):
+        with self.assertRaises(pour_fill.PourFillError):
+            self.pair(_kicad([FILL]), _fusion([(FILL, [])], stack=('1', '2', '303', '304')))
+
+    def test_features_are_reported_side_by_side(self):
+        features = {'features': [
+            {'id': 'C', 'title': 'clearance to a pad', 'measures': [
+                {'name': 'pour to the pad', 'kind': 'clearance', 'layer': 'F.Cu', 'net': 'GND',
+                 'shape': {'rect': [112, 62, 3.4, 3.4]}}]},
+            {'id': 'G', 'title': 'island', 'measures': [
+                {'name': 'copper in the corner', 'kind': 'present', 'layer': 'F.Cu', 'net': 'GND',
+                 'region': {'box': [103, 53, 105, 55]}}]}]}
+        wider = [(109.9, 59.9), (109.9, 64.1), (114.1, 64.1), (114.1, 59.9)]            # 0.1 more clearance
+        report = self.pair(_kicad([_slit(FILL, HOLE)]), _fusion([(FILL, [wider])]), features=features)
+        found = {feature['id']: feature for feature in report['features']}
+        self.assertEqual(found['G']['verdict'], 'same')
+        self.assertEqual(found['C']['verdict'], 'differs')
+        value = found['C']['values'][0]
+        self.assertEqual((value['kicad'], value['fusion'], value['delta']), (0.3, 0.4, 0.1))
+        self.assertTrue(any(finding.startswith('feature C') for finding in report['findings']))
+
+    def test_features_of_an_unfilled_pour_are_not_verified(self):
+        features = {'features': [{'id': 'G', 'title': 'island', 'measures': [
+            {'name': 'copper', 'kind': 'present', 'layer': 'F.Cu', 'net': 'GND',
+             'region': {'box': [103, 53, 105, 55]}}]}]}
+        report = self.pair(_kicad([FILL]), _fusion(None), features=features)
+        self.assertEqual(report['features'][0]['verdict'], 'not_verified')
+        self.assertEqual(report['exit_code'], 6)
+
+    def test_the_inputs_are_named_by_their_hashes(self):
+        report = self.pair(_kicad([FILL]), _fusion([(FILL, [])]))
+        for side in ('kicad', 'fusion'):
+            self.assertEqual(len(report['inputs'][side]['sha256']), 64)
+        self.assertEqual(report['inputs']['fusion']['container'], 'brd')
+
+    def test_the_page_names_every_part(self):
+        report = self.pair(_kicad([FILL]), _fusion([(FILL, [HOLE])]))
+        page = pour_fill.markdown(report)
+        for wanted in ('Verdict: **differs** (exit 5)', '## Per layer and net', 'F.Cu', 'sym. diff mm2',
+                       '## Largest pieces of copper only one engine has', 'polygonpour isolate', '## Findings'):
+            self.assertIn(wanted, page)
+
+
+class CommandTest(_Files):
+
+    def run_main(self, *arguments):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = pour_fill.main([str(a) for a in arguments])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_each_exit_code_is_reachable(self):
+        kicad = self.write('board.kicad_pcb', _kicad([FILL]))
+        smaller = [(102.2, 52.2), (137.8, 52.2), (137.8, 77.8), (102.2, 77.8)]
+        same = self.write('same.brd', _fusion([(FILL, [])]))
+        other = self.write('other.brd', _fusion([(smaller, [])]))
+        unfilled = self.write('unfilled.brd', _fusion(None))
+        frame = ('--frame-mm', FRAME[0], FRAME[1])
+        self.assertEqual(self.run_main(kicad, same, *frame)[0], 0)
+        self.assertEqual(self.run_main(kicad, other, *frame)[0], 5)
+        self.assertEqual(self.run_main(kicad, unfilled, *frame)[0], 6)
+        code, out, err = self.run_main(kicad, self.work / 'absent.f3z', *frame)
+        self.assertEqual((code, out), (2, ''))
+        self.assertIn('error', err)
+        self.assertEqual(self.run_main(self.write('not.kicad_pcb', 'x'), same, *frame)[0], 2)
+        self.assertEqual(self.run_main(kicad)[0], 2)                               # a missing argument
+
+    def test_the_frame_comes_from_the_export_report_and_is_never_fitted(self):
+        kicad = self.write('board.kicad_pcb', _kicad([FILL]))
+        same = self.write('same.brd', _fusion([(FILL, [])]))
+        report = self.write('export-report.json', json.dumps({'frame_mm': list(FRAME)}))
+        self.assertEqual(self.run_main(kicad, same, '--export-report', report)[0], 0)
+        self.assertEqual(self.run_main(kicad, same)[0], 5)                         # frame 0 0: outlines moved
+        self.assertEqual(self.run_main(kicad, same, '--export-report', report, '--frame-mm', 1, 2)[0], 2)
+        self.assertEqual(self.run_main(kicad, same, '--export-report', self.write('empty.json', '{}'))[0], 2)
+
+    def test_reports_are_written_where_asked_and_the_inputs_are_not_touched(self):
+        kicad = self.write('board.kicad_pcb', _kicad([FILL]))
+        fusion = self.write('same.brd', _fusion([(FILL, [])]))
+        before = (kicad.read_bytes(), fusion.read_bytes())
+        code, out, _ = self.run_main(kicad, fusion, '--frame-mm', *FRAME, '--json', self.work / 'out/r.json',
+                                     '--markdown', self.work / 'out/r.md')
+        self.assertEqual(code, 0)
+        self.assertEqual((kicad.read_bytes(), fusion.read_bytes()), before)
+        saved = json.loads((self.work / 'out/r.json').read_text(encoding='utf-8'))
+        self.assertEqual(saved['exit_code'], 0)
+        self.assertEqual((self.work / 'out/r.md').read_text(encoding='utf-8'), out)
+        self.assertEqual(sorted(p.name for p in self.work.iterdir()), ['board.kicad_pcb', 'out', 'same.brd'])
+
+    def test_tolerances_can_be_stated_and_a_negative_one_is_bad_input(self):
+        kicad = self.write('board.kicad_pcb', _kicad([FILL]))
+        smaller = [(102.1, 52.1), (137.9, 52.1), (137.9, 77.9), (102.1, 77.9)]
+        other = self.write('other.brd', _fusion([(smaller, [])]))
+        frame = ('--frame-mm', FRAME[0], FRAME[1])
+        self.assertEqual(self.run_main(kicad, other, *frame)[0], 5)
+        self.assertEqual(self.run_main(kicad, other, *frame, '--tol-edge-mm', 0.2)[0], 0)
+        self.assertEqual(self.run_main(kicad, other, *frame, '--tol-edge-mm', 0.2, '--tol-area-pct', 0.5)[0], 5)
+        self.assertEqual(self.run_main(kicad, other, *frame, '--tol-edge-mm', -1)[0], 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

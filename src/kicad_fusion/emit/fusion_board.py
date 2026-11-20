@@ -28,6 +28,7 @@ cross-engine fill comparison has to start from.
 from collections import Counter
 import copy
 import math
+from xml.etree.ElementTree import Element as ET_element
 from ..ir.sexpr import parse,child,children,value
 from ..review.schematic_revision import props
 from ..roundtrip.merge import matrix
@@ -67,6 +68,7 @@ POUR_SETTINGS=(
     ('fill thermal_gap','design rule slThermalIsolate','retained'),
     ('board copper-to-edge clearance','design rule mdCopperDimension','retained'),
     ('net class clearance','design rules mdWireWire, mdWirePad, mdPadPad and the like','retained'),
+    ('board outline line width','layer 20 wire or circle width','written'),
     ('zone connect_pads mode (solid, none, through-hole only)','polygonpour thermals','not written'),
     ('fill mode hatch and its width, gap, orientation','polygonpour pour, hatchspacing','not written'),
     ('fill smoothing and radius','none','not written'),
@@ -193,6 +195,83 @@ def frame(template,tree):
     right=Counter(key((xy(n,'start')[0]-dx,dy-xy(n,'start')[1]),(xy(n,'end')[0]-dx,dy-xy(n,'end')[1])) for n in actual)
     if left!=right:raise ValueError('Outline geometry changed; native boardshape regeneration required')
     return dx,dy
+
+
+def new_board_template(template,tree,circle_segments=88):
+    """A template for a board the template document was not drawn for.
+
+    ``build`` compiles a board into the document it came from: ``frame`` insists
+    the outline equals the template's, because the native document caches the
+    outline as ``boardshape`` and a kept cache for a moved outline would be
+    wrong without a word. A new board has no such document. This derives one:
+    the stack, rules, layers and settings stay the template's own, and
+    everything that describes the other board goes -- its elements, libraries,
+    signals and approved errors, the outline, the outline's link to a 3D sketch
+    (``sketches``) and the cached ``boardshape``, which is written again from
+    the new outline in the form read from saved documents (a closed boundary,
+    counter-clockwise, and one closed ring per cut-out, a circle as
+    ``circle_segments`` straight pieces).
+
+    Supported outline: straight ``gr_line`` rings and circular ``gr_circle``
+    cut-outs at board level. Anything else on ``Edge.Cuts`` is refused.
+
+    Not verified in the native application: that it accepts a written
+    ``boardshape`` or recomputes it, and what it does with the 3D document and
+    the schematic of the archive, which still describe the other board.
+    """
+    result=copy.deepcopy(template);board=result.find('drawing/board')
+    if board is None:raise ValueError('Template holds no board document')
+    edge=[n for n in tree[1:] if isinstance(n,list) and str(n[0]).startswith('gr_') and value(n,'layer')=='Edge.Cuts']
+    lines=[n for n in edge if n[0]=='gr_line'];circles=[n for n in edge if n[0]=='gr_circle']
+    if len(lines)+len(circles)!=len(edge):raise ValueError('New-board outline supports straight lines and circular cut-outs only')
+    for fp in children(tree,'footprint'):
+        if any(isinstance(n,list) and str(n[0]).startswith('fp_') and value(n,'layer')=='Edge.Cuts' for n in fp[1:]):
+            raise ValueError('New-board outline supports board-level outline graphics only')
+    key=lambda p:(round(p[0],6),round(p[1],6))
+    pending=[(xy(n,'start'),xy(n,'end')) for n in lines];rings=[]
+    while pending:
+        a,b=pending.pop(0);ring=[a,b]
+        while key(ring[-1])!=key(ring[0]):
+            step=next((i for i,(c,d) in enumerate(pending) if key(c)==key(ring[-1]) or key(d)==key(ring[-1])),None)
+            if step is None:raise ValueError('Board outline is not closed')
+            c,d=pending.pop(step);ring.append(d if key(c)==key(ring[-1]) else c)
+        rings.append(ring[:-1])
+    if not rings:raise ValueError('Board has no outline')
+    area=lambda r:sum(x1*y2-x2*y1 for (x1,y1),(x2,y2) in zip(r,r[1:]+r[:1]))/2
+    rings.sort(key=lambda r:-abs(area(r)));outer=rings[0]
+    x0=min(x for x,_ in outer);y1=max(y for _,y in outer)
+    to_native=lambda p:(p[0]-x0,y1-p[1])
+    for tag in ('plain','libraries','elements','signals','errors'):
+        node=board.find(tag)
+        if node is not None:node.clear()
+    plain=board.find('plain')
+    if plain is None:raise ValueError('Template board has no plain section')
+    for n in lines:
+        a,b=to_native(xy(n,'start')),to_native(xy(n,'end'))
+        element(plain,'wire',x1=number(a[0]),y1=number(a[1]),x2=number(b[0]),y2=number(b[1]),width=number(float(value(child(n,'stroke'),'width',0)) if child(n,'stroke') else 0),layer='20')
+    removed=[]
+    for node in board.findall('sketches'):board.remove(node);removed.append('sketches')
+    # The cache keeps its place in the document: after the colours, before the errors.
+    place=len(board)
+    for node in board.findall('boardshape'):
+        place=list(board).index(node);board.remove(node);removed.append('boardshape')
+    shape=ET_element('boardshape')
+    def ccw(ring):
+        ring=[to_native(p) for p in ring]
+        return ring if area(ring)>0 else ring[::-1]
+    def write(parent,tag,ring):
+        node=element(parent,tag)
+        for x,y in ring+ring[:1]:element(node,'vertex',x=number(x),y=number(y))
+    write(shape,'polygonoutlinesegments',ccw(outer))
+    holes=element(shape,'polygonholelist')
+    for ring in rings[1:]:write(holes,'polygonholesegments',ccw(ring))
+    for n in circles:
+        cx,cy=to_native(xy(n,'center'));r=math.dist(xy(n,'center'),xy(n,'end'))
+        write(holes,'polygonholesegments',[(cx+r*math.cos(2*math.pi*i/circle_segments),cy+r*math.sin(2*math.pi*i/circle_segments)) for i in range(circle_segments)])
+    board.insert(place,shape)
+    return result,dict(origin_mm=[x0,y1],outline_rings=len(rings),circular_cutouts=len(circles),removed=sorted(set(removed)),
+        boardshape='written from the new outline; not verified in the native application',
+        retained=['layers','designrules','settings','grid','classes','autorouter','mfgpreviewcolors'])
 
 
 def aperture(parent,at,size,radius,angle,layer):
