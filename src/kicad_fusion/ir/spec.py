@@ -28,6 +28,26 @@ available and every omission fails loudly rather than quietly.
 
 Numeric keys are not a thing in this dialect: a key is always a plain
 identifier, which keeps the grammar small enough to be obviously correct.
+
+Opt-in flow grammar.  ``parse_document(text, flow=True)`` additionally reads
+flow mappings and nested flow collections, which may continue over several
+lines until their brackets balance.  It exists for documents this package only
+*displays* (a project specification written by people, where a row is one
+``{key: value, ...}`` line); the board spec itself is still read without it, so
+``parse_spec`` and ``load_spec`` keep the closed subset above and the refusals
+that protect intended connectivity.  With the flag, quotes are scanned the way
+YAML defines them -- a quote opens a scalar only where a scalar can begin, and
+a backslash escapes inside double quotes -- because one flow line carries many
+quoted strings and a mis-read quote would move a key.  Everything else stays
+refused: anchors, tags, block scalars, merge keys, duplicate keys, an empty
+entry, and a collection that never closes.
+
+One YAML rule is read as written rather than refused, because refusing it would
+make this reader disagree with every other YAML reader about a file people
+exchange: inside a flow mapping, an entry without ``: `` is a key whose value
+is null (``{lead: a, b}`` is ``lead`` = ``a`` plus a key ``b``).  That is
+nearly always an unquoted comma, so each one is reported through the ``notes``
+list of ``parse_document`` with its line -- read faithfully, and said aloud.
 """
 
 import json
@@ -72,6 +92,116 @@ def _strip_comment(line):
     return line
 
 
+def _closing_quote(line, index):
+    """Index of the quote that closes the scalar opened at ``index``, or -1."""
+    quote = line[index]
+    position = index + 1
+    while position < len(line):
+        character = line[position]
+        if quote == '"' and character == '\\':
+            position += 2
+            continue
+        if character == quote:
+            if quote == "'" and line[position + 1:position + 2] == "'":
+                position += 2
+                continue
+            return position
+        position += 1
+    return -1
+
+
+def _scan(line, depth, source, number):
+    """Classify one physical line for the opt-in flow grammar.
+
+    Returns ``(levels, end, depth)``.  ``levels[i]`` is the flow depth in force
+    at character ``i`` (an opening bracket and its closing bracket carry the
+    depth of the collection that contains them), or ``-1`` inside a quoted
+    scalar; ``end`` is where a comment starts, ``len(line)`` when there is
+    none; ``depth`` is the flow depth after the line.
+
+    A quote opens a scalar only where a scalar may begin (line start, after
+    ``- ``, after ``: ``, and after ``{ [ ,`` inside a flow collection), so an
+    apostrophe inside a plain word stays a letter.
+    """
+    levels = [depth] * len(line)
+    start = True
+    index = 0
+    while index < len(line):
+        character = line[index]
+        if character in ' \t':
+            index += 1
+            continue
+        if character == '#' and (index == 0 or line[index - 1] in ' \t'):
+            return levels[:index], index, depth
+        if start and character in '"\'':
+            close = _closing_quote(line, index)
+            if close < 0:
+                raise SpecError(f'{source}:{number}: unterminated string')
+            for inside in range(index, close + 1):
+                levels[inside] = -1
+            index = close + 1
+            start = False
+            continue
+        following = line[index + 1:index + 2]
+        if character in '{[' and (start or depth):
+            levels[index] = depth
+            depth += 1
+            start = True
+        elif character in '}]' and depth:
+            depth -= 1
+            levels[index] = depth
+            start = False
+        else:
+            levels[index] = depth
+            if character == ',' and depth:
+                start = True
+            elif character == ':' and (following in ('', ' ', '\t')
+                                       or (depth and following in (',', '}', ']'))):
+                start = True
+            elif character == '-' and start and not depth and following in ('', ' '):
+                start = True
+            else:
+                start = False
+        index += 1
+    return levels, len(line), depth
+
+
+def _flow_rows(text, source):
+    """``_rows`` for the opt-in flow grammar: one row per balanced construct.
+
+    A line that leaves a flow collection open is joined with the lines that
+    follow until the brackets balance, and keeps the number of its first line.
+    """
+    rows = []
+    depth = 0
+    pending = None
+    for number, raw in enumerate(text.splitlines(), 1):
+        if '\t' in raw[:len(raw) - len(raw.lstrip(' \t'))]:
+            raise SpecError(f'{source}:{number}: tab indentation is not '
+                            f'supported; use spaces')
+        _, end, after = _scan(raw, depth, source, number)
+        line = raw[:end].rstrip()
+        if not line.strip():
+            continue
+        stripped = line.lstrip(' ')
+        if pending is not None:
+            pending[2] += ' ' + stripped
+        else:
+            if stripped.startswith('---') or stripped.startswith('...'):
+                raise SpecError(f'{source}:{number}: document markers (--- / ...) '
+                                f'are not supported')
+            pending = [number, len(line) - len(stripped), stripped]
+        depth = after
+        if depth == 0:
+            rows.append(tuple(pending))
+            pending = None
+    if pending is not None:
+        raise SpecError(f'{source}:{pending[0]}: unterminated flow collection')
+    if not rows:
+        raise SpecError(f'{source}: the spec is empty')
+    return rows
+
+
 def _rows(text, source):
     """Split into (lineno, indent, text) rows, dropping blanks and comments.
 
@@ -97,6 +227,108 @@ def _rows(text, source):
     return rows
 
 
+def _flow_split_key(text, source, number):
+    """``_split_key`` for the opt-in flow grammar: only a colon outside quotes
+    and outside every flow collection separates a block key from its value."""
+    if text[:1] in ('{', '['):
+        return None
+    levels, _, _ = _scan(text, 0, source, number)
+    for index, character in enumerate(text):
+        if character == ':' and levels[index] == 0:
+            rest = text[index + 1:]
+            if rest == '' or rest.startswith(' '):
+                return text[:index].strip(), rest.strip()
+    return None
+
+
+def _flow_key(text, source, number):
+    """A flow-mapping key: a plain word or a quoted string, never a collection."""
+    if not text:
+        raise SpecError(f'{source}:{number}: empty key')
+    if text[0] in '{[&*!|><':
+        raise SpecError(f'{source}:{number}: unsupported flow mapping key: {text!r}')
+    if text[0] in '"\'':
+        key = _scalar(text, source, number)
+        if not key:
+            raise SpecError(f'{source}:{number}: empty key')
+        return key
+    return text
+
+
+class _Flow:
+    """The opt-in grammar's context: always true, and the collector of notes."""
+
+    def __init__(self, notes):
+        self.notes = notes if notes is not None else []
+
+
+def _flow_collection(token, source, number, flow):
+    """A complete ``{...}`` or ``[...]``, nested to any depth (opt-in grammar)."""
+    levels, end, depth = _scan(token, 0, source, number)
+    if depth or end != len(token):
+        raise SpecError(f'{source}:{number}: unterminated flow collection: {token!r}')
+
+    def value(lo, hi):
+        while lo < hi and token[lo] in ' \t':
+            lo += 1
+        while hi > lo and token[hi - 1] in ' \t':
+            hi -= 1
+        if lo == hi:
+            raise SpecError(f'{source}:{number}: empty entry in a flow collection')
+        if token[lo] in '{[' and levels[lo] >= 0:
+            return collection(lo, hi)
+        for index in range(lo, hi):
+            if levels[index] < 0:
+                continue
+            if token[index] in '{}[]' or (token[index] == ':' and (
+                    index + 1 == hi or token[index + 1] in ' \t')):
+                raise SpecError(f'{source}:{number}: unexpected {token[index]!r} in a '
+                                f'flow scalar: {token[lo:hi]!r}')
+        return _scalar(token[lo:hi], source, number)
+
+    def collection(lo, hi):
+        opener, level = token[lo], levels[lo]
+        closer = '}' if opener == '{' else ']'
+        close = next((index for index in range(lo + 1, hi)
+                      if levels[index] == level and token[index] in '}]'), -1)
+        if close != hi - 1 or token[close] != closer:
+            raise SpecError(f'{source}:{number}: malformed flow collection: '
+                            f'{token[lo:hi]!r}')
+        spans, begin = [], lo + 1
+        for index in range(lo + 1, close):
+            if token[index] == ',' and levels[index] == level + 1:
+                spans.append((begin, index))
+                begin = index + 1
+        if spans or token[begin:close].strip():
+            spans.append((begin, close))
+        if opener == '[':
+            return [value(a, b) for a, b in spans]
+        result = {}
+        for a, b in spans:
+            split = next((index for index in range(a, b)
+                          if token[index] == ':' and levels[index] == level + 1
+                          and (index + 1 == b or token[index + 1] in ' \t')), -1)
+            if split < 0:
+                if not token[a:b].strip():
+                    raise SpecError(f'{source}:{number}: empty entry in a flow collection')
+                key = _flow_key(token[a:b].strip(), source, number)
+                if key in result:
+                    raise SpecError(f'{source}:{number}: duplicate key {key!r}')
+                result[key] = None
+                flow.notes.append(f'{source}:{number}: flow mapping entry {key!r} has no '
+                                  f'"key: value" form and was read as a key without a value')
+                continue
+            key = _flow_key(token[a:split].strip(), source, number)
+            if key in result:
+                raise SpecError(f'{source}:{number}: duplicate key {key!r}')
+            if not token[split + 1:b].strip():
+                raise SpecError(f'{source}:{number}: {key!r} has no value')
+            result[key] = value(split + 1, b)
+        return result
+
+    return collection(0, len(token))
+
+
 def _split_key(text):
     """``key: rest`` -> ``(key, rest)``, else ``None``.  Quotes are respected."""
     quote = None
@@ -114,8 +346,10 @@ def _split_key(text):
     return None
 
 
-def _scalar(token, source, number):
+def _scalar(token, source, number, flow=False):
     """A plain or quoted scalar.  Refuses the YAML constructs this dialect omits."""
+    if flow and token[:1] in ('{', '['):
+        return _flow_collection(token, source, number, flow)
     if token.startswith('{'):
         raise SpecError(f'{source}:{number}: flow mappings are not supported')
     if token.startswith('|') or token.startswith('>'):
@@ -175,21 +409,25 @@ def _flow_sequence(token, source, number):
     return [_scalar(item, source, number) for item in items]
 
 
-def _parse_block(rows, index, indent, source):
+def _key(text, source, number, flow):
+    return _flow_split_key(text, source, number) if flow else _split_key(text)
+
+
+def _parse_block(rows, index, indent, source, flow=False):
     """Parse the block whose first row sits at ``indent``."""
     number, actual, text = rows[index]
     if actual != indent:
         raise SpecError(f'{source}:{number}: expected indentation {indent}, '
                         f'found {actual}')
     if text == '-' or text.startswith('- '):
-        return _parse_sequence(rows, index, indent, source)
-    if _split_key(text) is None:
+        return _parse_sequence(rows, index, indent, source, flow)
+    if _key(text, source, number, flow) is None:
         raise SpecError(f'{source}:{number}: expected "key: value" or a "-" '
                         f'item, found {text!r}')
-    return _parse_mapping(rows, index, indent, source)
+    return _parse_mapping(rows, index, indent, source, flow)
 
 
-def _parse_mapping(rows, index, indent, source):
+def _parse_mapping(rows, index, indent, source, flow=False):
     result = {}
     while index < len(rows):
         number, actual, text = rows[index]
@@ -198,7 +436,7 @@ def _parse_mapping(rows, index, indent, source):
         if actual > indent:
             raise SpecError(f'{source}:{number}: unexpected indentation '
                             f'{actual}, expected {indent}')
-        split = _split_key(text)
+        split = _key(text, source, number, flow)
         if split is None:
             break
         key, rest = split
@@ -209,16 +447,16 @@ def _parse_mapping(rows, index, indent, source):
         if key in result:
             raise SpecError(f'{source}:{number}: duplicate key {key!r}')
         if rest:
-            result[key] = _scalar(rest, source, number)
+            result[key] = _scalar(rest, source, number, flow)
             index += 1
             continue
         if index + 1 >= len(rows) or rows[index + 1][1] <= indent:
             raise SpecError(f'{source}:{number}: {key!r} has no value')
-        result[key], index = _parse_block(rows, index + 1, rows[index + 1][1], source)
+        result[key], index = _parse_block(rows, index + 1, rows[index + 1][1], source, flow)
     return result, index
 
 
-def _parse_sequence(rows, index, indent, source):
+def _parse_sequence(rows, index, indent, source, flow=False):
     items = []
     while index < len(rows):
         number, actual, text = rows[index]
@@ -233,11 +471,11 @@ def _parse_sequence(rows, index, indent, source):
         if not remainder:
             if index + 1 >= len(rows) or rows[index + 1][1] <= indent:
                 raise SpecError(f'{source}:{number}: empty sequence item')
-            value, index = _parse_block(rows, index + 1, rows[index + 1][1], source)
+            value, index = _parse_block(rows, index + 1, rows[index + 1][1], source, flow)
             items.append(value)
             continue
-        if _split_key(remainder) is None:
-            items.append(_scalar(remainder, source, number))
+        if _key(remainder, source, number, flow) is None:
+            items.append(_scalar(remainder, source, number, flow))
             index += 1
             continue
         # A mapping item.  The dash stands in for the indentation of the mapping's
@@ -248,7 +486,7 @@ def _parse_sequence(rows, index, indent, source):
         while following < len(rows) and rows[following][1] > indent:
             nested.append(rows[following])
             following += 1
-        value, consumed = _parse_mapping(nested, 0, indent + 2, source)
+        value, consumed = _parse_mapping(nested, 0, indent + 2, source, flow)
         if consumed != len(nested):
             line, _, stray = nested[consumed]
             raise SpecError(f'{source}:{line}: unexpected indentation in a '
@@ -258,17 +496,23 @@ def _parse_sequence(rows, index, indent, source):
     return items, index
 
 
-def parse_document(text, source='<memory>'):
+def parse_document(text, source='<memory>', flow=False, notes=None):
     """Parse the dialect into plain dicts and lists, imposing no schema.
 
     The MPN map is a YAML document too, so the grammar lives in exactly one place
     and this is how the other readers reach it.
+
+    ``flow=True`` opts in to flow mappings and nested, multi-line flow
+    collections (module docstring).  The default refuses them, as before.
+    ``notes``, a list, receives one line per construct that was read as YAML
+    defines it although it is probably not what the author meant.
     """
-    rows = _rows(text, source)
+    flow = _Flow(notes) if flow else None
+    rows = _flow_rows(text, source) if flow else _rows(text, source)
     if rows[0][1] != 0:
         raise SpecError(f'{source}:{rows[0][0]}: the document is indented; a '
                         f'top-level key must start in column 0')
-    value, index = _parse_block(rows, 0, 0, source)
+    value, index = _parse_block(rows, 0, 0, source, flow)
     if index != len(rows):
         number, _, stray = rows[index]
         raise SpecError(f'{source}:{number}: trailing content after the document: '
