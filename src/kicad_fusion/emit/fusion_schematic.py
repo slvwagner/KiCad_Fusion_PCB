@@ -1,0 +1,158 @@
+"""Compile supported current KiCad sheets into paired native Electronics symbols.
+
+The engine netlist supplies terminal identities; drawn wire connectivity is
+independently checked at every emitted pin. Repeated sheet instances, buses and
+multi-unit parts refuse export until their native mapping is implemented.
+"""
+from collections import Counter
+import copy
+import math
+from pathlib import Path
+import xml.etree.ElementTree as ET
+from ..ir.sexpr import parse, child, children, value
+from ..review.schematic_revision import props
+from ..review.fusion_schematic_revision import connected_groups
+from .fusion_geometry import element, graphic, text, wire, number, hidden, font_size
+
+
+def sheets(root):
+    project=Path(root).parent.resolve();seen=set();result=[]
+    def walk(path):
+        path=path.resolve();path.relative_to(project)
+        if path in seen:raise ValueError('Repeated/cyclic schematic sheets need explicit instance mapping')
+        seen.add(path);tree=parse(path.read_text(encoding='utf-8-sig'))
+        for tag in ('bus','bus_entry','hierarchical_label','global_label'):
+            if children(tree,tag):raise ValueError('Unsupported schematic construct: '+tag)
+        if children(tree,'symbol'):result.append((path,tree))
+        for sheet in children(tree,'sheet'):
+            p=props(sheet);walk(path.parent/(p.get('Sheetfile') or p['Sheet file']))
+    walk(Path(root))
+    return result
+
+
+def transform(instance):
+    at=child(instance,'at');x,y,a=map(float,at[1:4]);mirror=value(instance,'mirror')
+    c,s=math.cos(math.radians(a)),math.sin(math.radians(a))
+    def convert(p):
+        u,v=p
+        # KiCad symbol mirror x reflects library Y; mirror y reflects X.
+        if mirror=='x':v=-v
+        elif mirror=='y':u=-u
+        elif mirror:raise ValueError('Unsupported symbol mirror')
+        return (round(x+c*u-s*v,6),round(y-s*u-c*v,6))
+    return convert
+
+
+def build(template, root_schematic, packages, netlist, net_names, pad_aliases=()):
+    result=copy.deepcopy(template);sch=result.find('drawing/schematic')
+    for tag in ('libraries','parts','sheets'):
+        old=sch.find(tag)
+        if old is not None:old.clear()
+        else:element(sch,tag)
+    lib=element(sch.find('libraries'),'library',name='CurrentDesign')
+    for tag in ('packages','symbols','devicesets'):element(lib,tag)
+    for package in packages.values():lib.find('packages').append(copy.deepcopy(package))
+    expected={}
+    for net in netlist.findall('nets/net'):
+        name=net.get('name')
+        for node in net.findall('node'):
+            key=(node.get('ref'),node.get('pin'))
+            if key in expected:raise ValueError('Duplicate engine terminal')
+            expected[key]=None if name.startswith('unconnected-(') else net_names[name]
+    actual=Counter();components=set();landings={};notes=[]
+    for path,tree in sheets(root_schematic):
+        sheet=element(sch.find('sheets'),'sheet');plain=element(sheet,'plain')
+        instances=element(sheet,'instances');nets=element(sheet,'nets')
+        definitions={str(n[1]):n for n in children(child(tree,'lib_symbols'),'symbol')}
+        terminals={};pins=[];supplies=[]
+        for placed in children(tree,'symbol'):
+            ref=props(placed).get('Reference');physical=ref in packages
+            if physical and ref in components:raise ValueError('Multi-unit/repeated component unsupported: '+ref)
+            if physical:components.add(ref)
+            unit=int(value(placed,'unit',1));definition=definitions[str(value(placed,'lib_id'))]
+            trans=transform(placed);origin=tuple(map(float,child(placed,'at')[1:3]))
+            local=lambda p: (trans(p)[0]-origin[0],origin[1]-trans(p)[1])
+            absolute=lambda p: (trans(p)[0],-trans(p)[1])
+            symbol=element(lib.find('symbols'),'symbol',name=ref) if physical else plain
+            draw=local if physical else absolute
+            connects=[]
+            for body in children(definition,'symbol'):
+                u,style=map(int,str(body[1]).rsplit('_',2)[1:])
+                if u not in (0,unit) or style not in (0,1):continue
+                for item in body[1:]:
+                    if not isinstance(item,list):continue
+                    if item[0]!='pin':graphic(symbol,item,draw,'94');continue
+                    at=child(item,'at');p=tuple(map(float,at[1:3]));pin=str(value(item,'number'))
+                    landing=trans(p)
+                    if not physical:
+                        name=props(placed).get('Value')
+                        if name in net_names:supplies.append((landing,net_names[name]))
+                        continue
+                    native_pin='P'+str(len(connects)+1)
+                    connects.append((native_pin,pin))
+                    x,y=local(p)
+                    directions={'input':'in','output':'out','bidirectional':'io','tri_state':'hiz','passive':'pas','power_in':'pwr','power_out':'out','open_collector':'oc','open_emitter':'oe','no_connect':'nc','unspecified':'pas'}
+                    if item[1] not in directions:raise ValueError('Unsupported pin electrical type')
+                    element(symbol,'pin',name=native_pin,x=number(x),y=number(y),length='point',visible='off',direction=directions[item[1]])
+                    a=math.radians(float(at[3]));length=float(value(item,'length'));end=(p[0]+length*math.cos(a),p[1]+length*math.sin(a))
+                    wire(symbol,local(p),local(end),.1524,'94')
+                    if 'hide' not in item:
+                        mid=((p[0]+end[0])/2,(p[1]+end[1])/2)
+                        text(symbol,pin,local(mid),.8,'94')
+                        pname=str(value(item,'name'))
+                        if pname not in ('~','',pin):text(symbol,pname,local(end),.8,'94')
+                    key=(ref,'G$1',native_pin);terminals[key]=(landing,[pin]);pins.append((key,pin))
+                    landings[ref+'.'+pin]=landing
+            if physical:
+                ds=element(lib.find('devicesets'),'deviceset',name=ref,uservalue='yes')
+                element(element(ds,'gates'),'gate',name='G$1',symbol=ref,x='0',y='0')
+                dev=element(element(ds,'devices'),'device',name='',package=ref);links=element(dev,'connects')
+                pad_names={p.get('name') for p in packages[ref] if p.tag in ('pad','smd')}
+                for native_pin,pin in connects:
+                    if pin not in pad_names:raise ValueError('Schematic pin has no native package pad: '+ref+'.'+pin)
+                    aliases=[a['native_pad'] for a in pad_aliases if a['reference']==ref and a['kicad_pad']==pin]
+                    element(links,'connect',gate='G$1',pin=native_pin,pad=' '.join([pin,*aliases]))
+                element(element(dev,'technologies'),'technology',name='')
+                element(sch.find('parts'),'part',name=ref,library='CurrentDesign',deviceset=ref,device='',value=props(placed).get('Value',''))
+                element(instances,'instance',part=ref,gate='G$1',x=number(origin[0]),y=number(-origin[1]),smashed='yes')
+            for field in children(placed,'property'):
+                if str(field[1]) in ('Reference','Value') and not hidden(field):graphic(plain,field,lambda p:(p[0],-p[1]),'95' if field[1]=='Reference' else '96')
+        for note in children(tree,'text'):graphic(plain,note,lambda p:(p[0],-p[1]),'97')
+        for marker in children(tree,'no_connect'):
+            x,y=map(float,child(marker,'at')[1:3])
+            for sign in (-1,1):wire(plain,(x-.635,-y-sign*.635),(x+.635,-y+sign*.635),.1524,'94')
+        segments,labels,find=connected_groups(tree,terminals,supplies)
+        groups={};names={};net_nodes={}
+        for key,pin in pins:
+            name=expected.get((key[0],pin))
+            if name is not None:names.setdefault(find(terminals[key][0]),set()).add(name)
+        for at,name in labels:
+            candidates={v for k,v in net_names.items() if k==name or k.endswith('/'+name)}|({name} if name in net_names.values() else set())
+            if len(candidates)!=1:raise ValueError('Ambiguous/unresolved drawn net label: '+name)
+            names.setdefault(find(at),set()).update(candidates)
+        if any(len(n)!=1 for n in names.values()):raise ValueError('Drawn wires join distinct engine nets')
+        def segment(at):
+            key=find(at)
+            if key not in names:return None
+            name=next(iter(names[key]))
+            if name not in net_nodes:net_nodes[name]=element(nets,'net',name=name,**{'class':'0'})
+            if key not in groups:groups[key]=element(net_nodes[name],'segment')
+            return groups[key]
+        for key,pin in pins:
+            at=terminals[key][0];seg=segment(at);name=next(iter(names[find(at)])) if find(at) in names else None
+            if name!=expected.get((key[0],pin)):raise ValueError('Pin landing differs from engine: '+str(key))
+            if seg is not None:
+                element(seg,'pinref',part=key[0],gate=key[1],pin=key[2]);actual[(name,key[0],pin)]+=1
+        for a,b in segments:
+            seg=segment(a)
+            if seg is None:raise ValueError('Unassigned drawn wire needs explicit mapping')
+            wire(seg,(a[0],-a[1]),(b[0],-b[1]),.1524,'91')
+        for at,name in labels:
+            if (at,name) not in supplies:element(segment(at),'label',x=number(at[0]),y=number(-at[1]),size='1.27',layer='95')
+        for junction in children(tree,'junction'):
+            at=tuple(map(float,child(junction,'at')[1:3]));seg=segment(at)
+            if seg is not None:element(seg,'junction',x=number(at[0]),y=number(-at[1]))
+    wanted=Counter((name,ref,pin) for (ref,pin),name in expected.items() if ref in packages and name is not None)
+    if actual!=wanted:raise ValueError('Native schematic terminal multiset differs from engine')
+    if components!=set(packages):raise ValueError('Native schematic/board component coverage differs')
+    return result,dict(components=len(components),connected_terminals=sum(actual.values()),terminal_multiset_verified=True,pin_landings=landings)

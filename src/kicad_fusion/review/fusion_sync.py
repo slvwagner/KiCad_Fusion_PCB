@@ -1,0 +1,196 @@
+"""Hash-triggered native F3Z generation from the review's current KiCad project.
+
+The output contains both electronics documents, not an import ZIP. Generation
+checks engine terminal multisets and forward-imported routed geometry. Native
+Fusion refill, rule semantics and retained mechanical cache are not_verified.
+No old F3Z is substituted when generation or a comparison fails.
+"""
+import argparse
+from collections import Counter
+import copy
+import hashlib
+import json
+from pathlib import Path
+import xml.etree.ElementTree as ET
+from .. import env
+from ..emit import fusion_board, fusion_schematic, fusion_geometry, legacy_sch
+from ..emit.fusion import repack
+from ..emit.linked_import import _run
+from ..emit.kicad_pcb import import_board
+from ..ir.sexpr import parse,children,child,value,dumps,Q
+from ..roundtrip.workflow import documents
+from ..roundtrip.merge import verify_copper_projection
+from ..roundtrip.policy import native_canonical
+from ..autoroute.boards import _run_worker
+from . import build as delivery
+from .schematic_revision import save,sha
+
+
+def input_records(root,cfg,config):
+    board=delivery.require_record(root,cfg['inputs']['board'])
+    schematic=delivery.require_record(root,cfg['inputs']['schematic'])
+    template=delivery.require_record(root,config['template'])
+    files={board,schematic,template,board.with_suffix('.kicad_pro')}
+    files.update(p for p in schematic.parent.rglob('*') if p.is_file() and p.suffix in ('.kicad_sch','.kicad_sym','.kicad_mod','.kicad_dru','.step','.stp','.wrl'))
+    return {p.relative_to(root).as_posix():sha(p) for p in sorted(files)}
+
+
+def net_names(netlist):
+    names=[n.get('name') for n in netlist.findall('nets/net') if not n.get('name').startswith('unconnected-(')]
+    paths=sorted({n.get('names') for n in netlist.findall('components/comp/sheetpath') if n.get('names')},key=len,reverse=True)
+    def short_name(name):
+        return next((name[len(p):] for p in paths if name.startswith(p)),name)
+    short=Counter(short_name(n) for n in names)
+    result={n:(short_name(n) if short[short_name(n)]==1 else n) for n in names}
+    if len(set(result.values()))!=len(result):raise ValueError('Native net aliases collide')
+    return result
+
+
+def board_net_names(board,netlist,names):
+    terminals={(p.get('ref'),p.get('pin')):n.get('name') for n in netlist.findall('nets/net') for p in n.findall('node')}
+    result=dict(names)
+    for fp in children(parse(board.read_text()),'footprint'):
+        ref=next(p[2] for p in children(fp,'property') if p[1]=='Reference')
+        for pad in children(fp,'pad'):
+            n=child(pad,'net');raw=str(n[-1]) if n else ''
+            expected=terminals.get((ref,str(pad[1])))
+            if not raw or raw.startswith('unconnected-('):continue
+            if expected not in names:raise ValueError('PCB net has no engine terminal mapping')
+            if raw in result and result[raw]!=names[expected]:raise ValueError('PCB net combines distinct engine nets')
+            result[raw]=names[expected]
+    return result
+
+
+def authorized_rules(template,updates):
+    changes=[]
+    for update in updates:
+        if not all(update.get(k) for k in ('name','before','after','authorized_by','date','reason')):
+            raise ValueError('Native rule update requires explicit human authorization and rationale')
+        matches=template.findall("drawing/board/designrules/param[@name='%s']"%update['name'])
+        if len(matches)!=1 or matches[0].get('value')!=update['before']:
+            raise ValueError('Authorized native rule baseline differs')
+        matches[0].set('value',update['after']);changes.append(dict(update))
+    return changes
+
+
+def verify_pads(source,forward,template,board_report,projection,policy):
+    from ..roundtrip.readback import semantic_board
+    from ..roundtrip.merge import frame
+    left=frame(semantic_board(projection.read_text()),template,policy)
+    right=frame(semantic_board(forward.read_text()),template,policy)
+    aliases={a['reference']+'.'+a['native_pad']:a['reference']+'.'+a['kicad_pad'] for a in board_report['mechanical_pad_aliases']}
+    def normalized(path,ctx,alias):
+        rows={}
+        for pad in _run_worker('pads',path)['pads']:
+            if path==source and pad['label'] in {a['reference']+'.' for a in board_report['paste_only_apertures']}:continue
+            key=alias.get(pad['label'],pad['label']);p=dict(pad)
+            p['x']-=ctx['dx'];p['y']=ctx['dy']-p['y']
+            p['box']=[p['box'][0]-ctx['dx'],ctx['dy']-p['box'][3],p['box'][2]-ctx['dx'],ctx['dy']-p['box'][1]]
+            rows.setdefault(key,[]).append(p)
+        return rows
+    a,b=normalized(source,left,{}),normalized(forward,right,aliases)
+    if a.keys()!=b.keys():raise ValueError('Forward imported pad identities differ')
+    for key in a:
+        x,y=sorted(a[key],key=lambda p:(p['x'],p['y'])),sorted(b[key],key=lambda p:(p['x'],p['y']))
+        if len(x)!=len(y):raise ValueError('Forward pad multiplicity changed: '+key)
+        for p,q in zip(x,y):
+            if max(abs(v-w) for v,w in zip([p['x'],p['y'],*p['box']],[q['x'],q['y'],*q['box']]))>3e-6:raise ValueError('Forward pad position/extent changed: '+key+' '+str((p,q)))
+    return dict(passed=True,pad_count=sum(map(len,a.values())),engine_positions_and_extents_verified=True)
+
+
+def generate(root,cfg,config,output):
+    root=Path(root).resolve();output=Path(output).resolve();output.relative_to(root)
+    if output.exists():raise ValueError('Native export output must be new')
+    pins=input_records(root,cfg,config);output.mkdir(parents=True)
+    board=delivery.require_record(root,cfg['inputs']['board']);sch=delivery.require_record(root,cfg['inputs']['schematic']);template=delivery.require_record(root,config['template'])
+    _run([env.kicad_cli(),'sch','export','netlist','--format','kicadxml','-o',output/'engine.xml',sch],output/'netlist.log')
+    netlist=ET.parse(output/'engine.xml').getroot();names=net_names(netlist);original=documents(template)
+    rule_changes=authorized_rules(original['brd'],config.get('native_rule_updates',[]))
+    brd,packages,pcb_report=fusion_board.build(original['brd'],board,board_net_names(board,netlist,names),json.loads(board.with_suffix('.kicad_pro').read_bytes()))
+    pcb_report['source_stack_and_rules_preserved']=not bool(rule_changes)
+    pcb_report['source_stack_preserved']=True
+    pcb_report['rules_unchanged_except_authorized_updates']=True
+    schematic,sch_report=fusion_schematic.build(original['sch'],sch,packages,netlist,names,pcb_report['mechanical_pad_aliases'])
+    for filename,doc in [('current.brd',brd),('current.sch',schematic)]:
+        (output/filename).write_bytes(ET.tostring(doc,encoding='utf-8',xml_declaration=True))
+    # Verify actual native pinrefs/contactrefs, not counters supplied by writers.
+    aliases={(a['reference'],a['native_pad']):a['kicad_pad'] for a in pcb_report['mechanical_pad_aliases']}
+    refs=Counter(set((s.get('name'),c.get('element'),aliases.get((c.get('element'),c.get('pad')),c.get('pad'))) for s in brd.findall('drawing/board/signals/signal') for c in s.findall('contactref')))
+    expected=Counter((names[n.get('name')],p.get('ref'),p.get('pin')) for n in netlist.findall('nets/net') if n.get('name') in names for p in n.findall('node') if p.get('ref') in packages)
+    if refs!=expected:raise ValueError('Native board/schematic terminal multisets differ')
+    forward=output/'forward/current.kicad_pcb';imported=import_board(output/'current.brd',forward)
+    policy=config['return_policy']
+    projected_board=parse(board.read_text());by_uuid={a['uuid']:a for a in pcb_report['mechanical_pad_aliases']}
+    for fp in children(projected_board,'footprint'):
+        for pad in children(fp,'pad'):
+            if str(value(pad,'uuid')) in by_uuid:pad[1]=Q(by_uuid[str(value(pad,'uuid'))]['native_pad'])
+    projection_path=output/'pad-identity-projection.kicad_pcb';projection_path.write_text(dumps(projected_board))
+    copper=verify_copper_projection(projection_path.read_text(),forward.read_text(),brd,policy)
+    pads=verify_pads(board,forward,brd,pcb_report,projection_path,policy)
+    projection=copy.deepcopy(schematic)
+    for pin in projection.findall('.//symbol/pin'):pin.set('visible','both')
+    projected=output/'visibility-projection.sch';projected.write_bytes(ET.tostring(projection,encoding='utf-8',xml_declaration=True))
+    legacy_sch.convert_schematic(projected,output/'schematic-forward','verification')
+    errors,parity=legacy_sch.check_parity(projected,output/'schematic-forward')
+    if errors:raise ValueError('Forward schematic parity failed: '+str(errors))
+    target=output/'Current-design.f3z';exchange=repack(template,target,schematic=(output/'current.sch').read_bytes(),board=(output/'current.brd').read_bytes())
+    roundtrip=documents(target)
+    if native_canonical(roundtrip['brd'])!=native_canonical(brd) or native_canonical(roundtrip['sch'])!=native_canonical(schematic):raise ValueError('F3Z documents differ after repacking')
+    if input_records(root,cfg,config)!=pins:raise ValueError('Source project changed during native export')
+    report=dict(schema_version=1,inputs=pins,board_sha256=sha(board),schematic_sha256=sha(sch),
+        native_archive_sha256=sha(target),native_documents_current=True,board=pcb_report,schematic=sch_report,
+        native_archive=exchange,forward_import=imported,copper=copper,pads=pads,schematic_forward_parity=parity,
+        net_names=names,engine_version=env.kicad_version(),fusion_native_reopen='not_verified',
+        authorized_native_rule_changes=rule_changes,
+        fusion_refill='not_verified',fusion_rules='not_verified',fusion_3d='retained_template_cache_requires_sync',manufacturing_approved=False)
+    save(output/'fusion-sync-report.json',report)
+    save(output/'export-manifest.json',dict(schema_version=1,inputs=pins,
+         files={p.relative_to(output).as_posix():sha(p) for p in output.rglob('*') if p.is_file()}))
+    return report
+
+
+def ensure_current(root,source,cfg):
+    if 'fusion_export_config' not in cfg['inputs']:return cfg
+    source_before=source.read_bytes()
+    if json.loads(source_before)!=cfg:raise ValueError('Review changed before native synchronization')
+    config=json.loads(delivery.require_record(root,cfg['inputs']['fusion_export_config']).read_bytes())
+    inputs=input_records(root,cfg,config)
+    tools=delivery.dependencies()
+    identity=hashlib.sha256(delivery.encode(dict(inputs=inputs,config=config,tools=tools,engine=env.kicad_version()))).hexdigest()
+    output=delivery.local(root,config.get('output_root','fusion-exports'))/identity
+    if not output.exists():
+        generate(root,cfg,config,output)
+    report_path=output/'fusion-sync-report.json'
+    if not report_path.exists():raise ValueError('Previous native export is incomplete; inspect its diagnostics')
+    manifest=json.loads((output/'export-manifest.json').read_bytes())
+    for name,digest in manifest['files'].items():
+        if sha(delivery.local(output,name))!=digest:raise ValueError('Generated native export evidence changed: '+name)
+    report=json.loads(report_path.read_bytes())
+    if report['inputs']!=inputs or sha(output/'Current-design.f3z')!=report['native_archive_sha256']:raise ValueError('Native export inputs/output changed')
+    updated=copy.deepcopy(cfg);policy=delivery.load_policy(root,cfg)
+    for role,name in [('fusion_bundle','Current-design.f3z'),('fusion_sync_report','fusion-sync-report.json')]:
+        updated['inputs'][role]=delivery.record(root,output/name)
+    policy['downloads']=['fusion_bundle','fusion_sync_report']+[r for r in policy['downloads'] if r not in ('fusion_bundle','fusion_sync_report')]
+    policy_path=output/('review-policy-'+hashlib.sha256(delivery.encode(policy)).hexdigest()[:16]+'.json')
+    if not policy_path.exists():save(policy_path,policy)
+    elif json.loads(policy_path.read_bytes())!=policy:raise ValueError('Cached export policy changed')
+    updated['policy']=delivery.record(root,policy_path)
+    if input_records(root,cfg,config)!=inputs:raise ValueError('CAD changed during native synchronization')
+    if updated!=cfg:delivery.atomic_json(source,updated,expected=source_before)
+    return updated
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__.splitlines()[0]);p.add_argument('--root',type=Path,required=True);p.add_argument('--config',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
+    a=p.parse_args()
+    try:
+        cfg=json.loads((a.root/'review-source.json').read_bytes());config=json.loads(a.config.read_bytes())
+        result=generate(a.root,cfg,config,a.root/a.out)
+    except (ValueError,OSError,RuntimeError) as error:
+        print(json.dumps(dict(error=str(error),native_archive_published=False)))
+        return 2
+    print(json.dumps(dict(archive=str(a.out/'Current-design.f3z'),components=result['schematic']['components'],fusion_native_reopen='not_verified')))
+    return 6
+
+
+if __name__=='__main__':raise SystemExit(main())

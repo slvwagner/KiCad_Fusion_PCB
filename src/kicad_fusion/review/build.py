@@ -332,6 +332,9 @@ def build(root, source, *, publish=True, prepare=None, payload_root='deliveries'
     source = local(root, source)
     with build_lock(root):
         cfg = load_source(root, source)
+        if 'fusion_export_config' in cfg['inputs']:
+            from .fusion_sync import ensure_current
+            cfg = ensure_current(root, source, cfg)
         policy = load_policy(root, cfg)
         pointer_path = local(root, policy['pointer'])
         previous = pointer_path.read_bytes() if pointer_path.exists() else b''

@@ -1,0 +1,190 @@
+"""Compile current PCB geometry into a retained native Electronics board container.
+
+Supports rectangular/rounded SMDs, round plated pads, ordinary through vias,
+straight/arc tracks, polygon pours and supported vector artwork. The original
+native stack/rules are retained; cross-engine fill/rule equivalence is reported
+separately, never inferred from a copper or terminal comparison.
+"""
+from collections import Counter
+import copy
+import math
+from ..ir.sexpr import parse,child,children,value
+from ..review.schematic_revision import props
+from ..roundtrip.merge import matrix
+from .fusion_geometry import element,graphic,number,xy,hidden,font_size,text
+
+LAYERS={'F.Cu':'1','F.SilkS':'21','B.SilkS':'22','F.Mask':'29','B.Mask':'30',
+        'F.Paste':'31','B.Paste':'32','F.Adhes':'35','B.Adhes':'36',
+        'F.CrtYd':'39','B.CrtYd':'40','F.Fab':'51','B.Fab':'52',
+        'Edge.Cuts':'20','Dwgs.User':'97','Cmts.User':'48','Margin':'46'}
+
+
+def copper_layers(template, tree):
+    stack=template.findall('drawing/board/designrules/layerstackup/layerdef')
+    native=[n.get('layer') for n in stack if n.get('type') in ('Signal','Plane')]
+    current=[str(n[1]) for n in child(tree,'layers')[1:] if isinstance(n,list) and str(n[1]).endswith('.Cu')]
+    if len(native)!=len(current):raise ValueError('Native and KiCad copper stack coverage differs')
+    return dict(zip(current,native))
+
+
+def frame(template,tree):
+    native=template.findall('drawing/board/plain/wire[@layer="20"]')
+    actual=[n for n in children(tree,'gr_line') if value(n,'layer')=='Edge.Cuts']
+    if not native or len(native)!=len(actual):raise ValueError('Outline change requires a native boardshape mapping')
+    dx=min(xy(n,'start')[0] for n in actual)-min(float(n.get('x1')) for n in native)
+    dy=min(xy(n,'start')[1] for n in actual)+max(float(n.get('y1')) for n in native)
+    def key(a,b):return tuple(sorted(tuple(round(v,5) for v in p) for p in (a,b)))
+    left=Counter(key((float(n.get('x1')),float(n.get('y1'))),(float(n.get('x2')),float(n.get('y2')))) for n in native)
+    right=Counter(key((xy(n,'start')[0]-dx,dy-xy(n,'start')[1]),(xy(n,'end')[0]-dx,dy-xy(n,'end')[1])) for n in actual)
+    if left!=right:raise ValueError('Outline geometry changed; native boardshape regeneration required')
+    return dx,dy
+
+
+def aperture(parent,at,size,radius,angle,layer):
+    x,y=at;w,h=size;r=max(0,min(radius,w/2,h/2));a=math.radians(angle);c,s=math.cos(a),math.sin(a)
+    poly=element(parent,'polygon',width='0',layer=layer)
+    pts=[(-w/2+r,-h/2),(w/2-r,-h/2),(w/2,-h/2+r),(w/2,h/2-r),(w/2-r,h/2),(-w/2+r,h/2),(-w/2,h/2-r),(-w/2,-h/2+r)] if r else [(-w/2,-h/2),(w/2,-h/2),(w/2,h/2),(-w/2,h/2)]
+    for i,(u,v) in enumerate(pts):
+        attrs={'curve':'90'} if r and i%2 else {}
+        element(poly,'vertex',x=number(x+c*u-s*v),y=number(y+s*u+c*v),**attrs)
+
+
+def build(template, board_path, net_names, project_settings):
+    tree=parse(board_path.read_text(encoding='utf-8-sig'));result=copy.deepcopy(template)
+    board=result.find('drawing/board');layers=dict(LAYERS,**copper_layers(template,tree));dx,dy=frame(template,tree)
+    to_native=lambda p:(p[0]-dx,dy-p[1])
+    source_rules=copy.deepcopy(board.find('designrules'))
+    for tag in ('plain','libraries','elements','signals'):
+        old=board.find(tag)
+        if old is None:element(board,tag)
+        else:old.clear()
+    if board.find('errors') is not None:board.find('errors').clear()
+    lib=element(board.find('libraries'),'library',name='CurrentDesign');pkgs=element(lib,'packages')
+    packages={};signals={};aliases=[];model_refs=[];notes=[];expected=[];hole_circles=[];paste_only=[]
+    def signal(name):
+        if name not in signals:signals[name]=element(board.find('signals'),'signal',name=name,**{'class':'0'})
+        return signals[name]
+    settings=project_settings.get('board',{}).get('design_settings',{})
+    for fp in children(tree,'footprint'):
+        ref=props(fp).get('Reference')
+        if not ref or ref in packages:raise ValueError('Missing or duplicate footprint reference')
+        bottom=value(fp,'layer')=='B.Cu';at=child(fp,'at');ox,oy=map(float,at[1:3]);angle=float(at[3]) if len(at)>3 else 0
+        rot=('MR'+number((180-angle)%360)) if bottom else 'R'+number(angle%360)
+        m=matrix(rot);origin=to_native((ox,oy));c,s=math.cos(math.radians(angle)),math.sin(math.radians(angle))
+        world=lambda p:(ox+c*p[0]+s*p[1],oy-s*p[0]+c*p[1])
+        def local(p):
+            x,y=to_native(world(p));x-=origin[0];y-=origin[1]
+            return m[0][0]*x+m[1][0]*y,m[0][1]*x+m[1][1]*y
+        def layer(name):
+            if bottom and name.startswith(('F.','B.')):name=('B.' if name.startswith('F.') else 'F.')+name[2:]
+            if name not in layers:raise ValueError('Unmapped footprint layer: '+name)
+            return layers[name]
+        package=element(pkgs,'package',name=ref);packages[ref]=package
+        e=element(board.find('elements'),'element',name=ref,library='CurrentDesign',package=ref,value=props(fp).get('Value',''),x=number(origin[0]),y=number(origin[1]),rot=rot,smashed='yes')
+        used=set()
+        for ordinal,pad in enumerate(children(fp,'pad')):
+            name=str(pad[1])
+            if not name:name='MECHANICAL_'+str(ordinal)
+            if name in used:name=name+'_'+str(ordinal)
+            if name!=str(pad[1]):aliases.append(dict(reference=ref,native_pad=name,kicad_pad=str(pad[1]),uuid=str(value(pad,'uuid'))))
+            used.add(name)
+            atp=child(pad,'at');pos=local(tuple(map(float,atp[1:3])));w,h=map(float,child(pad,'size')[1:3]);a=float(atp[3]) if len(atp)>3 else 0
+            v=(math.cos(math.radians(a)),math.sin(math.radians(a)))
+            pa=math.degrees(math.atan2(m[0][1]*v[0]+m[1][1]*v[1],m[0][0]*v[0]+m[1][0]*v[1]))
+            ls=list(map(str,child(pad,'layers')[1:]));attrs=dict(name=name,x=number(pos[0]),y=number(pos[1]),rot='R'+number(pa%360),stop='no',thermals='no' if str(value(pad,'zone_connect'))=='2' else 'yes')
+            if ls and all(n.endswith('.Paste') for n in ls) and not str(pad[1]) and child(pad,'net') is None:
+                for face in ls:aperture(package,pos,(w,h),0,pa,layer(face))
+                paste_only.append(dict(reference=ref,pad_uuid=str(value(pad,'uuid')),position=list(pos),size=[w,h]))
+                aliases.pop()
+                continue
+            radius=0
+            if pad[2]=='smd' and pad[3] in ('rect','roundrect'):
+                radius=min(w,h)*float(value(pad,'roundrect_rratio',0))
+                copper=[n for n in ls if n.endswith('.Cu')]
+                if len(copper)!=1:raise ValueError('SMD pad requires one copper layer')
+                element(package,'smd',**attrs,dx=number(w),dy=number(h),layer=layer(copper[0]),roundness=number(200*radius/min(w,h)),cream='no')
+            elif pad[2]=='thru_hole' and pad[3]=='circle' and abs(w-h)<1e-8:
+                drill=child(pad,'drill')
+                if len(drill)!=2:raise ValueError('Slotted plated pad mapping unsupported')
+                element(package,'pad',**attrs,drill=number(drill[1]),diameter=number(w),shape='round');radius=w/2
+            else:raise ValueError('Unsupported native pad shape/type: '+ref+'.'+name)
+            for family,margin_key,default_key in (('Mask','solder_mask_margin','solder_mask_clearance'),('Paste','solder_paste_margin','solder_paste_clearance')):
+                margin=float(value(pad,margin_key,value(fp,margin_key,settings.get(default_key,0))))
+                for face in ('F.','B.'):
+                    if face+family in ls or '*.'+family in ls:
+                        aperture(package,pos,(w+2*margin,h+2*margin),radius+margin if radius else 0,pa,layer(face+family))
+            n=child(pad,'net');kn=str(n[-1]) if n else ''
+            if kn and not kn.startswith('unconnected-('):
+                if kn not in net_names:raise ValueError('PCB pad has no schematic net: '+ref+'.'+name)
+                element(signal(net_names[kn]),'contactref',element=ref,pad=name)
+            expected.append(dict(reference=ref,kicad_pad=str(pad[1]),native_pad=name,xy=world(tuple(map(float,atp[1:3]))),angle=a,size=[w,h],net=net_names.get(kn)))
+        for item in fp[1:]:
+            if not isinstance(item,list):continue
+            if item[0]=='property' and item[1] in ('Reference','Value'):
+                if hidden(item):continue
+                position=to_native(world(xy(item,'at')));field_at=child(item,'at');field_angle=float(field_at[3]) if len(field_at)>3 else 0
+                effects=child(item,'effects');just=child(effects,'justify') if effects else None
+                mirrored=just is not None and 'mirror' in just
+                element(e,'attribute',name='NAME' if item[1]=='Reference' else 'VALUE',x=number(position[0]),y=number(position[1]),size=number(font_size(item)),layer=layers[str(value(item,'layer'))],rot=('MR' if mirrored else 'R')+number(field_angle%360),align='center')
+            elif item[0]=='fp_text':
+                if hidden(item):continue
+                at_text=child(item,'at');position=to_native(world(tuple(map(float,at_text[1:3]))))
+                content=str(item[2]).replace('${REFERENCE}',ref).replace('${VALUE}',props(fp).get('Value',''))
+                effects=child(item,'effects');just=child(effects,'justify') if effects else None
+                text(board.find('plain'),content,position,font_size(item),layers[str(value(item,'layer'))],float(at_text[3]) if len(at_text)>3 else 0,mirror=just is not None and 'mirror' in just)
+            elif str(item[0]).startswith('fp_'):
+                graphic(package,item,local,layer(str(value(item,'layer'))))
+                if item[0]=='fp_circle' and value(item,'layer')=='Edge.Cuts':
+                    center=to_native(world(xy(item,'center')));hole_circles.append((*center,math.dist(xy(item,'center'),xy(item,'end'))))
+            elif item[0]=='model':model_refs.append(ref)
+            elif item[0]=='zone':
+                keepout=child(item,'keepout')
+                if keepout is None:raise ValueError('Footprint copper zone requires separate mapping')
+                zone_layers=[str(value(item,'layer'))] if child(item,'layer') else list(map(str,child(item,'layers')[1:]))
+                targets=[]
+                if any(value(keepout,k)=='not_allowed' for k in ('tracks','pads','copperpour')):
+                    for name in zone_layers:
+                        if name in ('F.Cu','*.Cu'):targets.append('41')
+                        if name in ('B.Cu','*.Cu'):targets.append('42')
+                        if name not in ('F.Cu','B.Cu','*.Cu'):raise ValueError('Inner-layer keepout mapping unsupported')
+                if value(keepout,'vias')=='not_allowed':targets.append('43')
+                for poly in children(item,'polygon'):
+                    for target in sorted(set(targets)):
+                        out=element(board.find('plain'),'polygon',width='0',layer=target)
+                        for p in children(child(poly,'pts'),'xy'):
+                            x,y=to_native(tuple(map(float,p[1:3])));element(out,'vertex',x=number(x),y=number(y))
+    # Native boardshape is a cached outline: preserve only with independently
+    # matched outer contour and circular cutout centres/radii.
+    native_holes=[]
+    for e in template.findall('drawing/board/elements/element'):
+        lib=next(l for l in template.findall('drawing/board/libraries/library') if l.get('name')==e.get('library'))
+        pkg=lib.find("packages/package[@name='%s']"%e.get('package'));mat=matrix(e.get('rot','R0'))
+        for circ in pkg.findall("circle[@layer='20']"):
+            x,y=float(circ.get('x')),float(circ.get('y'))
+            native_holes.append((float(e.get('x'))+mat[0][0]*x+mat[0][1]*y,float(e.get('y'))+mat[1][0]*x+mat[1][1]*y,float(circ.get('radius'))))
+    if Counter(tuple(round(v,5) for v in p) for p in native_holes)!=Counter(tuple(round(v,5) for v in p) for p in hole_circles):raise ValueError('Board cutouts changed; native boardshape regeneration required')
+    for item in tree[1:]:
+        if not isinstance(item,list):continue
+        if str(item[0]).startswith('gr_'):graphic(board.find('plain'),item,to_native,layers[str(value(item,'layer'))])
+        elif item[0] in ('segment','arc'):
+            name=net_names[str(child(item,'net')[-1])];graphic(signal(name),item if item[0]=='arc' else ['gr_line',*item[1:]],to_native,layers[str(value(item,'layer'))])
+        elif item[0]=='via':
+            if list(map(str,child(item,'layers')[1:]))!=['F.Cu','B.Cu'] or 'blind' in item or 'micro' in item:raise ValueError('Unsupported via extent')
+            x,y=to_native(xy(item,'at'));n=net_names[str(child(item,'net')[-1])]
+            element(signal(n),'via',x=number(x),y=number(y),drill=number(value(item,'drill')),diameter=number(value(item,'size')),extent='1-64' if layers['B.Cu']=='304' else '1-16',shape='round')
+        elif item[0]=='zone':
+            if child(item,'keepout'):raise ValueError('Board keepout needs explicit supported mapping')
+            polys=children(item,'polygon')
+            if len(polys)!=1:raise ValueError('Zone with holes/disjoint outlines unsupported')
+            n=net_names[str(child(item,'net')[-1])];fill=child(item,'fill');connect=child(item,'connect_pads')
+            islands=int(value(fill,'island_removal_mode',0));priority=int(value(item,'priority',0))
+            if islands not in (0,1):raise ValueError('Area-threshold island removal needs native mapping')
+            if priority not in range(6):raise ValueError('Native pour rank has only six levels')
+            pour=element(signal(n),'polygonpour',layer=layers[str(value(item,'layer'))],width=number(value(item,'min_thickness')),thermalwidth=number(value(fill,'thermal_bridge_width')),isolate=number(value(connect,'clearance',0)),rank=str(6-priority),orphans='yes' if islands==1 else 'no')
+            outline=element(pour,'polygonoutlineobjects')
+            for p in children(child(polys[0],'pts'),'xy'):
+                x,y=to_native(tuple(map(float,p[1:3])));element(outline,'vertex',x=number(x),y=number(y))
+            notes.append(dict(kind='native_thermal_gap_mapping',zone_uuid=str(value(item,'uuid')),kicad_gap_mm=float(value(fill,'thermal_gap')),status='not_verified',reason='Native global thermal rules retained; per-zone KiCad gap has no verified native mapping.'))
+        elif item[0]=='dimension':notes.append(dict(kind='dimension_annotation',status='not_verified',reason='KiCad dimension annotation retained in source, not emitted in native board.'))
+    if __import__('xml.etree.ElementTree',fromlist=['']).tostring(board.find('designrules'))!=__import__('xml.etree.ElementTree',fromlist=['']).tostring(source_rules):raise ValueError('Native rules changed')
+    return result,packages,dict(frame_mm=[dx,dy],layers=layers,pads=expected,mechanical_pad_aliases=aliases,paste_only_apertures=paste_only,model_references=sorted(set(model_refs)),limitations=notes,source_stack_and_rules_preserved=True,outline_and_cutouts_preserved=True)

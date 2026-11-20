@@ -14,6 +14,80 @@ python -m kicad_fusion.cli project-links --help
 python -m kicad_fusion.cli step --help
 ```
 
+## Automatically generate a native Fusion archive for the current review
+
+Declare a hash-bound `fusion_export_config` input in `review-source.json`. Its
+JSON contains a hash-bound native `template`, the existing `return_policy`
+(native copper layers, through-via extent and via constraints), and an optional
+`output_root`. Every review build then invokes `review.fusion_sync` before it
+publishes. No separate conversion command is needed after a reviewed CAD change.
+Saved editor files must first enter the established readback workflow; unsaved
+editor buffers and unrelated workspace copies are not silently substituted.
+
+The generator hashes the current board, all project schematics, libraries,
+models, settings, template, tool code and KiCad version. An unchanged input set
+reuses a verified export. A changed set generates a fresh native `.f3z` containing
+both current electronics XML documents. The old archive is never the fallback
+for an unsupported construct or failed comparison. Output evidence is hashed,
+and a modified cached archive/report refuses reuse. The current download is
+listed first; other F3Z files are explicitly labelled historical.
+
+For an isolated diagnostic build:
+
+```powershell
+python -m kicad_fusion.review.fusion_sync --root <playground> --config <configuration.json> --out changes/<new-output>
+```
+
+Verification compares physical terminal multisets against the current native
+KiCad netlist, reimports the PCB through KiCad, compares routed track/via
+multisets, and checks engine-measured pad centres and extents. A separate
+schematic visibility projection is reimported and netlisted too. Shared-number
+lands receive explicit native aliases and a multi-land device connection;
+paste-only pads become paste artwork. All aliases travel in the report.
+Native XML coordinates use decimal notation and nonnegative rotations because
+native importers misread scientific notation and negative rotation spellings.
+
+The output is for native Fusion testing, **not fabrication approval**. Its
+schematic and routed PCB are current. The retained Fusion 3D cache still needs
+native synchronization. Native refill/DRC and rule equivalence are `not_verified`;
+per-zone KiCad thermal gaps currently have no verified native mapping, and
+dimension annotations are listed as unconverted. Repeated sheet instances,
+buses, multi-unit parts, changed board outlines/cutouts, area-threshold island
+removal and unsupported primitives fail explicitly. Existing stackup/rules are
+retained unless a `native_rule_updates` entry supplies the exact old/new value,
+human `authorized_by`, date and reason. Such an entry is an explicit user design
+decision; it must never be generated simply to make a comparison pass.
+
+CLI success for the implemented conversion scope still exits `6` because native
+Fusion acceptance is unverified. A failed comparison prevents archive publication.
+The pipeline does not upload, overwrite or approve a Fusion cloud design.
+
+Regression: `python -m unittest tests.test_fusion_native_sync`.
+
+## Optional: test a current KiCad project using Fusion's native importer
+
+Fusion can import a KiCad project with its associated schematic and board using
+[Data Panel > Upload > KiCad Design Files](https://help.autodesk.com/cloudhelp/ENU/Fusion-ECAD/files/ECD-KICAD-IMPORTER-DO.htm).
+This is useful when the retained F3Z predates added components or changed pours
+and the bounded routing exporter cannot represent that transition.
+
+```powershell
+python -m kicad_fusion.review.fusion_import --root <playground> --out changes/<handoff> --publish
+```
+
+The handoff verifies the current review's linked package and every archive
+member, copies the ZIP byte for byte, and extracts a separate data-only folder.
+Its instructions name the project entrypoint. Local libraries, child sheets,
+models, settings and DRC exclusions remain intact. Publication adds three
+downloads without replacing the KiCad package or labelling an older F3Z current.
+Exit `6` is intentional: a verified input package does not prove Fusion imported
+it correctly. Native rule/exclusion translation, poured connectivity and model
+mapping remain `not_verified` until the import log and resulting design are
+checked. The user imports into a separate test location and retains the log.
+This does not update an existing Fusion cloud design or generate a native F3Z.
+
+Regression: `python -m unittest tests.test_fusion_import_handoff`.
+
 ## Repair and audit schematic-to-PCB identity
 
 The package builder now audits the **complete hierarchical path**, not just the

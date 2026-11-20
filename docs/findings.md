@@ -2944,3 +2944,29 @@ step's input.
 The profile now gives Freerouting 30 minutes (`job_timeout`) on this board.
 
 Re-check: `tests/test_peel_dangling.py`; `campaign.route` report `peel`.
+
+## Native F3Z synchronization needs geometry checks, not just repacking (2026-11-20)
+
+The first complete native export trials found three independent conversion
+failures. A floating-point rotation residual written as `-5.878e-17` was read
+by the native PCB importer as millimetre-scale geometry; decimal-only output
+removed it. Negative native rotation spelling also imported with the wrong
+orientation; normalizing rotations into `[0, 360)` preserved placement. Finally,
+the retained native minimum plated-pad annulus expanded a declared 0.8 mm pad
+with a 0.35 mm drill to 0.858 mm. That was a real rule conflict, not numerical
+tolerance. Generation stopped until the user explicitly authorized the native
+minimum change. The configuration/report retain that decision and old/new values.
+
+Other identities must be explicit. A slash inside a signal name is not a sheet
+separator: use engine `sheetpath` records and terminal-based PCB aliases.
+Repeated numbered lands need unique native pad names joined by a multi-pad
+device connection; unnumbered paste-only shapes are artwork, not electrical
+lands. Native pad comparisons normalize only these declared aliases.
+
+Re-check the serialization, net-name, refusal and hash-cache contracts with
+`PYTHONPATH=src python -m unittest tests.test_fusion_native_sync`. A native trial
+uses `python -m kicad_fusion.review.fusion_sync --root <project> --config <config>
+--out <new-output>`; retain its report and forward-import files. The completed
+trial compared routed copper multisets, engine-measured pad centres/extents and
+forward-imported schematic terminals. It did **not** establish Fusion reopening,
+per-zone thermal-gap equivalence, native refill, or 3D-cache synchronization.
