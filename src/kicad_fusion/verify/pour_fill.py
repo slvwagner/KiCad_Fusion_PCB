@@ -35,9 +35,26 @@ is never fitted: a fitted frame would hide exactly the offset being measured.
 The drawn pour outlines are compared in that frame first, so a wrong frame shows
 as moved outlines, not as a bad fill.
 
+**The design must come back as it went out.**  A fill is compared only where
+the design it was computed from is the design that was exported.  With
+``--exported`` the returned file is first compared with the exported one as
+multisets -- pads, tracks, vias, the board outline and holes, keep-outs, pour
+outlines and pour settings, design rules -- within ``DESIGN_MM``, in the file's
+own frame.  A part moved, a track deleted or a setting changed in Fusion is an
+unintended change: it is reported first, as its own verdict (``design_changed``,
+exit 5), and the fill of every copper layer it touches is ``not_comparable``;
+its numbers are still printed, they are just not a statement about the two fill
+engines.  What Fusion adds by saving (the stored fill, an attribute the export
+did not state) is listed and is not a change.
+
+**Which saved form carries the fill** is ``FILL_FORMS``: read from files Fusion
+saved, not established in the application (``docs/findings.md`` has the counts).
+A file without a stored fill is told which form to export instead.
+
 Exit codes: 0 every compared fill and feature is within the stated tolerances;
-5 something is beyond them, or a pour or a setting differs; 6 the fill could not
-be compared (the Fusion file stores none); 2 bad input.
+5 the design changed, or something is beyond the tolerances, or a pour or a
+setting differs; 6 the fill could not be compared (the Fusion file stores none);
+2 bad input.
 
     python -m kicad_fusion.verify.pour_fill <filled.kicad_pcb> <fusion .f3z|.fbrd|.brd>
         [--export-report report.json | --frame-mm DX DY] [--features features.json]
@@ -47,10 +64,12 @@ be compared (the Fusion file stores none); 2 bad input.
 """
 
 import argparse
+import copy
 import hashlib
 import io
 import json
 import math
+import re
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
@@ -61,7 +80,7 @@ import shapely
 from shapely.geometry import GeometryCollection, LineString, Point, Polygon, box
 from shapely.ops import polygonize, unary_union
 
-from ..ir import sexpr
+from ..ir import eagle_compat, sexpr
 from ..ir.fusion import FusionArchive, FusionError
 
 EXIT_OK, EXIT_FINDINGS, EXIT_NOT_VERIFIED, EXIT_TOOLING = 0, 5, 6, 2
@@ -73,6 +92,25 @@ TOLERANCES = {'edge_mm': 0.05, 'area_pct': 2.0, 'feature_mm': 0.05, 'fraction': 
 SAMPLE_MM = 0.05          # spacing of the points an edge distance is measured from
 MIN_COPPER_MM2 = 0.01     # less copper than this in a probed region is "absent"
 OUTLINE_MM = 1e-3         # two drawn outlines within this are the same outline
+DESIGN_MM = 1e-4          # a returned length within this of the exported one is the same length
+
+# Which saved form holds the stored fill.  Read from files Fusion saved, not
+# established in the application; the counts are in docs/findings.md.  A plain
+# ``.brd`` written by Fusion has not been seen at all, so it is "not proven",
+# which is not the same as "does not carry it".
+FILL_FORMS = {
+    'fbrd': 'proven: a board Fusion saved as .fbrd holds the fill of every pour',
+    'f3z': 'proven: the board inside a design archive Fusion exported holds the fill of every pour',
+    'brd': 'not proven: no plain .brd written by Fusion has been read',
+}
+RETURN_FORM = 'fbrd'
+
+# A pour attribute that is absent has this value.  Read from files: Fusion saved
+# a pour exported with isolate="0" and orphans="no" without either attribute, and
+# kept a rank and a non-zero isolate as written.  ``thermals`` and ``pour`` are the
+# format's published defaults and were not seen written either way.
+POUR_DEFAULTS = {'thermals': 'yes', 'pour': 'solid', 'orphans': 'no', 'isolate': '0'}
+ALL_LAYERS = '*'
 
 EMPTY = GeometryCollection()
 
@@ -304,6 +342,18 @@ def fusion_document(path):
     Accepts the archive (``.f3z``), the board container alone (``.fbrd``) and the
     bare XML (``.brd``).  Each lookup insists on exactly one board document.
     """
+    raw, kind = _board_bytes(path)
+    try:
+        root = ET.parse(io.BytesIO(raw)).getroot()
+    except ET.ParseError as error:
+        raise PourFillError('%s is not a readable Fusion board: %s' % (path, error)) from None
+    if root.tag != 'eagle' or root.find('drawing/board') is None:
+        raise PourFillError('%s holds no board document' % path)
+    return root, kind
+
+
+def _board_bytes(path):
+    """The bytes of the one board document in a Fusion file, and the form the file is in."""
     path = Path(path)
     if not path.is_file():
         raise PourFillError('no Fusion file at %s' % path)
@@ -323,12 +373,55 @@ def fusion_document(path):
                     raw, kind = outer.read(inner[0]), 'fbrd'
         else:
             raw, kind = path.read_bytes(), 'brd'
-        root = ET.parse(io.BytesIO(raw)).getroot()
-    except (FusionError, ET.ParseError, zipfile.BadZipFile, OSError) as error:
+    except (FusionError, zipfile.BadZipFile, OSError) as error:
         raise PourFillError('%s is not a readable Fusion board: %s' % (path, error)) from None
-    if root.tag != 'eagle' or root.find('drawing/board') is None:
-        raise PourFillError('%s holds no board document' % path)
-    return root, kind
+    return raw, kind
+
+
+def stored_fill_survey(paths):
+    """Which saved form holds a stored fill: one row per file, read and not changed.
+
+    The evidence behind ``FILL_FORMS``.  ``board_sha256`` is the hash of the
+    board document inside the file, so the same board saved in two forms shows
+    as one hash twice.  A file with no board document (a schematic, a library)
+    is a row that says so, not an error: it is evidence of nothing.  The same
+    bytes given twice are one file: the second row says ``copy_of`` and is not
+    counted again.
+    """
+    rows, seen = [], {}
+    for path in paths:
+        row = {'file': Path(path).name, 'path': str(path), 'sha256': _sha(path) if Path(path).is_file() else None}
+        if row['sha256'] in seen:
+            row.update(seen[row['sha256']], copy_of=seen[row['sha256']]['path'], path=str(path), file=Path(path).name)
+            rows.append(row)
+            continue
+        try:
+            raw, kind = _board_bytes(path)
+            root, _ = fusion_document(path)
+            pours = fusion_pours(root)
+            row.update(form=kind, board_sha256=hashlib.sha256(raw).hexdigest(), pours=len(pours),
+                       pours_with_stored_fill=sum(p['shapes'] is not None for p in pours),
+                       stored_shapes=sum(len(p['shapes'] or ()) for p in pours))
+        except PourFillError as error:
+            row.update(form=None, board_sha256=None, pours=None, pours_with_stored_fill=None, stored_shapes=None,
+                       unreadable=str(error))
+        if row['sha256'] is not None:
+            seen[row['sha256']] = dict(row)
+        rows.append(row)
+    forms = {}
+    for row in rows:
+        if row['form'] and row['pours'] and 'copy_of' not in row:
+            entry = forms.setdefault(row['form'], {'files': 0, 'pours': 0, 'pours_with_stored_fill': 0})
+            entry['files'] += 1
+            entry['pours'] += row['pours']
+            entry['pours_with_stored_fill'] += row['pours_with_stored_fill']
+    for kind in FILL_FORMS:
+        entry = forms.setdefault(kind, {'files': 0, 'pours': 0, 'pours_with_stored_fill': 0})
+        entry['verdict'] = ('no file of this form was read' if not entry['files'] else
+                            'every pour holds a stored fill' if entry['pours'] == entry['pours_with_stored_fill'] else
+                            '%d of %d pours hold a stored fill' % (entry['pours_with_stored_fill'], entry['pours']))
+    return {'schema_version': 1, 'source': 'read from the files; nothing was run in the application',
+            'files': rows, 'forms': forms}
 
 
 def _vertices(node):
@@ -495,6 +588,421 @@ def match_pours(kicad, pours, names, frame):
             pairs.append((zone, layer, pours[best[0]], best[1]))
     extra = [{'layer': names.get(pours[i]['layer'], pours[i]['layer']), 'net': pours[i]['net']} for i in remaining]
     return pairs, missing, extra
+
+
+# --- the design, apart from the fill ---------------------------------------------------
+
+def _value(node, name, default=0.0):
+    text = node.get(name)
+    if text is None:
+        return float(default)
+    try:
+        return float(text)
+    except ValueError:
+        raise PourFillError('<%s %s="%s"> is not a number' % (node.tag, name, text)) from None
+
+
+class _Placement:
+    """Where a package's own millimetres land on the board (a placed part, or the board itself)."""
+
+    def __init__(self, element=None):
+        self.name = element.get('name') if element is not None else None
+        rot = (element.get('rot') if element is not None else None) or 'R0'
+        found = re.fullmatch(r'(S?)(M?)R(-?\d+(?:\.\d+)?)', rot)
+        if not found:
+            raise PourFillError('rotation %r of part %s is not understood' % (rot, self.name))
+        self.mirrored = bool(found.group(2))
+        angle = math.radians(float(found.group(3)))
+        c, s = math.cos(angle), math.sin(angle)
+        self.m = ((-c, s), (s, c)) if self.mirrored else ((c, -s), (s, c))
+        self.x = _value(element, 'x') if element is not None else 0.0
+        self.y = _value(element, 'y') if element is not None else 0.0
+
+    def point(self, x, y):
+        m = self.m
+        return (self.x + m[0][0] * x + m[0][1] * y, self.y + m[1][0] * x + m[1][1] * y)
+
+    def turn(self, rot):
+        """A rotation inside the package as two numbers on the board that do not
+        jump at 0 or 180 degrees: the doubled direction of its long axis."""
+        found = re.fullmatch(r'(S?)(M?)R(-?\d+(?:\.\d+)?)', rot or 'R0')
+        if not found:
+            raise PourFillError('rotation %r in part %s is not understood' % (rot, self.name))
+        angle = math.radians(float(found.group(3)))
+        m = self.m
+        vx = m[0][0] * math.cos(angle) + m[0][1] * math.sin(angle)
+        vy = m[1][0] * math.cos(angle) + m[1][1] * math.sin(angle)
+        world = math.atan2(vy, vx)
+        return (math.cos(2 * world), math.sin(2 * world))
+
+
+def _item(kind, key, numbers, layers, text, at, name=None, ends=None, ring=None):
+    return {'kind': kind, 'key': tuple(key), 'numbers': tuple(float(v) for v in numbers), 'layers': layers,
+            'text': text, 'at': (float(at[0]), float(at[1])), 'name': name, 'ends': ends, 'ring': ring}
+
+
+def _xy(point):
+    return '(%s, %s)' % (_cell(round(point[0], 4)), _cell(round(point[1], 4)))
+
+
+def _drawn(node, place, kind, layers, owner):
+    """One drawn shape -- a line, circle, polygon, rectangle or hole -- as an item."""
+    where = ' of part %s' % owner if owner else ''
+    key = (node.tag, node.get('layer') or '')
+    if node.tag == 'wire':
+        a = place.point(_value(node, 'x1'), _value(node, 'y1'))
+        b = place.point(_value(node, 'x2'), _value(node, 'y2'))
+        curve = _value(node, 'curve') * (-1 if place.mirrored else 1)
+        width = _value(node, 'width')
+        return _item(kind, key, [width], layers, 'line %s to %s, width %s%s' % (_xy(a), _xy(b), _cell(width), where),
+                     a, ends=(a, b, curve))
+    if node.tag in ('circle', 'hole'):
+        centre = place.point(_value(node, 'x'), _value(node, 'y'))
+        size = [_value(node, 'drill')] if node.tag == 'hole' else [_value(node, 'radius'), _value(node, 'width')]
+        what = 'hole, drill %s' % _cell(size[0]) if node.tag == 'hole' else \
+            'circle, radius %s, width %s' % (_cell(size[0]), _cell(size[1]))
+        return _item(kind, key, list(centre) + size, layers, '%s at %s%s' % (what, _xy(centre), where), centre)
+    if node.tag == 'rectangle':
+        x1, y1, x2, y2 = (_value(node, name) for name in ('x1', 'y1', 'x2', 'y2'))
+        found = re.fullmatch(r'(S?)(M?)R(-?\d+(?:\.\d+)?)', node.get('rot') or 'R0')
+        if not found:
+            raise PourFillError('rotation %r of a rectangle is not understood' % node.get('rot'))
+        angle = math.radians(float(found.group(3)))
+        cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+        ring = []
+        for x, y in ((x1, y1), (x2, y1), (x2, y2), (x1, y2)):
+            dx, dy = x - cx, y - cy
+            ring.append(place.point(cx + dx * math.cos(angle) - dy * math.sin(angle),
+                                    cy + dx * math.sin(angle) + dy * math.cos(angle)) + (0.0,))
+        return _item(kind, (('polygon', key[1])), [], layers,
+                     'rectangle with a corner at %s%s' % (_xy(ring[0]), where), ring[0], ring=ring)
+    if node.tag in ('polygon', 'polygonshape'):
+        source = node if node.tag == 'polygon' else \
+            (node.find('polygonoutlineobjects') if node.find('polygonoutlineobjects') is not None
+             else node.find('polygonoutlinesegments'))
+        ring = _ring(source, place)
+        if len(ring) < 3:
+            raise PourFillError('a <%s> on layer %s has no closed outline' % (node.tag, key[1]))
+        return _item(kind, ('polygon', key[1]), [], layers,
+                     'area of %d corners, one at %s%s' % (len(ring), _xy(ring[0]), where), ring[0], ring=ring)
+    return None
+
+
+def _ring(node, place=None):
+    """The vertices of an outline as ``(x, y, curve)``, a closing repeat of the first dropped."""
+    place = place or _Placement()
+    ring = []
+    for vertex in (node.findall('vertex') if node is not None else []):
+        x, y = place.point(_value(vertex, 'x'), _value(vertex, 'y'))
+        ring.append((x, y, _value(vertex, 'curve') * (-1 if place.mirrored else 1)))
+    if len(ring) > 1 and _near(ring[0][:2], ring[-1][:2]):
+        ring.pop()
+    return ring
+
+
+def _same_text(a, b):
+    """Two attribute values that state the same thing: equal text, or the same length."""
+    if a == b:
+        return True
+    if a is None or b is None:
+        return False
+    first, second = _length(a), _length(b)
+    return first is not None and second is not None and abs(first - second) <= DESIGN_MM
+
+
+def _near(a, b):
+    return len(a) == len(b) and all(abs(x - y) <= DESIGN_MM for x, y in zip(a, b))
+
+
+def _same_ring(a, b):
+    """The same closed outline, wherever each file starts it and whichever way it runs."""
+    count = len(a)
+    if count != len(b):
+        return False
+    for start in range(count):
+        if not _near(a[0][:2], b[start][:2]):
+            continue
+        if all(_near(a[k], b[(start + k) % count]) for k in range(count)):
+            return True
+        if all(_near(a[k][:2], b[(start - k) % count][:2])
+               and abs(a[k][2] + b[(start - k - 1) % count][2]) <= DESIGN_MM for k in range(count)):
+            return True
+    return not count
+
+
+def _same_item(a, b):
+    if not _near(a['numbers'], b['numbers']):
+        return False
+    if a['ends'] is not None:
+        (p, q, curve), (r, s, other) = a['ends'], b['ends']
+        return _near(p + q + (curve,), r + s + (other,)) or _near(p + q + (curve,), s + r + (-other,))
+    if a['ring'] is not None:
+        return _same_ring(a['ring'], b['ring'])
+    return True
+
+
+def design_items(root, names):
+    """Everything a fill is computed from and Fusion was asked to leave alone.
+
+    One item per pad, track, via, outline shape, hole, keep-out and pour outline,
+    in board millimetres of the file's own frame -- a pad where its part puts
+    it, so a part that was moved shows as its pads.  ``layers`` is the Fusion
+    copper layers an item bears on (``ALL_LAYERS`` for a drill or the outline).
+    Fusion's restrict shapes are read through the importer's own resolution
+    (``ir/eagle_compat``), so a restrict Fusion re-spelled on saving is the same
+    keep-out.  Airwires (layer 19) are not tracks.
+    """
+    drawing = copy.deepcopy(root.find('drawing'))
+    notes = []
+    try:
+        eagle_compat._resolve_restricts(drawing)
+    except eagle_compat.EagleCompatError as error:
+        drawing = root.find('drawing')
+        notes.append('keep-outs compared as written, not resolved to faces: %s' % error)
+    board = drawing.find('board')
+    copper = fusion_copper(root) or ['1', '16']
+    top, bottom = copper[0], copper[-1]
+    restrict = {eagle_compat.RESTRICT_TOP: frozenset([top]), eagle_compat.RESTRICT_BOTTOM: frozenset([bottom]),
+                eagle_compat.RESTRICT_VIAS: frozenset()}
+    swap = {eagle_compat.RESTRICT_TOP: eagle_compat.RESTRICT_BOTTOM,
+            eagle_compat.RESTRICT_BOTTOM: eagle_compat.RESTRICT_TOP}
+    items = []
+
+    def shapes(parent, place, owner):
+        for node in parent:
+            layer = node.get('layer')
+            if node.tag == 'hole':
+                item = _drawn(node, place, 'outline', ALL_LAYERS, owner)
+            elif layer == '20':
+                item = _drawn(node, place, 'outline', ALL_LAYERS, owner)
+            elif layer in restrict:
+                face = swap.get(layer, layer) if place.mirrored else layer
+                item = _drawn(node, place, 'keep-out', restrict[face], owner)
+                if item is not None:
+                    item['key'] = item['key'][:1] + (face,)
+                    item['text'] = '%s %s' % ({eagle_compat.RESTRICT_TOP: 'top copper',
+                                               eagle_compat.RESTRICT_BOTTOM: 'bottom copper',
+                                               eagle_compat.RESTRICT_VIAS: 'via'}[face], item['text'])
+            else:
+                continue
+            if item is not None:
+                items.append(item)
+
+    plain = board.find('plain')
+    if plain is not None:
+        shapes(plain, _Placement(), None)
+
+    packages = {}
+    for library in board.findall('libraries/library'):
+        for package in library.findall('packages/package'):
+            packages[(library.get('name'), library.get('urn'), package.get('name'))] = package
+    nets = {}
+    for signal in board.findall('signals/signal'):
+        for contact in signal.findall('contactref'):
+            nets[(contact.get('element'), contact.get('pad'))] = signal.get('name') or ''
+    for element in board.findall('elements/element'):
+        package = packages.get((element.get('library'), element.get('library_urn'), element.get('package')))
+        if package is None:
+            found = [p for (library, _urn, name), p in packages.items()
+                     if library == element.get('library') and name == element.get('package')]
+            if len(found) != 1:
+                raise PourFillError('part %s: package %s of library %s is in the file %d times'
+                                    % (element.get('name'), element.get('package'), element.get('library'), len(found)))
+            package = found[0]
+        place = _Placement(element)
+        shapes(package, place, place.name)
+        for pad in package:
+            if pad.tag not in ('pad', 'smd'):
+                continue
+            name = '%s.%s' % (place.name, pad.get('name'))
+            net = nets.get((place.name, pad.get('name')), '')
+            centre = place.point(_value(pad, 'x'), _value(pad, 'y'))
+            turn = place.turn(pad.get('rot'))
+            thermals = pad.get('thermals', 'yes')
+            if pad.tag == 'smd':
+                on_top = (pad.get('layer') == top) != place.mirrored
+                face = top if on_top else bottom
+                size = [_value(pad, 'dx'), _value(pad, 'dy'), _value(pad, 'roundness')]
+                text = 'surface pad %s x %s at %s, %s, net %s, thermals %s' % (
+                    _cell(size[0]), _cell(size[1]), _xy(centre), 'top' if on_top else 'bottom', net or '(none)',
+                    thermals)
+                items.append(_item('pad', ('smd', face, net, thermals), list(centre) + size + list(turn),
+                                   frozenset([face]), text, centre, name))
+            else:
+                size = [_value(pad, 'drill'), _value(pad, 'diameter')]
+                shape = pad.get('shape', 'round')
+                text = 'through pad %s, drill %s, diameter %s at %s, net %s, thermals %s' % (
+                    shape, _cell(size[0]), _cell(size[1]), _xy(centre), net or '(none)', thermals)
+                items.append(_item('pad', ('pad', shape, net, thermals), list(centre) + size + list(turn),
+                                   ALL_LAYERS, text, centre, name))
+
+    for signal in board.findall('signals/signal'):
+        net = signal.get('name') or ''
+        for node in signal:
+            if node.tag == 'wire' and node.get('layer') in names:
+                item = _drawn(node, _Placement(), 'track', frozenset([node.get('layer')]), None)
+                item['key'] = (net, node.get('layer'))
+                item['text'] = 'track of net %s on %s, %s' % (net, names[node.get('layer')], item['text'])
+                items.append(item)
+            elif node.tag == 'via':
+                centre = (_value(node, 'x'), _value(node, 'y'))
+                size = [_value(node, 'drill'), _value(node, 'diameter')]
+                items.append(_item('via', (net, node.get('extent') or '', node.get('shape', 'round')),
+                                   list(centre) + size, ALL_LAYERS,
+                                   'via of net %s, drill %s, diameter %s at %s' % (
+                                       net, _cell(size[0]), _cell(size[1]), _xy(centre)), centre))
+            elif node.tag == 'polygonpour':
+                ring = _ring(node.find('polygonoutlineobjects'))
+                layer = node.get('layer') or ''
+                if len(ring) < 3:
+                    raise PourFillError('a pour of net %s has no drawn outline' % net)
+                item = _item('pour outline', (net, layer), [], frozenset([layer]),
+                             'pour of net %s on %s, %d corners, one at %s' % (
+                                 net, names.get(layer, 'layer ' + layer), len(ring), _xy(ring[0])), ring[0], ring=ring)
+                item['attributes'] = dict(node.attrib)
+                items.append(item)
+    return items, notes
+
+
+def _unmatched(before, after):
+    """The multiset difference of two item lists: ``(only before, only after, pairs)``.
+
+    Items are equal when their kind and stated properties are equal and every
+    length is within ``DESIGN_MM``; a line is the same line from either end and
+    an outline the same outline from any corner.
+    """
+    def bucket(item):
+        return (item['kind'], item['key'], len(item['numbers']), item['ends'] is not None,
+                len(item['ring']) if item['ring'] is not None else -1)
+
+    def cell(item):
+        if item['numbers']:
+            anchor = item['numbers'][0]
+        elif item['ends'] is not None:
+            anchor = item['ends'][0][0] + item['ends'][1][0]
+        else:
+            anchor = sum(vertex[0] for vertex in item['ring']) / max(1, len(item['ring']))
+        return math.floor(anchor / 0.05)
+
+    waiting = {}
+    for item in after:
+        waiting.setdefault((bucket(item), cell(item)), []).append(item)
+    gone, pairs = [], []
+    for item in before:
+        key, at = bucket(item), cell(item)
+        hit = None
+        for near in (at, at - 1, at + 1):
+            candidates = waiting.get((key, near), ())
+            index = next((i for i, other in enumerate(candidates) if _same_item(item, other)), None)
+            if index is not None:
+                hit = candidates.pop(index)
+                break
+        if hit is None:
+            gone.append(item)
+        else:
+            pairs.append((item, hit))
+    new = [item for group in waiting.values() for item in group]
+    return gone, new, pairs
+
+
+def design_changes(before_root, after_root, names, frame=(0.0, 0.0)):
+    """What differs between the exported design and the returned one, the fill aside.
+
+    ``changes`` are unintended: an item gone, new or altered, a pour setting or a
+    design rule with another value.  ``added_by_fusion`` is what saving adds and
+    is not a change: an attribute the export did not state, when it is a value
+    the format gives no default for or is that default.  ``affected_layers`` is
+    the KiCad copper layers whose fill can no longer be compared.
+    """
+    before, before_notes = design_items(before_root, names)
+    after, after_notes = design_items(after_root, names)
+    gone, new, pairs = _unmatched(before, after)
+    every = sorted(set(names.values()))
+    dx, dy = frame
+
+    def layers(item):
+        if item['layers'] == ALL_LAYERS:
+            return every
+        return sorted({names[layer] for layer in item['layers'] if layer in names})
+
+    def record(change, kind, item_before, item_after, **more):
+        item = item_before or item_after
+        touched = sorted(set(layers(item_before) if item_before else []) | set(layers(item_after) if item_after else []))
+        entry = {'change': change, 'kind': kind, 'what': item['name'],
+                 'exported': item_before['text'] if item_before else None,
+                 'returned': item_after['text'] if item_after else None,
+                 'at_fusion_mm': [round(item['at'][0], 4), round(item['at'][1], 4)],
+                 'at_kicad_mm': [round(item['at'][0] + dx, 4), round(dy - item['at'][1], 4)],
+                 'layers': touched}
+        entry.update(more)
+        return entry
+
+    changes, added = [], []
+    named = {}
+    for item in new:
+        if item['name'] is not None:
+            named.setdefault((item['kind'], item['name']), []).append(item)
+    for item in gone:
+        twins = named.get((item['kind'], item['name'])) if item['name'] is not None else None
+        if twins:
+            twin = twins.pop(0)
+            new.remove(twin)
+            moved = math.dist(item['at'], twin['at'])
+            changes.append(record('moved' if moved > DESIGN_MM else 'changed', item['kind'], item, twin,
+                                  moved_mm=round(moved, 4)))
+        else:
+            changes.append(record('gone', item['kind'], item, None))
+    for item in new:
+        changes.append(record('new', item['kind'], None, item))
+
+    for old, now in pairs:
+        if old['kind'] != 'pour outline':
+            continue
+        for name in sorted(set(old['attributes']) | set(now['attributes'])):
+            was, is_ = old['attributes'].get(name), now['attributes'].get(name)
+            default = POUR_DEFAULTS.get(name)
+            if _same_text(default if was is None else was, default if is_ is None else is_):
+                if was is None or is_ is None:
+                    added.append({'kind': 'pour setting', 'what': old['text'], 'attribute': name,
+                                  'exported': was, 'returned': is_,
+                                  'note': 'the default, %s by Fusion' % ('written out' if was is None else 'left out')})
+                continue
+            if was is None and default is None:
+                added.append({'kind': 'pour setting', 'what': old['text'], 'attribute': name,
+                              'exported': None, 'returned': is_, 'note': 'added by Fusion'})
+            else:
+                entry = record('changed', 'pour setting', old, now)
+                entry.update(what='%s of the %s' % (name, old['text'].split(',')[0]),
+                             exported=default if was is None else was, returned=default if is_ is None else is_)
+                changes.append(entry)
+
+    before_rules, after_rules = fusion_rules(before_root), fusion_rules(after_root)
+    for name in sorted(set(before_rules) | set(after_rules)):
+        if name not in before_rules:
+            # A rule the export does not state: Fusion filled with its own value
+            # for it either way, so writing it out is not an edit.
+            added.append({'kind': 'design rule', 'what': 'design rules', 'attribute': name, 'exported': None,
+                          'returned': after_rules[name], 'note': 'added by Fusion'})
+        elif not _same_text(before_rules.get(name), after_rules.get(name)):
+            changes.append({'change': 'changed', 'kind': 'design rule', 'what': name,
+                            'exported': before_rules.get(name), 'returned': after_rules.get(name),
+                            'at_fusion_mm': None, 'at_kicad_mm': None, 'layers': every})
+    if fusion_copper(before_root) != fusion_copper(after_root):
+        changes.append({'change': 'changed', 'kind': 'layer stack', 'what': 'copper layers',
+                        'exported': ', '.join(fusion_copper(before_root)), 'returned': ', '.join(fusion_copper(after_root)),
+                        'at_fusion_mm': None, 'at_kicad_mm': None, 'layers': every})
+
+    order = ['pad', 'track', 'via', 'outline', 'keep-out', 'pour outline', 'pour setting', 'design rule', 'layer stack']
+    changes.sort(key=lambda entry: order.index(entry['kind']))
+    counts = {}
+    for kind in order[:6]:
+        counts[kind] = {'exported': sum(item['kind'] == kind for item in before),
+                        'returned': sum(item['kind'] == kind for item in after),
+                        'unchanged': sum(old['kind'] == kind for old, _ in pairs)}
+    return {'verdict': 'changed' if changes else 'unchanged', 'tolerance_mm': DESIGN_MM,
+            'counts': counts, 'changes': changes, 'added_by_fusion': added,
+            'affected_layers': sorted({layer for entry in changes for layer in entry['layers']}),
+            'notes': sorted(set(before_notes + after_notes))}
 
 
 # --- features -----------------------------------------------------------------------
@@ -735,8 +1243,19 @@ def compare_features(kicad_fills, fusion_fills_, stored, features, tolerances):
                 states.add(row['verdict'])
                 rows.append(row)
         verdict = 'differs' if 'differs' in states else 'not_verified' if 'not_verified' in states else 'same'
-        out.append({'id': feature['id'], 'title': feature['title'], 'verdict': verdict, 'values': rows})
+        out.append({'id': feature['id'], 'title': feature['title'], 'verdict': verdict, 'values': rows,
+                    'layers': sorted({key[0] for spec in feature['measures'] for key in _keys(spec)})})
     return out
+
+
+def no_fill_advice(kind):
+    """What to do about a returned file that stores no fill, by the form it came in."""
+    wanted = 'Fill the pours in Fusion, save, and export the board as a Fusion board file (.%s)' % RETURN_FORM
+    if FILL_FORMS.get(kind, '').startswith('proven'):
+        return ('This file is a .%s, a form that holds the fill once Fusion has computed and saved one: the '
+                'pours were not filled, or the board was not saved after filling. %s again.' % (kind, wanted))
+    return ('This file is a plain .%s, a form not proven to hold the fill. %s instead: that is the form '
+            'proven to hold it.' % (kind, wanted))
 
 
 def compare(kicad_path, fusion_path, *, frame=(0.0, 0.0), features=None, exported=None, tolerances=None,
@@ -762,35 +1281,44 @@ def compare(kicad_path, fusion_path, *, frame=(0.0, 0.0), features=None, exporte
                           'fusion_attributes': pour['attributes'], 'settings': rows})
 
     returned = None
+    affected = set()
+    design_findings = []
     if exported is not None:
-        before_root, _ = fusion_document(exported)
-        before = fusion_pours(before_root)
-        key = lambda p: (p['layer'], p['net'], tuple(p['outline']))
-        after = {key(p): p for p in pours}
-        changes = []
-        for pour in before:
-            now = after.pop(key(pour), None)
-            if now is None:
-                changes.append({'layer': pour['layer'], 'net': pour['net'], 'change': 'pour or its outline is gone'})
-                continue
-            for name in sorted(set(pour['attributes']) | set(now['attributes'])):
-                old, new = pour['attributes'].get(name), now['attributes'].get(name)
-                if old != new:
-                    changes.append({'layer': pour['layer'], 'net': pour['net'], 'attribute': name,
-                                    'exported': old, 'returned': new,
-                                    'change': 'added by Fusion' if old is None else 'changed'})
-        for pour in after.values():
-            changes.append({'layer': pour['layer'], 'net': pour['net'], 'change': 'pour not in the exported file'})
-        before_rules = fusion_rules(before_root)
-        rule_changes = [{'rule': name, 'exported': before_rules.get(name), 'returned': rules.get(name)}
-                        for name in sorted(set(before_rules) | set(rules))
-                        if before_rules.get(name) != rules.get(name)]
-        returned = {'exported': {'path': str(exported), 'sha256': _sha(exported)},
-                    'pour_changes': changes, 'rule_changes': rule_changes}
+        before_root, before_kind = fusion_document(exported)
+        returned = {'exported': {'path': str(exported), 'sha256': _sha(exported), 'container': before_kind}}
+        returned.update(design_changes(before_root, root, names, frame))
+        affected = set(returned['affected_layers'])
+        for change in returned['changes']:
+            if change['kind'] in ('design rule', 'layer stack', 'pour setting'):
+                design_findings.append('design changed: %s %s: %s -> %s' % (
+                    change['kind'], change['what'], change['exported'], change['returned']))
+            elif change['change'] == 'gone':
+                design_findings.append('design changed: %s gone: %s' % (change['kind'], change['exported']))
+            elif change['change'] == 'new':
+                design_findings.append('design changed: %s not in the exported file: %s'
+                                       % (change['kind'], change['returned']))
+            else:
+                design_findings.append('design changed: %s %s %s: %s -> %s' % (
+                    change['kind'], change['what'], change['change'], change['exported'], change['returned']))
 
     layer_rows = compare_fills(kicad['fills'], fills, stored, tolerances, step)
     feature_rows = compare_features(kicad['fills'], fills, stored, features['features'], tolerances) \
         if features else []
+    # A fill computed from another design than the exported one says nothing about
+    # the two engines: its numbers stay in the report, its verdict does not.
+    for row in layer_rows:
+        if row['layer'] in affected and row['status'] != 'not_verified':
+            row['measured_status'] = row['status']
+            if 'reason' in row:
+                row['measured_reason'] = row['reason']
+            row['status'] = 'not_comparable'
+            row['reason'] = 'not comparable: design changed on %s' % row['layer']
+    for feature in feature_rows:
+        touched = sorted(set(feature['layers']) & affected)
+        if touched and feature['verdict'] != 'not_verified':
+            feature['measured_verdict'] = feature['verdict']
+            feature['verdict'] = 'not_comparable'
+            feature['reason'] = 'not comparable: design changed on %s' % ', '.join(touched)
 
     findings = []
     for item in missing:
@@ -805,15 +1333,6 @@ def compare(kicad_path, fusion_path, *, frame=(0.0, 0.0), features=None, exporte
             if setting['verdict'] == 'differs':
                 findings.append('%s of the pour on %s / %s: KiCad %s, Fusion file %s'
                                 % (setting['setting'], row['layer'], row['net'], setting['kicad'], setting['fusion']))
-    if returned:
-        for change in returned['pour_changes']:
-            if change['change'] != 'added by Fusion':
-                findings.append('returned pour on layer %s / %s: %s%s' % (
-                    change['layer'], change['net'], change['change'],
-                    ' (%s: %s -> %s)' % (change['attribute'], change['exported'], change['returned'])
-                    if 'attribute' in change else ''))
-        for change in returned['rule_changes']:
-            findings.append('design rule %s changed: %s -> %s' % (change['rule'], change['exported'], change['returned']))
     for row in layer_rows:
         if row['status'] == 'differs':
             findings.append('fill on %s / %s: %s' % (row['layer'], row['net'], row['reason']))
@@ -828,22 +1347,27 @@ def compare(kicad_path, fusion_path, *, frame=(0.0, 0.0), features=None, exporte
     if not pours:
         unverified_reason = 'the Fusion file has no pour at all'
     elif not compared:
-        unverified_reason = 'the Fusion file stores no computed fill (it was not filled and saved by Fusion)'
+        unverified_reason = 'the Fusion file stores no computed fill'
     elif unverified:
         unverified_reason = '%d of %d layer and net pairs store no computed fill' % (len(unverified), len(layer_rows))
     else:
         unverified_reason = None
+    what_to_do = no_fill_advice(kind) if pours and unverified_reason else None
 
-    if findings:
+    findings = design_findings + findings
+    if design_findings:
+        status, code = 'design_changed', EXIT_FINDINGS
+    elif findings:
         status, code = 'differs', EXIT_FINDINGS
     elif unverified_reason:
         status, code = 'not_verified', EXIT_NOT_VERIFIED
     else:
         status, code = 'within_tolerance', EXIT_OK
     return {
-        'schema_version': 1,
+        'schema_version': 2,
         'inputs': {'kicad': {'path': kicad['path'], 'sha256': kicad['sha256']},
-                   'fusion': {'path': str(fusion_path), 'sha256': _sha(fusion_path), 'container': kind},
+                   'fusion': {'path': str(fusion_path), 'sha256': _sha(fusion_path), 'container': kind,
+                              'form': FILL_FORMS.get(kind)},
                    'features': features.get('source') if features else None},
         'frame_mm': list(frame), 'tolerances': tolerances, 'sample_mm': step,
         'layer_map': names,
@@ -854,7 +1378,7 @@ def compare(kicad_path, fusion_path, *, frame=(0.0, 0.0), features=None, exporte
         'returned_against_exported': returned,
         'kicad_rules': kicad['rules'],
         'layers': layer_rows, 'features': feature_rows,
-        'findings': findings, 'not_verified': unverified_reason,
+        'findings': findings, 'not_verified': unverified_reason, 'what_to_do': what_to_do,
         'status': status, 'exit_code': code,
     }
 
@@ -883,6 +1407,36 @@ def markdown(report):
     out.append('Verdict: **%s** (exit %d).' % (report['status'].replace('_', ' '), report['exit_code']))
     if report['not_verified']:
         out.append('Not verified: %s.' % report['not_verified'])
+    if report.get('what_to_do'):
+        out.append('What to do: %s' % report['what_to_do'])
+    returned = report.get('returned_against_exported')
+    out += ['', '## Returned design against the exported design', '']
+    if not returned:
+        out.append('Not checked: no exported file was given (`--exported`). An edit made in Fusion would show '
+                   'below as a difference between the two fills.')
+    else:
+        if returned['verdict'] == 'changed':
+            out.append('**The design changed in Fusion: %d item(s).** The fill of %s is not comparable; its numbers '
+                       'are printed below and say nothing about the two fill engines.'
+                       % (len(returned['changes']), ', '.join(returned['affected_layers']) or 'no copper layer'))
+            out += ['', _table(['what', 'change', 'exported', 'returned', 'at (KiCad mm)', 'layers'],
+                               [['%s %s' % (c['kind'], c['what'] or ''), c['change'], c['exported'], c['returned'],
+                                 '-' if c['at_kicad_mm'] is None else '%s, %s' % tuple(_cell(v) for v in c['at_kicad_mm']),
+                                 ', '.join(c['layers'])] for c in returned['changes']])]
+        else:
+            out.append('Unchanged: every pad, track, via, outline shape, keep-out, pour outline, pour setting and '
+                       'design rule of the exported file is in the returned file (lengths within %s mm).'
+                       % _cell(returned['tolerance_mm']))
+        out += ['', _table(['kind', 'exported', 'returned', 'unchanged'],
+                           [[kind, row['exported'], row['returned'], row['unchanged']]
+                            for kind, row in returned['counts'].items()])]
+        if returned['added_by_fusion']:
+            out += ['', 'Written by Fusion on saving, not a change:', '',
+                    _table(['where', 'attribute', 'value', 'note'],
+                           [[c['what'], c['attribute'], c['exported'] if c['returned'] is None else c['returned'],
+                             c['note']]
+                            for c in returned['added_by_fusion']])]
+        out += ['- ' + note for note in returned['notes']]
     out.append('')
     out.append('- KiCad board: `%s` sha256 `%s`' % (Path(report['inputs']['kicad']['path']).name,
                                                     report['inputs']['kicad']['sha256']))
@@ -927,14 +1481,6 @@ def markdown(report):
     rows = [[p['layer'], p['net'], p['outline'], p['outline_distance_mm'], p['fill_stored'], p['stored_shapes']]
             for p in report['pours']]
     out += ['', _table(['layer', 'net', 'drawn outline', 'outline distance mm', 'fill stored', 'stored shapes'], rows)]
-    returned = report.get('returned_against_exported')
-    if returned:
-        out += ['', '## Returned file against the exported file', '']
-        rows = [[c['layer'], c['net'], c.get('attribute'), c.get('exported'), c.get('returned'), c['change']]
-                for c in returned['pour_changes']]
-        rows += [['-', '-', 'rule ' + c['rule'], c['exported'], c['returned'], 'changed'] for c in returned['rule_changes']]
-        out.append(_table(['Fusion layer', 'net', 'attribute', 'exported', 'returned', 'change'], rows)
-                   if rows else 'No pour attribute and no design rule differs.')
     if report['features']:
         out += ['', '## Features', '']
         rows = []
@@ -994,6 +1540,12 @@ def main(argv=None):
                 raise PourFillError('%s holds no frame_mm: %s' % (args.export_report, error)) from None
             if len(frame) != 2:
                 raise PourFillError('%s: frame_mm is not two numbers' % args.export_report)
+            # The exported file is the reference the returned design is held to: it
+            # has to be the bytes the export report was written about.
+            stated = (recorded.get('outputs') or {}).get(args.exported.name) if args.exported else None
+            if stated is not None and stated != _sha(args.exported):
+                raise PourFillError('%s is not the file the export report names: sha256 %s, the report says %s'
+                                    % (args.exported, _sha(args.exported), stated))
         for value in (args.tol_edge_mm, args.tol_area_pct, args.tol_feature_mm):
             if not (math.isfinite(value) and value >= 0):
                 raise PourFillError('a tolerance must be a finite number, zero or more')
