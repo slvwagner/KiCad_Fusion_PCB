@@ -72,7 +72,7 @@ def load(root, path, schematic_sha):
     sheets = []
     for rec in doc['sheets']:
         svg = safe_svg(checked(root, rec).read_text(encoding='utf-8'))
-        sheets.append(dict(name=rec['name'], sha256=rec['sha256'], svg=svg))
+        sheets.append(dict(name=rec['name'],title=rec.get('title',rec['name']), sha256=rec['sha256'], svg=svg))
     if not sheets:
         raise ValueError('Schematic review contains no sheets')
     return dict(doc, sheets=sheets, revision=sha(path))
@@ -200,7 +200,9 @@ def build(root, out, source=None, library=None, plot_template=None, project=None
     plots = sorted(plot_dir.glob('*.svg'))
     # The converted hierarchy has a root index page: prefer a circuit sheet initially.
     plots.sort(key=lambda p: (p.stem == schematic.stem, p.name))
-    sheets = [dict(record(root, p), name=p.stem) for p in plots]
+    from .schematic_workspace import sheet_index
+    titles={row['plot_name']:row['title'] for row in sheet_index(schematic,root)}
+    sheets = [dict(record(root, p), name=p.stem,title=titles.get(p.stem,p.stem)) for p in plots]
     doc = {'schema_version': 1, 'schematic_sha256': sha(schematic),
            'engine': env.kicad_version(), 'inputs': inputs, 'reports': reports,
            'sheets': sheets, 'erc': erc_summary, 'parity': parity,

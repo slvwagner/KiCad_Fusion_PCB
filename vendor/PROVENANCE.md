@@ -13,6 +13,19 @@ commit. Re-check before trusting a row:
 
     sha256sum <path>
 
+## Shared library contracts reviewed on 2026-11-20
+
+The following current sibling files were inspected before implementing reusable
+local Fusion device families. The implementation is independent and imports no
+sibling code. Source-specific part choices, reference designators, managed URNs
+and filesystem paths were not adopted. Hashes below are the first 16 SHA256 digits.
+
+| Source | Here | Source sha256 | Contract adopted |
+|---|---|---|---|
+| `hardware/tools/fusion_library_usage.py` | `src/kicad_fusion/emit/fusion_catalog.py` | `049c97ef4c7bca83` | Retain used device variants and their symbol/package dependencies; update schematic and board caches together; preserve per-instance values and geometry. |
+| `hardware/docs/fusion-standard-libraries-2026-09-29.md` | `docs/exchange.md` and shared-library regression cases | `e1896fe51a700a91` | Standard R/C families use package variants rather than per-reference or per-value clones; managed library identities remain authoritative. |
+| `hardware/skills/kicad-pcb/references/component-standardization.md` | `src/kicad_fusion/emit/fusion_catalog.py` verification boundary | `e1c69a463e279181` | Matching nominal values/sizes is not compatibility; preserve pin/pad mappings, instance requirements and real geometry. |
+
 ## Why this file exists
 
 The source project's 190 commits contain both the best and the worst of what we
@@ -884,3 +897,14 @@ events share the explicit task-store database.
 - `wagniusMotion/hardware/tools/kicad_readback_jobs.py`: `02e72fb84a3f853de577e5b11774ff2478028e2c9be4a0a52e5be92550b024e7`.
 
 Fusion comparison also rejects duplicate references/nets and independent annotation movement; these are additional preservation guards rather than silently accepted projection changes.
+
+## Native return projection references
+
+`ir/fusion_native.py` independently implements the native polygon/aperture and
+technology-table projection described by the inspected sibling
+`MotionController_teensy_4.1/hardware/tools/fusion_native_io.py`, SHA256
+`911c3dd5f46962e3490a5283e20b0252ceda56cd38ff8cd15186bf346b12571f`.
+No sibling executable is imported or copied into trial projects. Managed-library
+XML caches are hash-bound design inputs, not repository source code.
+The plotted-coordinate wire splitter is a local adapter around the unchanged
+vendored schematic exporter; its regression checks interior pin endpoints.

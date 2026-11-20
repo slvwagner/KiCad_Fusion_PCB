@@ -8,7 +8,7 @@ export async function probeComponentSelection({ev,until,send,folder,port}){
  const parts=data.components.filter(c=>c.bounds&&data.board_references.includes(c.reference));
  const modelled=await ev(`BOARD3D_DATA.rows.filter(r=>r.status==='modelled'&&r.side==='top').map(r=>r.reference)`);
  const first=parts.find(c=>/^R\d+$/.test(c.reference)&&modelled.includes(c.reference))||parts.find(c=>modelled.includes(c.reference));
- const second=parts.find(c=>c.reference!==first.reference&&modelled.includes(c.reference));
+ const second=parts.find(c=>c.sheet!==first.sheet&&modelled.includes(c.reference))||parts.find(c=>c.reference!==first.reference&&modelled.includes(c.reference));
  assert.ok(first&&second,'two bound symbols with rendered STEP geometry');
  const click=async(p,modifiers=0)=>{await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,modifiers,...p});await send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,modifiers,...p});};
  const position=async c=>{
@@ -50,7 +50,8 @@ export async function probeComponentSelection({ev,until,send,folder,port}){
  assert.deepEqual(await ev('reviewComponentSelection.references()'),[first.reference]);
  await click(await position(second),2);
  assert.deepEqual((await ev('reviewComponentSelection.references()')).sort(),[first.reference,second.reference].sort());
- assert.equal(await ev(`document.querySelectorAll('#sch-canvas [data-component-selection] rect').length`),2);
+ assert.equal(await ev(`document.querySelectorAll('#sch-canvas [data-component-selection] rect').length`),first.sheet===second.sheet?2:1,'only symbols on the active sheet have visible selection outlines');
+ if(first.sheet!==second.sheet)checks.push('cross-sheet board selection opens and centers the matching circuit sheet');
  checks.push('pan preserves selection','Ctrl-click selects multiple components');
  await ev(`document.getElementById('sch-show-3d').click()`);
  await until(`window.board3D?.ready===true`);

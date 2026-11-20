@@ -45,6 +45,13 @@ class SchematicReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'another schematic'):
             schematic.load(self.root, self.path, 'wrong')
 
+    def test_sheet_title_survives_payload_loading(self):
+        self.doc['sheets'][0]['title']='Power supply'
+        schematic.write_json(self.path,self.doc)
+        sheet=self.load()['sheets'][0]
+        self.assertEqual(sheet['title'],'Power supply')
+        self.assertEqual(sheet['name'],'Circuit')
+
     def test_unsafe_artwork_refused(self):
         for content in ('<script>alert(1)</script>', '<foreignObject/>',
                         '<path onclick="alert(1)"/>', '<image href="remote"/>',

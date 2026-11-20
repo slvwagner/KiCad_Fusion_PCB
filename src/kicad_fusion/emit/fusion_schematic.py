@@ -7,6 +7,7 @@ multi-unit parts refuse export until their native mapping is implemented.
 from collections import Counter
 import copy
 import math
+import re
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from ..ir.sexpr import parse, child, children, value
@@ -22,7 +23,7 @@ def sheets(root):
         path=path.resolve();path.relative_to(project)
         if path in seen:raise ValueError('Repeated/cyclic schematic sheets need explicit instance mapping')
         seen.add(path);tree=parse(path.read_text(encoding='utf-8-sig'))
-        for tag in ('bus','bus_entry','hierarchical_label','global_label'):
+        for tag in ('bus','bus_entry','hierarchical_label'):
             if children(tree,tag):raise ValueError('Unsupported schematic construct: '+tag)
         if children(tree,'symbol'):result.append((path,tree))
         for sheet in children(tree,'sheet'):
@@ -62,7 +63,8 @@ def build(template, root_schematic, packages, netlist, net_names, pad_aliases=()
             expected[key]=None if name.startswith('unconnected-(') else net_names[name]
     actual=Counter();components=set();landings={};supply_definitions={};supply_instances=[];annotation_references=set()
     for path,tree in sheets(root_schematic):
-        sheet=element(sch.find('sheets'),'sheet');plain=element(sheet,'plain')
+        title=str(value(child(tree,'title_block') or [],'title',path.stem))
+        sheet=element(sch.find('sheets'),'sheet',name=title);plain=element(sheet,'plain')
         instances=element(sheet,'instances');nets=element(sheet,'nets')
         definitions={str(n[1]):n for n in children(child(tree,'lib_symbols'),'symbol')}
         terminals={};pins=[];supplies=[];annotation_pins=[]
@@ -84,7 +86,7 @@ def build(template, root_schematic, packages, netlist, net_names, pad_aliases=()
                 power_pins=[p for b in bodies for p in children(b,'pin')]
                 if len(power_pins)!=1:raise ValueError('Package-free device requires one explicit power pin: '+ref)
                 pin=power_pins[0];is_supply=signal in net_names
-                if not is_supply and pin[1]!='power_out':raise ValueError('Unmapped package-free device: '+ref)
+                if not is_supply and pin[1] not in ('power_out','output'):raise ValueError('Unmapped package-free device: '+ref)
                 device_name=net_names[signal] if is_supply else signal
                 if device_name in packages:raise ValueError('Power device name collides with physical device')
                 native_pin=net_names[signal] if is_supply else 'P'
@@ -118,8 +120,10 @@ def build(template, root_schematic, packages, netlist, net_names, pad_aliases=()
                 if is_supply:supplies.append((landing,net_names[signal]))
                 supply_instances.append(dict(reference=ref,native_reference=native_reference,device=device_name,pin=native_pin,supply=is_supply,landing=landing))
                 continue
-            symbol=element(lib.find('symbols'),'symbol',name=ref) if physical else plain
-            draw=local if physical else absolute
+            # Library geometry stays in its own frame. Rotation/mirroring is
+            # instance data, otherwise rotated copies become separate symbols.
+            symbol=element(lib.find('symbols'),'symbol',name=ref)
+            draw=lambda p:tuple(p)
             connects=[]
             for body in children(definition,'symbol'):
                 u,style=map(int,str(body[1]).rsplit('_',2)[1:])
@@ -135,21 +139,30 @@ def build(template, root_schematic, packages, netlist, net_names, pad_aliases=()
                         continue
                     native_pin='P'+str(len(connects)+1)
                     connects.append((native_pin,pin))
-                    x,y=local(p)
+                    x,y=p
                     directions={'input':'in','output':'out','bidirectional':'io','tri_state':'hiz','passive':'pas','power_in':'pwr','power_out':'out','open_collector':'oc','open_emitter':'oe','no_connect':'nc','unspecified':'pas'}
-                    if item[1] not in directions:raise ValueError('Unsupported pin electrical type')
+                    directions['unconnected']='nc'
+                    if item[1] not in directions:raise ValueError('Unsupported pin electrical type: '+str(item[1]))
                     element(symbol,'pin',name=native_pin,x=number(x),y=number(y),length='point',visible='off',direction=directions[item[1]])
                     a=math.radians(float(at[3]));length=float(value(item,'length'));end=(p[0]+length*math.cos(a),p[1]+length*math.sin(a))
-                    wire(symbol,local(p),local(end),.1524,'94')
+                    wire(symbol,p,end,.1524,'94')
                     if 'hide' not in item:
                         mid=((p[0]+end[0])/2,(p[1]+end[1])/2)
-                        text(symbol,pin,local(mid),.8,'94')
+                        text(symbol,pin,mid,.8,'94')
                         pname=str(value(item,'name'))
-                        if pname not in ('~','',pin):text(symbol,pname,local(end),.8,'94')
+                        if pname not in ('~','',pin):text(symbol,pname,end,.8,'94')
                     key=(ref,'G$1',native_pin);terminals[key]=(landing,[pin]);pins.append((key,pin))
                     landings[ref+'.'+pin]=landing
             if physical:
-                ds=element(lib.find('devicesets'),'deviceset',name=ref,uservalue='yes')
+                # Reusable symbols need editable instance labels. Their defaults
+                # belong to the symbol; actual placed field positions below are
+                # attributes of each occurrence, never literal reference text.
+                ys=[float(n.get(k)) for n in symbol.iter() for k in ('y','y1','y2') if n.get(k) is not None]
+                for label,y in [('>NAME',max(ys,default=0)+2.54),('>VALUE',min(ys,default=0)-2.54)]:
+                    if not any(t.text==label for t in symbol.findall('text')):
+                        text(symbol,label,(0,y),1.27,'95' if label=='>NAME' else '96')
+                prefix=re.match(r'[^0-9]+',ref)
+                ds=element(lib.find('devicesets'),'deviceset',name=ref,prefix=prefix.group() if prefix else 'U',uservalue='yes')
                 element(element(ds,'gates'),'gate',name='G$1',symbol=ref,x='0',y='0')
                 dev=element(element(ds,'devices'),'device',name='',package=ref);links=element(dev,'connects')
                 pad_names={p.get('name') for p in packages[ref] if p.tag in ('pad','smd')}
@@ -159,14 +172,22 @@ def build(template, root_schematic, packages, netlist, net_names, pad_aliases=()
                     element(links,'connect',gate='G$1',pin=native_pin,pad=' '.join([pin,*aliases]))
                 element(element(dev,'technologies'),'technology',name='')
                 element(sch.find('parts'),'part',name=ref,library='CurrentDesign',deviceset=ref,device='',value=props(placed).get('Value',''))
-                element(instances,'instance',part=ref,gate='G$1',x=number(origin[0]),y=number(-origin[1]),smashed='yes')
+                angle=float(child(placed,'at')[3]);mirror=value(placed,'mirror')
+                rotation=('MR' if mirror else 'R')+number((angle+(180 if mirror=='x' else 0))%360)
+                instance=element(instances,'instance',part=ref,gate='G$1',x=number(origin[0]),y=number(-origin[1]),rot=rotation,smashed='yes')
             for field in children(placed,'property'):
-                if str(field[1]) in ('Reference','Value') and not hidden(field):graphic(plain,field,lambda p:(p[0],-p[1]),'95' if field[1]=='Reference' else '96')
+                if str(field[1]) not in ('Reference','Value'):continue
+                at=child(field,'at');a=float(at[3]) if len(at)>3 else 0
+                element(instance,'attribute',name='NAME' if field[1]=='Reference' else 'VALUE',
+                        x=number(at[1]),y=number(-float(at[2])),size=number(font_size(field)),
+                        layer='95' if field[1]=='Reference' else '96',rot='R'+number(a%360),
+                        align='center',display='off' if hidden(field) else 'value')
         for note in children(tree,'text'):graphic(plain,note,lambda p:(p[0],-p[1]),'97')
         for marker in children(tree,'no_connect'):
             x,y=map(float,child(marker,'at')[1:3])
             for sign in (-1,1):wire(plain,(x-.635,-y-sign*.635),(x+.635,-y+sign*.635),.1524,'94')
-        segments,labels,find=connected_groups(tree,terminals,supplies)
+        global_labels=[(tuple(map(float,child(n,'at')[1:3])),str(n[1])) for n in children(tree,'global_label')]
+        segments,labels,find=connected_groups(tree,terminals,supplies+global_labels)
         groups={};names={};net_nodes={}
         for key,pin in pins:
             name=expected.get((key[0],pin))

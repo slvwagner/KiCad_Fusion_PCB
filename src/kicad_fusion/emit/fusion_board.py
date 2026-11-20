@@ -173,7 +173,23 @@ def build(template, board_path, net_names, project_settings):
             x,y=to_native(xy(item,'at'));n=net_names[str(child(item,'net')[-1])]
             element(signal(n),'via',x=number(x),y=number(y),drill=number(value(item,'drill')),diameter=number(value(item,'size')),extent='1-64' if layers['B.Cu']=='304' else '1-16',shape='round')
         elif item[0]=='zone':
-            if child(item,'keepout'):raise ValueError('Board keepout needs explicit supported mapping')
+            if child(item,'keepout') is not None:
+                keepout=child(item,'keepout')
+                faces=[str(value(item,'layer'))] if child(item,'layer') else list(map(str,child(item,'layers')[1:]))
+                forbidden=[value(keepout,k)=='not_allowed' for k in ('tracks','pads','copperpour')]
+                if any(forbidden) and not all(forbidden):raise ValueError('Native restrict cannot represent partial copper restrictions')
+                if value(keepout,'footprints')=='not_allowed':raise ValueError('Placement keepout needs separate native mapping')
+                targets=[]
+                if all(forbidden):
+                    if any(f not in ('F.Cu','B.Cu') for f in faces):raise ValueError('Inner-layer copper restrict unsupported')
+                    targets.extend('41' if f=='F.Cu' else '42' for f in faces)
+                if value(keepout,'vias')=='not_allowed':targets.append('43')
+                for polygon in children(item,'polygon'):
+                    for target in sorted(set(targets)):
+                        out=element(board.find('plain'),'polygon',width='0',layer=target)
+                        for p in children(child(polygon,'pts'),'xy'):
+                            x,y=to_native(tuple(map(float,p[1:3])));element(out,'vertex',x=number(x),y=number(y))
+                continue
             polys=children(item,'polygon')
             if len(polys)!=1:raise ValueError('Zone with holes/disjoint outlines unsupported')
             n=net_names[str(child(item,'net')[-1])];fill=child(item,'fill');connect=child(item,'connect_pads')

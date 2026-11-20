@@ -62,7 +62,7 @@ class NativeSyncCacheTests(unittest.TestCase):
         def generate(root,cfg,config,out):
             self.calls.append(out);out.mkdir(parents=True)
             (out/'Current-design.f3z').write_bytes(b'fixture')
-            for name in ('CurrentDesign.lbr','Current-KiCad-project.zip','kicad-review.json','truth.json','catalog.json'):
+            for name in ('CurrentDesign.lbr','Current-KiCad-project.zip','kicad-review.json','truth.json','catalog.json','library-reuse.json'):
                 (out/name).write_bytes(b'fixture')
             report=dict(inputs=dict(self.input),native_archive_sha256=sync.sha(out/'Current-design.f3z'))
             report.update(ground_truth=delivery.record(root,out/'truth.json'),library_catalog=delivery.record(root,out/'catalog.json'))
@@ -121,5 +121,9 @@ class NativeSchematicTests(unittest.TestCase):
             result,report=schematic.build(template,path,{'R1':package},nets,{'A':'A','B':'B'})
             self.assertEqual(report['connected_terminals'],2)
             self.assertEqual(len(result.findall('.//pinref')),2)
+            self.assertEqual(result.find(".//deviceset[@name='R1']").get('prefix'),'R')
+            self.assertEqual({t.text for t in result.findall(".//symbols/symbol[@name='R1']/text")}&{'>NAME','>VALUE'},{'>NAME','>VALUE'})
+            self.assertEqual({a.get('name') for a in result.findall(".//instance[@part='R1']/attribute")},{'NAME','VALUE'})
+            self.assertFalse(any(t.text in ('R1','1k') for t in result.findall('.//sheet/plain/text')))
 
 if __name__=='__main__':unittest.main()

@@ -10,11 +10,12 @@ from collections import Counter
 import copy
 import hashlib
 import json
+import shutil
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from .. import env
 from ..emit import fusion_board, fusion_schematic, fusion_geometry, legacy_sch
-from ..emit import fusion_library
+from ..emit import fusion_library, fusion_catalog
 from ..ir import design_truth
 from ..emit.fusion import repack
 from ..emit.linked_import import _run
@@ -33,6 +34,7 @@ def input_records(root,cfg,config):
     schematic=delivery.require_record(root,cfg['inputs']['schematic'])
     template=delivery.require_record(root,config['template'])
     files={board,schematic,template,board.with_suffix('.kicad_pro')}
+    if config.get('library_binding_registry'):files.add(delivery.require_record(root,config['library_binding_registry']))
     files.update(p for p in schematic.parent.rglob('*') if p.is_file() and p.suffix in ('.kicad_sch','.kicad_sym','.kicad_mod','.kicad_dru','.step','.stp','.wrl'))
     return {p.relative_to(root).as_posix():sha(p) for p in sorted(files)}
 
@@ -105,7 +107,13 @@ def generate(root,cfg,config,output):
     if output.exists():raise ValueError('Native export output must be new')
     pins=input_records(root,cfg,config);output.mkdir(parents=True)
     truth_folder,truth=design_truth.capture(root,cfg)
-    board=truth_folder/truth['board'];sch=truth_folder/truth['schematic'];template=delivery.require_record(root,config['template'])
+    # Even a read/export CLI may save project-local view settings. Native tools
+    # operate only on a generated working copy, never on the truth revision.
+    source_project=(truth_folder/truth['board']).parent
+    working=output/'project';shutil.copytree(source_project,working)
+    board=working/Path(truth['board']).name
+    sch=working/(truth_folder/truth['schematic']).relative_to(source_project)
+    template=delivery.require_record(root,config['template'])
     _run([env.kicad_cli(),'sch','export','netlist','--format','kicadxml','-o',output/'engine.xml',sch],output/'netlist.log')
     netlist=ET.parse(output/'engine.xml').getroot();names=net_names(netlist);original=documents(template)
     rule_changes=authorized_rules(original['brd'],config.get('native_rule_updates',[]))
@@ -114,7 +122,14 @@ def generate(root,cfg,config,output):
     pcb_report['source_stack_preserved']=True
     pcb_report['rules_unchanged_except_authorized_updates']=True
     schematic,sch_report=fusion_schematic.build(original['sch'],sch,packages,netlist,names,pcb_report['mechanical_pad_aliases'])
-    library_report=fusion_library.build(schematic,brd,output/'CurrentDesign.lbr')
+    catalog=json.loads((truth_folder/truth['library_catalog']).read_bytes())
+    sharing=fusion_catalog.consolidate(schematic,brd,catalog)
+    if config.get('library_binding_registry'):
+        from ..emit import fusion_bindings
+        registry=json.loads(delivery.require_record(root,config['library_binding_registry']).read_bytes())
+        sharing['native_bindings']=fusion_bindings.restore(schematic,brd,original,sch,registry,pcb_report)
+    save(output/'library-reuse.json',sharing)
+    library_report=fusion_library.build(schematic,brd,output/'CurrentDesign.lbr',config.get('standalone_library'))
     for filename,doc in [('current.brd',brd),('current.sch',schematic)]:
         (output/filename).write_bytes(ET.tostring(doc,encoding='utf-8',xml_declaration=True))
     # Verify actual native pinrefs/contactrefs, not counters supplied by writers.
@@ -122,7 +137,11 @@ def generate(root,cfg,config,output):
     refs=Counter(set((s.get('name'),c.get('element'),aliases.get((c.get('element'),c.get('pad')),c.get('pad'))) for s in brd.findall('drawing/board/signals/signal') for c in s.findall('contactref')))
     expected=Counter((names[n.get('name')],p.get('ref'),p.get('pin')) for n in netlist.findall('nets/net') if n.get('name') in names for p in n.findall('node') if p.get('ref') in packages)
     if refs!=expected:raise ValueError('Native board/schematic terminal multisets differ')
-    forward=output/'forward/current.kicad_pcb';imported=import_board(output/'current.brd',forward)
+    from ..ir.fusion_native import projection as native_projection
+    projected_native,projection_notes=native_projection(brd)
+    import_source=output/'import.brd';import_source.write_bytes(ET.tostring(projected_native,encoding='utf-8',xml_declaration=True))
+    forward=output/'forward/current.kicad_pcb';imported=import_board(import_source,forward)
+    imported['native_projection']=projection_notes
     policy=config['return_policy']
     projected_board=parse(board.read_text());by_uuid={a['uuid']:a for a in pcb_report['mechanical_pad_aliases']}
     for fp in children(projected_board,'footprint'):
@@ -131,7 +150,7 @@ def generate(root,cfg,config,output):
     projection_path=output/'pad-identity-projection.kicad_pcb';projection_path.write_text(dumps(projected_board))
     copper=verify_copper_projection(projection_path.read_text(),forward.read_text(),brd,policy)
     pads=verify_pads(board,forward,brd,pcb_report,projection_path,policy)
-    projection=copy.deepcopy(schematic)
+    projection,_=native_projection(schematic)
     for pin in projection.findall('.//symbol/pin'):pin.set('visible','both')
     projected=output/'visibility-projection.sch';projected.write_bytes(ET.tostring(projection,encoding='utf-8',xml_declaration=True))
     legacy_sch.convert_schematic(projected,output/'schematic-forward','verification')
@@ -153,6 +172,7 @@ def generate(root,cfg,config,output):
         ground_truth=delivery.record(root,truth_folder/'ground-truth.json'),
         library_catalog=delivery.record(root,truth_folder/'library-catalog.json'),
         fusion_library=dict(library_report,sha256=sha(output/'CurrentDesign.lbr')),
+        library_reuse=sharing,
         kicad_package=package_doc['archive'],
         fusion_refill='not_verified',fusion_rules='not_verified',fusion_3d='retained_template_cache_requires_sync',manufacturing_approved=False)
     save(output/'fusion-sync-report.json',report)
@@ -185,11 +205,11 @@ def ensure_current(root,source,cfg):
             historical='historical_'+role
             updated['inputs'][historical]=updated['inputs'].pop(role)
             policy['downloads']=[historical if r==role else r for r in policy['downloads']]
-    for role,name in [('fusion_bundle','Current-design.f3z'),('fusion_library','CurrentDesign.lbr'),('fusion_sync_report','fusion-sync-report.json'),
+    for role,name in [('fusion_bundle','Current-design.f3z'),('fusion_library','CurrentDesign.lbr'),('fusion_library_reuse','library-reuse.json'),('fusion_sync_report','fusion-sync-report.json'),
                       ('kicad_package','Current-KiCad-project.zip'),('kicad_review','kicad-review.json')]:
         updated['inputs'][role]=delivery.record(root,output/name)
     for role in ('ground_truth','library_catalog'):updated['inputs'][role]=report[role]
-    new_roles=['fusion_bundle','fusion_library','fusion_sync_report','ground_truth','library_catalog']
+    new_roles=['fusion_bundle','fusion_library','fusion_library_reuse','fusion_sync_report','ground_truth','library_catalog']
     policy['downloads']=new_roles+[r for r in policy['downloads'] if r not in new_roles]
     policy_path=output/('review-policy-'+hashlib.sha256(delivery.encode(policy)).hexdigest()[:16]+'.json')
     if not policy_path.exists():save(policy_path,policy)
@@ -202,9 +222,10 @@ def ensure_current(root,source,cfg):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__.splitlines()[0]);p.add_argument('--root',type=Path,required=True);p.add_argument('--config',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--source',type=Path,default=Path('review-source.json'))
     a=p.parse_args()
     try:
-        cfg=json.loads((a.root/'review-source.json').read_bytes());config=json.loads(a.config.read_bytes())
+        cfg=json.loads((a.root/a.source).read_bytes());config=json.loads(a.config.read_bytes())
         result=generate(a.root,cfg,config,a.root/a.out)
     except (ValueError,OSError,RuntimeError) as error:
         print(json.dumps(dict(error=str(error),native_archive_published=False)))

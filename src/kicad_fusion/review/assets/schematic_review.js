@@ -139,7 +139,7 @@
   button.onclick=()=>{select.value=String(doc.sheets.findIndex(s=>s.sha256===note.sheet_sha256));showSheet();readAt({x:note.x,y:note.y});};
   li.append(button);el('sch-notes').append(li);
  });markers();}
- doc.sheets.forEach((sheet,i)=>{const option=document.createElement('option');option.value=i;option.textContent=sheet.name;select.append(option);});
+ doc.sheets.forEach((sheet,i)=>{const option=document.createElement('option');option.value=i;option.textContent=sheet.title||sheet.name;select.append(option);});
  select.onchange=showSheet;el('sch-fit').onclick=fit;el('sch-read').onclick=()=>readAt();
  el('sch-jump').onchange=()=>{const value=el('sch-jump').value;if(value!=='')focus(texts[Number(value)]);};
  el('sch-search').oninput=search;

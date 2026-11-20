@@ -150,6 +150,7 @@ def _downloads_html(downloads):
         return '<p class="muted">No files declared for this review.</p>'
     names={'fusion_bundle':'Current Fusion design — F3Z bundle', 'fusion_sync_report':'Current Fusion export verification and limitations',
            'fusion_library':'Current shared library — Fusion LBR', 'ground_truth':'Ground-truth revision manifest', 'library_catalog':'Ground-truth library catalog',
+           'fusion_library_reuse':'Shared Fusion devices and instance mappings',
            'fusion_import_project':'Alternative KiCad import package — ZIP, not F3Z',
            'historical_fusion_import_project':'Historical import workaround — not the current project',
            'fusion_routing_verification':'Fusion/KiCad routing verification', 'kicad_package':'KiCad project package', 'board_project':'KiCad board and project',

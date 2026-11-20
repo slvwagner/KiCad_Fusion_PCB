@@ -71,6 +71,10 @@ def _vertices(ring):
 def read_pours(brd_path):
     """Every ``<polygonpour>`` in the board: net, layer, outline, widths."""
     root = ET.parse(brd_path).getroot()
+    params={p.get('name'):p.get('value') for p in root.findall('.//designrules/param')}
+    thermal=params.get('slThermalIsolate')
+    if thermal is not None:
+        thermal=float(thermal[:-3])*.0254 if thermal.endswith('mil') else float(thermal.removesuffix('mm'))
     pours = []
     for signal in root.iter('signal'):
         net = signal.get('name') or ''
@@ -93,6 +97,10 @@ def read_pours(brd_path):
                 'pts': pts,
                 'min_thickness': pour.get('width') or '0.254',
                 'thermal_width': pour.get('thermalwidth') or '0.5',
+                'thermal_gap': thermal if thermal is not None else .5,
+                'clearance': float(pour.get('isolate','0')),
+                'priority': 6-int(pour.get('rank','6')),
+                'island_removal_mode': 1 if pour.get('orphans','no')=='yes' else 0,
             })
     return pours
 
@@ -108,13 +116,13 @@ def _zone(pour):
             node('name', Q('')),
             node('uuid', Q(str(uuid.uuid4()))),
             node('hatch', 'edge', 0.5),
-            node('priority', 0),
-            node('connect_pads', node('clearance', 0)),
+            node('priority', pour['priority']),
+            node('connect_pads', node('clearance', pour['clearance'])),
             node('min_thickness', float(pour['min_thickness']) or 0.254),
             node('filled_areas_thickness', 'no'),
             node('fill',
-                 node('island_removal_mode', 0),
-                 node('thermal_gap', 0.5),
+                 node('island_removal_mode', pour['island_removal_mode']),
+                 node('thermal_gap', pour['thermal_gap']),
                  node('thermal_bridge_width', float(pour['thermal_width']) or 0.5)),
             node('polygon', node('pts',
                  *[node('xy', x, y) for x, y in pour['pts']])))

@@ -29,6 +29,8 @@ import os
 import re
 import sys
 import threading
+import copy
+import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -639,6 +641,37 @@ def _extend_symbol_graphics(converter):
     converter._kfr_extended = True
 
 
+def split_wire_landings(path, anchors):
+    """Split emitted wires in sheet coordinates at exact pin/label landings.
+
+    The legacy splitter mixes native and plotted Y coordinates. A pin inside
+    a long wire can consequently appear connected while the engine omits it.
+    This adapter changes segmentation only, preserving the geometric union.
+    """
+    path=Path(path);tree=parse(path.read_text(encoding='utf-8-sig'));count=0
+    anchors=set(tuple(round(float(v),6) for v in p) for p in anchors)
+    for tag in ('label','global_label','junction'):
+        anchors.update(tuple(map(float,child(n,'at')[1:3])) for n in children(tree,tag))
+    for original in list(children(tree,'wire')):
+        ends=children(child(original,'pts'),'xy');a,b=[tuple(map(float,p[1:3])) for p in ends]
+        dx,dy=b[0]-a[0],b[1]-a[1];length2=dx*dx+dy*dy
+        if not length2:continue
+        points=[(0,a),(1,b)]
+        for p in anchors:
+            t=((p[0]-a[0])*dx+(p[1]-a[1])*dy)/length2
+            if 1e-7<t<1-1e-7 and abs((p[0]-a[0])*dy-(p[1]-a[1])*dx)<1e-6*math.sqrt(length2):points.append((t,p))
+        if len(points)==2:continue
+        points.sort();index=tree.index(original);tree.remove(original)
+        for j,((_,start),(_,end)) in enumerate(zip(points,points[1:])):
+            segment=copy.deepcopy(original);pts=child(segment,'pts')
+            pts[:]=Node(['pts',Node(['xy',*map(str,start)]),Node(['xy',*map(str,end)])])
+            child(segment,'uuid')[1]=Q(str(uuid.uuid5(uuid.NAMESPACE_URL,str(child(original,'uuid')[1])+':'+str(j))))
+            tree.insert(index+j,segment)
+        count+=len(points)-2
+    if count:path.write_text(dumps(tree)+'\n',encoding='utf-8')
+    return count
+
+
 def convert_schematic(schematic, outdir, project_name, component_map=None):
     """Convert an EAGLE schematic to a KiCad project directory.
 
@@ -683,6 +716,9 @@ def convert_schematic(schematic, outdir, project_name, component_map=None):
     for index in range(1, len(model.sheets) + 1):
         sheets.append(converter.emit_sheet(model, index, outdir, rule, stats,
                                            standalone=False, page=index))
+        geometry=converter.pin_geometry(model.sch,model.sheets[index-1])
+        anchors=[(p[0][0],converter.yk(p[0][1])) for p in geometry.values()]
+        stats['plotted_wire_splits']=stats.get('plotted_wire_splits',0)+split_wire_landings(outdir/converter.sheet_filename(index,model),anchors)
 
     presentation = preserve_instance_fields(model, converter, outdir)
 

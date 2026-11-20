@@ -53,6 +53,34 @@ patched in place. The old KiCad-import workaround is labelled historical.
 
 Regression: `python -m unittest tests.test_design_truth_library tests.test_fusion_native_sync`.
 
+### Reusable Fusion library entries
+
+The local Fusion compiler shares symbol definitions independently of instance
+rotation/mirroring, and shares package geometry independently of reference or
+value. Compatible devices within a logical source family use one deviceset with
+package variants; distinct IC identities are not merged merely by drawing shape. Pin types,
+pin-to-pad mappings, pad shapes, mask/paste apertures, layer identity and artwork
+remain part of compatibility; nominal package size alone is insufficient.
+Equivalent primitive order, straight-wire direction and the start vertex of a
+closed contour do not create new definitions. Values, tolerances and other
+instance data do not become new footprint clones. Managed library identities
+are not silently substituted with local ones.
+Reference prefixes and editable `>NAME`/`>VALUE` fields belong to reusable
+symbols/devices; placed text positions and visibility remain instance attributes.
+
+The standalone LBR and both embedded caches receive the same consolidated
+definitions. `library-reuse.json` records each reference's deviceset/variant and
+the symbol/package aliases. Validation expands every instance's dependencies
+before and after sharing and compares their semantic content, plus the complete
+non-library schematic/board trees. Unused definitions are pruned. The usual
+native netlist and geometry checks still run after consolidation.
+
+Re-check: `python -m unittest tests.test_fusion_library_reuse`.
+
+Native CLI exports use generated working copies of the ground truth: KiCad can
+write `.kicad_prl` even during a schematic export. Such writes must never change
+the immutable revision's file set or be hidden by weakening its manifest check.
+
 Declare a hash-bound `fusion_export_config` input in `review-source.json`. Its
 JSON contains a hash-bound native `template`, the existing `return_policy`
 (native copper layers, through-via extent and via constraints), and an optional
@@ -300,6 +328,60 @@ an entire curved outline, and point probes do not prove a complete hole profile.
 The export includes pads, mask and silkscreen; it does not request all routed copper.
 
 ## Library entry points and regression checks
+
+### Returned native libraries and multiple sheets
+
+`emit.fusion_intake` prepares an isolated native return from a JSON plan. The
+plan supplies hash-bound `archive`, `library`, and `managed_libraries` records
+(paths relative to the trial root), explicit `passives` selections containing
+`reference`, `library`, `deviceset`, and `device`, and the human choice
+`retain_existing_kicad_models`. Any `native_rule_updates` require the same
+explicit authorization records as forward export. A native resave can restore
+default annular rules: inspect the values; do not assume an earlier adjustment
+survived. Never reduce a rule merely to pass conversion.
+
+```powershell
+python -m kicad_fusion.emit.fusion_intake --root <trial> --plan <plan.json> --output <new-native-directory>
+python -m kicad_fusion.emit.fusion_return_project --prepared <new-native-directory> --previous-board <previous-project/design.kicad_pcb> --output <new-project-directory>
+```
+
+Preparation compares standalone and embedded library definition multisets,
+ignoring only cache revision stamps and definition order. Managed passive swaps
+preserve pad roles and instance values, extend schematic wiring to new pin
+anchors, invalidate computed fills, and retain the standard library/model URNs.
+They can change pad dimensions; fresh DRC remains necessary. Native polygon and
+technology projections are import intermediates, never the authoritative archive.
+
+The linked importer retains each named source sheet, regenerates local KiCad
+libraries, and compares complete physical net partitions with engine output.
+Wire segmentation is repaired in plotted coordinates: a pin inside a long wire
+must become a wire endpoint. PCB net names come from the native PCB netlist
+format, including escaped label characters and singleton unconnected nets.
+Source pour isolation, priority, orphan policy and global thermal gap are mapped
+explicitly. Saved exclusions remain byte-identical; matching excluded object
+UUIDs are restored only after geometric matching. Unmatched identities remain
+`not_verified` in the import report.
+
+The generated `native-library-bindings.json` is supplied to forward export as a
+hash-bound `library_binding_registry` record. `standalone_library` selects the
+custom project library for the LBR download; standard managed libraries remain
+separate embedded caches. Symbol definitions and footprint artwork/apertures are
+pinned before native cache reuse; unsupported library edits refuse export rather
+than restoring stale geometry. Values, routing and supported placements remain
+instance data. The returned archive is the export template, preserving its native
+3D members. Native Fusion solids are not portable STEP models: retaining previous
+KiCad solids is an explicit model policy, not proof that the new Fusion solids
+were converted. Native Fusion reopening/refill and mechanical cache updates are
+still `not_verified`.
+
+The review retains all circuit sheets plus the KiCad root index. Selectors display
+hierarchy titles, while plot names/hashes remain stable binding identities.
+Component selection opens and centers the corresponding sheet. The browser
+component-selection probe preferentially selects components on different sheets
+when available, and checks board/3D selection and separate-tab synchronization.
+
+All commands run from this repository. External projects contain source data,
+plans, CAD, models and generated evidence only.
 
 | Module | Entry points |
 |---|---|

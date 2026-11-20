@@ -105,6 +105,11 @@ def publish(root, output):
     from ..roundtrip.readback import semantic_board,board_translation
     old_board=delivery.require_record(root,cfg['inputs']['board'])
     family_aliases={}
+    if plan.get('native_return_report'):
+        returned=json.loads(delivery.require_record(root,plan['native_return_report']).read_bytes())
+        if returned['before_board_sha256']!=sha(old_board) or returned['board_sha256']!=plan['board']['sha256']:
+            raise ValueError('Native return evidence does not bind the current board transition')
+        family_aliases=returned['model_family_aliases']
     if plan.get('f8_cleanup_report'):
         cleanup_path=delivery.require_record(root,plan['f8_cleanup_report'])
         cleanup=json.loads(cleanup_path.read_bytes())
@@ -151,6 +156,10 @@ def publish(root, output):
     if plan.get('f8_cleanup_report'):
         cfg['inputs']['f8_cleanup_report']=plan['f8_cleanup_report']
         if 'f8_cleanup_report' not in policy['downloads']:policy['downloads'].append('f8_cleanup_report')
+    for role in ('fusion_export_config','native_return_report'):
+        if plan.get(role):
+            delivery.require_record(root,plan[role]);cfg['inputs'][role]=plan[role]
+            if role not in policy['downloads']:policy['downloads'].append(role)
     cfg['title']=plan['title'];cfg['scope']=scope
     cfg['evidence_binding']=dict(board_sha256=sha(board),schematic_sha256=sha(sch))
     save(output/'review-policy.json',policy);cfg['policy']=delivery.record(root,output/'review-policy.json')

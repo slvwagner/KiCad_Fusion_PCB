@@ -4,6 +4,8 @@ An accepted project seeds a revision. Its placed symbol/footprint definitions
 are authoritative for this revision, including intentional local overrides.
 Both CAD exporters consume that same revision. No CAD editor has an independently
 advancing library pointer; future edits must enter the accepted intake first.
+Native export/load operations after capture must use a generated working copy;
+even read-only CLI operations can write project-local view settings.
 """
 import copy
 import hashlib
@@ -138,7 +140,7 @@ def capture(root,cfg):
         for name,pin in pins.items():
             if sha(source/name)!=pin:raise ValueError('Accepted source changed during capture')
         if sha(project/board.name)!=sha(board) or sha(project/sch.name)!=sha(sch):raise ValueError('Ground-truth capture changed design geometry')
-        save(receipt,dict(schema_version=1,id=identity,source_format='KiCad-native accepted design',
+        save(receipt,dict(schema_version=1,id=identity,source_format='KiCad-native accepted design',native_engine_access='generated_working_copy_only',
              source_files=pins,board='project/'+board.name,schematic='project/'+sch.name,
              project='project/'+board.with_suffix('.kicad_pro').name,library_catalog='library-catalog.json',
              files={p.relative_to(folder).as_posix():sha(p) for p in folder.rglob('*') if p.is_file()}))
