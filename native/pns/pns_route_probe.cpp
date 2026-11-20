@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <chrono>
+#include <cmath>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -16,6 +17,8 @@
 #include <settings/settings_manager.h>
 #include <project.h>
 #include <board.h>
+#include <connectivity/connectivity_data.h>
+#include <ratsnest/ratsnest_data.h>
 #include <board_design_settings.h>
 #include <footprint.h>
 #include <pad.h>
@@ -228,6 +231,300 @@ static bool optimizeChain(BOARD& board, const json& request, json& report)
     return true;
 }
 
+static PAD* nearestPadOfNet(BOARD& board, int netCode, const VECTOR2I& anchor)
+{
+    PAD* best=nullptr;
+    double bestDist=0;
+    for (auto* fp : board.Footprints())
+        for (auto* pad : fp->Pads())
+            if (pad->GetNetCode()==netCode)
+            {
+                double d=(pad->GetPosition()-anchor).EuclideanNorm();
+                if (!best || d<bestDist) { best=pad; bestDist=d; }
+            }
+    return best;
+}
+
+
+// Are a and b joined?  GetConnectedPads lists only pads touching the item
+// itself (measured: false for a pad joined through a chain of tracks), so the
+// ratsnest decides: the net has no open edge left.  Stricter than "a meets
+// b" on a net with more pads -- a stricter "finished" refuses, never passes.
+static bool padsConnected(BOARD& board, PAD* a, PAD* b)
+{
+    if (a->GetNetCode()!=b->GetNetCode()) return false;
+    auto conn=board.GetConnectivity();
+    conn->RecalculateRatsnest();
+    RN_NET* net=conn->GetRatsnestForNet(a->GetNetCode());
+    return net && net->GetEdges().empty();
+}
+
+
+// Did the pair being placed really advance to p?  When the gateways do not
+// fit, DIFF_PAIR_PLACER::routeHead keeps the previous trace and still reports
+// it as fitting (m_currentTraceOk is sticky), and FixRoute would commit that
+// stale stretch again -- neither its return value nor new changes prove
+// progress (found in review against the 10.0.6 source).  The trace's own two
+// ends do: their midpoint must lie within one pair pitch of p.
+// Distance (nm) from p to the midpoint of the placed pair's two ends; -1 when
+// the placer holds no two-line trace, -2 when a line has no segment yet.
+static double pairEndGap(PNS::ROUTER& router, const VECTOR2I& p)
+{
+    double sx=0, sy=0;
+    int lines=0;
+    const PNS::ITEM_SET traces=router.Placer()->Traces();   // by value: keep it alive for the loop
+    for (PNS::ITEM* item : traces.CItems())
+    {
+        auto* line=dynamic_cast<PNS::LINE*>(item);
+        if (!line) return -1;
+        if (line->PointCount()<2) return -2;
+        sx+=line->CPoint(-1).x; sy+=line->CPoint(-1).y;
+        ++lines;
+    }
+    if (lines!=2) return -1;
+    return std::hypot(sx/2-p.x,sy/2-p.y);
+}
+
+static bool pairReached(PNS::ROUTER& router, const VECTOR2I& p, json* trace=nullptr)
+{
+    double gap=pairEndGap(router,p);
+    if (trace) trace->push_back(gap);
+    // a pair's ends sit side by side across the cursor, or one behind the
+    // other on a diagonal: two pitches covers both, a stale trace is a whole
+    // click (millimetres) away
+    int pitch=router.Sizes().DiffPairWidth()+router.Sizes().DiffPairGap();
+    return gap>=0 && gap<=2.0*pitch;
+}
+
+
+// operation "diff_pair": route the pair whose one member is from -> to.
+// The partner net comes from the board (DpCoupledNet: net-name suffixes), and
+// width/gap from the board's rules (ImportSizes: DIFF_PAIR_GAP constraints and
+// netclass) -- never from the request, so no rule is relaxed here.  Finished
+// means FixRoute snapped onto the target pair AND both nets' end pads are then
+// connected (DIFF_PAIR_PLACER::Move sets its current end to the cursor, so
+// "current end reached the target" proves nothing in this mode).
+static int diffPair(BOARD& board, const json& request, json& report, const char* outPath,
+                    PCB_IO_KICAD_SEXPR& io)
+{
+    PAD* from=findPad(board,request.at("from"));
+    PAD* to=findPad(board,request.at("to"));
+    if (from==to || from->GetNetCode()<=0 || from->GetNetCode()!=to->GetNetCode())
+        throw std::runtime_error("Endpoints must be distinct pads on the same assigned net");
+    PCB_LAYER_ID layer=UNDEFINED_LAYER;
+    for (auto candidate : board.GetEnabledLayers().CuStack())
+        if (board.GetLayerName(candidate).ToStdString()==request.at("layer").get<std::string>()) layer=candidate;
+    if (layer==UNDEFINED_LAYER || !from->IsOnLayer(layer))
+        throw std::runtime_error("Invalid starting copper layer");
+    PROBE_IFACE iface;
+    iface.SetBoard(&board);
+    // the board answers, not the router's rule resolver: that one exists only
+    // after SyncWorld (measured: asking it earlier was an access violation)
+    NETINFO_ITEM* coupled=board.DpCoupledNet(from->GetNet());
+    wxString complement;
+    int polarity=board.MatchDpSuffix(from->GetNetname(),complement);
+    if (!coupled || coupled->GetNetCode()<=0)
+        throw std::runtime_error("Net has no differential partner on this board: "+from->GetNetname().ToStdString());
+    PAD* fromN=nearestPadOfNet(board,coupled->GetNetCode(),from->GetPosition());
+    PAD* toN=nearestPadOfNet(board,coupled->GetNetCode(),to->GetPosition());
+    if (!fromN || !toN || fromN==toN)
+        throw std::runtime_error("Partner net has no distinct pads near both ends");
+    report["pair"]={{"net",from->GetNetname().ToStdString()},{"partner",coupled->GetNetname().ToStdString()},
+                    {"polarity",polarity},
+                    {"partner_from",(fromN->GetParentFootprint()->GetReference()+"."+fromN->GetNumber()).ToStdString()},
+                    {"partner_to",(toN->GetParentFootprint()->GetReference()+"."+toN->GetNumber()).ToStdString()}};
+    board.BuildConnectivity();
+    report["before"]={{"net_connected",padsConnected(board,from,to)},
+                      {"partner_connected",padsConnected(board,fromN,toN)}};
+    // "finished" below means both nets end connected; that proves this op did
+    // it only when neither was connected to begin with
+    if (report["before"]["net_connected"].get<bool>() || report["before"]["partner_connected"].get<bool>())
+        throw std::runtime_error("Both nets of the pair must be open before routing");
+    iface.movable.insert(from->GetNetname().ToStdString());
+    iface.movable.insert(coupled->GetNetname().ToStdString());
+    for (const auto& net : request.value("movable_nets",json::array())) iface.movable.insert(net.get<std::string>());
+    std::map<std::string,bool> originalLocks;
+    for (auto* track : board.Tracks())
+    {
+        originalLocks[track->m_Uuid.AsString().ToStdString()]=track->IsLocked();
+        if (track->Type()!=PCB_TRACE_T || !iface.movable.count(track->GetNetname().ToStdString())) track->SetLocked(true);
+    }
+    PNS::ROUTING_SETTINGS routingSettings(nullptr,"");
+    auto mode=request.value("mode",std::string("walkaround"));
+    if (mode=="shove")
+        // measured: DIFF_PAIR_PLACER in shove mode ran past 300 s on a 2-layer
+        // board where walkaround answered in 3.5 s; refused, not risked
+        throw std::runtime_error("diff_pair shove mode is not supported (hangs); use walkaround");
+    if (mode!="shove" && mode!="walkaround") throw std::runtime_error("Unknown routing mode");
+    routingSettings.SetMode(mode=="shove" ? PNS::RM_Shove : PNS::RM_Walkaround);
+    routingSettings.SetAllowDRCViolations(false);
+    routingSettings.SetShoveVias(false);
+    routingSettings.SetFixAllSegments(true);
+    routingSettings.SetCornerMode(DIRECTION_45::MITERED_45);
+    PNS::ROUTER router;
+    router.SetInterface(&iface);
+    router.LoadSettings(&routingSettings);
+    router.SyncWorld();
+    router.SetMode(PNS::PNS_MODE_ROUTE_DIFF_PAIR);
+    int pnsLayer=iface.GetPNSLayerFromBoardLayer(layer);
+    iface.SetStartLayerFromPNS(pnsLayer);
+    auto* start=router.GetWorld()->FindItemByParent(from);
+    auto* end=router.GetWorld()->FindItemByParent(to);
+    if (!start || !end) throw std::runtime_error("Pads missing from routing world");
+    // ImportSizes always returns true; where no rule resolves it falls back to
+    // the board minimums.  The sources KiCad names are reported as they are.
+    iface.ImportSizes(router.Sizes(),start,from->GetNet(),from->GetPosition());
+    if (router.Sizes().DiffPairWidth()<=0 || router.Sizes().DiffPairGap()<=0)
+        throw std::runtime_error("Board rules gave no sizes for this pair");
+    report["sizes_nm"]={{"width",router.Sizes().DiffPairWidth()},{"gap",router.Sizes().DiffPairGap()},
+                        {"via_gap",router.Sizes().DiffPairViaGap()},
+                        {"width_source",router.Sizes().GetDiffPairWidthSource().ToStdString()},
+                        {"gap_source",router.Sizes().GetDiffPairGapSource().ToStdString()}};
+    if (request.value("sizes_only",false))
+    {
+        // what the router would use, so the caller plans its corridor and
+        // measures coupling with the same numbers -- nothing is routed
+        report["sizes_only"]=true;
+        return 3;
+    }
+    router.Sizes().ClearLayerPairs();
+    router.Sizes().AddLayerPair(iface.GetPNSLayerFromBoardLayer(F_Cu),iface.GetPNSLayerFromBoardLayer(B_Cu));
+    auto began=std::chrono::steady_clock::now();
+    bool started=router.StartRouting(from->GetPosition(),start,pnsLayer);
+    bool fixed=false;
+    const bool breakout=request.contains("end_at_nm");
+    int clicks=0;
+    if (started)
+    {
+        // Waypoints are clicks, as a user builds a long pair: a Move that
+        // really reached the click (pairReached) is committed by FixRoute
+        // (which returns false while not on the target, but commits); one
+        // that did not is skipped, so nothing stale is committed twice.
+        int skipped=0;
+        json reach=json::array();          // per click: nm from the pair's end to it
+        for (const auto& point : request.value("waypoints_nm",json::array()))
+        {
+            VECTOR2I p(point.at(0).get<int>(),point.at(1).get<int>());
+            router.Move(p,nullptr);
+            if (!pairReached(router,p,&reach)) { ++skipped; continue; }
+            router.FixRoute(p,nullptr,false,false);
+            ++clicks;
+        }
+        report["committed_clicks"]=clicks;
+        report["skipped_clicks"]=skipped;
+        if (breakout)
+        {
+            // Couple only to the breakout point, where the pair splits towards
+            // end pads that are not side by side; force-finish commits there.
+            const auto& xy=request.at("end_at_nm");
+            VECTOR2I split(xy.at(0).get<int>(),xy.at(1).get<int>());
+            router.Move(split,nullptr);
+            if (pairReached(router,split,&reach))
+                fixed=router.FixRoute(split,nullptr,false,true);
+        }
+        else
+            for (int i=0;i<5 && !fixed;++i)
+            {
+                router.Move(to->GetPosition(),end);
+                fixed=router.FixRoute(to->GetPosition(),end,false,false);
+            }
+        report["click_reach_nm"]=reach;
+        if (fixed) router.CommitRouting(); else router.StopRouting();
+    }
+    // every committed click is already on the board (FixRoute -> CommitPlacement);
+    // when the last stretch to the breakout does not fit, the legs start where
+    // the committed coupled copper ends
+    report["breakout_fixed"]=fixed;
+    if (breakout && (fixed || clicks>0))
+    {
+        // Each leg: single-ended from its own end pad back to the free end of
+        // its net's new coupled copper, at the pair's width, same layer.
+        // new copper = tracks that did not exist before this op (PNS extends
+        // segments in place while clicking, reported as updates, not adds --
+        // measured: an adds-only set found a "free end" beside the start)
+        json legs=json::array();
+        bool legsOk=true;
+        for (auto [pad, origin] : {std::pair<PAD*,PAD*>{to,from},std::pair<PAD*,PAD*>{toN,fromN}})
+        {
+            std::map<std::pair<int,int>,int> ends;
+            std::map<std::pair<int,int>,PCB_TRACK*> owner;
+            for (auto* track : board.Tracks())
+                if (track->Type()==PCB_TRACE_T && track->GetNetCode()==pad->GetNetCode()
+                        && !originalLocks.count(track->m_Uuid.AsString().ToStdString()))
+                    for (VECTOR2I p : {track->GetStart(),track->GetEnd()})
+                    { ends[{p.x,p.y}]++; owner[{p.x,p.y}]=track; }
+            PCB_TRACK* tail=nullptr; VECTOR2I free; double farthest=-1;
+            for (const auto& [p,count] : ends)
+                if (count==1)
+                {
+                    VECTOR2I q(p.first,p.second);
+                    double d=(q-origin->GetPosition()).EuclideanNorm();
+                    if (d>farthest) { farthest=d; free=q; tail=owner[p]; }
+                }
+            json leg={{"pad",(pad->GetParentFootprint()->GetReference()+"."+pad->GetNumber()).ToStdString()}};
+            bool legOk=false;
+            if (tail && pad->IsOnLayer(tail->GetLayer()))
+            {
+                router.SetMode(PNS::PNS_MODE_ROUTE_SINGLE);
+                router.SyncWorld();
+                router.Sizes().SetTrackWidth(router.Sizes().DiffPairWidth());
+                auto* padItem=router.GetWorld()->FindItemByParent(pad);
+                auto* tailItem=router.GetWorld()->FindItemByParent(tail);
+                int legLayer=iface.GetPNSLayerFromBoardLayer(tail->GetLayer());
+                iface.SetStartLayerFromPNS(legLayer);
+                if (padItem && tailItem && router.StartRouting(pad->GetPosition(),padItem,legLayer))
+                {
+                    // as in the plain route: FixRoute calls any same-net end
+                    // "reached", wherever the head stopped, so the head's own
+                    // end must be on the free end first
+                    for (int i=0;i<5;++i)
+                    {
+                        router.Move(free,tailItem);
+                        if (router.Placer()->CurrentEnd()==free) break;
+                    }
+                    if (router.Placer()->CurrentEnd()==free)
+                        legOk=router.FixRoute(free,tailItem,false,false);
+                    if (legOk) router.CommitRouting(); else router.StopRouting();
+                }
+                leg["free_end_nm"]={free.x,free.y};
+            }
+            else
+                leg["refused"]=tail ? "end pad is not on the pair's layer" : "no free end of new copper";
+            leg["fixed"]=legOk;
+            legsOk=legsOk && legOk;
+            legs.push_back(leg);
+        }
+        report["legs"]=legs;
+        fixed=legsOk;
+    }
+    board.BuildConnectivity();
+    bool netOk=padsConnected(board,from,to), partnerOk=padsConnected(board,fromN,toN);
+    bool finished=fixed && netOk && partnerOk;
+    report["routing_ms"]=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count();
+    report["started"]=started; report["fixed"]=fixed; report["finished"]=finished;
+    report["after"]={{"net_connected",netOk},{"partner_connected",partnerOk}};
+    report["failure_reason"]=router.FailureReason().ToStdString();
+    report["changes"]=iface.changes;
+    // the temporary locks never reach a saved board, finished or partial
+    for (auto* track : board.Tracks())
+        if (auto it=originalLocks.find(track->m_Uuid.AsString().ToStdString());it!=originalLocks.end()) track->SetLocked(it->second);
+    if (finished)
+    {
+        io.SaveBoard(outPath,&board,nullptr);
+        report["candidate_board"]=outPath;
+    }
+    else if (request.value("save_partial",false))
+    {
+        // diagnostics only: the unfinished state under its own name, never a
+        // candidate (the caller sees exit 3)
+        std::string partial=std::string(outPath)+".partial.kicad_pcb";
+        io.SaveBoard(partial,&board,nullptr);
+        report["partial_board"]=partial;
+    }
+    return finished ? 0 : 3;
+}
+
+
 int main(int argc, char** argv)
 {
     if (argc!=5) { std::cerr << "Usage: pns_route_probe INPUT.kicad_pcb REQUEST.json OUTPUT.kicad_pcb REPORT.json\n"; return 2; }
@@ -271,6 +568,17 @@ int main(int argc, char** argv)
             std::ofstream(argv[4]) << report.dump(2) << '\n';
             std::cout << report.dump(2) << '\n';return changed ? 0 : 3;
         }
+        if (request.value("operation",std::string("route"))=="diff_pair")
+        {
+            report["operation"]="diff_pair";report["request"]=request;
+            result=diffPair(*board,request,report,argv[3],io);
+            std::ofstream(argv[4]) << report.dump(2) << '\n';
+            return result;
+        }
+        if (request.contains("paired_net"))
+            // the old in-route switch to diff-pair mode: its completion check is
+            // trivially true in that mode and its gap came from the request
+            throw std::runtime_error("paired_net is retired; use operation diff_pair");
         PAD* from=findPad(*board,request.at("from"));
         PAD* to=findPad(*board,request.at("to"));
         if (from==to || from->GetNetCode()<=0 || from->GetNetCode()!=to->GetNetCode())
@@ -285,7 +593,6 @@ int main(int argc, char** argv)
         PROBE_IFACE iface;
         iface.SetBoard(board.get());
         iface.movable.insert(from->GetNetname().ToStdString());
-        if (request.contains("paired_net")) iface.movable.insert(request.at("paired_net").get<std::string>());
         for (const auto& net : request.value("movable_nets",json::array())) iface.movable.insert(net.get<std::string>());
         std::map<std::string,bool> originalLocks;
         for (auto* track : board->Tracks())
@@ -305,7 +612,6 @@ int main(int argc, char** argv)
         router.SetInterface(&iface);
         router.LoadSettings(&routingSettings);
         router.SyncWorld();
-        if (request.contains("paired_net")) router.SetMode(PNS::PNS_MODE_ROUTE_DIFF_PAIR);
         int pnsLayer=iface.GetPNSLayerFromBoardLayer(layer);
         iface.SetStartLayerFromPNS(pnsLayer);
         router.Sizes().SetTrackWidth(width);

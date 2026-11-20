@@ -130,6 +130,8 @@ and the build recorded in `toolchain.json`, trials use it instead of WSL;
 `KFR_PNS_BACKEND=wsl|windows` chooses explicitly.
 The same build makes `kfr_native_ops` (headless KiCad operations, starting with zone
 fill: `python -m kicad_fusion.autoroute.native_ops fill <board> <out>`).
+Differential pairs route as pairs, with width and gap from the board's rules:
+`python -m kicad_fusion.autoroute.diffpair <board> <work> <out_board> [--net NAME]`.
 
 ```bash
 kfr() { PYTHONPATH=src python -m kicad_fusion.cli "$@"; }

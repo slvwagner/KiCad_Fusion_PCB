@@ -3120,3 +3120,70 @@ by itself. `kicad-cli` stays the judge.
 Re-check: `python -m kicad_fusion.autoroute.native_ops fill-equivalence <board> <work>`
 (exit 0 agrees, 5 differs, 6 not verified; the exe hash must match `toolchain.json`
 `kfr_native_ops_windows`). Tests: `tests/test_native_ops.py`.
+
+## A differential pair routes coupled only when it is clicked along a corridor (2026-11-20)
+
+The adapter's `diff_pair` operation drives KiCad's `DIFF_PAIR_PLACER` headless. The
+partner net comes from the board (`BOARD::DpCoupledNet`) and width and gap from the
+board's rules (`ImportSizes`); the request carries neither. `autoroute.diffpair`
+plans and gates it. What it took, each measured on a two-layer board with an encoder
+pair whose far pads sit 8 mm apart:
+
+- **The router's rule resolver does not exist before `SyncWorld`.** Asking it for
+  the partner net earlier was an access violation. The board answers the same question.
+- **Shove mode hangs.** `DIFF_PAIR_PLACER` in shove mode ran past 300 s where
+  walkaround answered in 3.5 s. The operation refuses shove by name.
+- **One long move commits nothing.** Start, move to the target, fix: started, no
+  copper, 165 ms. A pair is built like a person builds it, click by click:
+  `FixRoute` returns false off-target but commits the section. The clicks come from a
+  maze corridor searched with one fat track as wide as the pair.
+- **The corridor starts outside the part.** Between a header's pins the pair does not
+  fit (29 cells, enclosed); the start is where the ray leaves that part's pad box.
+- **A click every 3 mm of corridor, not only at corners.** Corner clicks alone coupled
+  11 of 82 mm; a click every 3 mm along the corridor couples 72.6 of 82.3 mm.
+  `diffpair.coupling` measures it: the length of the P track with an N track at the
+  pair's centre pitch on the same layer.
+- **A click that does not fit commits the previous stretch again.** When the gateways
+  do not fit, `DIFF_PAIR_PLACER::routeHead` keeps the old trace and still calls it
+  fitting, and `FixRoute` commits it: neither its return value nor new copper proves
+  progress (found by review in the 10.0.6 source). The adapter now compares the
+  trace's own two ends with the click: 16 clicks measured 0.0 mm, the stale ones 2.5 and
+  6.0 mm, and those are skipped. Before, every candidate carried two 3.4 mm dangling
+  stubs and coupled 55 mm; after, none, and 72.6 mm.
+- **Far pads apart: couple to a breakout, then two legs.** Each net finishes
+  single-ended from its end pad to the free end of its new copper, in the same call.
+  "New copper" is every track that was not on the board before; the adapter's `add`
+  records miss segments PNS extends in place, and gave a free end beside the start.
+- **`GetConnectedPads` is not connectivity.** It lists pads touching the item itself
+  and said "not connected" for a finished route. The ratsnest decides: no open edge.
+- **A falling open count hid a split pour.** Both pair opens closed and one new
+  zone-to-zone open appeared: 32 to 31, which "falls". The gate now also requires that
+  no open item is new (multiset of the DRC's unconnected items).
+- **The same for violations.** The gate also requires that no non-silkscreen violation
+  is new, as a multiset: one fixed can hide one made behind an unchanged count.
+- **Peel before judging, as a safety net.** `boards.peel_dangling` removes new stubs
+  only. With the stale-click fix it removed nothing on any candidate.
+- **Corridor searches must not share the interpreter.** In threads, every search ran
+  out of its time budget; in sequence, every one was found (15-33 s each).
+- **The corridor uses the router's sizes.** The adapter reports what `ImportSizes`
+  resolves for this pair's own net (`sizes_only`: width, gap and KiCad's named source,
+  here "netclass 'Default' (diff pair)"). Reading one netclass from the project file
+  would be a guess for pairs in other classes or under custom rules.
+- **Partner names follow `BOARD::MatchDpSuffix`.** Trailing digits and underscores
+  are skipped before the `+`/`-`/`P`/`N`: `USB_DP1` pairs with `USB_DN1`.
+- **`near` is a macro on Windows.** A parameter of that name fails to compile
+  (`windef.h`); a range-for over a member of a temporary (`Traces()` returns by
+  value) reads freed memory. Both were real defects in this adapter.
+
+Result: all four breakout candidates pass the gate (opens 32 to 30, non-silk DRC 0 to
+0, no new open item, no new violation, nothing peeled); the kept one couples 72.6 of
+82.3 mm. Not solved here: the two nets end 82 and 97 mm long. That mismatch is length
+tuning's job. The pair's breakout "finish" never fits on this board; the legs start
+where the committed coupled copper ends.
+
+Plain routing is unaffected: the 24 recorded trials replay identically on the final
+router binary, and the WSL binary rebuilt from the same source reproduces four
+spot-checked trials (three with copper, 24/24/32 objects).
+
+Re-check: `python -m kicad_fusion.autoroute.diffpair <bare board> <work> <out> --net <net>`
+(exit 0 routed, 5 no candidate passed, 2 tooling); `tests/test_diffpair.py`.
