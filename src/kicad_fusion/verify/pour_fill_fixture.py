@@ -141,13 +141,17 @@ class _Board:
                             '(net "%s")%s (thermal_bridge_angle 90) (uuid "%s"))'
                             % (number, _n(dx), _n(dy), _n(pad['diameter']), _n(pad['diameter']), _n(pad['drill']),
                                net, connect, self.uid()))
+        # Datasheet and Description are written although empty: the engine adds
+        # them on save with random identifiers, and the filled board would then
+        # differ from run to run.
+        hidden = ('(property "%s" "" (at 0 0 0) (layer "F.Fab") (hide yes) (uuid "%s") '
+                  '(effects (font (size 1 1) (thickness 0.15))))')
         self.items.append(
             '(footprint "pour_fill:%s" (layer "F.Cu") (uuid "%s") (at %s) '
             '(property "Reference" "%s" (at 0 0 0) (layer "F.SilkS") (hide yes) (uuid "%s") '
-            '(effects (font (size 1 1) (thickness 0.15)))) '
-            '(property "Value" "" (at 0 0 0) (layer "F.Fab") (hide yes) (uuid "%s") '
-            '(effects (font (size 1 1) (thickness 0.15)))) (attr smd) %s)'
-            % (reference, self.uid(), self.xy(at), reference, self.uid(), self.uid(), ' '.join(rows)))
+            '(effects (font (size 1 1) (thickness 0.15)))) %s %s %s (attr smd) %s)'
+            % (reference, self.uid(), self.xy(at), reference, self.uid(), hidden % ('Value', self.uid()),
+               hidden % ('Datasheet', self.uid()), hidden % ('Description', self.uid()), ' '.join(rows)))
 
     def zone(self, pour):
         p = self.p

@@ -448,6 +448,13 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(sorted(layers), [('B.Cu', 'GND'), ('F.Cu', 'GND'), ('F.Cu', 'VCC')])
         self.assertTrue(all(row['area_mm2'] > 200 and row['islands'] == 1 for row in layers.values()))
 
+    def test_the_engine_fills_the_same_board_to_the_same_bytes(self):
+        board, _ = fixture.write_board(DESCRIPTION, self.work / 'again' / 'unfilled')
+        first, _ = fixture.fill(board, self.work / 'again' / 'one')
+        second, _ = fixture.fill(board, self.work / 'again' / 'two')
+        self.assertEqual(fixture._sha(first), fixture._sha(second))
+        self.assertEqual(fixture._sha(first), self.reference['fill']['filled_board_sha256'])
+
     def test_the_designed_cases_come_out_as_designed(self):
         a, b = self.values('A'), self.values('B')
         self.assertEqual(a[('surface pad 1, top', 'spokes')], 4)
