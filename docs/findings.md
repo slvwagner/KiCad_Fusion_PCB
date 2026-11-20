@@ -3539,7 +3539,8 @@ frame.
 
 Not verified: that Fusion opens the generated archive or the bare board; what it does
 with a written `boardshape`; how it fills the test board. That is the measurement the
-returned file gives.
+returned file gives. (The archive is no longer what is uploaded, and the dry run has
+five cases: see the next section.)
 
 Re-check:
 
@@ -3554,4 +3555,94 @@ python -m kicad_fusion.verify.pour_fill <filled.kicad_pcb> <returned .f3z|.fbrd|
 #   exit 0 within tolerance, 5 beyond, 6 no stored fill, 2 bad input
 python -m kicad_fusion.verify.pour_fill_fixture import-compare <fusion .f3z|.brd> <new folder>
 #   a real design: import, fill in KiCad, compare with the fill the file stores
+```
+
+## Pour fill test: upload the board alone, return a board file, check the design first (2026-11-20)
+
+The first test package was judged not ready on four counts. Each is settled below from
+files; everything about Fusion is read from files it saved. Nothing was run in the
+application.
+
+**A repacked design archive is the template design to whoever opens it.** Read from the
+two-layer archive used as template: its design's name is stored in the design
+description (12 times), in the manifests of the board (5), schematic (1) and project (9)
+documents and in two streams of the project document (4 each), the last five as UTF-16
+inside binary members; the project document embeds four pictures; and the members of the
+3D document are zip-compressed with method 93, which the standard library of Python 3.11
+does not read. `emit/fusion.repack` replaces the board and copies the rest, so the
+archive would arrive under the other design's name with its schematic and 3D model. One
+earlier round trip is consistent with Fusion taking the name from inside the archive:
+every archive exported there carried a generic file name, and the design that came back
+is named as the archive's inside says. Which file was uploaded under which name is not
+recorded, so that is an observation, not a proof.
+
+**The upload is therefore the board document alone, a `.brd`.** It holds no schematic,
+no 3D document, no project and no name of the template; `pour_fill_fixture.export`
+searches the written bytes for every name the template's design description states and
+refuses to write a board that contains one. What it keeps of the template is listed per
+section in the export report: design rules with the layer stack, layer table, net
+classes, grid, editor, autorouter and preview-colour settings, each unchanged. The board
+says what it is in silkscreen. Not verified: that Fusion opens a bare board document
+written by this exporter, and what name it gives it.
+
+**Which saved form holds the stored fill.** `pour_fill.stored_fill_survey`, on the files
+available:
+
+| form | files read | pours | pours with a stored fill |
+|---|---|---|---|
+| design archive `.f3z` | 4 | 14 | 14 |
+| board file `.fbrd`, saved on its own | 1 | 5 | 5 |
+| plain `.brd` written by Fusion | 0 | - | - |
+
+The one board file holds the same board document, byte for byte, as the board inside
+that design's archive exported a minute later. Its manifest is 444 bytes and does not
+contain the design's name; the board document nested in an archive has one of 5 to 15 kB
+that does. So the return form named to the designer is `.fbrd` (`pour_fill.RETURN_FORM`),
+a plain `.brd` is "not proven", which is not "does not carry it", and a returned file
+without a fill is told which form to export (`no_fill_advice`). One file is thin
+evidence for a form; it is the only one there is.
+
+**The design is compared before the fill.** `pour_fill.design_changes` holds the returned
+file to the exported one as multisets of pads (where their part puts them), tracks,
+vias, outline shapes and holes, keep-outs, pour outlines, pour settings and design
+rules, lengths within 0.0001 mm. A change is the verdict `design_changed` (exit 5),
+listed first, and the fill of each copper layer it bears on is `not_comparable` with its
+numbers kept.
+
+The instrument was pointed at one real pair first, an archive this repository exported
+and the design Fusion returned: 145 of 145 pads, 36 of 36 vias, 8 of 8 outline shapes,
+30 of 30 keep-outs and 4 of 4 pour outlines matched. What Fusion had re-spelled on
+saving, and the comparison has to see through:
+
+- a pour exported with `isolate="0"` and `orphans="no"` saved without either attribute;
+  a rank and a non-zero isolate kept as written; `hatchspacing="1.27"` added;
+- a pad's `rot="R0"`, `thermals="yes"`, `stop`, `cream` and `shape="round"` left out,
+  `solderMask` added; a via's `shape="round"` left out;
+- the library renamed and given a urn, package names upper-cased;
+- a part's `x="-16.649999"` saved as `-16.65`;
+- a restrict written as `<polygon layer="41">` saved as `<polygonshape layer="41"
+  restrictlayers="1">` (read back through `eagle_compat`, as the importer does);
+- eight airwires on layer 19 inside the signals, which are not tracks.
+
+What was left on that pair: two tracks of one net gone and four new (a re-route), and
+three annular-ring rule values, `0.2032mm` in every exported archive and `10mil` in the
+return and in the original design. Whether Fusion or the designer set them back is not
+established. A rule the export does not state at all is listed as written by Fusion, not
+as a change.
+
+The dry run now reaches five verdicts on synthetic returns: agreement as a bare document
+and in the container form of the return (0), a different fill (5), an edited design --
+a surface part moved 0.5 mm, a top track deleted, the top pour's isolate changed -- named
+as pad, track and pour setting with only the top layer taken out of the comparison (5),
+and the unfilled export (6) with the advice to export a board file.
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_pour_fill tests.test_pour_fill_fixture
+python -m kicad_fusion.verify.pour_fill_fixture forms <files Fusion saved> ...
+#   exit 0: a board file holds the fill of every pour; 6: none of the files shows it
+python -m kicad_fusion.verify.pour_fill_fixture package boards/pour-fill-test.json <template.f3z> <new folder> \
+    --evidence <files Fusion saved> ...
+#   exit 6: built and self-checked, Fusion's side not verified
 ```
