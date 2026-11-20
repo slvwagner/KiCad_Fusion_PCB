@@ -3233,8 +3233,9 @@ are search choices of this tool, not rules of the board. A crash, timeout or ref
 the adapter ends the run as tooling (exit 2), never as "no candidate passed".
 
 Not covered: a pair whose first tuning call does not end tuned gets no corrected
-second call; nets with arcs; more than one pair per run. The WSL binary has not been
-rebuilt from this adapter source yet (a long WSL routing run was using it).
+second call; nets with arcs; more than one pair per run. The WSL binary was rebuilt
+from this adapter source afterwards; it reproduces four recorded routing trials and
+reports the same two rule lengths as the Windows build (82.088 and 96.4646 mm).
 
 Also in this change: the adapter refuses boards that hold generator items (tuning
 patterns). Its link uses a QA mock for them that drops their properties on load, so

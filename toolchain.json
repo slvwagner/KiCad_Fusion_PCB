@@ -34,8 +34,8 @@
       "scope": "wsl",
       "version": "native/pns adapter built against kicad_source by autoroute.pns build (Ubuntu-24.04)",
       "install": "/home/slvwagner/.cache/kfr-pns-10.0.6/build/qa/tools/pns/pns_route_probe",
-      "sha256": "b2c876eea0d923411de5bb60feb460a68348b8b9fb9d587e1232cad2e80c13fe",
-      "note": "built 2026-11-20 from the adapter source of commit 4cb36a5 (diff pairs); NOT yet rebuilt from the source that adds the tune operation -- rebuild with autoroute.pns build and re-record"
+      "sha256": "5f8d8456601ad54e00eae66697392f73fce20daa6bbed509f2f57b6a51ce6be8",
+      "note": "rebuilt 2026-11-20 from the same adapter source as pns_route_probe_windows (route, diff_pair, tune); recorded trials spot-checked on this sha256"
     },
     "pns_route_probe_windows": {
       "scope": "windows-native",
