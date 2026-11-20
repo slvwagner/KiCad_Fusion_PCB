@@ -166,6 +166,9 @@ class ReviewFiles:
                        'download_hashes': {key: self.files[key]['sha256'] for key in sorted(self.downloads)},
                        'review_pages': sorted(key for key, record in self.files.items()
                                               if record['path'].suffix.lower() in ('.html', '.htm'))}
+        # A page cannot carry its own hash; every served page reads it here.
+        self.health['page_hashes'] = {key: self.files[key]['sha256']
+                                      for key in self.health['review_pages']}
 
 
 class FollowPointerFiles:
@@ -319,6 +322,13 @@ def make_server(files, port=8770, task_store=None):
                 return self.reply(302, b'', Location='/' + quote(files.page_key, safe='/'))
             if key == 'health':
                 return self.reply(200, json.dumps(files.health).encode(), 'application/json')
+            if key == 'workbench':
+                # The workbench page lives beside the entry page and is served
+                # only when that page links it (the closed world of the crawl).
+                target = '/'.join(files.page_key.split('/')[:-1] + ['workbench.html'])
+                if target not in files.files:
+                    return self.reply(404, b'No workbench page is built for the current review')
+                return self.reply(302, b'', Location='/' + quote(target, safe='/'))
             if key == 'api/rotations':
                 return self._get_rotations(files)
             if key == 'api/model-rotations':
@@ -378,7 +388,7 @@ def make_server(files, port=8770, task_store=None):
             record = files.files.get(key)
             if not record:
                 name = key.rsplit('/', 1)[-1]
-                if name in ('board-review.html', 'review.html') and \
+                if name in ('board-review.html', 'review.html', 'workbench.html') and \
                         any(key.startswith(p) for p in files.stale_prefixes):
                     page = ('<!doctype html><meta charset="utf-8"><title>Review replaced</title>'
                             '<body style="background:#101920;color:#e6eef2;font:18px/1.6 system-ui;padding:32px">'

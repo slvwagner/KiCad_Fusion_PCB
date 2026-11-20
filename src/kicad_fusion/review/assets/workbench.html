@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en" data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Product workbench</title>
+<style>
+/*__WB_BASE_CSS_LINE__*/
+/*__WB_BOARD_CSS_LINE__*/
+/*__WB_SHELL_CSS_LINE__*/
+</style>
+<body class="wb-body">
+<div class="wb-app" id="wb-app">
+<header class="wb-top" id="wb-top">
+  <div class="wb-brand"><strong>Product workbench</strong><span id="wb-title"></span></div>
+  <span class="wb-chip">issues no release</span>
+  <span class="wb-chip wb-chip-snap" title="This page is a frozen build. It changes when the review is rebuilt.">frozen build</span>
+  <span class="wb-selected" id="wb-selected-chip" hidden></span>
+  <span class="wb-grow"></span>
+  <button type="button" class="wb-button" id="wb-inspect" aria-pressed="false">Inspect</button>
+  <nav id="review-navigation" class="wb-nav" aria-label="Other pages of this review"><a href="review.html">Review page</a></nav>
+  <details class="wb-menu" id="wb-menu"><summary class="wb-button">Menu</summary>
+    <div class="wb-menu-body">
+      <button id="theme-toggle" type="button" aria-label="Toggle light mode">Light mode</button>
+      <a href="review.html#downloads">Files and downloads</a>
+      <a href="review.html#release-checklist">Release review</a>
+      <a href="review.html#work-update">Work update</a>
+    </div>
+  </details>
+</header>
+<div class="wb-gates" id="wb-gates" aria-label="Project gates">
+  <span class="wb-gate" data-wb-state="not-started"><b>PG0</b><i>not started</i><small>Concept and profile selection</small></span>
+  <span class="wb-gate" data-wb-state="in-work"><b>PG1</b><i>in work</i><small>Product specification baseline</small></span>
+  <span class="wb-gate" data-wb-state="not-started"><b>PG2</b><i>not started</i><small>Architecture and interfaces</small></span>
+  <span class="wb-gate" data-wb-state="not-started"><b>PG3</b><i>not started</i><small>Design review and release to build</small></span>
+  <span class="wb-gate wb-gate-order" data-wb-state="not-started"><b>ORDER</b><i>not started</i><small>Owner's order, a human act</small></span>
+  <span class="wb-gate" data-wb-state="not-started"><b>PG4</b><i>not started</i><small>Build received and test readiness</small></span>
+  <span class="wb-gate" data-wb-state="not-started"><b>PG5</b><i>not started</i><small>Verification complete</small></span>
+  <span class="wb-gate" data-wb-state="not-started"><b>PG6</b><i>not started</i><small>Validation and close</small></span>
+  <span class="wb-gate-note" title="Gate states are fixed text in this version of the page. They are not read from gate records.">static: not read from gate records</span>
+  <span class="wb-chip wb-chip-nv" id="wb-headline-chip" hidden></span>
+  <span class="wb-grow"></span>
+  <span class="wb-profiles" id="wb-profiles"></span>
+</div>
+<div class="wb-wait" id="wb-wait" aria-label="Waiting on you">
+  <span class="wb-wait-lead"><b id="wb-wait-count">0</b> Waiting on you</span>
+  <div class="wb-wait-cards" id="wb-wait-cards"></div>
+  <span class="wb-wait-note">read-only: decisions are recorded in the next step</span>
+</div>
+<nav class="wb-rail" id="wb-rail" aria-label="Views">
+  <button type="button" data-wb-go="schematic">Schem.</button>
+  <button type="button" data-wb-go="board">Board</button>
+  <button type="button" data-wb-go="3d">3D</button>
+  <button type="button" data-wb-go="spec">Spec</button>
+  <button type="button" data-wb-go="plan">Plan</button>
+  <button type="button" data-wb-go="findings">Findings</button>
+  <button type="button" data-wb-go="cost">Cost</button>
+  <a href="review.html#prep-component-review" title="Opens the review page">Parts</a>
+  <a href="review.html#release-checklist" title="Opens the review page">Release</a>
+  <a href="review.html#work-update" title="Opens the review page">Work</a>
+  <a href="review.html#downloads" title="Opens the review page">Files</a>
+</nav>
+<div class="wb-canvas" id="wb-canvas">
+  <section class="wb-pane" id="wb-pane-schematic" data-wb-pane="schematic" aria-label="Schematic">
+    <div class="wb-pane-head"><h2>Schematic</h2><code id="wb-hash-schematic-pane"></code></div>
+    <div class="wb-pane-body" id="wb-schematic-body">
+/*__WB_SCHEMATIC_LINE__*/
+    </div>
+  </section>
+  <section class="wb-pane" id="wb-pane-board" data-wb-pane="board" aria-label="Board">
+    <div class="wb-pane-head"><h2>Board</h2><code id="wb-hash-board-pane"></code><span id="wb-board-facts"></span>
+      <span class="wb-grow"></span><button type="button" class="wb-button" id="wb-findings-toggle" aria-pressed="false">Findings</button></div>
+    <div class="wb-pane-body" id="wb-board-body">
+/*__WB_BOARD_LINE__*/
+    </div>
+  </section>
+  <section class="wb-pane" id="wb-pane-spec" data-wb-pane="spec" aria-label="Specification">
+    <div class="wb-pane-head"><h2>Specification</h2><code id="wb-hash-spec-pane"></code><span id="wb-spec-facts"></span></div>
+    <div class="wb-pane-body wb-spec" id="wb-spec-body">
+      <p class="wb-empty" id="wb-spec-empty" hidden>No project specification</p>
+      <div id="wb-spec-content" hidden>
+        <div class="wb-headline" id="wb-headline">
+          <span class="wb-headline-figure"><b id="wb-headline-count"></b><span id="wb-headline-total"></span></span>
+          <span class="wb-headline-text">NOT VERIFIED. Nothing here can be called good yet.</span>
+        </div>
+        <div class="wb-counts" id="wb-counts"></div>
+        <div class="wb-filters">
+          <label>Origin <select id="wb-filter-origin" aria-label="Filter by origin"><option value="">All origins</option></select></label>
+          <label>Status <select id="wb-filter-status" aria-label="Filter by status"><option value="">All statuses</option></select></label>
+          <label><input type="checkbox" id="wb-filter-named"> names a part</label>
+          <span id="wb-filter-shown"></span>
+        </div>
+        <div class="wb-legend"><span class="wb-origin" data-wb-origin="owner">O</span> stated by the owner
+          <span class="wb-origin" data-wb-origin="agent">A</span> proposed by the agent
+          <span class="wb-origin" data-wb-origin="other">D</span> derived or recovered from the design</div>
+        <div class="wb-rows" id="wb-rows" role="listbox" aria-label="Requirements" tabindex="0"></div>
+        <p class="wb-notes" id="wb-spec-notes" hidden></p>
+      </div>
+    </div>
+  </section>
+</div>
+<aside class="wb-inspector" id="wb-inspector" aria-label="Inspector">
+  <div class="wb-pane-head"><h2>Inspector</h2><span class="wb-muted">follows the selection</span><span class="wb-grow"></span>
+    <button type="button" class="wb-button" id="wb-inspector-close">Close</button></div>
+  <div class="wb-inspector-body">
+    <div id="wb-inspector-selection"><p class="wb-empty">Nothing selected. Select a requirement, a question or a part.</p></div>
+    <h3>Part under the pointer</h3>
+    <div id="wb-inspector-part"><p class="wb-empty" id="wb-inspector-part-empty">No board is bound to this review.</p></div>
+  </div>
+</aside>
+<aside class="wb-chat" id="wb-chat" aria-label="Chat">
+  <div class="wb-pane-head"><h2>Chat</h2></div>
+  <p class="wb-empty">Chat: not connected in this version.</p>
+</aside>
+<div class="wb-bottom" id="wb-bottom">
+  <div class="wb-tabs" role="tablist">
+    <button type="button" role="tab" data-wb-tab="plan" aria-selected="true">Plan</button>
+    <button type="button" role="tab" data-wb-tab="findings" aria-selected="false">Findings</button>
+    <button type="button" role="tab" data-wb-tab="cost" aria-selected="false">Cost</button>
+  </div>
+  <section class="wb-strip" id="wb-strip-plan" data-wb-strip="plan" aria-label="Plan">
+    <div class="wb-pane-head"><h2>Plan</h2></div>
+    <p class="wb-empty">No dates yet. You set them.</p>
+  </section>
+  <section class="wb-strip" id="wb-strip-findings" data-wb-strip="findings" aria-label="Findings">
+    <div class="wb-pane-head"><h2>Findings</h2><code id="wb-hash-findings"></code><span class="wb-grow"></span>
+      <button type="button" class="wb-button" id="wb-findings-close">Close</button></div>
+    <div class="wb-strip-body" id="wb-findings-host"><p class="wb-empty" id="wb-findings-empty">No board is bound, so there is no findings list. <a href="review.html">Open the review page.</a></p></div>
+  </section>
+  <section class="wb-strip" id="wb-strip-cost" data-wb-strip="cost" aria-label="Cost">
+    <div class="wb-pane-head"><h2>Cost</h2></div>
+    <p class="wb-empty">No cost workbook yet.</p>
+  </section>
+</div>
+<footer class="wb-status" id="wb-status">
+  <span id="wb-status-server">server: not checked</span>
+  <span>page <code id="wb-hash-page">not served</code></span>
+  <span>review <code id="wb-hash-review"></code></span>
+  <span>board <code id="wb-hash-board"></code></span>
+  <span>schematic <code id="wb-hash-schematic"></code></span>
+  <span>specification <code id="wb-hash-spec"></code></span>
+  <span>decision sheet <code id="wb-hash-sheet"></code></span>
+  <span class="wb-grow"></span>
+  <span class="wb-layout-name" id="wb-layout-name"></span>
+</footer>
+</div>
+<script>/*__WB_GUARD_LINE__*/</script>
+<script>
+/*__WB_BLOBS_LINE__*/
+</script>
+/*__WB_DATA_LINE__*/
+<script>/*__WB_BOARD_ASSETS_LINE__*/</script>
+/*__WB_VIEWS3D_LINE__*/
+/*__WB_SELECTION_LINE__*/
+<script>/*__WB_SCRIPT_LINE__*/</script>
+</body></html>

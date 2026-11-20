@@ -392,5 +392,54 @@ class ModelRotationsApiTests(unittest.TestCase):
         self.assertEqual(code, 200)
 
 
+class WorkbenchRouteTests(unittest.TestCase):
+    """``/workbench`` follows the entry page's link; without one it is a 404."""
+
+    def serve(self, linked):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        folder = self.root / 'preparations' / 'p1'
+        folder.mkdir(parents=True)
+        (folder / 'workbench.html').write_text('<html><a href="review.html">review</a></html>')
+        self.page = folder / 'review.html'
+        self.page.write_text('<html>' + ('<a href="workbench.html">w</a>' if linked else '') + '</html>')
+        server = make_server(ReviewFiles(self.root, self.page), 0, TaskStore(self.root / 'tasks.sqlite3'))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return 'http://127.0.0.1:' + str(server.server_port)
+
+    def test_linked_workbench_is_reached_and_its_hash_is_reported(self):
+        base = self.serve(linked=True)
+        with urllib.request.urlopen(base + '/workbench') as r:
+            self.assertEqual(r.status, 200)
+            self.assertTrue(r.url.endswith('/preparations/p1/workbench.html'))
+            body = r.read()
+        self.assertEqual(body, (self.page.parent / 'workbench.html').read_bytes())
+        with urllib.request.urlopen(base + '/health') as r:
+            health = json.load(r)
+        self.assertEqual(health['page_hashes'],
+                         {'preparations/p1/' + name: hashlib.sha256((self.page.parent / name).read_bytes()).hexdigest()
+                          for name in ('review.html', 'workbench.html')})
+        self.assertEqual(sorted(health['page_hashes']), health['review_pages'])
+
+    def test_unlinked_workbench_is_not_served(self):
+        base = self.serve(linked=False)
+        for path in ('/workbench', '/preparations/p1/workbench.html'):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(base + path)
+            self.assertEqual(e.exception.code, 404, path)
+
+    def test_saved_older_workbench_page_has_the_recovery_link(self):
+        base = self.serve(linked=True)
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(base + '/releases/preparations/OLD/workbench.html')
+        self.assertEqual(e.exception.code, 410)
+        self.assertIn(b'href="/"', e.exception.read())
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
