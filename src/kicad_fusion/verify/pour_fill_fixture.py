@@ -1008,6 +1008,7 @@ Not verified: this file has never been opened in Fusion.
 - The file was imported or converted, or the board has no schematic: expected, go on.
 - There are unrouted connections (airwires): expected, go on.
 - It cannot open the file, or it shows another board: stop, note the exact words, tell us.
+- It offers no `.{form}` export for this board: stop, tell us which forms it offers.
 
 ## Then
 

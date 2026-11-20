@@ -613,6 +613,7 @@ class EngineTest(unittest.TestCase):
                        'It names no menu', 'your Fusion version calls "upload", "fill the pours", "save" and "export"',
                        'Not verified: this file has never been opened in Fusion.', '"POUR FILL TEST"',
                        '50 x 30 mm', 'is not proven to hold it', 'stop, note the exact words, tell us',
+                       'It offers no `.fbrd` export for this board: stop, tell us which forms it offers.',
                        'Settings only: design rules with the layer stack, net classes, editor settings.'):
             self.assertIn(wanted, instructions)
         for unwanted in ('.f3z', 'Ratsnest', 'RATSNEST', 'Repour', 'Other Design', 'python'):
