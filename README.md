@@ -134,6 +134,11 @@ Differential pairs route as pairs, with width and gap from the board's rules:
 `python -m kicad_fusion.autoroute.diffpair <board> <work> <out_board> [--net NAME]`.
 A routed pair's two lengths are matched with meanders (KiCad's own tuner):
 `python -m kicad_fusion.autoroute.tuning <board> <work> <out_board> --max-skew-mm X [--net NAME] [--max-coupled-span-mm Y]`.
+`route-board` does both when its profile asks: `"diff_pairs": {"nets": [...]}` routes
+those pairs first and protects them from every later pass, and
+`"length_match": {"max_skew_mm": X}` matches them last. Its exit code then also covers
+the pairs (5 when one is not routed as a pair or not matched, 6 when a length could not
+be confirmed).
 
 ```bash
 kfr() { PYTHONPATH=src python -m kicad_fusion.cli "$@"; }

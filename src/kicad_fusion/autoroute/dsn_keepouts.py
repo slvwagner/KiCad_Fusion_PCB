@@ -287,9 +287,13 @@ def _class_widths(dsn_text):
     return widths, net_class
 
 
-def floor_session_widths(ses_path, dsn_path):
+def floor_session_widths(ses_path, dsn_path, skip=()):
     """Raise every session wire width below its net's class rule to that
     rule, before the session is imported.
+
+    ``skip`` -- nets left as they are: a differential pair is routed at the
+    pair width its rules give, which may be below its class's track width,
+    and the pass must not rewrite copper it was told to leave alone.
 
     Widening is the only direction a floor may take -- adding copper; the
     engine's refill and DRC still judge every widened segment (the two
@@ -314,6 +318,7 @@ def floor_session_widths(ses_path, dsn_path):
     path_rows = re.compile(r'\(path\s+([^\s()]+)\s+([0-9.]+)([ \n0-9.-]*)\)')
 
     floored = 0
+    skipped = set(skip)
 
     # The session's wires belong to their (net "name") block, so each block
     # carries its net's floor; process block by block.
@@ -324,7 +329,7 @@ def floor_session_widths(ses_path, dsn_path):
         end = (blocks[i + 1].start() if i + 1 < len(blocks) else len(ses_text))
         name = start_m.group(1) or start_m.group(2)
         floor = net_width.get(name)
-        if floor is None:
+        if floor is None or name in skipped:
             continue
         seg = ses_text[start_m.start():end]
 

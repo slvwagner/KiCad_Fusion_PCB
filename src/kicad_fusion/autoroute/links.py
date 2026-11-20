@@ -34,8 +34,12 @@ def _seeds(layers):
 
 
 @telemetry.routing_pass('autoroute.maze_links')
-def close(board_path, work, out_board, profile, max_seconds=300.0):
-    """Gate-accept maze links for every open pair; return ``(code, report)``."""
+def close(board_path, work, out_board, profile, max_seconds=300.0, protected=()):
+    """Gate-accept maze links for every open pair; return ``(code, report)``.
+
+    ``protected`` -- nets whose open rows are left open (a differential pair
+    is not finished single-ended); each is listed as skipped.
+    """
     from ..ir.sexpr import dumps, parse
     from ..review.playground import copy_electronics
     board_path, work, out_board = Path(board_path), Path(work), Path(out_board)
@@ -62,7 +66,11 @@ def close(board_path, work, out_board, profile, max_seconds=300.0):
     report = {'schema_version': 1, 'rules': rules, 'profile': profile,
               'input': {'path': str(board_path), 'sha256': campaign.sha(board_path)},
               'baseline': state, 'links': []}
+    protected = set(protected)
     for row in _open_rows(drc):
+        if row['net'] in protected:
+            report['links'].append({'net': row['net'], 'skipped': 'protected'})
+            continue
         tree = parse(current.read_text(encoding='utf-8'))
         model = maze.BoardModel(tree, profiles, class_of=class_of)
         net = row['net']

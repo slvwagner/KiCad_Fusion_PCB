@@ -315,10 +315,56 @@ def _call_split(call, err, data):
             'routing': routing_ms / 1000.0 if isinstance(routing_ms, (int, float)) else None}
 
 
+def movable_nets(tracked, ground, net, protected=()):
+    """The nets the router may shove while routing ``net``: every routed signal
+    net except the ground nets, ``net`` itself and the protected ones."""
+    blocked = set(ground) | set(protected) | {net}
+    return sorted(n for n in tracked if n not in blocked)
+
+
+def shorten_targets(detours, nets=None, protected=()):
+    """The nets the shortener may re-route, worst detour first, each once.
+
+    Never a protected net: a length-matched net is a detour on purpose, and a
+    pair that ran around an obstacle would be re-routed single-ended.
+    """
+    protected = set(protected)
+    return [n for n in dict.fromkeys(d['net'] for d in detours)
+            if (nets is None or n in nets) and n not in protected]
+
+
+class OncePerBoard:
+    """Call ``read(board)`` once per board path, however many threads ask.
+
+    Parallel candidates all need the same reading of the board they started
+    from.  Each asking for it started its own engine process on one project,
+    and the engine's project lock file then failed to be removed -- reported
+    in a modal window that blocked the run (measured on the native router,
+    where eight candidates finish together; under WSL they trickled in).
+    """
+
+    def __init__(self, read):
+        import threading
+        self._read, self._lock, self._seen = read, threading.Lock(), {}
+
+    def __call__(self, board):
+        key = str(board)
+        with self._lock:
+            if key not in self._seen:
+                self._seen[key] = self._read(board)
+            return self._seen[key]
+
+
 @telemetry.routing_pass('autoroute.pns_links')
 def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_variants=40,
-          priority=(), reverse_rows=False, modes=('shove', 'walkaround'), group_rows=False):
+          priority=(), reverse_rows=False, modes=('shove', 'walkaround'), group_rows=False,
+          protected=()):
     """Gate-accept native PNS routes for every open pad pair; ``(code, report)``.
+
+    ``protected`` -- nets this pass neither routes nor moves (a differential
+    pair routed as a pair): their open rows are skipped, not finished
+    single-ended, and they are never in the movable set, so the adapter locks
+    their tracks and refuses any edit of them.
 
     Per open row: both pads on a shared copper layer are tried in ``shove``
     then ``walkaround`` mode, with every routed signal net movable except the
@@ -349,7 +395,10 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
                                         rules['via_diameter'])
                      for name, width_mm in (('Default', rules['track_width']),
                                             ('Power', power_width))}
-    rows = _pad_rows(drc, pads)
+    clusters_once = OncePerBoard(boards.net_clusters)
+    protected = set(protected)
+    rows = [r for r in _pad_rows(drc, pads) if r['net'] not in protected]
+    priority = tuple(n for n in priority if n not in protected)
     if group_rows and priority:
         # Aim the priority nets' links by the engine's own pad groups, not by
         # the items DRC names: any pad of one group may join any pad of the
@@ -380,8 +429,7 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
                                       'class_of': {n: 'Power' for n in power}})
         net = row['net']
         width = power_width if net in power else rules['track_width']
-        tracked = _track_nets(current)
-        movable = sorted(n for n in tracked if n not in ground and n != net)
+        movable = movable_nets(_track_nets(current), ground, net, protected)
         link = {'net': net, 'from': row['from'], 'to': row['to'], 'tries': []}
         def trial(variant, mode, number):
             """One candidate, start to verdict, in its own folder -- safe to run
@@ -406,7 +454,7 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
                      'timing_s': run.get('timing_s'),
                      'changes': len(run.get('changes') or [])}
             if code == 0:
-                before_clusters = boards.net_clusters(current)
+                before_clusters = clusters_once(current)
                 after, _ = _measure(cand)
                 clusters = boards.clusters_differ(before_clusters, boards.net_clusters(cand))
                 if after['unconnected'] >= state['unconnected'] and net in clusters['closed']                         and ground:
@@ -510,7 +558,7 @@ def tooling_failure(entry):
 
 @telemetry.routing_pass('autoroute.pns_shorten')
 def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DISTRO,
-            min_saving_mm=1.0):
+            min_saving_mm=1.0, protected=()):
     """Re-route detoured two-pad nets shorter, vias allowed; keep only real gains.
 
     For each notable detour (``verify.route_quality``) on a two-pad net,
@@ -538,8 +586,8 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
     report = {'schema_version': 1, 'input': {'path': str(board_path),
               'sha256': campaign.sha(board_path)}, 'baseline': state,
               'quality_before': quality['totals'], 'nets': []}
-    targets = [d['net'] for d in quality['detours']]
-    targets = [n for n in dict.fromkeys(targets) if nets is None or n in nets]
+    protected = set(protected)
+    targets = shorten_targets(quality['detours'], nets, protected)
     maze_profiles = {name: maze.Profile(width_mm, rules['clearance'], rules['hole_clearance'],
                                         rules['hole_to_hole'], rules['via_drill'],
                                         rules['via_diameter'])
@@ -579,6 +627,7 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
                         ripped, work / ('relink-' + ptag + order),
                         work / ('relink-' + ptag + order) / 'out' / board_path.name,
                         profile, distro=distro, priority=(net,), reverse_rows=reverse,
+                        protected=protected,
                         # inside freed space, route around first: a shove pushed a
                         # neighbour net into the corridor the second link needed
                         # (measured on the +24V path rip, 2026-11-06)
@@ -626,7 +675,8 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
             boards._run_worker('delete-nets', current, ripped, json.dumps([net]))
             _code, routed = close.__wrapped__(ripped, work / ('relink-' + tag),
                                               work / ('relink-' + tag) / 'out' / board_path.name,
-                                              profile, distro=distro, priority=(net,))
+                                              profile, distro=distro, priority=(net,),
+                                              protected=protected)
             if routed.get('output'):
                 trial = work / ('judged-' + tag) / board_path.name
                 copy_electronics(ripped.parent, trial.parent)
@@ -663,7 +713,7 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
         snap = _via_snapper(ripped, {'profiles': maze_profiles,
                                      'class_of': {n: 'Power' for n in power}})
         width = power_width if net in power else rules['track_width']
-        movable = sorted(n for n in _track_nets(ripped) if n not in ground and n != net)
+        movable = movable_nets(_track_nets(ripped), ground, net, protected)
         found = []
         for variant in _variants(row, _board_pads(ripped), snap=snap):
             for mode in ('walkaround', 'shove'):
@@ -724,7 +774,7 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
 
 @telemetry.routing_pass('autoroute.pns_ripup')
 @telemetry.routing_pass('autoroute.pns_shorten_ripup')
-def shorten_with_ripup(board_path, work, out_board, profile, net, distro=DEFAULT_DISTRO):
+def shorten_with_ripup(board_path, work, out_board, profile, net, distro=DEFAULT_DISTRO, protected=()):
     """Shorten a *connected* but detoured net by clearing its corridor first.
 
     :func:`shorten` re-routes the net alone and keeps the old route when no
@@ -738,6 +788,8 @@ def shorten_with_ripup(board_path, work, out_board, profile, net, distro=DEFAULT
     """
     from ..review.playground import copy_electronics
     from ..verify import copper, route_quality
+    if net in set(protected):
+        raise AutorouteError('net %s is protected: it is not ripped' % net)
     board_path, work, out_board = Path(board_path), Path(work), Path(out_board)
     work.mkdir(parents=True, exist_ok=True)
     start = work / 'input' / board_path.name
@@ -752,7 +804,7 @@ def shorten_with_ripup(board_path, work, out_board, profile, net, distro=DEFAULT
     try:
         _code, ripped = getattr(rip_and_route, '__wrapped__', rip_and_route)(opened, work / 'ripup',
                                                  work / 'ripup' / 'out' / board_path.name,
-                                                 profile, net, distro=distro)
+                                                 profile, net, distro=distro, protected=protected)
     except AutorouteError as error:
         ripped = {'error': str(error)}
     report['ripup'] = {k: ripped.get(k) for k in ('verdict', 'blockers', 'final', 'error')}
@@ -783,7 +835,7 @@ def shorten_with_ripup(board_path, work, out_board, profile, net, distro=DEFAULT
 
 
 def rip_and_route(board_path, work, out_board, profile, net, distro=DEFAULT_DISTRO,
-                  band_mm=3.0, max_blockers=6):
+                  band_mm=3.0, max_blockers=6, protected=()):
     """Close one stubborn link by ripping one blocking net, then re-routing it.
 
     The doctrine's displacement move (``skills/kicad-pcb/references/
@@ -797,6 +849,9 @@ def rip_and_route(board_path, work, out_board, profile, net, distro=DEFAULT_DIST
     net with more copper clusters than before.  Returns ``(code, report)``.
     """
     from ..review.playground import copy_electronics
+    protected = set(protected)
+    if net in protected:
+        raise AutorouteError('net %s is protected: it is not finished single-ended' % net)
     board_path, work, out_board = Path(board_path), Path(work), Path(out_board)
     ground = set(stack.ground_nets(profile, board_path))
     _use_layers(board_path, profile)
@@ -811,7 +866,8 @@ def rip_and_route(board_path, work, out_board, profile, net, distro=DEFAULT_DIST
     where = {label: (x, y) for label, _n, x, y, _l in pads}
     a = where['%s.%s' % (row['from']['reference'], row['from']['pad'])]
     b = where['%s.%s' % (row['to']['reference'], row['to']['pad'])]
-    blockers = _corridor_nets(start, a, b, band_mm, exclude=ground | {net})[:max_blockers]
+    # a protected net is never the blocker that gets ripped
+    blockers = _corridor_nets(start, a, b, band_mm, exclude=ground | protected | {net})[:max_blockers]
     base_clusters = boards.net_clusters(start)
     report = {'schema_version': 1, 'net': net, 'baseline': state,
               'blockers': blockers, 'attempts': []}
@@ -824,7 +880,8 @@ def rip_and_route(board_path, work, out_board, profile, net, distro=DEFAULT_DIST
         # Undecorated: a ripped intermediate board is not a verified checkpoint.
         _code, routed = close.__wrapped__(ripped, trial_root / 'route',
                                           trial_root / 'out' / board_path.name,
-                                          profile, distro=distro, priority=(net,))
+                                          profile, distro=distro, priority=(net,),
+                                          protected=protected)
         attempt = {'blocker': blocker, 'inside_mm': inside_mm, 'deleted': deleted['deleted'],
                    'links': [(l['net'], l['accepted']) for l in routed['links']]}
         if routed.get('output'):

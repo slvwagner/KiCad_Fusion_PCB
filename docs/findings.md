@@ -3352,3 +3352,77 @@ needs `KFR_KICAD_ROOT`); `python -m kicad_fusion.verify.keepouts <board>
 2 on unreadable input, which includes a board without a copper layer table);
 `python -m kicad_fusion.autoroute.boards dedupe-rule-areas <board> <out>` (exit 0
 nothing to remove, 5 rule areas removed and listed, 2 refused or unreadable).
+
+## Pairs in the routing chain: five passes would undo a routed pair (2026-11-20)
+
+`route-board` (`autoroute/pipeline.py`) can now route differential pairs as pairs and
+match their lengths. Adding the two steps was the small part. Reading every pass for
+what it does to copper that is already there showed that a routed pair would not have
+survived the chain as it was:
+
+| pass | what it would have done to a routed pair |
+|---|---|
+| bundle | Routed the pair's nets a second time. Groups are read from pads alone, and same-net copper never blocks a line. |
+| general router | Finished an open pair net single-ended; its cleanup keeps copper by uuid, and a session import gives every track a new uuid. |
+| link closer | Put the pair's nets in the movable set, so a shove could push the two tracks apart. No gate has a coupling clause. |
+| rip-up | Could pick a pair net in the corridor as the blocker and delete it. |
+| shortener | Re-routed any detoured net shorter. A meander is a detour on purpose. |
+
+So an accepted pair's two nets (and every net under `protected_nets`) are handed to
+each later pass as `protected`: not routed again, not finished single-ended, not
+shoved, ripped, cut or shortened. The general router also no longer raises protected
+copper to the netclass width (`floor_session_widths(skip=)`): a pair is routed at the
+pair width its rules give, which can be below the class's track width.
+
+The filters are one line of defence. The chain checks the outcome too
+(`pipeline.same_copper`): a step whose result moved protected copper is not carried
+forward, whatever that pass's own gate said. The comparison cannot use uuids or exact
+segments, because a general-router round trip renames every track, may re-cut collinear
+segments and rounds coordinates of 100 mm and more to 1 um. It compares geometry: points
+along each side's wires lie on wires of the same width on the other side within 1 um,
+lengths agree, and vias pair off by position, size, drill and layer.
+
+Order: pairs first (the bundle step would otherwise route their nets as ordinary
+lines, and a bare board gives the pair corridor the most room); length matching last
+(after the shortener, and after the last general-router pass, whose rounding would
+disturb a match made earlier).
+
+What the profile says, and what stays a human decision:
+
+- `diff_pairs: {"nets": [one net of each pair]}` -- pairs are named, not discovered.
+- `length_match: {"max_skew_mm": X, "max_coupled_span_mm": Y}` -- the skew limit has no
+  default; the coupled span is 0 unless given.
+- `protected_nets: [...]` -- copper already on the board that no pass may alter.
+- A name that is not a net of the board, a bare string for a list, a pair named in two
+  places, or any of these with `protect_existing: false` stops the chain before its
+  first step (exit 2). A misspelt name would otherwise protect nothing and say nothing.
+- Only `route-board` honours these keys; every other command refuses a profile that
+  carries them instead of ignoring them.
+
+Exit codes: `route-board` used to exit 0 on "no opens" alone. A requested pair that was
+not routed as a pair, a pair left open, or a pair not matched is now exit 5; a length
+that could not be confirmed is 6; a pair or matching step that failed as tooling is 2.
+Without the pair keys the chain is the one it was: a test compares every pass's exact
+call with the calls before this change.
+
+Found on the way, by the native router's speed: parallel candidates each started an
+engine process on the same accepted board to read its clusters. The engine's project
+lock file then failed to be removed, reported in a modal window that blocked the run.
+Under WSL the candidates trickled in two at a time and the collision never showed. The
+board is now read once per accepted board (`pns.OncePerBoard`).
+
+Limits:
+
+- The passes' gates outside the pair steps still compare violation totals, so one new
+  violation near a pair can hide behind one removed elsewhere.
+- Bundle, maze and general router model the Default (and Power) netclass only; a pair
+  netclass with a larger clearance is not seen by them.
+- A pair that fails its gate is routed single-ended by the general passes and reported
+  as a finding; an accepted pair left partly open stays open and is reported.
+- Earlier copper can take the room length matching needs; it then ends
+  `no_candidate_passed`.
+- Pairs route in walkaround only, and meanders are plain tracks.
+
+Re-check: `tests/test_pipeline_pairs.py` (order, protection, the guard, exit codes, the
+unchanged plain chain); `tests/test_pns_once_per_board.py`; a chain run with
+`diff_pairs` in its profile lists `pairs` and `length_match` in `pipeline.json`.

@@ -17,9 +17,19 @@ from . import boards, campaign
 from .. import telemetry
 
 
+def loop_nets(loops, protected=()):
+    """The nets whose loops this pass may cut: every net with a loop but the protected ones."""
+    protected = set(protected)
+    return sorted({l['net'] for l in loops} - protected)
+
+
 @telemetry.routing_pass('autoroute.remove_loops')
-def remove(board_path, work, out_board, profile=None, min_branch_mm=1.0):
-    """Delete redundant loop branches with the gate; return ``(code, report)``."""
+def remove(board_path, work, out_board, profile=None, min_branch_mm=1.0, protected=()):
+    """Delete redundant loop branches with the gate; return ``(code, report)``.
+
+    ``protected`` -- nets whose copper is not cut even where it loops (of two
+    parallel branches of a pair net, the coupled one could be the one deleted).
+    """
     from ..review.playground import copy_electronics
     from ..verify import copper, route_quality
     board_path, work, out_board = Path(board_path), Path(work), Path(out_board)
@@ -32,7 +42,7 @@ def remove(board_path, work, out_board, profile=None, min_branch_mm=1.0):
               'sha256': campaign.sha(board_path)}, 'baseline': state,
               'loops_before': loops_before, 'attempts': []}
     loops = loops_before
-    nets = sorted({l['net'] for l in route_quality.analyze(copper.read_copper(current))['loops']})
+    nets = loop_nets(route_quality.analyze(copper.read_copper(current))['loops'], protected)
     for net in nets:
         for loop in route_quality.loop_branches(copper.read_copper(current), net):
             real = [b for b in loop['branches'] if b['length_mm'] >= min_branch_mm and b['uuids']]

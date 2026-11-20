@@ -163,5 +163,5 @@ if __name__ == '__main__':
     if len(args) < 3:
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         raise SystemExit(2)
-    result = run(args[0], campaign.load_profile(args[1]), args[2], args[3:] or None)
+    result = run(args[0], campaign.load_profile(args[1], chain=True), args[2], args[3:] or None)
     print(json.dumps({'ranking': result['ranking']}))

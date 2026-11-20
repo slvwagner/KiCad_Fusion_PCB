@@ -44,6 +44,9 @@ PROFILE_KEYS = {
     'power_nets', 'power_width_mm', 'ground_nets', 'ring_margin_mm',
     'passes', 'job_timeout', 'threads', 'cleanup_rounds', 'note',
     'stage_nets', 'stages', 'protect_existing', 'bundle', 'autoroute_settings', 'pass_schedule', 'layer_order', 'search',
+    # the chain's pair steps (autoroute/pipeline.py): pairs to route as pairs,
+    # length matching for them, and nets no later pass may alter
+    'diff_pairs', 'length_match', 'protected_nets',
 }
 
 
@@ -51,12 +54,48 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def load_profile(path):
-    """Read a routing profile; unknown keys fail closed (a typo is not a no-op)."""
+def stage_keep(patterns, protected=()):
+    """Which nets a general-router pass may route: ``(net) -> bool``.
+
+    The stage's patterns (all nets without any), never a protected net: a
+    protected net keeps its copper but loses its pins in the DSN, so the
+    router neither finishes an open pair net single-ended nor fans it out.
+    """
+    protected = set(protected)
+    if patterns:
+        return lambda n: n not in protected and any(re.fullmatch(p, n) for p in patterns)
+    return lambda n: n not in protected
+
+
+def protected_uuids(objects, protected):
+    """The uuids of every wire and via on a protected net among ``objects``.
+
+    A session import rebuilds every track with a new uuid, so the uuids the
+    board had before name nothing afterwards; the cleanup's keep-set must be
+    taken from the imported candidate itself.
+    """
+    protected = set(protected)
+    return {o['uuid'] for o in objects
+            if o['kind'] in ('wire', 'via') and o.get('uuid') and o.get('net') in protected}
+
+
+CHAIN_KEYS = {'diff_pairs', 'length_match', 'protected_nets'}
+
+
+def load_profile(path, chain=False):
+    """Read a routing profile; unknown keys fail closed (a typo is not a no-op).
+
+    The pair keys are honoured only by the chain (``route-board``).  For any
+    other command they fail closed too: a profile asking for protection must
+    not be read by a pass that would silently ignore it.
+    """
     profile = json.loads(Path(path).read_text(encoding='utf-8'))
     unknown = set(profile) - PROFILE_KEYS
     if unknown:
         raise AutorouteError('unknown routing-profile keys: ' + ', '.join(sorted(unknown)))
+    ignored = set(profile) & CHAIN_KEYS
+    if ignored and not chain:
+        raise AutorouteError('only route-board honours these profile keys: ' + ', '.join(sorted(ignored)))
     return profile
 
 
@@ -166,8 +205,11 @@ def _drc(board_path, out):
 
 
 @telemetry.routing_pass('autoroute.freerouting_pass')
-def route(board_path, work, out_board, profile):
+def route(board_path, work, out_board, profile, protected=()):
     """Run one routed pass; return ``(exit_code, report)``.
+
+    ``protected`` -- nets whose copper this pass must leave as it is and must
+    not complete (a differential pair routed as a pair).
 
     ``work`` receives every intermediate (DSN, session, candidate, DRC
     reports, ``campaign.json``).  ``out_board`` is written only on accept,
@@ -222,7 +264,10 @@ def route(board_path, work, out_board, profile):
     # staged run closed 8 connections and opened 8 others).  A stage keeps
     # only its own nets' pins; every other pad stays an obstacle.
     patterns = profile.get('stage_nets')
-    keep = (lambda n: any(re.fullmatch(p, n) for p in patterns)) if patterns else (lambda n: True)
+    if protected and not profile.get('protect_existing', True):
+        # the rip-up mode lets the router move every existing wire
+        raise AutorouteError('protected nets cannot be combined with protect_existing: false')
+    keep = stage_keep(patterns, protected)
     # ``protect_existing: false`` is the rip-up mode: the router may move
     # existing wires to fit the open links.  Only the gate makes that safe --
     # no net may open and no non-silk DRC object may appear.
@@ -266,7 +311,7 @@ def route(board_path, work, out_board, profile):
                                        threads=int(profile.get('threads', 0)), extra_args=extra,
                                        timeout_s=max(1200, job_s + 600))
     report['width_floor'] = {k: v for k, v in
-                             dsn_keepouts.floor_session_widths(ses, dsn_path).items()}
+                             dsn_keepouts.floor_session_widths(ses, dsn_path, skip=protected).items()}
     report['session'] = {'path': ses.name, 'sha256': sha(ses)}
 
     candidate = candidate_dir / board_path.name
@@ -276,6 +321,8 @@ def route(board_path, work, out_board, profile):
     from ..verify import copper as copper_reader
     existing = {o['uuid'] for o in copper_reader.read_copper(base)
                 if o['kind'] in ('wire', 'via') and o.get('uuid')}
+    if protected:
+        existing |= protected_uuids(copper_reader.read_copper(candidate), protected)
     # one geometric pass first (deep stubs in one go), then DRC rounds confirm
     report['peel'] = boards.peel_dangling(candidate, candidate, keep=existing)
     cleanup = []

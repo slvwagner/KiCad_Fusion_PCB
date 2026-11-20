@@ -396,14 +396,26 @@ def bundle_layers(board, profile):
     return [l for l in order if l in signal] + [l for l in signal if l not in order]
 
 
+def without_nets(pads_by_net, exclude):
+    """``pads_by_net`` minus the excluded nets (the bundle pass's net selection)."""
+    exclude = set(exclude)
+    return {net: pads for net, pads in pads_by_net.items() if net not in exclude}
+
+
 @telemetry.routing_pass('autoroute.bundle')
-def route(board_path, work, out_board, profile, only=None):
+def route(board_path, work, out_board, profile, only=None, exclude=()):
     """Bundle-route every two-component signal group; return ``(code, report)``.
 
     Only groups between exactly two components are bundled: a group that also
     reaches a third part (a shared bus to several devices) would leave the
     middle parts unconnected, so it is listed as ``skipped`` and left to the
     general passes.
+
+    ``exclude`` -- nets that are not this pass's to route (a pair already
+    routed as a pair).  Groups are read from pads alone, so without it a
+    routed net would get a second route on top of its own (same-net copper
+    never blocks a line).  Excluded nets leave their group; what remains is
+    bundled around their copper like around any other net's.
     """
     from ..ir.sexpr import dumps, parse
     from ..review.playground import copy_electronics
@@ -423,9 +435,9 @@ def route(board_path, work, out_board, profile, only=None):
     report = {'schema_version': 1, 'rules': rules, 'pitch': pitch,
               'input': {'path': str(board_path), 'sha256': campaign.sha(board_path)},
               'baseline': state, 'groups': []}
-    pins = groups.pads_by_net(board_path)
+    pins = without_nets(groups.pads_by_net(board_path), exclude)
     candidates = [g for g in groups.find(board_path, profile, min_size=opts['min_size'],
-                                         max_refs=opts['max_refs'])
+                                         max_refs=opts['max_refs'], nets=pins)
                   if not only or set(only) & set(g['refs'])]
     found = [g for g in candidates if len(g['refs']) == 2]
     report['skipped'] = [{'refs': g['refs'], 'nets': g['nets'],

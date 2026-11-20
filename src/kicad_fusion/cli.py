@@ -995,13 +995,16 @@ def _silk_clear(args):
 def _route_board(args):
     from .autoroute import AutorouteError, campaign, pipeline
     try:
-        summary = pipeline.run(args.board, args.work, campaign.load_profile(args.profile),
+        summary = pipeline.run(args.board, args.work, campaign.load_profile(args.profile, chain=True),
                                publish_root=args.publish_root, distro=args.distro)
     except (AutorouteError, OSError, ValueError, KeyError) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         return EXIT_TOOLING
-    print(json.dumps({'opens': summary['opens'], 'output': summary['output']}, indent=2))
-    return EXIT_OK if summary['opens'] == 0 else EXIT_FINDINGS
+    shown = {'opens': summary['opens'], 'output': summary['output']}
+    shown.update({key: summary[key] for key in ('pairs', 'length_match') if key in summary})
+    print(json.dumps(shown, indent=2))
+    # 0, 5, 6 or 2: an unrouted pair or an unconfirmed length is not a pass
+    return pipeline.exit_code(summary)
 
 
 def _pns_ripup(args):
