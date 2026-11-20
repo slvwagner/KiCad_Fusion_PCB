@@ -237,7 +237,10 @@ def _route_windows(board, request, candidate, report, timeout):
         started = time.perf_counter()
         resolve_windows()
         timing = {'resolve': time.perf_counter() - started}
-        code, data, call = pns_windows.route_native(board, request, candidate, report, timeout)
+        try:
+            code, data, call = pns_windows.route_native(board, request, candidate, report, timeout)
+        except pns_windows.NativeDialogError as error:   # a box no one clicks: tooling failure
+            raise AutorouteError(str(error))
         timing['call'] = call
         routing_ms = data.get('routing_ms')
         timing['routing'] = routing_ms / 1000.0 if isinstance(routing_ms, (int, float)) else None
@@ -473,11 +476,36 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
         out_board.parent.mkdir(parents=True, exist_ok=True)
         campaign.write_output(current, out_board)
         report['output'] = {'path': str(out_board), 'sha256': campaign.sha(out_board)}
+    tries = [t for link in report['links'] for t in link['tries']]
+    tooling = [t for t in tries if tooling_failure(t)]
+    report['tooling_failures'] = len(tooling)
+    if tries and len(tooling) == len(tries):
+        # not one trial reached the router: that is exit 2, not a finding
+        # (found in review 2026-11-20: it used to read as no_link_closed, 5)
+        report['verdict'] = 'tooling_failure'
+        report['tooling_example'] = tooling[0].get('failure')
+        (work / 'pns.json').write_text(json.dumps(report, indent=2, default=str) + '\n',
+                                       encoding='utf-8')
+        return 2, report
     report['verdict'] = ('complete' if not state['unconnected'] else
                          'improved' if kept else 'no_link_closed')
     (work / 'pns.json').write_text(json.dumps(report, indent=2, default=str) + '\n',
                                    encoding='utf-8')
     return (0 if not state['unconnected'] else 5), report
+
+
+# Adapter refusals that are routing outcomes: the router reached the board and
+# wanted to change something the request protects (native/pns guard checks).
+_ROUTING_REFUSALS = ('protected net', 'locked item', 'grouped-track', 'protected or mixed chain',
+                     'native collision', 'moved chain anchors')
+
+
+def tooling_failure(entry):
+    """Did this trial fail before routing (exit 2 for a reason that is not a guard)?"""
+    if entry.get('exit') != 2:
+        return False
+    reason = str(entry.get('failure') or '').lower()
+    return not any(key in reason for key in _ROUTING_REFUSALS)
 
 
 @telemetry.routing_pass('autoroute.pns_shorten')

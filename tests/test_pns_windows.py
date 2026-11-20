@@ -44,17 +44,22 @@ class WindowsBuildTests(unittest.TestCase):
         tar.write_bytes(b'x')
         (self.root / 'src').mkdir()
         (self.root / 'src' / '.kfr-source-sha256').write_text(pins['sha256'] + '\n', encoding='utf-8')
-        cmake = self.root / 'src' / 'qa' / 'tools' / 'pns' / 'CMakeLists.txt'
-        cmake.parent.mkdir(parents=True, exist_ok=True)
-        cmake.write_text('add_executable(qa_pns_regressions main.cpp)\n', encoding='utf-8')
+        files = {}
+        for upstream, hook, mark in w.HOOKS:
+            cmake = self.root.joinpath('src', *upstream) / 'CMakeLists.txt'
+            cmake.parent.mkdir(parents=True, exist_ok=True)
+            cmake.write_text('add_executable(upstream main.cpp)\n', encoding='utf-8')
+            files[cmake] = ('/'.join(hook), mark)
         (self.root / 'src' / 'CMakeLists.txt').write_text('project(kicad)\n', encoding='utf-8')
         with mock.patch.object(w.hashlib, 'sha256') as sha:
             sha.return_value.hexdigest.return_value = pins['sha256']
             w.phase_source(self.root)
             w.phase_source(self.root)
-        text = cmake.read_text(encoding='utf-8')
-        self.assertEqual(text.count(w._MARK), 1)
-        self.assertIn('native/pns/attach.cmake', text)
+        for cmake, (hook, mark) in files.items():
+            text = cmake.read_text(encoding='utf-8')
+            self.assertEqual(text.count(mark), 1)          # once, however often it runs
+            self.assertIn(hook, text)
+        self.assertEqual(len(files), 2)                    # the router and the ops target
 
 
     def test_a_tree_from_another_source_is_refused(self):
@@ -180,14 +185,37 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(pns.backend(), 'wsl')    # not recorded: not used
 
     def test_a_native_timeout_raises_like_the_wsl_path(self):
+        import os
         import subprocess
-        exe = self.root / 'p.exe'
-        exe.write_bytes(b'')
-        with mock.patch.object(w, 'native_binary', return_value=(exe, [])), \
-                mock.patch.object(w.subprocess, 'run',
-                                  side_effect=subprocess.TimeoutExpired('p', 1)):
-            with self.assertRaises(subprocess.TimeoutExpired):
-                w.route_native('b', 'r', self.root / 'c', self.root / 'rep', timeout=1)
+        import sys
+        began = __import__('time').monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            w._run_watched([sys.executable, '-c', 'import time; time.sleep(30)'],
+                           dict(os.environ), timeout=1)
+        self.assertLess(__import__('time').monotonic() - began, 10)
+
+    def test_exit_code_and_stderr_come_back(self):
+        import os
+        import sys
+        code, err = w._run_watched([sys.executable, '-c', 'import sys; sys.stderr.write("why"); sys.exit(3)'],
+                                   dict(os.environ), timeout=30)
+        self.assertEqual((code, err), (3, 'why'))
+
+    @unittest.skipUnless(__import__('os').name == 'nt', 'window watch is Windows-only')
+    def test_a_window_is_caught_killed_and_named(self):
+        # an off-screen tool window stands in for a wx assert box
+        import os
+        import sys
+        script = ('import tkinter as t; r=t.Tk(); r.title("KFR dialog probe"); '
+                  'r.attributes("-toolwindow", True); r.geometry("1x1+-32000+-32000"); '
+                  'r.after(20000, r.destroy); r.mainloop()')
+        began = __import__('time').monotonic()
+        with self.assertRaisesRegex(w.NativeDialogError, 'KFR dialog probe'):
+            # the base interpreter: a venv's python.exe is a launcher whose
+            # child owns the window (measured), unlike the adapter exe
+            python = getattr(sys, '_base_executable', None) or sys.executable
+            w._run_watched([python, '-c', script], dict(os.environ), timeout=60)
+        self.assertLess(__import__('time').monotonic() - began, 15)
 
     def test_an_old_report_is_never_read_as_this_run(self):
         exe = self.root / 'p.exe'

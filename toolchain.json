@@ -43,6 +43,14 @@
       "install_root": "KFR_NATIVE_ROOT",
       "sha256": "31743ebaf25aaaf150bdbf896c307599b17ceaef5b3366452a1d91d09ecfca34",
       "note": "equivalence 2026-11-20 on this sha256: 24/24 recorded WSL trials replayed with the same exit code and the same new-copper multiset (pns_windows.equivalence)"
+    },
+    "kfr_native_ops_windows": {
+      "scope": "windows-native",
+      "version": "native/ops (zone fill) built against kicad_source on Windows by autoroute.pns_windows, linked to the real pcbnew objects",
+      "install": "build/qa/tools/pcbnew_tools/kfr_native_ops.exe",
+      "install_root": "KFR_NATIVE_ROOT",
+      "sha256": "2883a444aa38f2845682e80c1dd3a42bfae8922743f6d17aec34bea6b53ba30d",
+      "note": "fill equivalence 2026-11-20 on this sha256: identical filled_polygon multisets (zone, net, layer, island, points) to kicad-cli --refill-zones --save-board on stripped boards, both on empty settings (3/3 and 229/229; native_ops.fill_equivalence)"
     }
   }
 }

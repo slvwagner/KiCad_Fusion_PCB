@@ -128,6 +128,8 @@ and 10 GB the first time): set `KFR_NATIVE_ROOT` to a drive with room and run
 `python -m kicad_fusion.autoroute.pns_windows all`. With `KFR_NATIVE_ROOT` set
 and the build recorded in `toolchain.json`, trials use it instead of WSL;
 `KFR_PNS_BACKEND=wsl|windows` chooses explicitly.
+The same build makes `kfr_native_ops` (headless KiCad operations, starting with zone
+fill: `python -m kicad_fusion.autoroute.native_ops fill <board> <out>`).
 
 ```bash
 kfr() { PYTHONPATH=src python -m kicad_fusion.cli "$@"; }

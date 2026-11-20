@@ -198,7 +198,8 @@ def _clause(identifier, title, kind):
     }
 
 
-def run_drc(board, outfile, cli=None, refill_zones=False, kicad_config_home=None, schematic_parity=False):
+def run_drc(board, outfile, cli=None, refill_zones=False, kicad_config_home=None, schematic_parity=False,
+            save_board=False):
     """Run ``kicad-cli pcb drc``, writing a JSON report.  Returns ``(code, out, err)``.
 
     ``--severity-all`` and ``--exit-code-violations`` are passed so the report
@@ -212,6 +213,9 @@ def run_drc(board, outfile, cli=None, refill_zones=False, kicad_config_home=None
     ``refill_zones`` passes ``--refill-zones``: findings measured against a pour
     that predates the last copper change are measured against a stale cache, and
     a dangling verdict drawn from one can remove live copper.
+
+    ``save_board`` (only with ``refill_zones``) passes ``--save-board``: KiCad
+    writes the refilled board over ``board`` -- give it a copy.
     """
     command = [
         str(cli or env.kicad_cli()), 'pcb', 'drc',
@@ -220,6 +224,8 @@ def run_drc(board, outfile, cli=None, refill_zones=False, kicad_config_home=None
     ]
     if refill_zones:
         command.append('--refill-zones')
+        if save_board:
+            command.append('--save-board')
     if schematic_parity:
         command.append('--schematic-parity')
     command.append(str(board))

@@ -3018,11 +3018,105 @@ or more simultaneous launches (see the entry above). `pns.backend()` picks the W
 build when `KFR_NATIVE_ROOT` is set and the binary is recorded. A hash that moved is
 a tooling failure, not a fallback to WSL. A native timeout raises, as on WSL. Only
 the `.exe` is hashed, not its DLLs, the same as for the WSL binary. The adapter
-source changed (`json_common.h`, an `_MSC_VER` block); the WSL binary recorded in
-`toolchain.json` was built before that change and has not been rebuilt.
+source changed (`json_common.h`, an `_MSC_VER` block). Rebuilt in WSL from that
+source (`pns build`, which recompiled and relinked the adapter), the Linux binary is
+byte-identical: sha256 `311768f6…`, unchanged in `toolchain.json`.
 
 Re-check, with `KFR_NATIVE_ROOT` set:
 `python -c "from kicad_fusion.autoroute import pns_windows as w; print(w.equivalence('<pass dir>', '<out>'))"`
 (`agree` must equal `trials`, and `native_sha256` must match `toolchain.json`), and
 `w.concurrency('<try-NN>/<board>', '<try-NN>/request.json', '<out>')`.
 Tests: `tests/test_pns_windows.py`.
+
+## Which KiCad internals the native adapter can drive headless (2026-11-20)
+
+These findings come from reading the pinned 10.0.6 source (`C:` build root, `src/`). Each claim
+was then checked by a second reader trying to refute it. Nothing below was built yet.
+
+| feature | headless | blocker | estimate |
+|---|---|---|---|
+| differential pairs (`DIFF_PAIR_PLACER`) | yes | none; the `PNS_KICAD_IFACE_BASE` view calls are no-ops | ~4 days |
+| length/skew tuning (`MEANDER_PLACER`, DP and skew variants) | yes, with shims | the `PCB_TUNING_PATTERN` generator is a QA mock in our link | ~4 days |
+| zone fill (`ZONE_FILLER`), DRC engine | yes, with shims | link change (see below) | ~4-5 days |
+| teardrops (`TEARDROP_MANAGER`), `TRACKS_CLEANER` | yes, with shims | link change; the frame and tool manager are null-checked | ~3.5 days |
+
+Three facts change how these must be built:
+
+- **The adapter links KiCad's QA mocks.** `attach.cmake` reuses every source of
+  `qa_pns_regressions`, and that includes `qa/qa_utils/mocks.cpp`, which stubs part of
+  `ZONE_FILLER`, plus a mock tuning pattern. A fill or teardrop op would link
+  against those stubs. It needs the real pcbnew objects instead.
+- **A DRC run inside the adapter would under-count.** Only 21 of KiCad's 31 DRC
+  providers are linked; `zone_connections`, `physical_clearance` and
+  `connection_width` are among the missing. `kicad-cli` stays the judge. An
+  in-adapter DRC may only refuse, never pass.
+- **The diff-pair path is already wired but has never been exercised.** A request with
+  `paired_net` switches to diff-pair mode, but `DIFF_PAIR_PLACER::Move` always sets
+  the current end to the cursor. So the adapter's "reached the target" check
+  passes trivially in that mode, and the gap defaults to a request value instead of
+  `ImportSizes` (the netclass/DRC rule). Nothing in `src/` sends `paired_net`. Fix
+  both before anything uses this path.
+
+Also fixed today:
+
+- `pns.close` reported a pass in which every trial failed before routing (for example
+  "Project load failed") as `no_link_closed`, exit 5. It now returns exit 2
+  (`pns.tooling_failure`). The guard refusals (protected net, locked item) remain
+  routing outcomes.
+- `route_native` now kills the adapter as soon as it shows any window and raises with
+  the window's text. This covers wx boxes from KiCad's DLLs that the stderr handler
+  cannot reach. Replaying the 24 trials through it gave 24/24 agree, with no false alarm.
+
+Re-check: `tests/test_pns_tooling_exit.py`, `tests/test_pns_windows.py`
+(`test_a_window_is_caught_killed_and_named`). For the source claims, see the file:line
+citations in this session's research record and re-read them in `src/pcbnew/router/`
+and `qa/tools/pns/CMakeLists.txt`.
+
+## Native zone fill equals kicad-cli's, polygon for polygon (2026-11-20)
+
+`kfr_native_ops` (`native/ops/`, built by `pns_windows` beside the router) refills
+zones by kicad-cli's own path: a bare `TOOL_MANAGER` with `ZONE_FILLER_TOOL::FillAllZones`
+called headless, which updates teardrops and then fills. It links the real pcbnew objects
+(`pcbnew_kiface_objects`, the same link set as KiCad's `qa_pcbnew_tools`) as a
+separate target. The router's QA scaffolding duplicates their symbols and stubs part of
+`ZONE_FILLER`. It built on the first attempt. The program object comes from KiCad's own test
+pattern: `SetPgm(new MOCK_PGM_BASE)`, a `wxAppConsole`, and `InitPgm` in unit-test mode.
+
+Equivalence (`native_ops.fill_equivalence`): kicad-cli `pcb drc --refill-zones
+--save-board` and the native op each fill a copy of the same board, with its saved
+fills removed first. The saved `filled_polygon` point lists are compared as multisets
+per net and layer:
+
+| board | fills | kicad-cli | native | differing | kicad-cli wall (incl. its DRC) | native wall (fill) |
+|---|---|---|---|---|---|---|
+| cartridge, 2 layers | 3 | 3 | 3 | 0 | 1.5 s | 0.5 s (0.14 s) |
+| six layers | 229 | 229 | 229 | 0 | 4.4 s | 2.0 s (1.6 s) |
+
+The first run compared boards whose fill was already current, and it "agreed" with
+both outputs equal to the input's sha256. Nothing had been computed. That is why fills
+are removed now.
+
+A review then found the instrument could still agree on nothing, and the load
+path differed from kicad-cli's. Fixed and re-measured, with the same 3/3 and
+229/229 result:
+
+- The op now calls KiCad's own `LoadBoard` (`pcbnew_scripting_helpers.cpp`, which
+  kicad-cli uses). That brings user layer names for custom rules, component classes
+  for `hasComponentClass()` rules, and the DRC engine with the project's rules,
+  exclusions and net classes, all in KiCad's order. Before, the load was a hand-made
+  copy that skipped two of these.
+- The verdict is `not_verified` when kicad-cli did not refill and save (exit not 0/5,
+  or its board still equals the stripped input), or when neither side has a single
+  polygon.
+- The polygon key includes the zone uuid and the island flag. Both sides run on
+  empty KiCad settings.
+- The work folder can never be or contain the project. A foreign folder is not
+  deleted. Any tooling error is exit 2.
+
+The fill is not where the engine check spends its 30-90 s; DRC is. So this op is the
+foundation for the next ones (diff pairs, tuning, a gated in-process check), not a speed-up
+by itself. `kicad-cli` stays the judge.
+
+Re-check: `python -m kicad_fusion.autoroute.native_ops fill-equivalence <board> <work>`
+(exit 0 agrees, 5 differs, 6 not verified; the exe hash must match `toolchain.json`
+`kfr_native_ops_windows`). Tests: `tests/test_native_ops.py`.

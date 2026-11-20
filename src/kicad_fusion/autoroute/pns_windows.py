@@ -43,6 +43,12 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 PHASES = ('source', 'deps', 'configure', 'build')
 _MARK = '# kfr native PNS adapter'
+# (upstream CMakeLists.txt that includes it, our hook, marker line).  The ops
+# target links the real pcbnew objects, so it hangs off qa_pcbnew_tools' file,
+# not the router's (whose QA mocks stub part of ZONE_FILLER).
+HOOKS = ((('qa', 'tools', 'pns'), ('native', 'pns', 'attach.cmake'), _MARK),
+         (('qa', 'tools', 'pcbnew_tools'), ('native', 'ops', 'attach.cmake'), '# kfr native ops'))
+TARGETS = ('pns_route_probe', 'kfr_native_ops')
 
 
 class WindowsBuildError(RuntimeError):
@@ -138,12 +144,13 @@ def phase_source(root):
         if run.returncode != 0:
             raise WindowsBuildError('source: extracting the tarball failed')
         marker.write_text(source['sha256'] + '\n', encoding='utf-8')
-    cmake_file = src / 'qa' / 'tools' / 'pns' / 'CMakeLists.txt'
-    text = cmake_file.read_text(encoding='utf-8')
-    if _MARK not in text:
-        attach = (REPO / 'native' / 'pns' / 'attach.cmake').as_posix()
-        cmake_file.write_text(text + '\n%s\ninclude("%s")\n' % (_MARK, attach), encoding='utf-8')
-    return 'sha256 ok; adapter attached'
+    for upstream, hook, mark in HOOKS:
+        cmake_file = src.joinpath(*upstream) / 'CMakeLists.txt'
+        text = cmake_file.read_text(encoding='utf-8')
+        if mark not in text:
+            attach = REPO.joinpath(*hook).as_posix()
+            cmake_file.write_text(text + '\n%s\ninclude("%s")\n' % (mark, attach), encoding='utf-8')
+    return 'sha256 ok; %d hooks attached' % len(HOOKS)
 
 
 def phase_deps(root, tools, jobs):
@@ -230,12 +237,15 @@ def phase_configure(root, tools, jobs):
 
 def phase_build(root, tools, jobs):
     log = root / 'build.log'
-    code = _dev_shell(tools, '"%s" --build "%s" --target pns_route_probe -j %d'
-                      % (tools['cmake'], root / 'build', jobs), log, root)
-    exe = next((root / 'build').rglob('pns_route_probe.exe'), None)
-    if code != 0 or exe is None:
-        raise WindowsBuildError('build: pns_route_probe did not build (exit %d); see %s' % (code, log))
-    return 'built %s sha256 %s' % (exe, hashlib.sha256(exe.read_bytes()).hexdigest())
+    code = _dev_shell(tools, '"%s" --build "%s" --target %s -j %d'
+                      % (tools['cmake'], root / 'build', ' '.join(TARGETS), jobs), log, root)
+    built = []
+    for target in TARGETS:
+        exe = next((root / 'build').rglob(target + '.exe'), None)
+        if code != 0 or exe is None:
+            raise WindowsBuildError('build: %s did not build (exit %d); see %s' % (target, code, log))
+        built.append('%s sha256 %s' % (exe, hashlib.sha256(exe.read_bytes()).hexdigest()))
+    return 'built ' + '; '.join(built)
 
 
 def native_binary(root=None):
@@ -273,12 +283,76 @@ def route_native(board, request, candidate, report, timeout=120, root=None):
         # path string, and a forward-slash drive path is not KiCad's backslash form (measured: "Project
         # load failed" for a forward-slash path)
         paths = [str(Path(p).resolve()) for p in (board, request, candidate, report)]
-        run = subprocess.run([str(exe)] + paths,
-                             env=env, capture_output=True, text=True, timeout=timeout)
+        code, err = _run_watched([str(exe)] + paths, env, timeout)
         seconds = time.perf_counter() - began
     data = (json.loads(Path(report).read_text(encoding='utf-8')) if Path(report).is_file()
-            else {'error': run.stderr[-800:]})
-    return run.returncode, data, seconds
+            else {'error': err[-800:]})
+    return code, data, seconds
+
+
+class NativeDialogError(RuntimeError):
+    """The adapter opened a window -- a wx assert or warning box no one will click.
+
+    The message carries the window's title and text.  A tooling failure (exit
+    2), like a timeout: the stderr route covers asserts in the adapter's own
+    code, but not those raised while KiCad's DLLs load (``docs/findings.md``).
+    """
+
+
+def _process_windows(pid):
+    """``[(title, text)]`` of the visible top-level windows owned by ``pid``."""
+    if os.name != 'nt':
+        return []
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    found = []
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def text_of(hwnd):
+        buf = ctypes.create_unicode_buffer(1024)
+        user32.GetWindowTextW(hwnd, buf, 1024)
+        return buf.value
+
+    def on_top(hwnd, _lparam):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and user32.IsWindowVisible(hwnd):
+            parts = []
+            user32.EnumChildWindows(hwnd, proc(lambda child, _l: parts.append(text_of(child)) or True), 0)
+            found.append((text_of(hwnd), ' | '.join(p for p in parts if p.strip())))
+        return True
+    user32.EnumWindows(proc(on_top), 0)
+    return found
+
+
+def _run_watched(argv, env, timeout, poll_s=0.25):
+    """Run ``argv``; ``(exit_code, stderr)``.  Raises ``subprocess.TimeoutExpired``
+    after ``timeout`` and :class:`NativeDialogError` as soon as the process shows
+    a window; either way the process is killed first."""
+    import tempfile
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(argv, env=env, stdout=out, stderr=err)
+        began = time.monotonic()
+        try:
+            while proc.poll() is None:
+                windows = _process_windows(proc.pid)
+                if windows:
+                    proc.kill()
+                    proc.wait()
+                    raise NativeDialogError('native adapter opened a window: %s'
+                                            % '; '.join('%s: %s' % w for w in windows)[:600])
+                if time.monotonic() - began > timeout:
+                    proc.kill()
+                    proc.wait()
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                time.sleep(poll_s)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        err.seek(0)
+        return proc.returncode, err.read().decode('utf-8', 'replace')
 
 
 def _sha(path):
