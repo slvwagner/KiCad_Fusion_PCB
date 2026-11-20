@@ -3187,3 +3187,60 @@ spot-checked trials (three with copper, 24/24/32 objects).
 
 Re-check: `python -m kicad_fusion.autoroute.diffpair <bare board> <work> <out> --net <net>`
 (exit 0 routed, 5 no candidate passed, 2 tooling); `tests/test_diffpair.py`.
+
+## Length matching: three length figures, and a pair with no uncoupled room (2026-11-20)
+
+The adapter's `tune` operation drives KiCad's `MEANDER_PLACER` headless;
+`autoroute.tuning` decides where and how much, and gates the result. The GUI's
+tuning-pattern object is a mock in this link and is not used, so the result is plain
+tracks, not a pattern KiCad can re-edit. Measured on the pair routed in the entry above:
+
+- **The placer needs the netclass set by hand.** The GUI sets
+  `m_settings.m_netClass` from the track before tuning. Without it, the placer's length
+  calculation dereferences null: an access violation in `Move`.
+- **The default target is "unconstrained".** A run without an explicit window would
+  call anything TUNED, so the operation requires min/opt/max.
+- **KiCad has more than one length.** The copper centreline of one net was 82.254 mm;
+  KiCad's length-matching figure was 82.088 mm (paths inside pads straightened). A
+  length rule is judged by the matched-length DRC, whose figure is route + via +
+  pad-to-die, so that is the one matched. A first version left pad-to-die out and
+  would have called a pair with unequal pad-to-die lengths matched while the DRC still
+  saw skew (found by review; this board has none, so its numbers did not change).
+- **`BOARD::GetTrackLength` measures one island, not the net.** It sums the copper
+  connected to the track it is given. On a partly routed net that is a fragment, so
+  the adapter refuses a net with an open edge: "Net is not fully routed", exit 2.
+- **A well-coupled pair has no uncoupled room.** The pair was coupled for 72.6 of 82 mm;
+  the shorter net had 3.1 and 2.5 mm of uncoupled straight track, against 14.4 mm to
+  gain. Every amplitude up to 5 mm ended `too_short` there. With no permission to touch
+  coupled track the run ends exit 5 and writes nothing.
+- **Meandering coupled track is the caller's decision.** Compensating skew on the
+  coupled track at the breakout end is what KiCad's skew tuner does (it is the same
+  placer with its target taken from the partner). It gives up coupling along the span,
+  so it happens only with `--max-coupled-span-mm`, shortest span first (4, 6, 8, 12 mm)
+  and never beyond the allowance. With 4 mm allowed, 4 mm and 3 mm meanders tuned.
+
+Result with a 4 mm allowance: the shorter net went from 82.088 to 96.4647 mm against
+96.4646 mm, a skew of 0.0001 mm in the rule's terms. Because that is suspiciously good,
+two instruments were compared: the gain in KiCad's rule length and the gain in the
+centreline measured here are both 14.3766 mm. Coupling went from 72.63 to 72.06 mm.
+The gate also held: partner length and every other net's copper unchanged (multiset),
+end points unchanged, no length or skew violation on the pair, no new open item, no
+new non-silkscreen violation.
+
+How close is close enough (`--max-skew-mm`) is a design decision and has no default.
+The 2 mm minimum stretch, the 0.3 mm inset, the span ladder and the amplitude ladder
+are search choices of this tool, not rules of the board. A crash, timeout or refusal of
+the adapter ends the run as tooling (exit 2), never as "no candidate passed".
+
+Not covered: a pair whose first tuning call does not end tuned gets no corrected
+second call; nets with arcs; more than one pair per run. The WSL binary has not been
+rebuilt from this adapter source yet (a long WSL routing run was using it).
+
+Also in this change: the adapter refuses boards that hold generator items (tuning
+patterns). Its link uses a QA mock for them that drops their properties on load, so
+saving such a board would silently strip every existing pattern.
+
+Re-check: `python -m kicad_fusion.autoroute.tuning <routed board> <work> <out>
+--max-skew-mm <limit> --net <net> [--max-coupled-span-mm <span>]` (exit 0 matched, 5
+no candidate passed, 6 a length could not be confirmed, 2 tooling or bad input);
+`tests/test_tuning.py`.

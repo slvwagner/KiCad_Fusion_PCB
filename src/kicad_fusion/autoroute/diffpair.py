@@ -132,8 +132,9 @@ def router_sizes(board_path, geometry, layer, work):
     request.write_text(json.dumps({
         'operation': 'diff_pair', 'sizes_only': True, 'layer': layer, 'mode': 'walkaround',
         'from': {'reference': rf, 'pad': pf}, 'to': {'reference': rt, 'pad': pt}}, indent=2), encoding='utf-8')
-    _code, run = pns.route(probe / Path(board_path).name, request,
-                           probe / ('candidate-' + Path(board_path).name), probe / 'run.json')
+    candidate = probe / ('candidate-' + Path(board_path).name)
+    candidate.unlink(missing_ok=True)      # a stray candidate of an earlier pass, in this private copy
+    _code, run = pns.route(probe / Path(board_path).name, request, candidate, probe / 'run.json')
     sizes = run.get('sizes_nm')
     if not run.get('sizes_only') or not sizes:
         raise AutorouteError('the router gave no pair sizes: %s' % (run.get('error') or 'no sizes in its report'))
@@ -253,7 +254,14 @@ def coupling(board, p_net, n_net, pitch, tolerance=0.02, sample=0.1):
     wires = [o for o in copper.read_copper(board) if o['kind'] == 'wire']
     p = [o for o in wires if o.get('net') == p_net]
     n = [o for o in wires if o.get('net') == n_net]
+    coupled = sum(coupled_part(o, n, pitch, tolerance, sample) for o in p)
+    return {'p_mm': round(sum(math.dist(o['start'], o['end']) for o in p), 2),
+            'n_mm': round(sum(math.dist(o['start'], o['end']) for o in n), 2),
+            'coupled_mm': round(coupled, 2)}
 
+
+def coupled_part(segment, others, pitch, tolerance=0.02, sample=0.1):
+    """Length (mm) of one track ``segment`` that has a track of ``others`` at ``pitch`` beside it."""
     def seg_dist(q, a, b):
         ax, ay = a
         bx, by = b
@@ -261,21 +269,18 @@ def coupling(board, p_net, n_net, pitch, tolerance=0.02, sample=0.1):
         L = dx * dx + dy * dy
         t = 0.0 if L == 0 else max(0.0, min(1.0, ((q[0] - ax) * dx + (q[1] - ay) * dy) / L))
         return math.hypot(q[0] - ax - t * dx, q[1] - ay - t * dy)
+    a, b = tuple(segment['start']), tuple(segment['end'])
+    length = math.dist(a, b)
+    steps = max(1, int(length / sample))
     coupled = 0.0
-    for o in p:
-        a, b = tuple(o['start']), tuple(o['end'])
-        length = math.dist(a, b)
-        steps = max(1, int(length / sample))
-        for k in range(steps):
-            t = (k + 0.5) / steps
-            q = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
-            near = min((seg_dist(q, tuple(m['start']), tuple(m['end'])) for m in n if m['layer'] == o['layer']),
-                       default=None)
-            if near is not None and abs(near - pitch) <= tolerance:
-                coupled += length / steps
-    return {'p_mm': round(sum(math.dist(o['start'], o['end']) for o in p), 2),
-            'n_mm': round(sum(math.dist(o['start'], o['end']) for o in n), 2),
-            'coupled_mm': round(coupled, 2)}
+    for k in range(steps):
+        t = (k + 0.5) / steps
+        q = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+        near = min((seg_dist(q, tuple(m['start']), tuple(m['end'])) for m in others
+                    if m['layer'] == segment['layer']), default=None)
+        if near is not None and abs(near - pitch) <= tolerance:
+            coupled += length / steps
+    return coupled
 
 
 def open_items(drc):

@@ -34,6 +34,8 @@
 #include <router/pns_placement_algo.h>
 #include <router/pns_optimizer.h>
 #include <router/pns_line.h>
+#include <router/pns_meander.h>
+#include <router/pns_meander_placer_base.h>
 
 using json = nlohmann::json;
 namespace fs = std::filesystem;
@@ -338,7 +340,9 @@ static int diffPair(BOARD& board, const json& request, json& report, const char*
                       {"partner_connected",padsConnected(board,fromN,toN)}};
     // "finished" below means both nets end connected; that proves this op did
     // it only when neither was connected to begin with
-    if (report["before"]["net_connected"].get<bool>() || report["before"]["partner_connected"].get<bool>())
+    // (sizes_only routes nothing, and is also asked about a routed pair)
+    if (!request.value("sizes_only",false)
+            && (report["before"]["net_connected"].get<bool>() || report["before"]["partner_connected"].get<bool>()))
         throw std::runtime_error("Both nets of the pair must be open before routing");
     iface.movable.insert(from->GetNetname().ToStdString());
     iface.movable.insert(coupled->GetNetname().ToStdString());
@@ -525,6 +529,186 @@ static int diffPair(BOARD& board, const json& request, json& report, const char*
 }
 
 
+// A net's length as KiCad's length-matching DRC judges it
+// (drc_test_provider_matched_length: route + via + pad-to-die, with vias
+// optimised, tracks merged and paths inside pads straightened), in nm.
+// BOARD::GetTrackLength gives exactly those parts, for the copper connected
+// to one track -- so the net must be one piece: a net with an open edge is
+// refused, never measured as one of its islands.  This is neither the copper
+// centreline sum nor a figure to guess from outside (docs/findings.md).
+static double ruleLength(BOARD& board, NETINFO_ITEM* net)
+{
+    auto conn=board.GetConnectivity();
+    conn->RecalculateRatsnest();
+    RN_NET* rn=conn->GetRatsnestForNet(net->GetNetCode());
+    if (!rn || !rn->GetEdges().empty())
+        throw std::runtime_error("Net is not fully routed: "+net->GetNetname().ToStdString());
+    for (auto* track : board.Tracks())
+        if (track->GetNetCode()==net->GetNetCode() && track->Type()==PCB_TRACE_T)
+        {
+            auto parts=board.GetTrackLength(*track);
+            return std::get<1>(parts)+std::get<2>(parts);
+        }
+    throw std::runtime_error("Net has no track: "+net->GetNetname().ToStdString());
+}
+
+static json ruleLengths(BOARD& board, const json& request, NETINFO_ITEM* net)
+{
+    board.BuildConnectivity();
+    json out=json::object();
+    out[net->GetNetname().ToStdString()]=ruleLength(board,net);
+    for (const auto& name : request.value("report_nets",json::array()))
+    {
+        NETINFO_ITEM* other=board.FindNet(wxString::FromUTF8(name.get<std::string>()));
+        if (!other || other->GetNetCode()<=0) throw std::runtime_error("Unknown net: "+name.get<std::string>());
+        out[name.get<std::string>()]=ruleLength(board,other);
+    }
+    return out;
+}
+
+
+// operation "tune": lengthen one net to a target length with meanders, by
+// KiCad's own MEANDER_PLACER (the GUI's tuning-pattern object is a mock in
+// this link and is not used; the result is plain tracks, not an editable
+// pattern).  The request names the net, two points on one of its tracks
+// (meanders go between them) and the target window min/opt/max -- required,
+// because the placer's default target is "unconstrained" and would report
+// TUNED for anything.  The board is written only when the placer says TUNED,
+// the change was committed and the net has no more open edges than before.
+static int tune(BOARD& board, const json& request, json& report, const char* outPath,
+                PCB_IO_KICAD_SEXPR& io)
+{
+    const std::string netName=request.at("net").get<std::string>();
+    NETINFO_ITEM* net=board.FindNet(wxString::FromUTF8(netName));
+    if (!net || net->GetNetCode()<=0) throw std::runtime_error("Unknown net: "+netName);
+    auto point=[&](const char* key)
+    { const auto& xy=request.at(key); return VECTOR2I(xy.at(0).get<int>(),xy.at(1).get<int>()); };
+    report["rule_length_nm"]={{"before",ruleLengths(board,request,net)}};
+    if (request.value("measure_only",false))
+    {
+        // the lengths the caller plans its target from; nothing is routed
+        report["measure_only"]=true;
+        return 3;
+    }
+    VECTOR2I a=point("start_nm"), b=point("end_nm");
+    if (a==b) throw std::runtime_error("Start and end must differ");
+    const auto& target=request.at("target_length_nm");
+    long long tmin=target.at("min").get<long long>(), topt=target.at("opt").get<long long>(),
+              tmax=target.at("max").get<long long>();
+    if (!(tmin>0 && tmin<=topt && topt<=tmax)) throw std::runtime_error("Target must satisfy 0 < min <= opt <= max");
+    // the layer is part of the address: two tracks of one net can lie over
+    // each other on different layers
+    PCB_LAYER_ID layer=UNDEFINED_LAYER;
+    for (auto candidate : board.GetEnabledLayers().CuStack())
+        if (board.GetLayerName(candidate).ToStdString()==request.at("layer").get<std::string>()) layer=candidate;
+    if (layer==UNDEFINED_LAYER) throw std::runtime_error("Unknown copper layer");
+    PCB_TRACK* seed=nullptr;
+    int best=0;
+    for (auto* track : board.Tracks())
+    {
+        if (track->GetNetCode()!=net->GetNetCode()) continue;
+        if (track->Type()==PCB_ARC_T) throw std::runtime_error("Arcs on the tuned net are outside scope");
+        if (track->Type()!=PCB_TRACE_T || track->GetLayer()!=layer) continue;
+        int d=SEG(track->GetStart(),track->GetEnd()).Distance(a);
+        if (!seed || d<best) { seed=track; best=d; }
+    }
+    if (!seed || best>seed->GetWidth()/2) throw std::runtime_error("No track of the net at the start point");
+    if (SEG(seed->GetStart(),seed->GetEnd()).Distance(b)>seed->GetWidth()/2)
+        // the placer meanders one straight stretch; a far end elsewhere would
+        // silently tune a different part of the path
+        throw std::runtime_error("Start and end must lie on the same track");
+    auto openEdges=[&]()
+    {
+        board.BuildConnectivity();
+        auto conn=board.GetConnectivity();
+        conn->RecalculateRatsnest();
+        RN_NET* rn=conn->GetRatsnestForNet(net->GetNetCode());
+        return rn ? (int) rn->GetEdges().size() : -1;
+    };
+    int edgesBefore=openEdges();
+    PROBE_IFACE iface;
+    iface.SetBoard(&board);
+    iface.movable.insert(netName);
+    std::map<std::string,bool> originalLocks;
+    for (auto* track : board.Tracks())
+    {
+        originalLocks[track->m_Uuid.AsString().ToStdString()]=track->IsLocked();
+        if (track->Type()!=PCB_TRACE_T || track->GetNetCode()!=net->GetNetCode()) track->SetLocked(true);
+    }
+    PNS::ROUTING_SETTINGS routingSettings(nullptr,"");
+    routingSettings.SetMode(PNS::RM_Walkaround);
+    routingSettings.SetAllowDRCViolations(false);
+    routingSettings.SetShoveVias(false);
+    PNS::ROUTER router;
+    router.SetInterface(&iface);
+    router.LoadSettings(&routingSettings);
+    router.SyncWorld();
+    router.SetMode(PNS::PNS_MODE_TUNE_SINGLE);
+    int pnsLayer=iface.GetPNSLayerFromBoardLayer(seed->GetLayer());
+    iface.SetStartLayerFromPNS(pnsLayer);
+    auto* item=router.GetWorld()->FindItemByParent(seed);
+    if (!item) throw std::runtime_error("Track missing from routing world");
+    iface.ImportSizes(router.Sizes(),item,net,a);
+    PNS::MEANDER_SETTINGS settings=board.GetDesignSettings().m_SingleTrackMeanderSettings;
+    settings.m_targetLength.SetMin(tmin);
+    settings.m_targetLength.SetOpt(topt);
+    settings.m_targetLength.SetMax(tmax);
+    settings.m_cornerStyle=PNS::MEANDER_STYLE_CHAMFER;      // segments only: arcs are not written here
+    settings.m_keepEndpoints=true;
+    // as the GUI does before tuning (pcb_tuning_pattern.cpp): the placer's
+    // length calculation dereferences this (measured: access violation in
+    // Move with it left null)
+    settings.m_netClass=seed->GetEffectiveNetClass();
+    if (!settings.m_netClass) throw std::runtime_error("The net has no effective netclass");
+    if (request.contains("min_amplitude_nm")) settings.m_minAmplitude=request.at("min_amplitude_nm").get<int>();
+    if (request.contains("max_amplitude_nm")) settings.m_maxAmplitude=request.at("max_amplitude_nm").get<int>();
+    if (request.contains("spacing_nm")) settings.m_spacing=request.at("spacing_nm").get<int>();
+    if (request.contains("single_sided")) settings.m_singleSided=request.at("single_sided").get<bool>();
+    report["meander"]={{"min_amplitude_nm",settings.m_minAmplitude},{"max_amplitude_nm",settings.m_maxAmplitude},
+                       {"spacing_nm",settings.m_spacing},{"single_sided",settings.m_singleSided},
+                       {"style","chamfer"}};
+    report["target_length_nm"]={{"min",tmin},{"opt",topt},{"max",tmax}};
+    auto began=std::chrono::steady_clock::now();
+    bool started=router.StartRouting(a,item,pnsLayer);
+    bool fixed=false;
+    std::string status="not_started";
+    long long length=-1;
+    if (started)
+    {
+        auto* placer=dynamic_cast<PNS::MEANDER_PLACER_BASE*>(router.Placer());
+        if (!placer) throw std::runtime_error("The router gave no meander placer");
+        placer->UpdateSettings(settings);
+        router.Move(b,nullptr);
+        auto got=placer->TuningStatus();
+        status=got==PNS::MEANDER_PLACER_BASE::TUNED ? "tuned"
+              : got==PNS::MEANDER_PLACER_BASE::TOO_SHORT ? "too_short" : "too_long";
+        length=placer->TuningLengthResult();
+        // the placer commits whatever it holds; only a TUNED result is fixed
+        if (got==PNS::MEANDER_PLACER_BASE::TUNED)
+            fixed=router.FixRoute(b,nullptr,true,false);
+        if (router.RoutingInProgress()) router.StopRouting();
+    }
+    for (auto* track : board.Tracks())
+        if (auto it=originalLocks.find(track->m_Uuid.AsString().ToStdString());it!=originalLocks.end()) track->SetLocked(it->second);
+    int edgesAfter=openEdges();
+    bool finished=fixed && status=="tuned" && edgesAfter<=edgesBefore && !iface.changes.empty();
+    report["routing_ms"]=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count();
+    report["started"]=started; report["status"]=status; report["fixed"]=fixed; report["finished"]=finished;
+    report["tuned_length_nm"]=length;
+    report["open_edges"]={{"before",edgesBefore},{"after",edgesAfter}};
+    report["failure_reason"]=router.FailureReason().ToStdString();
+    report["changes"]=iface.changes;
+    report["editable_pattern"]=false;
+    report["rule_length_nm"]["after"]=ruleLengths(board,request,net);
+    if (finished)
+    {
+        io.SaveBoard(outPath,&board,nullptr);
+        report["candidate_board"]=outPath;
+    }
+    return finished ? 0 : 3;
+}
+
+
 int main(int argc, char** argv)
 {
     if (argc!=5) { std::cerr << "Usage: pns_route_probe INPUT.kicad_pcb REQUEST.json OUTPUT.kicad_pcb REPORT.json\n"; return 2; }
@@ -560,6 +744,11 @@ int main(int argc, char** argv)
         drc->SetDesignSettings(&board->GetDesignSettings());
         auto rulesPath=fs::path(argv[1]).replace_extension(".kicad_dru");
         drc->InitEngine(fs::exists(rulesPath) ? wxFileName(rulesPath.string()) : wxFileName());
+        // The tuning-pattern generator is a QA mock in this link: its
+        // properties are dropped on load and not written back, so saving such
+        // a board would silently strip every existing pattern's parameters.
+        if (!board->Generators().empty())
+            throw std::runtime_error("Board holds generator items (tuning patterns); this build cannot save them intact");
         if (request.value("operation",std::string("route"))=="optimize_chain")
         {
             bool changed=optimizeChain(*board,request,report);
@@ -567,6 +756,13 @@ int main(int argc, char** argv)
             if (changed) io.SaveBoard(argv[3],board.get(),nullptr);
             std::ofstream(argv[4]) << report.dump(2) << '\n';
             std::cout << report.dump(2) << '\n';return changed ? 0 : 3;
+        }
+        if (request.value("operation",std::string("route"))=="tune")
+        {
+            report["operation"]="tune";report["request"]=request;
+            result=tune(*board,request,report,argv[3],io);
+            std::ofstream(argv[4]) << report.dump(2) << '\n';
+            return result;
         }
         if (request.value("operation",std::string("route"))=="diff_pair")
         {

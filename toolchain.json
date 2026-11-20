@@ -35,14 +35,14 @@
       "version": "native/pns adapter built against kicad_source by autoroute.pns build (Ubuntu-24.04)",
       "install": "/home/slvwagner/.cache/kfr-pns-10.0.6/build/qa/tools/pns/pns_route_probe",
       "sha256": "b2c876eea0d923411de5bb60feb460a68348b8b9fb9d587e1232cad2e80c13fe",
-      "note": "rebuilt 2026-11-20 from the same adapter source as pns_route_probe_windows; four recorded trials spot-checked on this sha256 (same exit codes, same new-copper multisets)"
+      "note": "built 2026-11-20 from the adapter source of commit 4cb36a5 (diff pairs); NOT yet rebuilt from the source that adds the tune operation -- rebuild with autoroute.pns build and re-record"
     },
     "pns_route_probe_windows": {
       "scope": "windows-native",
       "version": "native/pns adapter built against kicad_source on Windows by autoroute.pns_windows (VS 2026, x64-windows)",
       "install": "build/qa/tools/pns/pns_route_probe.exe",
       "install_root": "KFR_NATIVE_ROOT",
-      "sha256": "3ccaf518f6d33cc0b76e88500e5082a5faa4e8db2fe1838205de9b9286753888",
+      "sha256": "9d15f0054cfb4d922bd052d38e45575bf08529716ac1dc7a78ce25eaffdeeffd",
       "note": "equivalence 2026-11-20 on this sha256: 24/24 recorded WSL trials replayed with the same exit code and the same new-copper multiset (pns_windows.equivalence)"
     },
     "kfr_native_ops_windows": {
