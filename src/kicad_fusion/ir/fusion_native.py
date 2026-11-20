@@ -3,6 +3,11 @@
 Native archives remain authoritative and untouched. This projection converts
 native library attribute tables and filled polygon boundaries for existing
 KiCad importers; unsupported polygon holes refuse conversion.
+
+A copper restrict keeps its ``restrictlayers`` attribute through the projection.
+The attribute is the only place a native restrict says which copper layers it
+binds (``ir/eagle_compat.py`` resolves it); a projection that rebuilt the polygon
+from its layer number alone turned every bottom restrict into a top one.
 """
 import copy
 import zipfile
@@ -26,6 +31,7 @@ def projection(document):
             points=shape.findall('polygonoutlineobjects/vertex')
             if len(points)<3:raise ValueError('Native filled polygon lacks a closed boundary')
             polygon=ET.Element('polygon',{'width':'0','layer':shape.get('layer')})
+            if shape.get('restrictlayers') is not None:polygon.set('restrictlayers',shape.get('restrictlayers'))
             polygon.extend(copy.deepcopy(points));parent.insert(list(parent).index(shape),polygon);parent.remove(shape)
             changes.append('polygonshape boundary -> zero-stroke filled polygon')
     for node in result.iter():

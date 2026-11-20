@@ -272,6 +272,36 @@ def op_clean_dangling(args):
     return {'removed': removed, 'removed_vias': vias, 'out': out}
 
 
+def op_delete_rule_areas(args):
+    """Delete the named rule areas -- on the board and inside footprints -- and save.
+
+    Which rule areas go is the host's decision (``boards.dedupe_rule_areas``
+    names exact duplicates); this op only deletes what it is told to, and only
+    rule areas.  A named uuid that is not on the board, or that turns out to be
+    a copper pour, stops the op before anything is written: a list that does not
+    match the board was computed for a different one.
+    """
+    board_path, out, uuids_path = args
+    uuids = set(json.loads(Path(uuids_path).read_text(encoding='utf-8')))
+    board = _load(board_path)
+    found = [(board, zone) for zone in list(board.Zones())
+             if zone.m_Uuid.AsString() in uuids]
+    for footprint in board.GetFootprints():
+        found += [(footprint, zone) for zone in list(footprint.Zones())
+                  if zone.m_Uuid.AsString() in uuids]
+    seen = {zone.m_Uuid.AsString() for _, zone in found}
+    if seen != uuids:
+        raise SystemExit3('no rule area on the board for: %s' % sorted(uuids - seen))
+    pours = sorted(zone.m_Uuid.AsString() for _, zone in found if not zone.GetIsRuleArea())
+    if pours:
+        raise SystemExit3('refusing to delete copper pours as rule areas: %s' % pours)
+    removed = sorted(seen)
+    for container, zone in found:
+        container.Delete(zone)   # Delete, not Remove (native-board-editing.md)
+    board.Save(out)
+    return {'removed': removed, 'out': out}
+
+
 def op_widen(args):
     """Widen tracks below their floor.  floors_by_net / floor_nm precomputed
     on the host (it owns the refusal policy); the worker only widens UP."""
@@ -658,6 +688,7 @@ OPS = {
     'unconnected': op_unconnected, 'verify': op_verify, 'clusters': op_clusters,
     'clean-dangling': op_clean_dangling, 'widen': op_widen,
     'netclass-widths': op_netclass_widths, 'strip-copper': op_strip_copper,
+    'delete-rule-areas': op_delete_rule_areas,
 }
 
 

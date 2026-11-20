@@ -3245,3 +3245,110 @@ Re-check: `python -m kicad_fusion.autoroute.tuning <routed board> <work> <out>
 --max-skew-mm <limit> --net <net> [--max-coupled-span-mm <span>]` (exit 0 matched, 5
 no candidate passed, 6 a length could not be confirmed, 2 tooling or bad input);
 `tests/test_tuning.py`.
+
+## Keepouts lost a face on import and multiplied on export (2026-11-20)
+
+A board that had been through Fusion and back twice showed 27 keepouts. The count
+looked plausible; the multiset did not. Read per position, with layers and rules, the
+keepouts of the design had changed in two independent ways, and a count alone hid both.
+
+- **Fusion states a copper restrict's layers in an attribute.** Its layer 41 is
+  `RestrictCopper`, and `restrictlayers` lists the copper layers the shape binds, in the
+  `layerSetup` numbering: `"1"` is the top, `"1,64"` both faces on a stack whose bottom
+  is 64 (the layer *table* calls that layer 304). KiCad's importer reads the layer
+  number only, where 41 means top. Measured: a mounting-hole footprint with
+  `restrictlayers="1,64"` arrived with a top copper keepout and no bottom one, on four
+  of four holes.
+- **The importer discards the form Fusion saves board-level restricts in.** A
+  `<polygonshape>` on layer 41, 42 or 43 becomes nothing, with no warning. Given a board
+  saved by Fusion directly, the importer returned 0 of 27 keepouts. Per form, on the
+  three restrict layers: circle and polygon are kept in a footprint and on the board;
+  a rectangle is kept in a footprint and dropped on the board; a wire is dropped in
+  both.
+- **The projection that makes `<polygonshape>` importable dropped the attribute.** It
+  rebuilt each polygon from its layer number, so the three shapes Fusion had marked
+  `"1,64"` came back top-only. That was the second loss of the same bottom keepouts.
+- **The exporter wrote a via restrict for every copper keepout.** A copper keepout
+  forbids vias too, and the exporter drew a layer-43 shape for anything that forbade
+  vias. Each came back as its own via keepout. Measured over two round trips of one
+  board with 10 via keepouts and 10 copper keepouts: the via keepouts read 10, then
+  20, then 30, while the copper keepouts stayed at 10.
+
+What changed. `ir/eagle_compat.py` resolves `restrictlayers` before the import: the
+shape goes to 41 for the top, 42 for the bottom, twice for both; a mirrored footprint
+then carries it to the other face as the importer mirrors everything else. Restrict
+`<polygonshape>`s become polygons there too, so the direct route and the projected one
+give the same result. An inner copper layer, a layer the stack does not have, and the
+attribute on a wire are refused (tooling, exit 2), not dropped. `emit/fusion_board.py`
+writes one restrict per rule area and layer, and 43 only for a via keepout.
+
+Which layer is a face is read from the stack, not from where a number stands in
+`layerSetup`. A blind-via stack writes the layers its vias reach *around* the stack,
+`[2:1+2*63+64:63]`; taking the first number as the top and the last as the bottom made
+layer 2 the top there, so `restrictlayers="2"` arrived as a top keepout with no report
+and `"1,64"` was refused as inner. Those depth numbers are removed before the stack is
+read, and a setup that is still not a plain stack afterwards is refused. The bracket
+form is the format's documented syntax; no file carrying both it and `restrictlayers`
+has been measured. Observed on the way and not changed: the stack remap in the same
+module reads `layerSetup` with the naive rule and gives up on such a setup, so a
+synthetic four-layer blind-via board arrived with two copper layers.
+
+What the round trip guarantees is narrower than "the same multiset or no export". A
+restrict is an outline on a layer and nothing else, so a rule area falls into one of
+three classes:
+
+- *Returned as the same rule area* (outline, layers, five rules): unnamed, one
+  straight-edged outline, a copper keepout on one face or a via keepout on every copper
+  layer. Every rule area the measured imports produced is of this class.
+- *Returned as the same constraints in more rule areas*: a copper keepout on both faces
+  comes back as one per face, a rule area with several outlines as one per outline.
+  Only the first trip splits. A rule area that forbids nothing is not written and does
+  not come back. All three are listed in the export report's `limitations`.
+- *Refused*, with the rule area's uuid and bounding box in the message: partial copper
+  rules, a copper keepout that allows vias, a via keepout on fewer than all copper
+  layers, a placement keepout, an inner-layer copper keepout, a named rule area (a
+  restrict has no name, and a rule addressing the area by name would stop matching),
+  an outline with an arc (only its straight vertices would be written).
+
+After the change, the same source board imports with a top and a bottom copper keepout
+and one via keepout per hole, and one copper keepout on its own face and one via
+keepout per fiducial (24 rule areas where the earlier import gave 20). Exported and
+imported again, twice, the multiset is identical at one nanometre both times. That is
+a better number than a conversion usually gives, so the instrument was tested: the
+same comparison reports 10 extra via keepouts per trip on the earlier exporter, and
+the tests fail when either fix is switched off.
+
+Two things about that measurement. The comparison takes coordinates as written, so a
+board drawn on a page frame reads "27 missing, 27 extra" against its own round trip,
+which comes back in the export's frame; the shift is the export report's `frame_mm`
+and is stated with `--offset-mm`, never fitted. And the round trip was run on boards
+with their copper pours removed: the exporter fails on a freshly imported board's
+rebuilt pour (`KeyError: 'None'`; the pour is written with `(layers ...)` and the
+exporter reads `(layer ...)`). That is a separate defect, observed and not fixed here.
+
+Not repaired, on purpose. A board already damaged keeps its damage: its missing
+bottom keepouts are not guessed back. `autoroute.boards.dedupe_rule_areas` removes
+only rule areas that repeat another exactly (same owner, name, layers, five rules and
+outline at one nanometre), writes a new file and lists each removal; on the damaged
+board it took 13 of 27, all via keepouts. It cannot tell a conversion's duplicate from
+the second of two stacked footprints' own keepouts once an export has put both at
+board level: the repaired board holds one via keepout per position where a fresh
+import of the source holds two at the stacked ones. Same constraints, different
+multiset, which is why removing anything is exit 5 and not 0. Also not changed: a wire
+or a board-level rectangle on a restrict layer *without* the attribute is still dropped
+by the importer as before. The export still writes a footprint's rule areas at board
+level, so the multiset survives the trip and the ownership does not.
+
+Not verified: that a mirrored part's package-level `restrictlayers="1"` means the
+bottom in Fusion itself. The resolution keeps the attribute in the footprint's own
+frame, which is how the importer mirrors everything else and what the one measured
+design is consistent with (its bottom-side parts arrive with a bottom keepout); it was
+not checked against Fusion's own display. Nor was Fusion reopening the new export.
+
+Re-check: `PYTHONPATH=src python -m unittest tests.test_keepouts` (the engine tier
+needs `KFR_KICAD_ROOT`); `python -m kicad_fusion.verify.keepouts <board>
+[--against <other board> [--offset-mm <dx> <dy>]]` prints the multiset per position
+(one board: exit 5 on exact duplicates; two boards: exit 5 when the multisets differ;
+2 on unreadable input, which includes a board without a copper layer table);
+`python -m kicad_fusion.autoroute.boards dedupe-rule-areas <board> <out>` (exit 0
+nothing to remove, 5 rule areas removed and listed, 2 refused or unreadable).

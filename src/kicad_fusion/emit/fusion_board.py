@@ -4,6 +4,17 @@ Supports rectangular/rounded SMDs, round plated pads, ordinary through vias,
 straight/arc tracks, polygon pours and supported vector artwork. The original
 native stack/rules are retained; cross-engine fill/rule equivalence is reported
 separately, never inferred from a copper or terminal comparison.
+
+Rule areas become native restricts, one shape per rule area and layer and never
+more: a copper keepout is written on the copper-restrict layer of its face (41
+top, 42 bottom) and a via keepout on the via-restrict layer (43). A copper
+restrict already keeps vias out, so it gets no via restrict of its own. The
+earlier form wrote one for every copper keepout; each came back as a separate
+via keepout, and every conversion round added one per copper keepout (measured:
+10 real via keepouts read 20, then 30). A rule area the three restrict layers
+cannot state is refused, not approximated, and one they state only as several
+shapes is written and reported in the build report's ``limitations``
+(``restrict_targets`` says which is which, and what a round trip guarantees).
 """
 from collections import Counter
 import copy
@@ -25,6 +36,99 @@ def copper_layers(template, tree):
     current=[str(n[1]) for n in child(tree,'layers')[1:] if isinstance(n,list) and str(n[1]).endswith('.Cu')]
     if len(native)!=len(current):raise ValueError('Native and KiCad copper stack coverage differs')
     return dict(zip(current,native))
+
+
+def restrict_targets(zone,copper):
+    """The native restrict layers that state one KiCad rule area.
+
+    ``copper`` is the board's own copper layer names, top to bottom; a compressed
+    scope (``*.Cu``, ``F&B.Cu``) is expanded against it, never against an assumed
+    stack. Returns the layers to draw the outline on: ``41``/``42`` for a copper
+    keepout, ``43`` for a via keepout, nothing for a rule area that forbids
+    neither.
+
+    The legacy restrict layers are used, not the native ``restrictlayers``
+    spelling: the native reader demonstrably accepts 41/42/43 and rewrites them
+    itself, while nothing here has shown it reading a hand-written attribute.
+
+    What a round trip (this export, then the import) guarantees, exactly. A
+    restrict is an outline on a layer and nothing else, so three classes exist:
+
+    *Returned as the same rule area* -- same outline, layers and five rules: an
+    unnamed rule area with one straight-edged outline that is a copper keepout on
+    one face, or a via keepout on every copper layer.
+
+    *Returned as the same constraints in more rule areas* -- written, and listed
+    in the build report (``restrict``): a copper keepout on both faces comes back
+    as one rule area per face, and a rule area with several outlines as one per
+    outline. Only the first trip splits; from there on each part is of the first
+    class. A rule area that forbids nothing has no restrict to be written as and
+    does not come back; that is listed too.
+
+    *Refused*, because the constraint or its identity would change with nothing
+    left to show it:
+
+    - a copper keepout that forbids only some of tracks, pads and pours, or one
+      on an inner layer -- a copper restrict is all three, on a face;
+    - a copper keepout that allows vias -- a copper restrict keeps them out;
+    - a via keepout on fewer than all copper layers -- a via restrict binds all;
+    - a placement keepout -- it has no restrict layer at all;
+    - a named rule area -- a restrict has no name, and a rule that addresses the
+      area by name would stop matching without a word;
+    - an outline with an arc in it (``restrict``) -- only its straight vertices
+      would be written, which is a different outline.
+    """
+    keepout=child(zone,'keepout')
+    names=[str(value(zone,'layer'))] if child(zone,'layer') else list(map(str,child(zone,'layers')[1:]))
+    faces=set()
+    for name in names:
+        if name=='*.Cu':faces.update(copper)
+        elif name=='F&B.Cu':faces.update(('F.Cu','B.Cu'))
+        else:faces.add(name)
+    denied={k:value(keepout,k)=='not_allowed' for k in ('tracks','vias','pads','copperpour','footprints')}
+    forbidden=[denied[k] for k in ('tracks','pads','copperpour')]
+    if any(forbidden) and not all(forbidden):raise ValueError('Native restrict cannot represent partial copper restrictions')
+    if denied['footprints']:raise ValueError('Placement keepout needs separate native mapping')
+    if str(value(zone,'name','') or ''):raise ValueError('Native restrict carries no name; a named rule area has no native mapping')
+    if all(forbidden):
+        if any(f not in ('F.Cu','B.Cu') for f in faces):raise ValueError('Inner-layer copper restrict unsupported')
+        if not denied['vias']:raise ValueError('Native copper restrict keeps vias out; a copper keepout that allows vias has no native mapping')
+        return sorted('41' if f=='F.Cu' else '42' for f in faces)
+    if denied['vias']:
+        if faces!=set(copper):raise ValueError('Native via restrict binds every copper layer; a via keepout on fewer layers has no native mapping')
+        return ['43']
+    return []
+
+
+def restrict(plain,zone,copper,to_native,notes):
+    """Draw one rule area as native restrict polygons; outlines are board coordinates.
+
+    A refusal names the rule area -- its uuid and its bounding box in the board's
+    own millimetres -- so it can be found and decided on; the reason alone names
+    nothing on a board with thirty of them. What is written as more than one
+    shape, or not written at all, goes to ``notes`` (the build report's
+    ``limitations``) for the same reason: see ``restrict_targets``.
+    """
+    polygons=children(zone,'polygon');zone_uuid=str(value(zone,'uuid','') or '')
+    try:
+        targets=restrict_targets(zone,copper)
+        for polygon in polygons:
+            if any(isinstance(p,list) and p[0]!='xy' for p in child(polygon,'pts')[1:]):
+                raise ValueError('Native restrict outline is written from straight vertices; a rule area outline with an arc has no verified native mapping')
+    except ValueError as error:
+        points=[tuple(map(float,p[1:3])) for polygon in polygons for p in children(child(polygon,'pts'),'xy')]
+        box=[round(pick(axis),4) for pick,axis in ((min,[x for x,_ in points]),(min,[y for _,y in points]),(max,[x for x,_ in points]),(max,[y for _,y in points]))] if points else None
+        raise ValueError('%s (rule area %s, box_mm %s)'%(error,zone_uuid or 'without uuid',box)) from None
+    for polygon in polygons:
+        for target in targets:
+            out=element(plain,'polygon',width='0',layer=target)
+            for p in children(child(polygon,'pts'),'xy'):
+                x,y=to_native(tuple(map(float,p[1:3])));element(out,'vertex',x=number(x),y=number(y))
+    written=len(targets)*len(polygons)
+    if not targets:
+        notes.append(dict(kind='rule_area_not_emitted',zone_uuid=zone_uuid,status='not_verified',reason='Rule area forbids neither copper nor vias; it has no native restrict and is retained in source only.'))
+    elif written>1:
+        notes.append(dict(kind='rule_area_written_as_several_restricts',zone_uuid=zone_uuid,restricts=written,status='not_verified',reason='One rule area on %d restrict layer(s) with %d outline(s) is written as %d native restricts; an import returns %d rule areas with the same constraints, not the one.'%(len(targets),len(polygons),written,written)))
 
 
 def frame(template,tree):
@@ -53,6 +157,7 @@ def build(template, board_path, net_names, project_settings):
     tree=parse(board_path.read_text(encoding='utf-8-sig'));result=copy.deepcopy(template)
     board=result.find('drawing/board');layers=dict(LAYERS,**copper_layers(template,tree));dx,dy=frame(template,tree)
     to_native=lambda p:(p[0]-dx,dy-p[1])
+    stack=[str(n[1]) for n in child(tree,'layers')[1:] if isinstance(n,list) and str(n[1]).endswith('.Cu')]
     source_rules=copy.deepcopy(board.find('designrules'))
     for tag in ('plain','libraries','elements','signals'):
         old=board.find(tag)
@@ -138,21 +243,10 @@ def build(template, board_path, net_names, project_settings):
                     center=to_native(world(xy(item,'center')));hole_circles.append((*center,math.dist(xy(item,'center'),xy(item,'end'))))
             elif item[0]=='model':model_refs.append(ref)
             elif item[0]=='zone':
-                keepout=child(item,'keepout')
-                if keepout is None:raise ValueError('Footprint copper zone requires separate mapping')
-                zone_layers=[str(value(item,'layer'))] if child(item,'layer') else list(map(str,child(item,'layers')[1:]))
-                targets=[]
-                if any(value(keepout,k)=='not_allowed' for k in ('tracks','pads','copperpour')):
-                    for name in zone_layers:
-                        if name in ('F.Cu','*.Cu'):targets.append('41')
-                        if name in ('B.Cu','*.Cu'):targets.append('42')
-                        if name not in ('F.Cu','B.Cu','*.Cu'):raise ValueError('Inner-layer keepout mapping unsupported')
-                if value(keepout,'vias')=='not_allowed':targets.append('43')
-                for poly in children(item,'polygon'):
-                    for target in sorted(set(targets)):
-                        out=element(board.find('plain'),'polygon',width='0',layer=target)
-                        for p in children(child(poly,'pts'),'xy'):
-                            x,y=to_native(tuple(map(float,p[1:3])));element(out,'vertex',x=number(x),y=number(y))
+                if child(item,'keepout') is None:raise ValueError('Footprint copper zone requires separate mapping')
+                # A footprint's rule area is written at board level: its outline is
+                # in board coordinates already, on the layers it actually binds.
+                restrict(board.find('plain'),item,stack,to_native,notes)
     # Native boardshape is a cached outline: preserve only with independently
     # matched outer contour and circular cutout centres/radii.
     native_holes=[]
@@ -174,21 +268,7 @@ def build(template, board_path, net_names, project_settings):
             element(signal(n),'via',x=number(x),y=number(y),drill=number(value(item,'drill')),diameter=number(value(item,'size')),extent='1-64' if layers['B.Cu']=='304' else '1-16',shape='round')
         elif item[0]=='zone':
             if child(item,'keepout') is not None:
-                keepout=child(item,'keepout')
-                faces=[str(value(item,'layer'))] if child(item,'layer') else list(map(str,child(item,'layers')[1:]))
-                forbidden=[value(keepout,k)=='not_allowed' for k in ('tracks','pads','copperpour')]
-                if any(forbidden) and not all(forbidden):raise ValueError('Native restrict cannot represent partial copper restrictions')
-                if value(keepout,'footprints')=='not_allowed':raise ValueError('Placement keepout needs separate native mapping')
-                targets=[]
-                if all(forbidden):
-                    if any(f not in ('F.Cu','B.Cu') for f in faces):raise ValueError('Inner-layer copper restrict unsupported')
-                    targets.extend('41' if f=='F.Cu' else '42' for f in faces)
-                if value(keepout,'vias')=='not_allowed':targets.append('43')
-                for polygon in children(item,'polygon'):
-                    for target in sorted(set(targets)):
-                        out=element(board.find('plain'),'polygon',width='0',layer=target)
-                        for p in children(child(polygon,'pts'),'xy'):
-                            x,y=to_native(tuple(map(float,p[1:3])));element(out,'vertex',x=number(x),y=number(y))
+                restrict(board.find('plain'),item,stack,to_native,notes)
                 continue
             polys=children(item,'polygon')
             if len(polys)!=1:raise ValueError('Zone with holes/disjoint outlines unsupported')

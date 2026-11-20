@@ -261,6 +261,63 @@ def strip_copper(board_path, out, keep_pours=False):
     return report
 
 
+def dedupe_rule_areas(board_path, out):
+    """Remove rule areas (keepouts) that repeat another one exactly.
+
+    A repair for boards an earlier conversion damaged, and nothing more than
+    that: a rule area goes only when another one with the same owner (the board,
+    or the same footprint), name, layers, five rules and outline -- at the
+    engine's own resolution, one nanometre -- stays.  The constraint set of the
+    board is therefore unchanged by construction.  Nothing is *guessed*: a
+    keepout that differs in one layer, one rule or one vertex is a different
+    keepout and is kept, and a keepout that is missing is not put back.
+
+    One thing an exact repeat cannot say is where it came from.  Two footprints
+    stacked on one position each carry their own keepout, and an export writes
+    both at board level; once there, the pair is indistinguishable from a
+    conversion duplicate and one of them goes.  The constraints are the same
+    either way, but the result then holds one rule area where a fresh import of
+    the source holds two (measured: one via keepout per position after the
+    repair, two in the source) -- which is why every removal is reported and not
+    merely counted.
+
+    The decision is made here from the file (:func:`verify.keepouts.duplicates`)
+    and the engine deletes exactly the uuids it is given; the saved board is then
+    read back, and the result is refused unless every distinct rule area of the
+    input is in it exactly once.  ``out`` must differ from ``board_path``: the
+    input is evidence of what the conversion did and is never written.
+
+    Returns what was removed (uuid, the uuid it duplicated, kind, layers, rules,
+    bounding box) and the rule-area counts before and after.
+    """
+    from ..verify import keepouts
+    board_path, out = str(board_path), str(out)
+    if Path(board_path).resolve() == Path(out).resolve():
+        raise AutorouteError('dedupe_rule_areas refuses to overwrite its input')
+    before = keepouts.read(board_path)
+    doomed = keepouts.duplicates(before)
+    if not doomed:
+        import shutil
+        shutil.copyfile(board_path, out)
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            uuids_path = Path(tmp) / 'uuids.json'
+            uuids_path.write_text(json.dumps(sorted(row['uuid'] for row in doomed)),
+                                  encoding='utf-8')
+            _run_worker('delete-rule-areas', board_path, out, uuids_path)
+    after = keepouts.read(out)
+    wanted = collections.Counter(dict.fromkeys(
+        (keepouts.key(row, owner=True) for row in before), 1))
+    found = collections.Counter(keepouts.key(row, owner=True) for row in after)
+    if found != wanted:
+        raise AutorouteError(
+            'dedupe_rule_areas wrote a board whose rule areas are not the distinct '
+            'rule areas of its input: %d distinct before, %d rule areas after'
+            % (len(wanted), len(after)))
+    return {'rule_areas_before': len(before), 'rule_areas_after': len(after),
+            'removed': doomed, 'out': out}
+
+
 def peel_dangling(board_path, out, keep=()):
     """Delete every dangling stub in one pass, from the geometry.
 
@@ -371,3 +428,38 @@ def widen_below(board_path, out, min_width_mm=None):
         plan_path = Path(tmp) / 'plan.json'
         plan_path.write_text(json.dumps(plan), encoding='utf-8')
         return _run_worker('widen', board_path, out, plan_path)
+
+
+USAGE = 'usage: python -m kicad_fusion.autoroute.boards dedupe-rule-areas <board> <out>'
+
+
+def main(argv=None):
+    """``dedupe-rule-areas <board> <out>``: :func:`dedupe_rule_areas` from a shell.
+
+    Prints the report -- every removed rule area with the one it repeated -- and
+    exits ``0`` when the board held no exact repeat (``out`` is then a copy),
+    ``5`` when rule areas were removed and ``out`` is the repaired board, ``2``
+    when nothing usable was written: bad arguments, an unreadable board, ``out``
+    the same file as the input, or a result that failed its own read-back.
+
+    Removing something is exit 5 and not 0 on purpose.  The input held findings,
+    and which of two identical rule areas was a conversion's leftover and which a
+    second footprint's own is not something this can tell (see
+    :func:`dedupe_rule_areas`); the list is for a person to read.
+    """
+    import sys
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if len(argv) != 3 or argv[0] != 'dedupe-rule-areas':
+        print(USAGE, file=sys.stderr)
+        return 2
+    try:
+        report = dedupe_rule_areas(argv[1], argv[2])
+    except (AutorouteError, OSError, ValueError) as error:
+        print('dedupe-rule-areas: %s' % error, file=sys.stderr)
+        return 2
+    print(json.dumps(report, indent=2))
+    return 5 if report['removed'] else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
