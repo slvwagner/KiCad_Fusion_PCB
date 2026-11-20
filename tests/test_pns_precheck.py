@@ -32,23 +32,23 @@ class AvailabilityTests(unittest.TestCase):
                 mock.patch.object(native_ops, 'binary', side_effect=binary):
             return pns.native_precheck(profile or {})
 
-    def test_used_on_the_windows_build_with_its_recorded_exe(self):
-        self.assertTrue(callable(self.available()))
+    ON = {'search': {'native_precheck': True}}
 
-    def test_off_when_the_profile_says_so(self):
+    def test_opt_in_only(self):
+        self.assertIsNone(self.available())                                # off unless asked for
         self.assertIsNone(self.available({'search': {'native_precheck': False}}))
-        self.assertTrue(callable(self.available({'search': {'native_precheck': True}})))
+        self.assertTrue(callable(self.available(self.ON)))
 
-    def test_off_under_wsl_and_without_a_trusted_exe(self):
-        self.assertIsNone(self.available(backend='wsl'))
-        self.assertIsNone(self.available(binary=AutorouteError('kfr_native_ops.exe changed since it was recorded')))
-        self.assertIsNone(self.available(binary=AutorouteError('not built')))
+    def test_off_under_wsl_and_without_a_trusted_exe_even_when_asked(self):
+        self.assertIsNone(self.available(self.ON, backend='wsl'))
+        self.assertIsNone(self.available(self.ON, binary=AutorouteError('kfr_native_ops.exe changed since it was recorded')))
+        self.assertIsNone(self.available(self.ON, binary=AutorouteError('not built')))
 
 
 class VerdictTests(unittest.TestCase):
     def setUp(self):
         with mock.patch.object(pns, 'backend', return_value='windows'), mock.patch.object(native_ops, 'binary'):
-            self.check = pns.native_precheck({})
+            self.check = pns.native_precheck({'search': {'native_precheck': True}})
 
     def test_the_answer_has_the_engine_checks_shape(self):
         drc = {'violations': [{'type': 'clearance'}, {'type': 'silk_overlap'}, {'type': 'track_dangling'}]}

@@ -382,13 +382,18 @@ def native_precheck(profile):
     cancels.  Every ``native_audit_every``-th candidate is judged by both
     whatever the native verdict; one differing verdict switches the pre-check
     off for the rest of the pass, and the pass report counts all of it
-    (``native_check``).  Off when the profile says
-    ``"search": {"native_precheck": false}``, when the Windows build is not
-    the backend, or when its executable is missing or not the recorded one.
+    (``native_check``).  On only when the profile says
+    ``"search": {"native_precheck": true}`` -- and then not when the Windows
+    build is not the backend, or when its executable is missing or not the
+    recorded one.
     A check that fails to run returns ``None``: the engine judges alone, and
     the entry says the native check failed.
     """
-    if ((profile or {}).get('search') or {}).get('native_precheck') is False or backend() != 'windows':
+    # opt-in: it pays only where many routed candidates are rejected.  Measured
+    # on a two-layer link pass: 99 of 106 candidates failed in the router and
+    # never reached a check, the native check refused none of the rest, and
+    # the pass took 720 s with it against 572 s without (docs/findings.md).
+    if ((profile or {}).get('search') or {}).get('native_precheck') is not True or backend() != 'windows':
         return None
     from . import native_ops
     try:

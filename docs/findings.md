@@ -3486,9 +3486,9 @@ still judged by the engine before it is kept. Every tenth candidate is judged by
 whatever the native verdict says, and one differing verdict switches the native check
 off for the rest of the pass. The pass report counts all of it (`native_check`:
 refused, confirmed, disagreed, failed). So every accepted board is judged exactly as
-before, and the native check can only cost a candidate, never admit one. It is on when
-the Windows build is the backend and its executable is the recorded one; `"search":
-{"native_precheck": false}` turns it off.
+before, and the native check can only cost a candidate, never admit one. It is opt-in
+(`"search": {"native_precheck": true}`), and then used only when the Windows build is
+the backend and its executable is the recorded one -- see the trial below.
 
 Also from the review: a gate clause that could not be checked (the open lists at
 kicad-cli's cap) had counted as a pass. It is now `None`, reported as not verified
@@ -3497,9 +3497,16 @@ kicad-cli's cap) had counted as a pass. It is now `None`, reported as not verifi
 Re-measured on the final executable (`a6e90b38...`): fill 3/3 and 229/229 polygons
 identical to kicad-cli; the check 28/28 candidates in agreement, 112 s against 234 s.
 
-Not yet shown at commit time: that the link closer produces the same board with and
-without the pre-check (`autoroute.precheck_trial`, which exits 6 when the pre-check was
-not exercised); that run was in progress.
+**The trial: same board, but slower, on this pass.** `autoroute.precheck_trial` ran the
+link closer twice on a routed two-layer board. Same accepted links, same final state,
+same copper. But 720 s with the pre-check against 572 s without (0.79x). Of 106
+candidates, 99 failed inside the router (exit 2 or 3) and never reached a check; the
+native check judged the rest, agreed with the engine 22 times out of 22, and refused
+none of them -- they passed, or went on to the pour re-stitch escape. A check that
+refuses nothing only adds its own cost, so the trial exits 6 ("not exercised") and the
+pre-check was made opt-in. It can only pay on a pass where many *routed* candidates
+are rejected (the 2026-11-18 replay saw 461 rejected of 788 routed on another pass); that
+has not been measured with it yet.
 
 Re-check: `python -m kicad_fusion.autoroute.check_timing <board> <work>`;
 `python -m kicad_fusion.autoroute.native_ops judge-corpus <work> <board>...` (exit 0 all
