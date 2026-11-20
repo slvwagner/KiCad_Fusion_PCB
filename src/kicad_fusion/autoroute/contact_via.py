@@ -96,7 +96,7 @@ def stitch(board_path, work, out_board, net=None, max_vias=8):
 
 
 def _measure(board, drc_path):
-    verdict = boards.verify(board)
+    verdict = boards.refill_and_count(board)
     drc = campaign._drc(board, drc_path)
     return {'unconnected': verdict['unconnected'], 'non_silk': campaign.non_silk(drc),
             'drc_objects': len(drc.get('violations') or [])}

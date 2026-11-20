@@ -240,6 +240,7 @@ class ExitCodeTests(unittest.TestCase):
                  (0, [coupled], [{'status': 'pair_open'}], 5),
                  (0, [coupled], [{'status': 'not_verified'}], 6),
                  (3, [coupled], [{'status': 'not_verified'}], 6),            # 6 is not folded into 5
+                 (0, [dict(coupled, unverified=True)], [{'status': 'matched'}], 6),   # routed, a clause unchecked
                  (0, [{'status': 'failed'}], [], 2),
                  (3, [coupled], [{'status': 'failed'}, {'status': 'not_verified'}], 2)]
         for opens, pairs, matches, want in cases:
@@ -445,6 +446,24 @@ class ChainTests(unittest.TestCase):
         self.assertNotIn('ripup', self.names())
         maze = next(kwargs for name, _a, kwargs in self.calls if name == 'maze')
         self.assertEqual(maze['protected'], ['A+', 'A-'])
+
+    def test_pair_and_tuning_steps_have_a_report_the_review_can_publish(self):
+        from kicad_fusion.review import playground
+        self.assertIn('diffpair.json', playground.PASS_REPORTS)
+        self.assertIn('tuning.json', playground.PASS_REPORTS)
+
+    def test_a_page_that_cannot_be_updated_is_said_and_does_not_end_the_chain(self):
+        with mock.patch('kicad_fusion.review.playground.promote', side_effect=ValueError('No pass report')), \
+                mock.patch.object(self, 'run_chain', wraps=self.run_chain):
+            real_run = pipeline.run
+            with mock.patch.object(pipeline, 'run', side_effect=lambda b, w, p, **kw: real_run(
+                    b, w, p, publish_root=self.root / 'page', **kw)):
+                summary = self.run_chain({'diff_pairs': {'nets': ['A+']}},
+                                         {'pair': self.passing('pair', board_text(*PAIR), 'routed')})
+        pair_step = summary['steps'][0]
+        self.assertTrue(pair_step['accepted'])
+        self.assertIn('No pass report', pair_step['publish_error'])
+        self.assertIn('shorten', [s['step'] for s in summary['steps']])    # the chain went on to its end
 
     def test_a_misspelt_net_stops_the_chain_before_any_pass(self):
         with self.assertRaisesRegex(AutorouteError, 'does not have: OTHR'):

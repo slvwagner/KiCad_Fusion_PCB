@@ -3426,3 +3426,83 @@ Limits:
 Re-check: `tests/test_pipeline_pairs.py` (order, protection, the guard, exit codes, the
 unchanged plain chain); `tests/test_pns_once_per_board.py`; a chain run with
 `diff_pairs` in its profile lists `pairs` and `length_match` in `pipeline.json`.
+
+## A candidate check: where its time went, and one process instead of three (2026-11-20)
+
+"A candidate check costs 30 to 90 seconds, mostly DRC" was repeated in this file's
+earlier entries and in planning. It was never measured per call. Measured now
+(`autoroute.check_timing`, with two routing chains running beside it, so absolute
+times are a little high):
+
+| engine call of one check | six layers | two layers |
+|---|---|---|
+| worker: refill, save, count opens | 2.6 s | 0.7 s |
+| kicad-cli DRC (inside `boards.verify`) | 4.0 s | 1.5 s |
+| kicad-cli DRC with refill | 6.9 s | 3.0 s |
+| worker: copper clusters | 1.3 s | 0.2 s |
+| one check | 14.8 s | 5.5 s |
+
+Two findings from that:
+
+- **One whole DRC run was computed and thrown away.** `boards.verify` ran kicad-cli's
+  DRC after the worker's refill, and every routing gate then ran its own DRC with a
+  refill and read only the open count from `verify`. All seven gates now call
+  `boards.refill_and_count`. A check is 10.8 s instead of 14.8 s on six layers, with
+  nothing else changed.
+- **The board is loaded by three processes that each start an engine.** One native
+  process can answer all three questions. `kfr_native_ops`' `judge` op loads the board
+  with KiCad's own loader, refills, counts opens and pad clusters, and runs the DRC as
+  kicad-cli's `JobExportDrc` does, with KiCad's own report writer.
+
+Is the native check the same check? `native_ops.judge_equivalence` runs both on copies
+of one board and compares four answers: the open count, every net's cluster count, the
+violation multiset, and the multiset of nets the unconnected rows name. On 28 routed
+candidates taken at random from two real runs (14 six-layer, 14 two-layer, the rejected
+ones included): 28 agree, 0 differ, in 111 s against 228 s.
+
+Two things that looked like findings and were the instrument:
+
+- **kicad-cli's unconnected rows are not repeatable.** The first comparison "differed"
+  on one candidate: same counts, same clusters, all 584 violations equal, but 23 of 499
+  unconnected rows named other items. Three kicad-cli runs on that one unchanged board
+  gave three different lists, and so did three native runs. *Which* two items KiCad
+  names for a missing connection is not stable; the nets named and the counts are. Open
+  rows are therefore compared by net (`native_ops.open_nets`). The "no new open item"
+  clause of the pair and length-matching gates compared item names too and now compares
+  by net; when a list is at kicad-cli's cap of 499 rows it is a sample, the clause is
+  not read, and the entry says `open_list_capped`.
+- **The first corpus run failed 27 times of 28** on the reference side (the worker
+  exited 3). Run again, and run alone, the same calls succeeded 28 times of 28. The
+  cause was not established; other engine processes were running at the time.
+
+Use: the link closer (`pns.close`) runs the native check first on each routed
+candidate. It judges the candidate against its *own* reading of the starting board,
+never against kicad-cli's: the exe runs under empty KiCad settings, without the user's
+global footprint libraries, so its DRC can differ from kicad-cli's by a constant
+(library findings) on a board that uses them. Against kicad-cli's baseline that constant
+would have refused every candidate; against its own baseline it cancels (found by
+review). A candidate it refuses is dropped without the engine check; one it passes is
+still judged by the engine before it is kept. Every tenth candidate is judged by both
+whatever the native verdict says, and one differing verdict switches the native check
+off for the rest of the pass. The pass report counts all of it (`native_check`:
+refused, confirmed, disagreed, failed). So every accepted board is judged exactly as
+before, and the native check can only cost a candidate, never admit one. It is on when
+the Windows build is the backend and its executable is the recorded one; `"search":
+{"native_precheck": false}` turns it off.
+
+Also from the review: a gate clause that could not be checked (the open lists at
+kicad-cli's cap) had counted as a pass. It is now `None`, reported as not verified
+(exit 6), unless the native check's uncapped per-net open counts can answer it.
+
+Re-measured on the final executable (`a6e90b38...`): fill 3/3 and 229/229 polygons
+identical to kicad-cli; the check 28/28 candidates in agreement, 112 s against 234 s.
+
+Not yet shown at commit time: that the link closer produces the same board with and
+without the pre-check (`autoroute.precheck_trial`, which exits 6 when the pre-check was
+not exercised); that run was in progress.
+
+Re-check: `python -m kicad_fusion.autoroute.check_timing <board> <work>`;
+`python -m kicad_fusion.autoroute.native_ops judge-corpus <work> <board>...` (exit 0 all
+agree, 5 one differs, 6 one could not be compared);
+`python -m kicad_fusion.autoroute.precheck_trial <board> <profile> <work>`;
+`tests/test_native_ops.py`, `tests/test_pns_precheck.py`.

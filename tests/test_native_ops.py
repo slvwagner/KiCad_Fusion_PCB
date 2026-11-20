@@ -120,6 +120,91 @@ class JudgeTests(unittest.TestCase):
             self.assertEqual(native_ops.main(['fill-equivalence', 'b', 'w']), 2)
 
 
+class CheckComparisonTests(unittest.TestCase):
+    """The native candidate check against the gates' three engine calls."""
+
+    def drc(self, *rows):
+        violations = [{'type': t, 'severity': 'error', 'description': d,
+                       'items': [{'description': i, 'pos': {'x': x, 'y': 0.0}} for i in items]}
+                      for t, d, items, x in rows if t != 'unconnected_items']
+        opens = [{'type': t, 'severity': 'error', 'description': d,
+                  'items': [{'description': i, 'pos': {'x': x, 'y': 0.0}} for i in items]}
+                 for t, d, items, x in rows if t == 'unconnected_items']
+        return {'date': 'different every run', 'source': 'b.kicad_pcb',
+                'violations': violations, 'unconnected_items': opens}
+
+    ROWS = (('clearance', 'Clearance violation', ['Track [A]', 'Pad 1 [B]'], 1.0),
+            ('clearance', 'Clearance violation', ['Track [A]', 'Pad 1 [B]'], 1.0),      # a real duplicate
+            ('unconnected_items', 'Missing connection', ['Pad 1 [C]', 'Pad 2 [C]'], 5.0))
+
+    def side(self, rows=None, unconnected=1, clusters=None):
+        return {'unconnected': unconnected, 'clusters': clusters or {'A': 1, 'B': 1, 'C': 2},
+                'drc': self.drc(*(self.ROWS if rows is None else rows))}
+
+    def test_rows_are_a_multiset_and_ignore_date_and_order(self):
+        rows = native_ops.drc_rows(self.side()['drc'])
+        self.assertEqual(sum(rows.values()), 2)                       # violations; opens are compared by net
+        self.assertEqual(max(rows.values()), 2)                       # the duplicate counts twice
+        reordered = self.drc(*reversed(self.ROWS))
+        reordered['date'] = 'another'
+        self.assertEqual(native_ops.drc_rows(reordered), rows)
+        self.assertEqual(sum(native_ops.drc_rows(None).values()), 0)
+
+    def test_identical_answers_agree(self):
+        verdict = native_ops.compare_checks(self.side(), self.side())
+        self.assertEqual((verdict['status'], verdict['drc_rows'], verdict['open_rows']), ('agrees', [2, 2], [1, 1]))
+
+    def test_which_items_an_open_row_names_does_not_matter_its_net_does(self):
+        # KiCad names a different, equivalent item pair from run to run
+        renamed = self.ROWS[:2] + (('unconnected_items', 'Missing connection',
+                                    ['Track [C] on F.Cu, length 0.3 mm', 'Pad 2 [C]'], 7.5),)
+        self.assertEqual(native_ops.compare_checks(self.side(), self.side(rows=renamed))['status'], 'agrees')
+        self.assertEqual(native_ops.open_nets(self.side()['drc']), {('C',): 1})
+
+    def test_each_answer_can_differ_alone(self):
+        moved = (('clearance', 'Clearance violation', ['Track [A]', 'Pad 1 [B]'], 1.001),) + self.ROWS[1:]
+        other_net = self.ROWS[:2] + (('unconnected_items', 'Missing connection', ['Pad 1 [B]', 'Pad 2 [B]'], 5.0),)
+        cases = {'unconnected': self.side(unconnected=2),
+                 'clusters': self.side(clusters={'A': 1, 'B': 1, 'C': 1}),
+                 'drc': self.side(rows=moved),
+                 'open_nets': self.side(rows=other_net)}
+        for answer, other in cases.items():
+            verdict = native_ops.compare_checks(self.side(), other)
+            self.assertEqual(verdict['status'], 'differs', answer)
+            self.assertEqual([k for k, same in verdict['same'].items() if not same], [answer])
+
+    def test_one_duplicate_fewer_is_a_difference_although_the_types_match(self):
+        verdict = native_ops.compare_checks(self.side(), self.side(rows=self.ROWS[1:]))
+        self.assertEqual(verdict['status'], 'differs')
+        self.assertEqual(verdict['only_reference'], {'clearance': 1})
+        self.assertEqual(verdict['only_native'], {})
+
+    def test_a_check_that_did_not_run_raises(self):
+        with mock.patch.object(native_ops, 'run', return_value=(2, {'error': 'Board load failed'}, None)):
+            with self.assertRaisesRegex(AutorouteError, 'Board load failed'):
+                native_ops.check('b.kicad_pcb', 'out')
+        with mock.patch.object(native_ops, 'run', return_value=(0, {'drc': {'path': 'no-such-file.json'}}, None)):
+            with self.assertRaisesRegex(AutorouteError, 'native judge failed'):
+                native_ops.check('b.kicad_pcb', 'out')
+
+    def test_the_corpus_never_counts_a_failed_comparison_as_agreement(self):
+        agrees = {'status': 'agrees', 'same': {}, 'unconnected': [1, 1], 'drc_rows': [3, 3],
+                  'reference': {'seconds': 9.0}, 'native': {'seconds': 4.0}, 'input': {'sha256': 'x'}}
+        differs = dict(agrees, status='differs', only_native={'clearance': 1})
+
+        def fake(board, work, timeout, root):
+            if board == 'broken':
+                raise AutorouteError('native judge failed')
+            return differs if board == 'odd' else agrees
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(native_ops, 'judge_equivalence', side_effect=fake):
+            result = native_ops.judge_corpus(['a', 'broken', 'b'], Path(tmp) / 'w')
+            self.assertEqual((result['boards'], result['agree'], result['differ'], result['failed']), (3, 2, 0, 1))
+            self.assertEqual((result['reference_s'], result['native_s']), (18.0, 8.0))
+            self.assertEqual(native_ops.main(['judge-corpus', str(Path(tmp) / 'w1'), 'a', 'b']), 0)
+            self.assertEqual(native_ops.main(['judge-corpus', str(Path(tmp) / 'w2'), 'a', 'broken']), 6)
+            self.assertEqual(native_ops.main(['judge-corpus', str(Path(tmp) / 'w3'), 'a', 'odd', 'broken']), 5)
+
+
 class BinaryTests(unittest.TestCase):
     def test_a_changed_ops_binary_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:

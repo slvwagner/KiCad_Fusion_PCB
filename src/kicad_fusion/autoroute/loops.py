@@ -85,7 +85,7 @@ def remove(board_path, work, out_board, profile=None, min_branch_mm=1.0, protect
 
 
 def _measure(board):
-    verdict = boards.verify(board)
+    verdict = boards.refill_and_count(board)
     drc = campaign._drc(board, Path(board).parent / 'drc.json')
     return {'unconnected': verdict['unconnected'], 'non_silk': campaign.non_silk(drc),
             'drc_objects': len(drc.get('violations') or [])}

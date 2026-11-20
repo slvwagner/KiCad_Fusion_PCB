@@ -333,6 +333,82 @@ def shorten_targets(detours, nets=None, protected=()):
             if (nets is None or n in nets) and n not in protected]
 
 
+def gate_clauses(state, after, clusters):
+    """The link closer's gate: opens fall, non-silk DRC holds, no net opens."""
+    return {'unconnected_falls': after['unconnected'] < state['unconnected'],
+            'non_silk_held': after['non_silk'] <= state['non_silk'],
+            'no_net_opened': not clusters['opened'] and not clusters['only_before']}
+
+
+def native_verdict(quick, base, net, ground):
+    """``(clauses, wants_stitch)``: one candidate judged by the native check alone.
+
+    ``quick`` and ``base`` are the native readings ``(after, clusters)`` of the
+    candidate and of the board it started from.  ``wants_stitch`` is the link
+    closer's escape: the link closed but split a pour, which a contact via may
+    mend -- such a candidate goes on to the engine whatever its clauses say.
+    """
+    (after, clusters), (base_after, base_clusters) = quick, base
+    differ = boards.clusters_differ(base_clusters, clusters)
+    clauses = gate_clauses(base_after, after, differ)
+    wants_stitch = bool(after['unconnected'] >= base_after['unconnected']
+                        and net in differ['closed'] and ground)
+    return clauses, wants_stitch
+
+
+def native_refuses(clauses, wants_stitch, number, audit_every):
+    """May this candidate be dropped on the native verdict alone?
+
+    Only when a clause failed, the stitch escape does not apply, and it is not
+    an audited candidate (every ``audit_every``-th by trial number goes to the
+    engine too, so a native check that refuses wrongly is found out).
+    """
+    return not all(clauses.values()) and not wants_stitch and number % audit_every != 0
+
+
+NATIVE_CHECK_TIMEOUT_S = 120      # the check takes seconds; a hung one must not stall a batch
+
+
+def native_precheck(profile):
+    """A function ``(candidate, folder) -> (after, clusters) or None``, or ``None`` when unavailable.
+
+    One native process answers what the gate asks of three engine processes
+    (``native_ops.check``; measured equal on real candidates, and about twice
+    as fast).  It is used to *refuse* only: most candidates are refused, and
+    those need no engine check; a candidate it passes is still judged by the
+    engine before it is kept.  It judges against its own reading of the
+    starting board, so a constant difference between the two instruments (it
+    runs under empty KiCad settings, without the user's global libraries)
+    cancels.  Every ``native_audit_every``-th candidate is judged by both
+    whatever the native verdict; one differing verdict switches the pre-check
+    off for the rest of the pass, and the pass report counts all of it
+    (``native_check``).  Off when the profile says
+    ``"search": {"native_precheck": false}``, when the Windows build is not
+    the backend, or when its executable is missing or not the recorded one.
+    A check that fails to run returns ``None``: the engine judges alone, and
+    the entry says the native check failed.
+    """
+    if ((profile or {}).get('search') or {}).get('native_precheck') is False or backend() != 'windows':
+        return None
+    from . import native_ops
+    try:
+        native_ops.binary()
+    except Exception:
+        return None
+
+    def check(candidate, folder):
+        try:
+            if Path(folder).exists():
+                shutil.rmtree(folder)            # a retried trial number: never an old result
+            got = native_ops.check(candidate, folder, save=False, timeout=NATIVE_CHECK_TIMEOUT_S)
+        except Exception:
+            return None
+        drc = got['drc']
+        return ({'unconnected': got['unconnected'], 'non_silk': campaign.non_silk(drc),
+                 'drc_objects': len(drc.get('violations') or [])}, got['clusters'])
+    return check
+
+
 class OncePerBoard:
     """Call ``read(board)`` once per board path, however many threads ask.
 
@@ -396,6 +472,13 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
                      for name, width_mm in (('Default', rules['track_width']),
                                             ('Power', power_width))}
     clusters_once = OncePerBoard(boards.net_clusters)
+    precheck = native_precheck(profile)
+    report['native_precheck'] = bool(precheck)
+    # refused: dropped on the native check alone; confirmed / disagreed: judged
+    # by both, same or different verdict; failed: the native check did not run
+    tally = {'refused': 0, 'confirmed': 0, 'disagreed': 0, 'failed': 0}
+    audit_every = max(1, int(((profile or {}).get('search') or {}).get('native_audit_every', 10)))
+    native_base = OncePerBoard(lambda b: precheck(b, work / ('native-base-' + campaign.sha(b)[:16])))
     protected = set(protected)
     rows = [r for r in _pad_rows(drc, pads) if r['net'] not in protected]
     priority = tuple(n for n in priority if n not in protected)
@@ -455,8 +538,41 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
                      'changes': len(run.get('changes') or [])}
             if code == 0:
                 before_clusters = clusters_once(current)
+                quick_clauses = None
+                if precheck and not tally['disagreed']:
+                    # The native check judges the candidate against its *own*
+                    # reading of the starting board, never against the
+                    # engine's: the two run under different KiCad settings, and
+                    # a constant difference between them must cancel, not
+                    # refuse every candidate.
+                    quick = precheck(cand, trial_dir / 'native-check')
+                    base = native_base(current) if quick is not None else None
+                    if quick is None or base is None:
+                        tally['failed'] += 1
+                        entry['native_check'] = {'failed': True}
+                    else:
+                        quick_after, base_after = quick[0], base[0]
+                        quick_clauses, wants_stitch = native_verdict(quick, base, net, ground)
+                        entry['native_check'] = {'after': quick_after, 'baseline': base_after,
+                                                 'clauses': quick_clauses}
+                        if native_refuses(quick_clauses, wants_stitch, number, audit_every):
+                            # refused by the native check: no engine check is
+                            # spent on it.  (A candidate it passes is still
+                            # judged by the engine below before it is kept.)
+                            tally['refused'] += 1
+                            entry.update(after=quick_after, clauses=quick_clauses, accepted=False,
+                                         checked_by='native', board=str(cand), sha256=campaign.sha(cand))
+                            return entry, cand
                 after, _ = _measure(cand)
                 clusters = boards.clusters_differ(before_clusters, boards.net_clusters(cand))
+                if quick_clauses is not None:
+                    # both checks judged the same board, each against its own
+                    # baseline: their verdicts must be the same.  A difference
+                    # is evidence against the native check; it is said, counted
+                    # and ends the pre-check for the rest of this pass.
+                    agrees = quick_clauses == gate_clauses(state, after, clusters)
+                    entry['native_check']['agrees'] = agrees
+                    tally['confirmed' if agrees else 'disagreed'] += 1
                 if after['unconnected'] >= state['unconnected'] and net in clusters['closed']                         and ground:
                     # The link closed but its copper cut a pour into a
                     # stranded piece (measured: a B.Cu route split the GND
@@ -475,16 +591,15 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
                         after, _ = _measure(cand)
                         clusters = boards.clusters_differ(before_clusters,
                                                           boards.net_clusters(cand))
-                clauses = {'unconnected_falls': after['unconnected'] < state['unconnected'],
-                           'non_silk_held': after['non_silk'] <= state['non_silk'],
-                           'no_net_opened': not clusters['opened'] and not clusters['only_before']}
+                clauses = gate_clauses(state, after, clusters)
                 entry.update(after=after, clauses=clauses, accepted=all(clauses.values()),
-                             board=str(cand), sha256=campaign.sha(cand))
+                             checked_by='engine', board=str(cand), sha256=campaign.sha(cand))
             return entry, cand
 
-        # Candidates in parallel batches: every candidate must pass the engine
-        # (a geometric pre-check cannot predict its refusals -- fastfail.py), so
-        # the time saved is running them side by side.  The first accepted
+        # Candidates in parallel batches: every candidate that is *kept* has
+        # passed the engine (a geometric pre-check cannot predict its refusals
+        # -- fastfail.py; the native check above can, and only refuses), so
+        # the rest of the time saved is running them side by side.  The first accepted
         # candidate *in the original order* wins, so the result does not
         # depend on which process finished first.
         pairs = [(v, m) for v in list(_variants(row, pads, snap=snap))[:max_variants] for m in modes]
@@ -518,6 +633,9 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
             joined.add(row['join'])
         report['links'].append(link)
     report['final'] = state
+    if precheck:
+        report['native_check'] = dict(tally, audit_every=audit_every,
+                                      switched_off=bool(tally['disagreed']))
     kept = sum(1 for link in report['links'] if link['accepted'])
     report['kept_links'] = kept
     if kept:
@@ -1269,7 +1387,7 @@ def _track_nets(board):
 def _measure(board):
     """Windows-side judgement of one board, timed as an ``analysis`` span."""
     with telemetry.span('autoroute.pns.measure', category='analysis') as span:
-        verdict = boards.verify(board)
+        verdict = boards.refill_and_count(board)
         span['attributes']['board'] = Path(board).name
         drc = campaign._drc(board, Path(board).parent / 'drc.json')
     return ({'unconnected': verdict['unconnected'], 'non_silk': campaign.non_silk(drc),

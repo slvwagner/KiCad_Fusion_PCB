@@ -47,11 +47,11 @@
     },
     "kfr_native_ops_windows": {
       "scope": "windows-native",
-      "version": "native/ops (zone fill) built against kicad_source on Windows by autoroute.pns_windows, linked to the real pcbnew objects",
+      "version": "native/ops (zone fill; candidate check \"judge\") built against kicad_source on Windows by autoroute.pns_windows, linked to the real pcbnew objects",
       "install": "build/qa/tools/pcbnew_tools/kfr_native_ops.exe",
       "install_root": "KFR_NATIVE_ROOT",
-      "sha256": "2883a444aa38f2845682e80c1dd3a42bfae8922743f6d17aec34bea6b53ba30d",
-      "note": "fill equivalence 2026-11-20 on this sha256: identical filled_polygon multisets (zone, net, layer, island, points) to kicad-cli --refill-zones --save-board on stripped boards, both on empty settings (3/3 and 229/229; native_ops.fill_equivalence)"
+      "sha256": "a6e90b382e69d6c62c0a77ec01f27b99c73437f1d3eac18046170a49a5893cd2",
+      "note": "measured 2026-11-20 on this sha256: fill identical to kicad-cli --refill-zones --save-board (3/3 and 229/229 polygons); candidate check identical to the gates' three engine calls on 28/28 routed candidates (native_ops.judge_corpus)"
     }
   }
 }

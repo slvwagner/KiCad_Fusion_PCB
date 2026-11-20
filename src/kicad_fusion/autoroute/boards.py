@@ -72,8 +72,24 @@ def unconnected_count(board_path):
     return _run_worker('unconnected', board_path)['unconnected']
 
 
+def refill_and_count(board_path):
+    """Refill the pours against rebuilt connectivity, save, and count the opens.
+
+    The worker half of :func:`verify`, without its DRC run.  Every routing
+    gate runs its own DRC with a refill straight afterwards and took only the
+    open count from ``verify`` -- so that first DRC was computed and thrown
+    away on every check (measured: 4.0 of 14.8 s per check on a six-layer
+    board, 1.5 of 5.5 s on a two-layer one).  Returns ``{'unconnected': n}``.
+    """
+    return _run_worker('verify', board_path)
+
+
 def verify(board_path):
     """Refill and re-measure a candidate in place, with its DRC.
+
+    No routing gate calls this any more: they call :func:`refill_and_count`
+    and run their own DRC with a refill.  Kept for callers that want both
+    numbers from one call.
 
     Two steps, one truth: the worker refills pours against rebuilt
     connectivity and saves the board (a fill computed from stale

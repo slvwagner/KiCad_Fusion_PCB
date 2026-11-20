@@ -98,10 +98,48 @@ class GateTests(unittest.TestCase):
         after = diffpair.open_items({'unconnected_items': self.DRC['unconnected_items'][1:]})
         new = after - before
         self.assertEqual(sum(after.values()), 1)            # fewer opens in total ...
-        self.assertEqual(diffpair._nets_of(new), {'GND'})   # ... and still a new one
+        self.assertEqual(diffpair.open_net_names(new), {'GND'})   # ... and still a new one
         clauses = diffpair.judge(self.STATE, {'unconnected': 31, 'non_silk': 0}, new, Counter(), self.CLEAN)
         self.assertTrue(clauses['unconnected_falls'])
         self.assertFalse(clauses['no_new_open'])
+
+    def test_the_same_open_named_by_other_items_is_not_a_new_open(self):
+        # KiCad names a different, equivalent pair of items from run to run
+        row = lambda *items: {'unconnected_items': [{'items': [{'description': i} for i in items]}]}
+        base = row('Pad 1 [A+] of J1', 'Pad 2 [A+] of J2')
+        again = row('Track [A+] on F.Cu, length 0.3 mm', 'Pad 2 [A+] of J2')
+        self.assertFalse(diffpair.new_opens(base, again))
+        second = {'unconnected_items': again['unconnected_items'] * 2}
+        self.assertEqual(diffpair.new_opens(base, second), {('A+',): 1})   # one more on that net is new
+
+    def test_a_capped_list_is_not_read_and_the_entry_says_so(self):
+        row = {'items': [{'description': 'Pad 1 [A+] of J1'}, {'description': 'Pad 2 [A+] of J2'}]}
+        other = {'items': [{'description': 'Pad 1 [B] of J1'}, {'description': 'Pad 2 [B] of J2'}]}
+        capped = {'unconnected_items': [row] * diffpair.OPEN_LIST_CAP}
+        entry = {}
+        self.assertIsNone(diffpair.new_opens(capped, {'unconnected_items': [other]}, entry))
+        self.assertTrue(entry['open_list_capped'])
+        entry = {}
+        self.assertTrue(diffpair.new_opens({'unconnected_items': [row]}, {'unconnected_items': [other]}, entry))
+        self.assertNotIn('open_list_capped', entry)
+
+    def test_a_clause_that_could_not_be_checked_is_not_verified_never_a_pass(self):
+        clauses = diffpair.judge(self.STATE, {'unconnected': 30, 'non_silk': 0}, None, Counter(), self.CLEAN)
+        self.assertIsNone(clauses['no_new_open'])
+        self.assertEqual(diffpair.verdict_of(clauses), (True, ['no_new_open']))        # kept, and said
+        won = {'trial': 't', 'unverified': ['no_new_open']}
+        self.assertEqual(diffpair.outcome([won], won, lambda e: False), (6, 'routed_not_verified'))
+        clean = dict(clauses, no_new_open=True)
+        self.assertEqual(diffpair.verdict_of(clean), (True, []))
+        self.assertEqual(diffpair.verdict_of(dict(clean, non_silk_held=False)), (False, []))
+
+    def test_uncapped_native_counts_decide_when_given(self):
+        row = {'items': [{'description': 'Pad 1 [A+] of J1'}, {'description': 'Pad 2 [A+] of J2'}]}
+        capped = {'unconnected_items': [row] * diffpair.OPEN_LIST_CAP}
+        base, same, more = {'A+': 700, 'GND': 2}, {'A+': 699, 'GND': 2}, {'A+': 699, 'GND': 3}
+        self.assertEqual(diffpair.new_opens(capped, capped, {}, base, same), Counter())
+        new = diffpair.new_opens(capped, capped, {}, base, more)
+        self.assertEqual(diffpair.open_net_names(new), {'GND'})                       # read past the cap
 
     def test_silkscreen_findings_are_not_violations_here(self):
         items = diffpair.violation_items(self.DRC)

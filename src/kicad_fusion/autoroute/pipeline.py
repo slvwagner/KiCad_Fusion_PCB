@@ -197,7 +197,7 @@ def exit_code(summary):
     matches = summary.get('length_match') or []
     if any(p.get('status') == 'failed' for p in pairs) or any(m.get('status') == 'failed' for m in matches):
         return 2
-    if any(m.get('status') == 'not_verified' for m in matches):
+    if any(m.get('status') == 'not_verified' for m in matches) or any(p.get('unverified') for p in pairs):
         return 6
     if summary.get('opens') or any(p.get('status') != 'coupled' for p in pairs) \
             or any(m.get('status') != 'matched' for m in matches):
@@ -238,7 +238,7 @@ def run(board, work, profile, publish_root=None, distro=pns.DEFAULT_DISTRO, log=
         nonlocal current
         folder = work / ('%02d-%s' % (len(steps) + 1, name))
         out = folder / 'accepted' / current.name
-        code = None
+        code, published = None, None
         try:
             code, report = fn(current, folder, out, *args, **kwargs)
         except Exception as error:
@@ -263,10 +263,16 @@ def run(board, work, profile, publish_root=None, distro=pns.DEFAULT_DISTRO, log=
         if accepted:
             current = _carry(current, report['output']['path'], folder / 'board')
             if publish_root:
-                playground.promote(publish_root, current, folder)
+                try:
+                    playground.promote(publish_root, current, folder)
+                except Exception as error:
+                    # the board is routed and carried; a page that could not
+                    # be updated is said, not allowed to end the chain
+                    published = '%s: %s' % (type(error).__name__, str(error)[:200])
         opens = boards.unconnected_count(current)
         steps.append({'step': name, 'verdict': report.get('verdict'), 'accepted': accepted,
-                      'opens': opens, **({'error': report['error']} if report.get('error') else {})})
+                      'opens': opens, **({'error': report['error']} if report.get('error') else {}),
+                      **({'publish_error': published} if published else {})})
         last.update(code=code, report=report, accepted=accepted)
         log(json.dumps(steps[-1]))
         return accepted, opens
@@ -286,6 +292,8 @@ def run(board, work, profile, publish_root=None, distro=pns.DEFAULT_DISTRO, log=
             protected.update((net, other))
             guard['copper'] = protected_copper(current, protected)
             row['status'] = 'coupled'
+            if row['verdict'] == 'routed_not_verified':
+                row['unverified'] = True       # routed and kept, with a gate clause not checked
         elif last['report'].get('verdict') == 'failed' or last['code'] == 2:
             row.update(status='failed', error=last['report'].get('error'))
         else:
@@ -358,7 +366,7 @@ def run(board, work, profile, publish_root=None, distro=pns.DEFAULT_DISTRO, log=
                 row['status'] = 'matched'       # already_matched writes no board; it is still a match
             elif verdict == 'failed':
                 row.update(status='failed', error=last['report'].get('error'))
-            elif verdict == 'not_verified':
+            elif verdict in ('not_verified', 'matched_not_verified'):
                 row['status'] = 'not_verified'
             else:
                 row['status'] = 'not_matched'

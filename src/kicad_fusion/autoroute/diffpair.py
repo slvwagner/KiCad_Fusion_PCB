@@ -283,11 +283,69 @@ def coupled_part(segment, others, pitch, tolerance=0.02, sample=0.1):
     return coupled
 
 
+OPEN_LIST_CAP = 499           # kicad-cli lists at most this many unconnected rows
+
+
 def open_items(drc):
-    """Multiset of the DRC report's unconnected items, each as its sorted descriptions."""
+    """Multiset of the nets the DRC report's unconnected rows name, one entry per row.
+
+    By net, not by the two items a row names: which items KiCad picks for a
+    missing connection differs from run to run on an unchanged board
+    (measured: ``native_ops.open_nets``), so a clause comparing them would
+    refuse good candidates at random.  A new open still shows: its net's
+    count rises.
+    """
+    from .native_ops import open_nets
+    return open_nets(drc)
+
+
+def open_net_names(items):
+    """The net names in a multiset from :func:`open_items`."""
+    return {net for key in items for net in key}
+
+
+def open_counts(board, folder):
+    """``{net: missing connections}`` of ``board``, uncapped, from the native check; ``None`` without it.
+
+    The ratsnest's own per-net count: what the DRC report's unconnected list
+    would give if it were not capped and its rows were repeatable.
+    """
     from collections import Counter
-    return Counter(tuple(sorted(i.get('description', '') for i in u.get('items', [])))
-                   for u in (drc or {}).get('unconnected_items') or [])
+    from . import native_ops, pns
+    try:
+        if pns.backend() != 'windows':
+            return None
+        native_ops.binary()
+        if Path(folder).exists():
+            shutil.rmtree(folder)
+        return Counter(native_ops.check(board, folder, save=False)['open_edges'])
+    except Exception:
+        return None
+
+
+def new_opens(base_drc, drc, entry=None, base_counts=None, counts=None):
+    """The opens the candidate has and the base did not, by net; ``None`` when that cannot be read.
+
+    From the native check's uncapped per-net counts when both are given.
+    Otherwise from the two DRC lists -- unless one of them is at kicad-cli's
+    cap: a capped list is a sample, nothing can be read from the difference
+    of two samples, and the answer is ``None``.  The clause is then *not
+    verified* (never a pass), and the entry says so (``open_list_capped``).
+    """
+    from collections import Counter
+    if base_counts is not None and counts is not None:
+        return Counter({(net,): n for net, n in (Counter(counts) - Counter(base_counts)).items()})
+    if open_list_capped(base_drc) or open_list_capped(drc):
+        if entry is not None:
+            entry['open_list_capped'] = True
+        return None
+    return open_items(drc) - open_items(base_drc)
+
+
+def open_list_capped(drc):
+    """Is the report's unconnected list at kicad-cli's cap?  Then it is a
+    sample, and "no new open" cannot be read from it."""
+    return len((drc or {}).get('unconnected_items') or []) >= OPEN_LIST_CAP
 
 
 def violation_items(drc):
@@ -314,7 +372,9 @@ def judge(state, after, new_opens, new_violations, clusters):
     return {'unconnected_falls': after['unconnected'] < state['unconnected'],
             'non_silk_held': after['non_silk'] <= state['non_silk'],
             'no_net_opened': not clusters['opened'] and not clusters['only_before'],
-            'no_new_open': not new_opens,
+            # None: the open lists could not be compared (capped, and no
+            # native count) -- not verified, which is not a pass
+            'no_new_open': None if new_opens is None else not new_opens,
             'no_new_violation': not new_violations}
 
 
@@ -324,8 +384,17 @@ def pick(entries):
     return max(passed, key=lambda e: e['coupling']['coupled_mm']) if passed else None
 
 
+def verdict_of(clauses):
+    """``(accepted, unverified)``: accepted when no clause is false; the clauses that are ``None``."""
+    return (all(v is not False for v in clauses.values()),
+            sorted(k for k, v in clauses.items() if v is None))
+
+
 def outcome(entries, won, tooling_failure):
-    """``(exit_code, verdict)``: 0 routed, 5 nothing passed, 2 when no trial reached the router."""
+    """``(exit_code, verdict)``: 0 routed, 6 routed with a clause not verified, 5 nothing
+    passed, 2 when no trial reached the router."""
+    if won and won.get('unverified'):
+        return 6, 'routed_not_verified'
     if won:
         return 0, 'routed'
     if entries and all(tooling_failure(e) for e in entries):
@@ -355,7 +424,8 @@ def route_pair(board_path, work, out_board, net=None, jobs=None):
     geometry = plan(p_net, n_net, by_net, stack.copper_layers(board_path))
     work.mkdir(parents=True, exist_ok=True)
     state, base_drc = pns._measure(board_path)
-    base_opens, base_violations = open_items(base_drc), violation_items(base_drc)
+    base_violations = violation_items(base_drc)
+    base_counts = open_counts(board_path, work / 'opens-base')
     existing = {o['uuid'] for o in copper_reader.read_copper(board_path)
                 if o['kind'] in ('wire', 'via') and o.get('uuid')}
     poured = set(stack.poured_nets(board_path))
@@ -416,8 +486,8 @@ def route_pair(board_path, work, out_board, net=None, jobs=None):
             # the board before is never touched
             entry['peel'] = boards.peel_dangling(candidate, candidate, keep=existing)
             after, drc = pns._measure(candidate)
-            new = open_items(drc) - base_opens
-            if new and poured and all(n in poured for n in _nets_of(new)):
+            new = new_opens(base_drc, drc, entry, base_counts, open_counts(candidate, trial_dir / 'opens'))
+            if new and poured and all(n in poured for n in open_net_names(new)):
                 # the pair cut a pour into islands (measured: a zone-to-zone
                 # open after the pair crossed a pour); re-stitch it with gated
                 # contact vias, as pns.close does, and judge that board
@@ -425,19 +495,21 @@ def route_pair(board_path, work, out_board, net=None, jobs=None):
                 stitched = trial_dir / 'stitched' / candidate.name
                 copy_electronics(trial_dir, stitched.parent)
                 _c, st = contact_via.stitch.__wrapped__(candidate, trial_dir / 'stitch', stitched,
-                                                         net=sorted(_nets_of(new))[0])
+                                                         net=sorted(open_net_names(new))[0])
                 entry['stitch'] = {'kept_vias': st.get('kept_vias'), 'verdict': st.get('verdict')}
                 if st.get('kept_vias') and stitched.is_file():
                     candidate = stitched
                     after, drc = pns._measure(candidate)
-                    new = open_items(drc) - base_opens
+                    new = new_opens(base_drc, drc, entry, base_counts,
+                                    open_counts(candidate, trial_dir / 'opens-stitched'))
             new_violations = violation_items(drc) - base_violations
             clusters = boards.clusters_differ(before_clusters, boards.net_clusters(candidate))
             clauses = judge(state, after, new, new_violations, clusters)
             # everything below is about the board that was judged
-            entry.update(after=after, clauses=clauses, accepted=all(clauses.values()),
+            accepted, unverified = verdict_of(clauses)
+            entry.update(after=after, clauses=clauses, accepted=accepted, unverified=unverified,
                          coupling=coupling(candidate, p_net, n_net, pitch),
-                         new_opens=[list(k) for k in new.elements()][:5],
+                         new_opens=[list(k) for k in (new or {})][:5],
                          new_violations=[[k[0]] + list(k[1]) for k in new_violations.elements()][:5],
                          board=str(candidate), sha256=campaign.sha(candidate))
         return entry

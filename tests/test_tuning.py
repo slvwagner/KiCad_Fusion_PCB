@@ -172,6 +172,12 @@ class GateTests(unittest.TestCase):
         self.assertEqual(tuning.outcome([], None), (5, 'no_candidate_passed'))
         self.assertEqual(tuning.outcome([unconfirmed], {'trial': 'x'}), (0, 'matched'))
 
+    def test_a_match_with_an_unchecked_clause_is_not_verified(self):
+        clauses = tuning.judge(self.facts(new_opens=None), 0.1)
+        self.assertIsNone(clauses['no_new_open'])
+        won = {'trial': 'x', 'unverified': ['no_new_open']}
+        self.assertEqual(tuning.outcome([won], won), (6, 'matched_not_verified'))
+
 
 class RunTests(BoardCase):
     """match_pair end to end, with the adapter and the engine scripted."""

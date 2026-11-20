@@ -75,7 +75,7 @@ def silk_count(report):
 
 def _measure(board):
     drc = campaign._drc(board, Path(board).parent / 'drc.json')
-    return {'unconnected': boards.verify(board)['unconnected'],
+    return {'unconnected': boards.refill_and_count(board)['unconnected'],
             'non_silk': campaign.non_silk(drc), 'silk': silk_count(drc),
             'drc_objects': len(drc.get('violations') or [])}, drc
 

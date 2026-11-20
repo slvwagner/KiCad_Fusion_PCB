@@ -236,7 +236,7 @@ def route(board_path, work, out_board, profile, protected=()):
     copy_electronics(board_path.parent, candidate_dir)
     report = {'schema_version': 1, 'input': {'path': str(board_path), 'sha256': sha(board_path)},
               'rules': rules, 'profile': profile}
-    base_verdict = boards.verify(base)
+    base_verdict = boards.refill_and_count(base)
     base_drc = _drc(base, work / 'baseline-drc.json')
     baseline = {'unconnected': base_verdict['unconnected'], 'non_silk': non_silk(base_drc),
                 'drc_objects': len(base_drc.get('violations') or [])}
@@ -340,7 +340,7 @@ def route(board_path, work, out_board, profile, protected=()):
         raise AutorouteError('dangling cleanup did not converge')
     report['cleanup'] = cleanup
 
-    verdict = boards.verify(candidate)
+    verdict = boards.refill_and_count(candidate)
     cand_drc = _drc(candidate, work / 'candidate-drc.json')
     gate = {'unconnected': verdict['unconnected'], 'non_silk': non_silk(cand_drc),
             'drc_objects': len(cand_drc.get('violations') or [])}

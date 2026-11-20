@@ -227,21 +227,24 @@ def judge(facts, max_skew_mm):
         'length_gain_confirmed': abs(facts['rule_gain_mm'] - facts['centreline_gain_mm']) <= LENGTH_AGREEMENT_MM,
         'opens_not_risen': facts['after']['unconnected'] <= facts['before']['unconnected'],
         'non_silk_held': facts['after']['non_silk'] <= facts['before']['non_silk'],
-        'no_new_open': not facts['new_opens'],
+        'no_new_open': None if facts['new_opens'] is None else not facts['new_opens'],
         'no_new_violation': not facts['new_violations'],
         'no_net_opened': not facts['clusters']['opened'] and not facts['clusters']['only_before'],
     }
 
 
 def outcome(entries, won):
-    """``(exit_code, verdict)``; 6 when the only thing wrong with a candidate was an unconfirmed length.
+    """``(exit_code, verdict)``; 6 when a kept candidate has a clause that could not be
+    verified, or when the only thing wrong with a candidate was an unconfirmed length.
 
     Tooling failures never reach here: :func:`_call` raises on them.
     """
+    if won and won.get('unverified'):
+        return 6, 'matched_not_verified'
     if won:
         return 0, 'matched'
     for e in entries:
-        failed = [k for k, v in (e.get('clauses') or {}).items() if not v]
+        failed = [k for k, v in (e.get('clauses') or {}).items() if v is False]
         if failed == ['length_gain_confirmed']:
             return 6, 'not_verified'
     return 5, 'no_candidate_passed'
@@ -309,7 +312,8 @@ def match_pair(board_path, work, out_board, max_skew_mm, net=None, max_coupled_s
               'rule_length_mm': {'before': {k: round(v, 4) for k, v in lengths.items()}},
               'sizes_mm': sizes, 'tries': [], 'output': None}
     state, base_drc = pns._measure(board_path)
-    base_opens, base_violations = diffpair.open_items(base_drc), diffpair.violation_items(base_drc)
+    base_violations = diffpair.violation_items(base_drc)
+    base_counts = diffpair.open_counts(board_path, work / 'opens-base')
     report['before'] = state
     if target - lengths[short] <= max_skew_mm and not length_violations(base_violations, pairs[0]):
         report['verdict'] = 'already_matched'
@@ -346,11 +350,14 @@ def match_pair(board_path, work, out_board, max_skew_mm, net=None, max_coupled_s
                          'coupled_after_mm': diffpair.coupling(candidate, short, long_, pitch)['coupled_mm'],
                          'before': state, 'after': after,
                          'length_violations': length_violations(violations, pairs[0]),
-                         'new_opens': diffpair.open_items(drc) - base_opens,
+                         'new_opens': diffpair.new_opens(
+                             base_drc, drc, entry, base_counts,
+                             diffpair.open_counts(candidate, work / (entry['trial'] + '-opens'))),
                          'new_violations': violations - base_violations,
                          'clusters': boards.clusters_differ(before['clusters'], boards.net_clusters(candidate))}
                 clauses = judge(facts, max_skew_mm)
-                entry.update(clauses=clauses, accepted=all(clauses.values()), after=after,
+                accepted, unverified = diffpair.verdict_of(clauses)
+                entry.update(clauses=clauses, accepted=accepted, unverified=unverified, after=after,
                              skew_mm=round(abs(target - facts['tuned_mm']), 4),
                              rule_length_mm={short: round(facts['tuned_mm'], 4),
                                              long_: round(facts['partner_after_mm'], 4)},
