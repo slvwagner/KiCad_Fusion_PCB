@@ -35,7 +35,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from .. import audit, env, evidence, io
+from .. import audit, board_thickness, env, evidence, io
 from ..emit import kicad_pcb
 from ..ir import spec as spec_module
 from ..ir.kicad import board_components
@@ -52,7 +52,7 @@ __all__ = [
     'load_evidence_registry', 'validate_evidence_registry',
     'run_gate', 'run_drc', 'parse_drc_report', 'outline_closure', 'zone_fill_state',
     'classify_drill', 'pos_row_count', 'extract_rule_set', 'diff_rule_set',
-    'load_waivers', 'apply_waivers', 'summarize',
+    'load_waivers', 'apply_waivers', 'summarize', 'board_thickness_clause',
 ]
 
 EXIT_OK = 0
@@ -79,6 +79,7 @@ _BOARD_CLAUSES = (
     ('F8_pnp', 'PnP rows equal placed refs'),
     ('F9_fabnotes', 'fab notes present'),
     ('F10_geometry', 'geometry audits recorded'),
+    ('F11_board_thickness', 'board thickness stated'),
 )
 
 # The clauses that are estimates by nature.  Each needs a human waiver -- with a
@@ -122,6 +123,7 @@ _FAILURE_TYPE = {
     'F7_drill': 'drill_unclassified',
     'F8_pnp': 'pnp_mismatch',
     'F9_fabnotes': 'fabnotes_missing',
+    'F11_board_thickness': 'board_thickness_mismatch',
     'F1_netlist_parity': 'netlist_mismatch',
     'R0_rule_set': 'rule_relaxed',
 }
@@ -140,6 +142,8 @@ DETECTORS = {
     'pnp_mismatch': 'fab.gate compares position-file rows to placed references',
     'export_incomplete': 'fab.export.check_export_set reports a missing required file',
     'fabnotes_missing': 'fab.gate checks fab-notes.md exists and matches the spec',
+    'board_thickness_mismatch': 'fab.gate.board_thickness_clause compares the thickness '
+                                'the board carries with the spec and with its own stack',
     'rule_relaxed': 'fab.gate.diff_rule_set reports a rule relaxed between runs',
 }
 
@@ -746,7 +750,59 @@ def _synthesize(loaded, outdir, cli):
     }
 
 
-def _board_clauses(board, outdir, project, cli, fabnotes=None):
+def board_thickness_clause(board, stated_mm):
+    """F11: the board carries the thickness the spec states -- and the spec states one.
+
+    Three outcomes, and the middle one is the reason the clause exists:
+
+    * ``pass`` -- the spec states a thickness and the board file carries it.
+    * ``not_verified`` -- the spec states none.  The board was still written, with
+      the engine default spelled out, and that default is nobody's decision.  The
+      clause is hard, so no waiver moves it: the way through is a person stating
+      ``board_thickness_mm`` in the spec.
+    * ``fail`` -- the board carries another value than the spec states, or its
+      detailed stack sums to another total than its own general thickness.
+
+    A stated thickness is the designer's requirement.  Whether a fabricator will
+    build that stack is a different fact, and stays with the estimate clauses.
+    """
+    clause = _clause('F11_board_thickness', 'board thickness stated', 'hard')
+    try:
+        declared = board_thickness.read(Path(board))
+    except (board_thickness.BoardThicknessError, OSError) as error:
+        raise GateError(f'board thickness could not be read: {error}') from None
+    carried = declared['general_mm']
+    stack_sum = declared['stackup']['sum_mm'] if declared['stackup'] else None
+    clause['detail'] = {
+        'spec_mm': stated_mm, 'board_general_mm': carried, 'board_stack_sum_mm': stack_sum,
+        'engine_default_mm': board_thickness.ENGINE_DEFAULT_MM,
+        'origin': 'spec' if stated_mm is not None else 'engine_default',
+    }
+
+    def same(a, b):
+        return (a is not None and b is not None
+                and abs(float(a) - float(b)) <= board_thickness.TOLERANCE_MM)
+
+    if declared['consistent'] is False:
+        clause['status'] = 'fail'
+        clause['detail']['reason'] = (f'the board stack sums to {stack_sum} mm, its '
+                                      f'general thickness is {carried} mm')
+    elif stated_mm is None:
+        clause['reason'] = (
+            'the spec states no board_thickness_mm; the board carries '
+            + ('no thickness' if carried is None else f'{carried} mm')
+            + (', the engine default' if same(carried, board_thickness.ENGINE_DEFAULT_MM)
+               else '') + ', which nobody decided')
+    elif same(carried, stated_mm):
+        clause['status'] = 'pass'
+    else:
+        clause['status'] = 'fail'
+        clause['detail']['reason'] = (f'the spec states {stated_mm} mm, the board '
+                                      f'carries {carried} mm')
+    return clause
+
+
+def _board_clauses(board, outdir, project, cli, fabnotes=None, stated_thickness_mm=None):
     """Run every board clause against a real board; return ``(clauses, artifacts)``.
 
     ``artifacts`` collects the paths the manifest must hash-bind -- the board, the
@@ -827,6 +883,8 @@ def _board_clauses(board, outdir, project, cli, fabnotes=None):
         'vias': stats_doc.get('vias'),
         'components': stats_doc.get('components'),
     }
+
+    clauses.append(board_thickness_clause(board, stated_thickness_mm))
 
     artifact_paths = [board, drc_report]
     for block in exports.values():
@@ -944,9 +1002,13 @@ def _run_gate(loaded, outdir, waivers_path, cli, registry):
     stackup_report = None
     if board.is_file():
         board_clauses, board_artifacts = _board_clauses(
-            board, outdir, project, cli, fabnotes=loaded.get('fabnotes_text'))
+            board, outdir, project, cli, fabnotes=loaded.get('fabnotes_text'),
+            stated_thickness_mm=loaded.get('board_thickness_mm'))
         clauses.extend(board_clauses)
         stackup_report = stackup.read_stackup(board)
+        # Where the thickness in that report came from: the spec, or nobody.
+        stackup_report['board_thickness_origin'] = board_thickness.declaration(
+            loaded.get('board_thickness_mm'))
         for clause in board_clauses:
             if clause['status'] == 'fail' and clause['id'] in _FAILURE_TYPE:
                 findings.append({'clause': clause['id'],

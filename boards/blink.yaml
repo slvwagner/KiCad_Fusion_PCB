@@ -21,6 +21,11 @@ paper: A4
 # The designer's fabrication notes: F9 exists so this stays a human's statement,
 # not something the pipeline invents for itself.
 fabnotes: blink-fab-notes.md
+# The board thickness, in millimetres.  Stated here because the board file is
+# written from it: a spec without this key still builds, but with the engine's
+# default, and the gate's F11 clause then reports not_verified.  The value is the
+# one the designer's notes already state ("1.6 mm board thickness").
+board_thickness_mm: 1.6
 seed: 0
 mpn_map: mpn-map.yaml
 

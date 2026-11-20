@@ -49,7 +49,7 @@ _COMPONENT_KEYS = frozenset([
     'unit', 'rotate', 'mirror', 'near', 'around', 'supply', 'merge_units'])
 _SELECTORS = ('symbol', 'mpn', 'hint')
 _TOP_KEYS = frozenset(['project', 'paper', 'seed', 'mpn_map', 'libs', 'fabnotes',
-                       'components', 'nets'])
+                       'board_thickness_mm', 'components', 'nets'])
 
 
 class SpecError(ValueError):
@@ -317,6 +317,18 @@ def _validate(spec, source):
         if not isinstance(spec['fabnotes'], str) or not spec['fabnotes'].strip():
             bad('fabnotes must name a markdown file next to the spec')
 
+    if 'board_thickness_mm' in spec:
+        # A board constraint, so it is stated or it is absent -- never defaulted
+        # here.  A spec without the key gets no ``setdefault``: the absence has to
+        # stay visible to the writer, which then writes the engine default and
+        # labels it not_verified (kicad_fusion.board_thickness.declaration).  The
+        # number is a plain decimal in millimetres; the grammar has no units and no
+        # exponents, so "1.0mm" and "1e0" arrive as strings and are refused.
+        value = spec['board_thickness_mm']
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            bad(f'board_thickness_mm {value!r} must be a positive number of '
+                f'millimetres, written as a plain decimal (for example 1.0)')
+
     components = spec['components']
     if not isinstance(components, list) or not components:
         bad('components must be a non-empty list')
@@ -445,6 +457,7 @@ def spec_summary(spec):
         'seed': spec['seed'],
         'mpn_map': spec['mpn_map'],
         'libs': list(spec['libs']),
+        'board_thickness_mm': spec.get('board_thickness_mm'),
         'component_count': len(spec['components']),
         'net_count': len(spec['nets']),
         'terminal_count': sum(len(net['terminals']) for net in spec['nets']),

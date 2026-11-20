@@ -113,6 +113,17 @@ def _convert(args):
               + (f'  ({stats.get("footprints", "?")} footprints)' if stats else ''))
         for warning in board['warnings']:
             print(f'board      warning: {warning}')
+        # The importer writes a thickness whatever the source says.  Said here,
+        # every time, so the value in the board file is never read as the design's.
+        thickness = board['board_thickness']
+        written_mm = thickness['written_by_importer_mm']
+        print(f'board      thickness '
+              f'{"none" if written_mm is None else str(written_mm) + " mm"} written by '
+              f'the importer ({thickness["board_carries"]}); {thickness["status"]}'
+              + (f' ({thickness["source_sum_basis"]}, not applied)'
+                 if thickness['source_sum_basis'] else '')
+              + '; not_verified until a person sets it '
+                '(python -m kicad_fusion.board_thickness set)')
 
         # An import that cannot be read back has not produced a usable board.
         problem = _board_load_problem(board['output_board'])
@@ -403,6 +414,8 @@ def _route(args):
     print(f'board      {len(model["footprints"])} footprint(s), '
           f'{len(model["nets"])} net(s), {len(model["tracks"])} track(s)')
     print(f'wrote   -> {written["board"]}')
+    thickness = written['board_thickness']
+    print(f'thickness  {thickness["value_mm"]} mm ({thickness["label"]})')
 
     try:
         cli = env.kicad_cli()
@@ -427,6 +440,13 @@ def _route(args):
         print(f'drc        count(s) are lower bounds: {", ".join(capped)}',
               file=sys.stderr)
     if drc['ok']:
+        if thickness['status'] != 'stated':
+            # A clean DRC on a board whose thickness nobody decided is not a
+            # pass: the board carries the engine default, and that is exit 6.
+            print(f'kfr route: board thickness {thickness["value_mm"]} mm is '
+                  f'{thickness["label"]}; not_verified -- state board_thickness_mm '
+                  f'in the spec', file=sys.stderr)
+            return EXIT_NOT_VERIFIED
         return EXIT_OK
     for violation in drc['violations'][:args.limit]:
         print(f'  {violation["severity"]}: {violation["type"]}: '

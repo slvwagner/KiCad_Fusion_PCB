@@ -508,10 +508,17 @@ class GateOnBlinkTest(unittest.TestCase):
             self.assertEqual(by_id['F2_erc']['status'], 'pass')
             for identifier in ('F3_drc', 'F4_fills', 'F5_exports', 'F6_outline',
                                'F7_drill', 'F8_pnp', 'F9_fabnotes', 'F10_geometry',
-                               'R0_rule_set'):
+                               'F11_board_thickness', 'R0_rule_set'):
                 self.assertEqual(by_id[identifier]['status'], 'pass', identifier)
             self.assertEqual(by_id['N1_impedance']['status'], 'not_verified')
             self.assertEqual(manifest['findings'], [])
+
+            # F11 passes because the spec states the thickness and the board the
+            # gate wrote carries it -- not because a default happened to match.
+            self.assertEqual(by_id['F11_board_thickness']['detail']['origin'], 'spec')
+            self.assertEqual(by_id['F11_board_thickness']['detail']['spec_mm'], 1.6)
+            self.assertEqual(manifest['stackup']['board_thickness_origin']['status'],
+                             'stated')
 
             # F9 passes because the designer's notes travel with the board --
             # bytes equal to the file the spec named, not a note the pipeline
@@ -652,6 +659,73 @@ class GateWithoutFabnotesTest(unittest.TestCase):
                           manifest['findings'])
             # The writer must not have left anything for the clause to find.
             self.assertFalse((outdir / 'fab-notes.md').exists())
+
+
+@unittest.skipUnless(_available(), 'set KFR_KICAD_ROOT to run the gate on blink')
+class GateWithoutThicknessTest(unittest.TestCase):
+    """A spec that states no board thickness still builds -- and is not a pass.
+
+    The board is written with the engine default, because the engine would apply
+    it to a silent file anyway; what must not happen is that default being read as
+    a decision.  So with every estimate waived, the one thing left open is F11,
+    the run is exit 6, and no waiver can move it: F11 is a hard clause.
+    """
+
+    def _spec_without_thickness(self, root):
+        text = (REPO / 'boards' / 'blink.yaml').read_text(encoding='utf-8')
+        self.assertIn('\nboard_thickness_mm: 1.6\n', text)
+        spec = root / 'silent.yaml'
+        spec.write_text('\n'.join(line for line in text.splitlines()
+                                  if not line.startswith('board_thickness_mm:')) + '\n',
+                        encoding='utf-8')
+        for name in ('mpn-map.yaml', 'blink-fab-notes.md'):
+            (root / name).write_text((REPO / 'boards' / name).read_text(encoding='utf-8'),
+                                     encoding='utf-8')
+        return spec
+
+    def test_the_gate_reports_not_verified_and_nothing_else_is_wrong(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            spec = self._spec_without_thickness(root)
+            waivers = root / 'waivers.yaml'
+            waivers.write_text('waivers:\n' + ''.join(
+                f'  - clause: {clause}\n    reason: "accepted for a toy board"\n'
+                f'    authorized_by: "a named person"\n    date: "2026-01-02"\n'
+                for clause in ('N1_impedance', 'N2_ampacity', 'N3_thermal',
+                               'N4_assembly_dfm', 'N5_mechanical_fit')), encoding='utf-8')
+            outdir = root / 'out'
+            code = cli.main(['gate', 'fab', str(spec), '--outdir', str(outdir),
+                             '--waivers', str(waivers), '--registry', str(REGISTRY)])
+            self.assertEqual(code, cli.EXIT_NOT_VERIFIED)
+
+            manifest = json.loads(
+                (outdir / 'fabrication_manifest.json').read_text(encoding='utf-8'))
+            self.assertFalse(manifest['fabrication_ready'])
+            self.assertEqual(manifest['findings'], [])
+            self.assertEqual(manifest['not_verified'], ['F11_board_thickness'])
+            clause = {c['id']: c for c in manifest['clauses']}['F11_board_thickness']
+            self.assertEqual(clause['status'], 'not_verified')
+            self.assertIn('nobody decided', clause['reason'])
+            self.assertEqual(clause['detail']['origin'], 'engine_default')
+            self.assertEqual(manifest['stackup']['board_thickness_origin']['status'],
+                             'not_verified')
+
+            # The board exists, carries the engine default, and says whose it is.
+            self.assertEqual(stackup.board_thickness_mm(outdir / 'blink.kicad_pcb'), 1.6)
+            facts = (outdir / 'board-facts.md').read_text(encoding='utf-8')
+            self.assertIn('not stated by the spec: engine default', facts)
+            self.assertIn('not_verified', facts)
+
+    def test_routing_alone_is_not_a_pass_either(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            spec = self._spec_without_thickness(root)
+            with mock.patch('sys.stderr'), mock.patch('sys.stdout'):
+                code = cli.main(['route', str(spec), '--outdir', str(root / 'out')])
+            self.assertEqual(code, cli.EXIT_NOT_VERIFIED)
+            with mock.patch('sys.stderr'), mock.patch('sys.stdout'):
+                stated = cli.main(['route', str(BLINK), '--outdir', str(root / 'stated')])
+            self.assertEqual(stated, cli.EXIT_OK)
 
 
 if __name__ == '__main__':
