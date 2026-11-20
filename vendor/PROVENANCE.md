@@ -908,3 +908,13 @@ No sibling executable is imported or copied into trial projects. Managed-library
 XML caches are hash-bound design inputs, not repository source code.
 The plotted-coordinate wire splitter is a local adapter around the unchanged
 vendored schematic exporter; its regression checks interior pin endpoints.
+
+## Shared review skin adopted on 2026-11-20
+
+`MotionController_teensy_4.1/hardware/tools/review_theme.css`, SHA256
+`8cf25df4b2e0d998c0401f348dc72e80e6dec5137fcd63f8daf488b51298cc14`,
+was adopted into `src/kicad_fusion/review/assets/review_theme.css`. The palette and control rules are retained. The light selector uses :root to
+match the existing token specificity; panel-token aliases and legacy board-panel
+surface overrides were added, preserving finding severity accents. Both combined and dedicated schematic renderers inline this
+owned asset. No source JavaScript, browser storage keys, layout replacements,
+project data or runtime dependency on the sibling checkout were adopted.

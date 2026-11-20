@@ -1,0 +1,13 @@
+/* Shared responsive layout; only paired schematic/board reviews use this wrapper.
+   Keep each renderer and its controls together, including board sidebar resizers. */
+#design-review{min-width:0}
+:where(#design-review)>main{display:grid;margin-top:.7rem;min-width:0}
+@media screen and (min-width:1920px){
+ #design-review{display:grid;grid-template-columns:minmax(0,1fr) minmax(850px,1.25fr);gap:16px;align-items:start;margin:10px 8px}
+ #design-review>.schematic-workspace-link{grid-column:1/-1;margin:0}
+ #design-review>#schematic-review{min-width:0;margin:0}
+ #design-review>#board-view{min-width:0;margin:0}
+ #design-review>#schematic-review:not(.sch-expanded) #sch-layout{grid-template-columns:minmax(0,1fr) clamp(180px,12vw,240px)}
+ #design-review>#schematic-review:not(.sch-expanded) #sch-toolbar{gap:6px}
+ #design-review>#schematic-review:not(.sch-expanded) #sch-canvas{height:calc(100vh - var(--review-header-height,54px) - 230px);min-height:440px}
+}

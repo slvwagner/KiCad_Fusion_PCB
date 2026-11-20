@@ -548,7 +548,8 @@ def write(root, prep, data, alias_names=()):
             .replace(PREP_MARKER, prep_lines)
             .replace(COMPONENT_MARKER, component_html)
             .replace(RELEASE_CSS_MARKER, _load('release_section.css')
-                + '\n' + _load('review_header.css'))
+                + '\n' + _load('review_header.css') + '\n' + _load('review_theme.css')
+                + '\n' + _load('review_layout.css'))
             .replace(RELEASE_CHECKLIST_MARKER, _load('release_checklist.html'))
             .replace(REVIEW_HEADER_MARKER, _load('review_header.js')))
     for marker in (MODEL_MARKER, BOARD_CSS_MARKER, BOARD_BLOBS_MARKER,
@@ -569,7 +570,11 @@ def write(root, prep, data, alias_names=()):
         anchor = '<main id="board-view"'
         if anchor not in page:
             raise ValueError('Schematic insertion anchor is missing')
-        page = page.replace(anchor, render_schematic(data['schematic_review']) + anchor, 1)
+        opening='<div id="design-review">' if board_blob is not None else ''
+        page = page.replace(anchor, opening + render_schematic(data['schematic_review']) + anchor, 1)
+        if board_blob is not None:
+            if page.count('</main>')!=1:raise ValueError('Combined design layout requires one board main element')
+            page=page.replace('</main>','</main></div>',1)
         if data.get('schematic_workspace_href'):
             workspace_link = '<p class="schematic-workspace-link"><a href="schematic-review.html">Open dedicated schematic review workspace</a></p>'
             page = page.replace('<section id="schematic-review"', workspace_link + '<section id="schematic-review"', 1)

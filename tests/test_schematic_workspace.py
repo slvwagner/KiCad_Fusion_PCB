@@ -78,6 +78,8 @@ class WorkspaceTests(unittest.TestCase):
         files=ReviewFiles(self.root,prep/'review.html')
         self.assertEqual(files.reviews[result['report']['review_id']],result['report'])
         self.assertNotIn('</script><script>unsafe',(prep/'schematic-review.html').read_text(encoding='utf-8'))
+        skin=(Path(schematic.__file__).parent/'assets/review_theme.css').read_text()
+        self.assertEqual((prep/'schematic-review.html').read_text(encoding='utf-8').count(skin),1)
         self.assertEqual(json.loads((prep/'schematic-workspace.json').read_text()),result)
 
 

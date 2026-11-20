@@ -377,7 +377,14 @@ still `not_verified`.
 The review retains all circuit sheets plus the KiCad root index. Selectors display
 hierarchy titles, while plot names/hashes remain stable binding identities.
 Component selection opens and centers the corresponding sheet. The browser
-component-selection probe preferentially selects components on different sheets
+keeps each sheet's latest zoom, pan and view mode for the current page session;
+switching sheets restores that view. Explicit component, finding and note
+navigation still focuses its target. Reloading starts a new viewing session with
+the full sheet fitted to the available view; first visits to other sheets also
+start fitted. Read labels remains an explicit zoom action.
+The [viewport behavior contract](schematic-review.md#schematic-viewport-behavior)
+documents the shared implementation, tab/session lifetime and regression commands.
+The browser component-selection probe preferentially selects components on different sheets
 when available, and checks board/3D selection and separate-tab synchronization.
 
 All commands run from this repository. External projects contain source data,

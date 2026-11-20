@@ -1,0 +1,28 @@
+/* Shared reference-review skin; source identity is recorded in vendor/PROVENANCE.md. */
+:root{color-scheme:dark;--page:#111820;--text:#e1e8ef;--surface:#1c2732;--control:#24323f;--line:#465564;--muted:#afbfcc;--notice:#342e22;--link:#9bcffa;--accent:#64afe0}
+:root[data-theme="light"]{color-scheme:light;--page:#fff;--text:#19303f;--surface:#edf2f5;--control:#fff;--line:#c1cdd6;--muted:#526777;--notice:#fff0d7;--link:#175c96;--accent:#175c96}
+html,body{background:var(--page);color:var(--text)}
+.page-heading{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}.page-heading h1{min-width:0;flex:1 1 18rem}#theme-toggle{flex:none}
+body button,body input,body textarea,body select{background:var(--control);color:var(--text);border:1px solid var(--line);border-radius:5px;accent-color:var(--accent)}
+body button:hover{filter:brightness(1.12)}body button[aria-pressed="true"]{background:#246b97;color:#fff;border-color:#74b4dc}
+body pre,body #info,body th{background:var(--surface);color:var(--text)}body .note{background:var(--notice);color:var(--text)}
+body td,body th,body .step,body #layers,body #pour-panel{border-color:var(--line)}body iframe{border-color:var(--line)!important}
+body a{color:var(--link)}body a.download{background:#246b97;color:#fff}body a.download:hover{background:#3284b5}
+body figcaption,body summary{color:var(--muted)}body input::placeholder,body textarea::placeholder{color:var(--muted);opacity:1}
+@media print{html,body{background:#fff!important;color:#000!important}#theme-toggle{display:none}}
+
+/* Bind existing panel tokens to the shared skin in both modes. Layout, CAD
+   artwork colors and theme persistence remain owned by their existing modules. */
+:root,:root[data-theme="light"]{--bg:var(--page);--header:var(--surface);--panel:var(--surface);--code:var(--control);--text2:var(--muted);--line-strong:var(--line);--badgeline:var(--line);--badgebg:var(--control)}
+:root{--control-hover:#2d4050}
+:root[data-theme="light"]{--control-hover:#e2ebf2}
+/* Legacy board panels used literal green chrome. Keep status accents, but use
+   the shared palette for their surfaces and controls in both page themes. */
+html[data-theme] #finding-panel{background:var(--surface);color:var(--text);border-color:var(--line)}
+#finding-panel #finding-search,#finding-panel .finding-filters select{background:var(--control);color:var(--text);border-color:var(--line)}
+#finding-panel .finding-row{background:var(--control)!important;color:var(--text)!important;border-top-color:var(--line);border-right-color:var(--line);border-bottom-color:var(--line)}
+#finding-panel .finding-row[aria-selected=true],#finding-panel .finding-row[aria-pressed=true]{background:var(--control-hover)!important;outline-color:var(--accent)}
+#finding-panel :is(.finding-help,#finding-count,#finding-source,.finding-legend,.finding-row small,#finding-copy-status,#selection-count){color:var(--muted)}
+#display-sidebar .display-option[aria-selected=true]{background:var(--control-hover);border-color:var(--accent);color:var(--text);box-shadow:inset 3px 0 var(--accent)}
+#board-face-controls{background:var(--surface);border-color:var(--line)}
+#board-face-controls label{color:var(--text)}

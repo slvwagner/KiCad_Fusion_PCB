@@ -4,6 +4,7 @@
  const doc=JSON.parse(document.getElementById('schematic-review-data').textContent);
  const el=id=>document.getElementById(id),canvas=el('sch-canvas'),select=el('sch-sheet');
  const key='schematic-notes-v1:'+doc.revision;
+ const sheetViews=new Map();
  let notes=[],selected=0,box,initial,location=null,drag=null,texts=[],readSize=1,viewMode='read',focusLabel=null,componentRefs=[];
  const stage=el('sch-stage'),overview=el('sch-overview');
  // Map KiCad plot colors explicitly. Original styles remain intact for light mode.
@@ -115,7 +116,11 @@
   });canvas.append(g);
  }
  function showSheet(){
+  // Keep each sheet's latest view for this page session. Explicit navigation
+  // (components, findings and notes) can still focus its requested location.
+  if(box)sheetViews.set(selected,{box:[...box],viewMode});
   selected=Number(select.value);const svg=new DOMParser().parseFromString(doc.sheets[selected].svg,'image/svg+xml').documentElement;
+  const savedView=sheetViews.get(selected);drag=null;
   initial=svg.getAttribute('viewBox').trim().split(/[ ,]+/).map(Number);box=[...initial];
   for(const rect of svg.querySelectorAll('rect')){
    if(Math.abs(Number(rect.getAttribute('width'))-initial[2])<.01&&Math.abs(Number(rect.getAttribute('height'))-initial[3])<.01)rect.dataset.paper='true';
@@ -129,8 +134,9 @@
   const miniature=art.cloneNode(true);delete miniature.dataset.artwork;miniature.dataset.miniature='true';
   const viewport=document.createElementNS(ns,'rect');viewport.dataset.viewport='true';overview.replaceChildren(miniature,viewport);overview.setAttribute('viewBox',initial.join(' '));
   indexText();search();focusLabel=null;el('sch-selected-text').textContent='Click a label to read its full text here.';
-  const first=texts.filter(t=>/^[A-Z]{1,4}\d+[A-Z]?$/.test(t.text)).sort((a,b)=>a.y-b.y||a.x-b.x)[0];
-  readAt(first?{x:first.x+20,y:first.y+15}:null);markers();componentMarkers();
+  if(savedView){box=[...savedView.box];viewMode=savedView.viewMode;update();}
+  else fit();
+  markers();componentMarkers();
   location=null;el('sch-location').textContent='Enable “Mark a note location”, then click the sheet.';
   window.dispatchEvent(new CustomEvent('schematic-sheet-changed',{detail:{sheet:selected}}));
  }

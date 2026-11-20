@@ -97,6 +97,16 @@ class SchematicReviewTests(unittest.TestCase):
         self.assertNotIn('</script><script>oops', text)
         self.assertIn('schematic-notes-v1:', text)
 
+    def test_paired_layout_wraps_existing_renderers_only(self):
+        prep=self.root/'paired';prep.mkdir()
+        text=page.write(self.root,prep,dict(DATA,schematic_review=self.load(),board={'components':[]})).read_text()
+        self.assertEqual(text.count('id="design-review"'),1)
+        self.assertLess(text.index('id="design-review"'),text.index('id="schematic-review"'))
+        self.assertIn('</main></div>',text)
+        self.assertIn('@media screen and (min-width:1920px)',text)
+        plain=self.root/'plain';plain.mkdir()
+        self.assertNotIn('id="design-review"',page.write(self.root,plain,DATA).read_text())
+
 
 if __name__ == '__main__':
     unittest.main()

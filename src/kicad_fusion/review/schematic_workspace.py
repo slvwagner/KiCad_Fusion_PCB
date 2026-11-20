@@ -199,6 +199,7 @@ def write(root, prep, data):
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>' + title + '</title><style>' + base_css + read('review_header.css')
             + read('display_controls.css') + read('findings_display.css') + read('schematic_workspace.css')
+            + read('review_theme.css')
             + '</style><body class="schematic-workspace-page">'
             '<header id="review-header"><h1>' + title + '</h1><button id="theme-toggle" type="button">Light mode</button>'
             '<nav id="review-navigation"><a href="review.html">Combined review</a><a href="#sw-downloads">Downloads</a>'

@@ -54,6 +54,13 @@ class PageTests(unittest.TestCase):
         text = out.read_text()
         self.assertNotIn('<iframe', text.lower())
 
+    def test_shared_theme_is_inlined_after_layout_styles(self):
+        text=page_mod.write(self.root,self.prep,DATA).read_text()
+        skin=(page_mod.ASSETS/'review_theme.css').read_text()
+        self.assertEqual(text.count(skin),1)
+        self.assertGreater(text.index(skin),text.index('#review-header{'))
+        self.assertIn('--bg:var(--page)',skin)
+
     def test_broken_template_fails_loudly(self):
         bad = self.prep / 'assets'
         bad.mkdir()

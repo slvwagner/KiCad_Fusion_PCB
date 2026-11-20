@@ -37,9 +37,10 @@ fills only missing drawing thicknesses and junction size on a separate plot copy
 The template, plot copy and changes are recorded; original CAD, electrical rules
 and ERC inputs stay untouched. Fit includes artwork outside the paper boundary.
 
-The first circuit sheet opens at a reading scale above the existing board,
-component and release panels. Small labels target 16 screen pixels; Whole sheet
-is an explicit overview mode. A clickable miniature, component jumps and text
+The first circuit sheet opens fitted to the available view above the existing
+board, component and release panels. Read labels explicitly zooms to a reading
+scale where small labels target 16 screen pixels; Whole sheet restores the fitted
+overview. A clickable miniature, component jumps and text
 search navigate the circuit. Selected text also appears at normal UI size in
 the sidebar. Dark theme and Clear text are reversible display options; the
 latter uses the engine SVG's own text strings, anchors and text lengths instead
@@ -57,6 +58,59 @@ Notes stay in browser storage under the evidence revision, never transfer silent
 to another revision, and do not grant approval. Export and share the notes to bring
 them back into the work. Shared note storage and automatic edit replay are not
 implemented. The embedded panel remains available during workspace development.
+
+## Schematic viewport behavior
+
+On screens with at least 1920 CSS pixels of viewport width, the combined review
+places the schematic and board side by side. Narrower windows stack them. Both
+panels retain their controls, notes/findings and selection behavior; board sidebar
+resizers remain usable. Expand still opens the schematic across the window.
+This is shared responsive CSS in `review/assets/review_layout.css`, applied only
+when both schematic and board evidence are present. Browser zoom affects the
+available CSS width and therefore the breakpoint. The dedicated schematic
+workspace keeps its existing three-panel layout.
+The browser probe accepts `--wide-layout` to check both arrangements at 1920,
+2560, 1600 and 900 CSS pixels, including sidebar resizing, X-ray hit testing,
+full-window expansion and the shared dark/light theme.
+
+Both the combined panel and dedicated workspace embed the same renderer,
+[`schematic_review.js`](../src/kicad_fusion/review/assets/schematic_review.js),
+through `review.schematic.render`. View state is a map keyed by each sheet's
+index in the current immutable review payload. It works with any sheet count,
+including the root index sheet, and does not depend on display names, component
+references, board dimensions or project paths.
+
+| Action | Result |
+|---|---|
+| Open or reload the page | The first circuit sheet fits the available view, including artwork outside the paper boundary. |
+| Visit a sheet for the first time | That sheet starts fitted. |
+| Switch away and return | Restore that sheet's latest SVG viewBox (position and zoom) and its read/custom/overview mode. |
+| Pan, zoom, use the miniature, Read labels or Whole sheet | The resulting view is retained when leaving the sheet. |
+| Jump to a component, finding or note | Focus the explicit target even if the destination sheet already has a saved view; this becomes its latest view. |
+| Reload, close the tab or open another tab | Start a fresh viewport map. Viewports are neither persisted in browser storage nor broadcast between tabs. |
+
+Theme preferences and revision-bound notes retain their separate storage rules.
+Cross-tab component selection can still focus a component; it does not transfer
+the other tab's zoom or pan. These controls change presentation only, never CAD,
+electrical connectivity or review findings. A canvas resize preserves the viewBox
+in custom/overview mode; read mode retains its center and recalculates the viewBox
+to maintain the target text size.
+
+Rebuild with `python -m kicad_fusion.cli review refresh --root <playground>`;
+do not patch generated HTML or add project-local JavaScript. Run the same browser
+probe on the combined page URL and its linked `schematic-review.html` URL:
+
+```powershell
+node tests/browser/probe_schematic_review.mjs <combined-page-url> <combined-evidence-directory> <reference> --component-selection
+node tests/browser/probe_schematic_review.mjs <workspace-page-url> <workspace-evidence-directory> <reference>
+python -m unittest tests.test_schematic_review tests.test_schematic_workspace tests.test_no_literals
+```
+
+The browser probe compares actual SVG viewBoxes after reload and after switching
+between independently panned/zoomed sheets. It also checks that Whole sheet
+replaces a saved view, Read labels remains readable, and explicit component
+navigation still centers its target. Multi-sheet assertions run when the review
+contains more than one sheet; single-sheet reviews keep the reload/fit checks.
 
 The dedicated workspace follows the board review's three-panel layout: sheets
 and display settings on the left, the drawing and navigation in the center, and

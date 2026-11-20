@@ -79,8 +79,17 @@ try{
  await ev(`document.getElementById('sch-dark').click()`);
  await reload();
  assert.deepEqual(await readTheme(),theme,'dark choice persists with matching drawing and overview colors');
+ const startupView=await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`);
+ assert.equal(await ev(`document.getElementById('sch-read').getAttribute('aria-pressed')`),'false','reload starts with the whole sheet fitted');
+ await ev(`document.getElementById('sch-fit').click()`);
+ assert.equal(await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`),startupView,'startup matches Whole sheet');
+ await ev(`document.getElementById('sch-in').click();document.getElementById('sch-canvas').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}))`);
+ assert.notEqual(await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`),startupView);
+ await reload();
+ assert.equal(await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`),startupView,'reload resets zoom and pan to the fitted sheet');
+ await ev(`document.getElementById('sch-read').click()`);
  const readability=await ev(`(()=>{const c=document.getElementById('sch-canvas'),r=c.getBoundingClientRect(),m=c.getScreenCTM();const sizes=[...c.querySelectorAll('[data-artwork] text')].map(t=>parseFloat(t.getAttribute('font-size'))*Math.abs(m.a));return {smallestTextPx:Math.min(...sizes),canvasWidth:r.width,canvasHeight:r.height,readMode:document.getElementById('sch-read').getAttribute('aria-pressed')};})()`);
- assert.ok(readability.smallestTextPx>=15.5,'default view must have readable label sizing');
+ assert.ok(readability.smallestTextPx>=15.5,'Read labels must provide readable label sizing');
  assert.equal(readability.readMode,'true');
  await ev(`document.getElementById('sch-fit').click()`);
  const box=await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`);
@@ -106,8 +115,21 @@ try{
  await ev(`document.getElementById('sch-dark').click();document.getElementById('sch-clear-text').click()`);
  assert.equal(await ev(`getComputedStyle(document.querySelector('#sch-canvas [data-artwork] .stroked-text')).display`),'none');
  if(binding.sheets.length>1){
+  await ev(`document.getElementById('sch-in').click();document.getElementById('sch-canvas').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}))`);
+  const firstView=await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`);
   await ev(`document.getElementById('sch-sheet').value='1';document.getElementById('sch-sheet').dispatchEvent(new Event('change'))`);
   assert.equal(await ev(`document.getElementById('sch-sheet').value`),'1');
+  await ev(`document.getElementById('sch-out').click();document.getElementById('sch-canvas').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown'}))`);
+  const secondView=await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`);
+  await ev(`document.getElementById('sch-sheet').value='0';document.getElementById('sch-sheet').dispatchEvent(new Event('change'))`);
+  assert.equal(await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`),firstView,'returning to the first sheet restores its zoom and pan');
+  await ev(`document.getElementById('sch-sheet').value='1';document.getElementById('sch-sheet').dispatchEvent(new Event('change'))`);
+  assert.equal(await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`),secondView,'the second sheet retains an independent viewport');
+  await ev(`document.getElementById('sch-fit').click()`);
+  const fittedView=await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`);
+  await ev(`document.getElementById('sch-sheet').value='0';document.getElementById('sch-sheet').dispatchEvent(new Event('change'));document.getElementById('sch-sheet').value='1';document.getElementById('sch-sheet').dispatchEvent(new Event('change'))`);
+  assert.equal(await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`),fittedView,'latest fit action replaces the saved viewport');
+  assert.equal(await ev(`document.getElementById('sch-read').getAttribute('aria-pressed')`),'false','overview mode is restored with its viewport');
   await ev(`document.getElementById('sch-sheet').value='0';document.getElementById('sch-sheet').dispatchEvent(new Event('change'))`);
  }
  // The component jump and search are separate controls: both must navigate.
@@ -150,6 +172,10 @@ try{
   const {probeComponentHits}=await import('./probe_component_hits.mjs');
   await probeComponentHits({ev,send,folder});
  }
+ if(process.argv.includes('--wide-layout')){
+  const {probeReviewLayout}=await import('./probe_review_layout.mjs');
+  await probeReviewLayout({ev,until,send,folder});
+ }
  assert.deepEqual(errors,[]);
  const shot=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(folder,'schematic-review.png'),Buffer.from(shot.data,'base64'));
  await ev(`document.getElementById('sch-search').value=${JSON.stringify(target)};document.getElementById('sch-search').dispatchEvent(new Event('input'));document.querySelector('#sch-results button').click();document.getElementById('schematic-review').scrollIntoView()`);
@@ -166,6 +192,6 @@ try{
  assert.notEqual(await ev(`document.getElementById('sch-canvas').getAttribute('viewBox')`),previous);
  const html=await(await fetch(url)).text();
  const report={status:'passed',workspace,page_sha256:createHash('sha256').update(html).digest('hex'),revision:binding.revision,sheets:binding.sheets.length,
-  theme,readability,artwork,detailReference:target,checks:['page and schematic theme controls stay synchronized','saved light mode overrides stale drawing preference','theme switch preserves viewport','explicit dark palette in drawing and overview','light and dark preferences persist across reloads','readable initial text scale','search navigates and displays full text','component jump','expand and Escape','drawing contrast and text toggle','overview navigation','engine artwork rendered','complete artwork bounds','visible wires','sheet selection','zoom and fit','drag pan','located note','note persistence after reload','exported note binding','existing panels retained','no browser exceptions'],errors};
+  theme,readability,artwork,detailReference:target,checks:['page and schematic theme controls stay synchronized','saved light mode overrides stale drawing preference','theme switch preserves viewport','explicit dark palette in drawing and overview','light and dark preferences persist across reloads','whole-sheet fit on reload','readable label zoom on demand','independent per-sheet zoom and pan','search navigates and displays full text','component jump','expand and Escape','drawing contrast and text toggle','overview navigation','engine artwork rendered','complete artwork bounds','visible wires','sheet selection','zoom and fit','drag pan','located note','note persistence after reload','exported note binding','existing panels retained','no browser exceptions'],errors};
  fs.writeFileSync(path.join(folder,'browser-check.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
 }finally{socket?.close();chrome.kill('SIGKILL');}

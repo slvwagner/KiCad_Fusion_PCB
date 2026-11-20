@@ -20,6 +20,16 @@ Use `--prepare-only` to build a candidate without moving the current-review poin
 
 ## Display controls and pad geometry
 
+The combined page and dedicated schematic workspace embed the shared
+`review/assets/review_theme.css` skin. Its dark blue/grey and light palettes,
+control borders, selected buttons, links and notices follow the reference review;
+the source and hash are recorded in `vendor/PROVENANCE.md`. Existing page tokens
+map to that skin so panel colors remain consistent in both modes. Controls keep
+their existing panels and behavior, including X-ray and schematic viewport
+memory. CAD drawing palettes remain separate from the page skin. Theme switching
+uses the existing persisted page preference. The CSS is repository-owned and
+inlined into generated HTML; no sibling checkout is needed to rebuild or view it.
+
 Top/Bottom, X-ray, opposite-face opacity, Fit board and zoom share one toolbar
 above the drawing. The Layers & pours panel controls pads, bodies, silkscreen,
 drills and copper overlays. X-ray makes bodies translucent on both faces;
