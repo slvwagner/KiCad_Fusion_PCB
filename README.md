@@ -1,249 +1,260 @@
 # KiCad_Fusion_routing
 
-Generate correct, fabrication-ready KiCad schematics and PCB layouts from a spec,
-with an agent doing the work and KiCad itself doing the judging.
+This repository is a tool for developing an electronic product. One owner works with AI agents and follows the
+**EPDP**, the Electronic Product Development Process. The intended path is:
 
-What this project is really about is the honesty of "fabrication-ready". It is a
-gate with named clauses, where anything we cannot actually verify is reported as
-`not_verified` rather than quietly assumed.
+1. A written project specification is the baseline.
+2. The design is held as one design record, the "ground truth". The KiCad and Fusion projects are generated
+   from it, and edits made in either tool are read back into it.
+3. KiCad is the reference for fabrication output and rule checks. It is open source, and its router and zone
+   fill are built here from that source.
+4. Agents route, repair and check. The owner decides, on the EPDP page.
+5. Manufacturing goes through manufacturer profiles, JLCPCB first.
+6. The end point is a unit tested on the bench.
+
+**Much of this path is decided direction and is not built yet.** The status tables below say which part is
+which; read them before relying on anything. Four rules hold everywhere: evidence by hash, not verified stays
+not verified, no rule is relaxed to pass a check, and the owner decides. They are in the last section.
+
+## The name
+- **EPDP** is the process: an electronic product (electronics, firmware, mechanics) developed with AI assistance
+  from a written specification to a bench-tested unit. Typed `epdp`, it means the same. It is written down in
+  [`docs/product-development-process.md`](docs/product-development-process.md), a draft for the owner's decision.
+- **The EPDP page** is where the owner works: specification, schematic and board views, findings, plan, cost, gates
+  and a chat with the project-lead agent. Today the only page committed here is the review page, opened with
+  `kfr review serve`. The EPDP page is being built beside it and does not carry the name yet.
+- `kfr`, the command-line tool, keeps its name. No file, command or repository has been renamed.
 
 ## Status
+Status as of 2026-11-20. Table 1 is committed on the branch that carries this file, and each row names a command
+or a guide (`kfr` is the shell function from [Setup](#setup)). Table 2 is decided and in progress; nothing in it is
+finished. Table 3 is planned. No dates are promised. The feature ledger in [`docs/product-spec.md`](docs/product-spec.md)
+has 132 rows (35 done, 2 not verified, 27 partial, 68 missing). Last changed 2026-11-18, it lags the routing work since.
 
-**Working today:**
+### 1. Works today
+| Spec to board (the sample is `boards/blink.yaml`) | Command or guide | Limit |
+|---|---|---|
+| Spec to a schematic: parts resolved to stock KiCad symbols; KiCad's own netlist and ERC judge it | `kfr synth sch boards/blink.yaml --outdir <dir>` | One sheet |
+| Spec to a routed two-layer board that KiCad DRC judges | `kfr route boards/blink.yaml --outdir <dir>` | One row of footprints; anything beyond is refused |
+| Fabrication gate: named clauses; rule-set diff against the previous run | `kfr gate fab boards/blink.yaml --outdir <dir>` | Sample exits 6 (11 pass, 5 `not_verified`). A waiver on a hard clause is refused. Synthesized boards only |
+| Evidence re-checked by hash; netlists compared as multisets | `kfr evidence <root> <manifest.json>`; `kfr parity <expected.xml> <actual.xml>` | |
 
-- Saved-project exchange: `kfr exchange scan/capture/prepare/verify-copper`,
-  full hierarchical identity auditing/repair with `kfr project-links`, and
-  independently checked assembled STEP exports with `kfr step`. The return
-  adapter creates bounded, hash-bound candidates; native Fusion qualification
-  remains `not_verified`. See [the reusable exchange workflow](docs/exchange.md)
-  for commands, explicit policy inputs and verification scope.
-- `kfr synth sch` — **a spec goes in, a schematic KiCad vouches for comes out.**
-  `boards/blink.yaml` names six parts by manufacturer part number and no library
-  symbol at all; the resolver finds the symbols, the synthesizer places them and
-  routes a wire tree per net, and KiCad judges the result: its own netlist export is
-  the exact multiset of terminals the spec asked for, and
-  `sch erc --exit-code-violations` exits 0. Regenerating gives byte-identical output.
-  A net the router refuses is connected by a name label instead of a wire, so it is
-  drawn worse rather than connected wrong. See "the acceptance slice" in
-  `docs/findings.md`.
-- `kfr resolve` — resolve a spec's parts to KiCad library symbols, reporting every
-  candidate it rejected and why. 23,892 symbols across 223 libraries, `extends`
-  chains followed.
-- `kfr route` — **a spec goes in, a routed two-layer board comes out.** `boards/blink.yaml`
-  places six footprints and routes 33 tracks across `F.Cu` and `B.Cu`, and KiCad's own DRC
-  returns **zero violations and zero unconnected items**. A net that crosses another drops
-  to the back layer through vias, so the routing does not depend on a placement order that
-  happens to be planar. Clearance is never relaxed to make a route fit: a net that will not
-  route at the declared clearance and width fails the build rather than nudging the rule
-  down. This is the board half of the **vertical slice** only — one row of footprints at a
-  fixed pitch — and it refuses a spec beyond that instead of drawing one that is wrong.
-- `kfr gate fab` — **the fabrication gate**, the definition of done. Re-runs the schematic
-  half (netlist parity + ERC), then the board half — DRC clean, export set complete, closed
-  outline, drill PTH/NPTH, PnP rows == placed refs, fresh fills — and reports impedance,
-  ampacity, thermal, assembly DFM and mechanical fit as `not_verified` until a human waives
-  them with a reason, an `authorized_by` and a date. On `boards/blink.yaml` it is
-  **11 pass / 5 not_verified**, `fabrication_ready: false`, exit `6`; waiving the five
-  estimates flips it `true`, while a waiver on a hard clause is refused outright. It also
-  diffs the design rule set against the previous run, so a clearance, hole size or netclass
-  relaxed between runs is a finding rather than a pass.
-- `kfr convert` — read a Fusion `.f3z` and write a KiCad project, one sheet per
-  hierarchical sheet, proving each sheet's netlist against the source. The conversion
-  driver is the one vendored component; see `vendor/PROVENANCE.md`.
-- `ir/sexpr.py` — a real s-expression reader/writer, conformance-tested against
-  all 223 KiCad global symbol libraries (222 MB) and the footprint libraries
-- `verify/parity.py` — the netlist oracle: two netlists compared as multisets of
-  terminals. Its real-scale and cross-engine tests read a corpus from outside the
-  repository, through `KFR_PARITY_CORPUS`
-- `verify/erc.py` — KiCad's electrical rule check as a second, independent verdict
-- `evidence.py` — hash-binding with torn-read detection
-- `io.py` — atomic Windows-safe writes
-- `cli.py` — `kfr` with the exit-code contract
+| Bring a design in, take edits back | Command or guide | Limit |
+|---|---|---|
+| Fusion archive to KiCad project, each sheet's netlist proven | `kfr convert <archive.f3z> --outdir <dir> --parity` | |
+| Keep-out (restrict) areas survive the Fusion and KiCad round trip | `python -m kicad_fusion.verify.keepouts <board> --against <other-board>` | Not verified: that Fusion reopens the export as intended |
+| Read-only inspection: what a Fusion design file holds; two connectors compared pin by pin across two designs | `python -m kicad_fusion.ir.inspect_design <design.f3z>`; `python -m kicad_fusion.verify.interface_pins <designA> <REF> <designB> <REF>` | The listing judges nothing |
+| Saved KiCad edits: scan, immutable capture, bounded return candidate, copper comparison | `kfr exchange scan --archive A --workspace W --out O` | `prepare` stays exit 6: acceptance in Fusion is not verified |
+| Schematic-to-board identity audit; repair to a new board copy | `kfr project-links audit --board B --project P` | Repair reports `not_verified` |
+| Assembled STEP export with independent read-back; Fab outlines from STEP models | `kfr step export`, `kfr step inspect`, `kfr fab-outlines` | Within the limits in [`docs/exchange.md`](docs/exchange.md) |
+| One immutable ground-truth revision per accepted project; KiCad package and Fusion archive generated from it | [`docs/exchange.md`](docs/exchange.md) | Partial; see table 2 |
 
-Not yet built: board synthesis at **scale**. `synth/board.py` is the single-row,
-two-layer slice, so beyond it a spec is schematic-only and the router refuses rather
-than drawing a board it cannot route. The board path (Phase 3) and the gate (Phase 4)
-have landed; what remains is hierarchy, plane pours, BGA escape and 4/6-layer stackups
-(Phase 6). Placement readability has had its first pass — cell sizing, paper wrapping
-and connectivity-ordered placement, the faults found by plotting the sheet rather than
-by reasoning it out (see "Reading the sheet, not just the netlist" in
-`docs/findings.md`); scale is still open. See the roadmap in `docs/plan.md`.
+| The review page | Command or guide | Limit |
+|---|---|---|
+| Playground (a project folder that holds data only) derived from a KiCad project or a Fusion archive | `kfr review playground --root <new-playground> --project <kicad-project>` | |
+| Hash-bound build, re-check and loopback serve | `kfr review refresh --root <playground>`, then `verify`, `serve` | No background workers that resume after a restart |
+| 2D board, 3D, findings queue, component review, release checklist, gate subpages | [`docs/board-review.md`](docs/board-review.md) | Applying changes back to the common source (the shared ground truth) is disabled |
+| Schematic workspace, schematic revisions, added-pad connections, 3D from a [supplied STEP assembly](docs/board-review.md#supplied-step-assembly), linked import | [`docs/schematic-review.md`](docs/schematic-review.md) and the guides in the document table | `python -m` modules, not `kfr` subcommands |
+
+| Route a placed board | Command or guide | Limit |
+|---|---|---|
+| Gated routing passes, and the whole chain in one command | `kfr route-board <board> --profile <p> --work <dir>` | Completion shown on a two-layer board only: 4 opens (connections not yet routed) to 0 |
+| KiCad's own router and zone fill built from pinned source, in WSL and natively on Windows; the fill equals `kicad-cli`'s | `python -m kicad_fusion.autoroute.pns build`; `python -m kicad_fusion.autoroute.native_ops fill-equivalence <board> <work>` | One-time build; hashes in `toolchain.json` |
+| One-process candidate check; agrees with the gates on 28 of 28 candidates | `python -m kicad_fusion.autoroute.native_ops judge-corpus <work> <board>...` | As a pre-check in the link closer it is opt-in (`"search": {"native_precheck": true}`, Windows build only): in the end-to-end trial it gave the same board and was slower (720 s against 572 s) |
+| Differential pairs routed as pairs; their lengths matched with meanders | `python -m kicad_fusion.autoroute.diffpair <board> <work> <out_board>`; `python -m kicad_fusion.autoroute.tuning <board> <work> <out_board> --max-skew-mm X` | Measured on one pair, two layers. Result is plain tracks, not an editable tuning pattern |
+| Signal groups routed as bundles; diagnosis of a caged (walled-in) pin; inner-layer trial; BGA escape planner | `python -m kicad_fusion.autoroute.groups <board>`; `python -m kicad_fusion.autoroute.cage <board> <REF.PAD>` | 24 of 27 pins escaped on six layers, 3 reported. No six-layer board routed to completion |
+| Route-quality measurement; board rendering to look at a route | `python -m kicad_fusion.verify.route_quality <board>` | A measurement, not yet an acceptance criterion |
+| Manufacturer rule profiles as data: two, from JLCPCB's published capabilities | `python -m kicad_fusion.rules list` | The only manufacturer-profile mechanism today |
+
+### 2. Decided, being built
+| Item | State |
+|---|---|
+| The EPDP itself | Draft. Every MUST in the process document is a proposal until the owner accepts it. No decision is recorded yet. |
+| EPDP page, first slice (the first usable part) | On branch `workbench-first-slice`, not merged. A second page beside the review page: a specification pane, and a requirement selects the parts its text names. Still under a working title. |
+| Board thickness taken from the spec, no longer hardcoded; pour export and a pour fill test | On branches `board-thickness` and `pour-fill-test`, not merged. |
+| Owned STEP geometry dependency with 3D model fit checks | Uncommitted work, no commit yet. Today the STEP assembly builder needs optional bindings named by `KFR_OCP_BINDINGS`. |
+| Layer-setup templates (2, 4, 6 layers; model up to 32) | In progress; nothing committed on any branch yet. Today the import path refuses a copper stack deeper than it can carry. |
+| Design record ("ground truth") architecture | Assessed and planned, **not built**. Today the ground-truth folder is a captured copy of a KiCad project, and conversions still run tool to tool. |
+| Six-layer board with a ball-grid part, routed to completion | Steps 0 and 2 of [`docs/large-board-routing-plan.md`](docs/large-board-routing-plan.md) are done; the rest are open. |
+
+### 3. Planned
+| Area | Planned | Today |
+|---|---|---|
+| Project specification | A hashed, owner-approved baseline with a requirement tree | "Spec" in the code means the parts-and-nets input, `boards/*.yaml` |
+| Gates, records, release | Process gates, gate and change records, one revision identity, an immutable release | Release gates exist as doctrine only (procedures under `skills/`), with no tracking |
+| Profiles | Market (CE first), discipline, product type, manufacturer, build stage | `rule_profiles.json` only. Nothing for firmware or mechanics |
+| Full EPDP page | Specification tree, coverage, gate status, plan, cost, owner queue | The review page |
+| Cost and plan | Cost roll-up, supplier offers, task plan with Gantt | Draft BOM and placement-file code with no command; the event log |
+| Bench end point | Bring-up procedure, verification test plan and record | Nothing |
+| Placement and assembly checks | Support parts at their pins, repeated circuits, fiducials, orientation marks | Doctrine for repeated circuits; no tool |
+| Routing | Patch record and replay, quality as an acceptance criterion, plane generation | Missing in the ledger |
+| Round trip | Two-way Fusion editing; apply to the common source from the page | Return candidates stay exit 6 |
 
 ## Setup
-
-Nothing is installed by default and **no path is hardcoded anywhere**. Point the
-package at a KiCad installation:
+Needs Python 3.11 or newer and KiCad 10.0.6. No path is hardcoded anywhere. Work from the repository root (Git Bash shown):
 
 ```bash
-export KFR_KICAD_ROOT='<root-of-a-KiCad-install>'   # PowerShell: $env:KFR_KICAD_ROOT='...'
-```
-
-Optional overrides: `KFR_KICAD_CLI`, `KFR_KICAD_PYTHON`, `KFR_KICAD_SYMBOLS`,
-`KFR_KICAD_FOOTPRINTS`. See `src/kicad_fusion/env.py`.
-
-KiCad 10.0.6 is the pinned target — one engine for `kicad-cli`, `pcbnew` and the
-editor, so whatever writes an artifact is what later judges it. Mixing two engine
-versions on one artifact, with no record of which produced a result, is a latent
-correctness hazard; the version now goes into every manifest.
-
-## Usage
-
-```bash
-PYTHONPATH=src python -m kicad_fusion.cli env
-PYTHONPATH=src python -m kicad_fusion.cli parity <expected.xml> <actual.xml>
-PYTHONPATH=src python -m kicad_fusion.cli evidence <root> <manifest.json>
-
-# Fusion archive -> KiCad project, and prove every sheet's netlist
-PYTHONPATH=src python -m kicad_fusion.cli convert <archive.f3z> --outdir <dir> --parity
-
-# The board half: synthesize a two-layer board from a spec, and let DRC judge it
-PYTHONPATH=src python -m kicad_fusion.cli route boards/blink.yaml --outdir <dir>
-
-# The fabrication gate: prove a design is fabrication-ready, or say it is not
-PYTHONPATH=src python -m kicad_fusion.cli gate fab <spec.yaml> --outdir <dir>
-
-# Derive a data-only review playground from an electronics project, and
-# optionally strip every track, via and pour for a routing trial.  The target
-# holds inputs and generated evidence only; the tooling stays in this checkout.
-PYTHONPATH=src python -m kicad_fusion.cli review playground \
-    --root <new-playground> --project <kicad-project> \
-    [--fusion <archive.f3z>] [--strip-copper] [--no-publish]
-```
-
-### Routing a placed board
-
-For the generated review controls, native DRC findings, and verification commands,
-see [board review](docs/board-review.md). The [schematic review guide](docs/schematic-review.md)
-covers the schematic workspace, selection shared with PCB/3D and its remaining
-integration gaps. The [STEP assembly builder](docs/board-review.md#supplied-step-assembly)
-binds supplied component geometry without adding project-local tools.
-
-Every pass below is gated (opens strictly fall or stay, no new non-silkscreen
-DRC object, no net's copper splits), never writes its input, and takes
-`--publish-root <playground>` to republish the review when it writes a board.
-Tools are fetched and hash-checked by `python -m kicad_fusion.toolchain fetch`;
-KiCad's own push-and-shove router is built once with
-`python -m kicad_fusion.autoroute.pns build` (WSL, pinned KiCad source).
-On Windows it can also be built natively (Visual Studio with C++, about 75 min
-and 10 GB the first time): set `KFR_NATIVE_ROOT` to a drive with room and run
-`python -m kicad_fusion.autoroute.pns_windows all`. With `KFR_NATIVE_ROOT` set
-and the build recorded in `toolchain.json`, trials use it instead of WSL;
-`KFR_PNS_BACKEND=wsl|windows` chooses explicitly.
-The same build makes `kfr_native_ops` (headless KiCad operations, starting with zone
-fill: `python -m kicad_fusion.autoroute.native_ops fill <board> <out>`).
-Differential pairs route as pairs, with width and gap from the board's rules:
-`python -m kicad_fusion.autoroute.diffpair <board> <work> <out_board> [--net NAME]`.
-A routed pair's two lengths are matched with meanders (KiCad's own tuner):
-`python -m kicad_fusion.autoroute.tuning <board> <work> <out_board> --max-skew-mm X [--net NAME] [--max-coupled-span-mm Y]`.
-`route-board` does both when its profile asks: `"diff_pairs": {"nets": [...]}` routes
-those pairs first and protects them from every later pass, and
-`"length_match": {"max_skew_mm": X}` matches them last. Its exit code then also covers
-the pairs (5 when one is not routed as a pair or not matched, 6 when a length could not
-be confirmed).
-
-```bash
+export KFR_KICAD_ROOT='<root-of-a-KiCad-install>'
+export PYTHONPATH=src
 kfr() { PYTHONPATH=src python -m kicad_fusion.cli "$@"; }
-
-kfr route-board <board> --profile <profile.json> --work <dir>   # the whole chain in one command
-python -m kicad_fusion.autoroute.groups <board> [profile] [--through-series]  # signal groups, by connectivity
-python -m kicad_fusion.autoroute.bundle <board> <profile> <work> <out>  # route each group as a parallel bundle
-python -m kicad_fusion.autoroute.cage <board> <REF.PAD> [--radius 5]  # is a pin caged? names the walls, tests a corridor
-python -m kicad_fusion.autoroute.pns inner-trial <board> <work> <layer>  # can the native router use that layer?
-kfr autoroute <board> --profile <profile.json> --work <dir> --out <board>  # one general-router pass
-kfr pns-links <board> --profile <p> --work <dir> --out <board>  # KiCad's router, link by link
-kfr pns-ripup <board> --net <net> --profile <p> --work <dir> --out <board>  # rip one blocker
-kfr stitch-islands <board> --net GND --work <dir> --out <board> # contact vias for pour islands
-kfr pns-shorten <board> --profile <p> --work <dir> --out <board> # re-route detours, vias allowed
-kfr remove-loops <board> --work <dir> --out <board>             # delete redundant loop branches
-
-# Look before you judge (skills/kicad-pcb/references/see-the-route.md)
-python -m kicad_fusion.review.snapshot <board> <out.svg> both && node tests/browser/svg_to_png.mjs <out.svg> <out.png>
-python -m kicad_fusion.verify.route_quality <board> [<reference-board>]
+python -m kicad_fusion.toolchain fetch     # from here down, only for routing a placed board: fetch the owned external tools
+python -m kicad_fusion.toolchain verify    # re-check the fetched tools' sha256 (native builds are re-hashed when used)
+python -m kicad_fusion.autoroute.pns build [--distro Ubuntu-24.04]         # optional, once: KiCad's own router in WSL, from pinned source
+python -m kicad_fusion.autoroute.pns_windows all [--root DIR] [--jobs N]   # optional, once: native Windows; Visual Studio with C++
 ```
 
-Read-only inspection commands (what a Fusion design file holds, two connectors pin by
-pin, the keepout census through a project's history, a Markdown draft as a page,
-screenshots at given sizes) are listed with one example each in
-[`docs/inspect-tools.md`](docs/inspect-tools.md).
+In PowerShell: `$env:KFR_KICAD_ROOT='<root-of-a-KiCad-install>'`, `$env:PYTHONPATH='src'` and
+`function kfr { python -m kicad_fusion.cli @args }`. `kfr` is not an installed command: the function is what makes
+`kfr ...` work. `kfr --help` lists every subcommand; where another document shows one that is not listed, the help
+is right. Optional overrides: `KFR_KICAD_CLI`, `KFR_KICAD_PYTHON`, `KFR_KICAD_SYMBOLS`, `KFR_KICAD_FOOTPRINTS`
+(`src/kicad_fusion/env.py`). KiCad 10.0.6 is pinned: the engine that writes an artifact is the one that judges it.
 
-Design rules come from the project and are changed only by a person. Named fabrication
-profiles (`src/kicad_fusion/rule_profiles.json`: `high_bga`, `low_cost`) are applied with a
-record and checked against it; applying never lowers a stricter project rule, and an
-unconfirmed value keeps `check` at exit 6:
+The first Windows dependency build took 73 min and 9.8 GB ([`docs/findings.md`](docs/findings.md)); set
+`KFR_NATIVE_ROOT` to a drive with room. `KFR_PNS_BACKEND=wsl|windows` chooses the router. Unset, the Windows build
+is used when `KFR_NATIVE_ROOT` is set and the build is recorded in `toolchain.json`; otherwise WSL. No silent fallback.
 
+## Daily commands
+### From a spec to a gated board
+The first five lines are also the first run: they work as written once `<scratch-dir>` is a directory outside the repository.
 ```bash
-python -m kicad_fusion.rules list
-python -m kicad_fusion.rules apply <project.kicad_pro> high_bga --authorized-by NAME --date YYYY-MM-DD
-python -m kicad_fusion.rules check <project.kicad_pro>
+kfr env                                                 # which KiCad is in use, and its version; --json for a machine-readable form
+kfr resolve   boards/blink.yaml --out <scratch-dir>/resolve.json   # parts to symbols; without --out it writes beside the spec
+kfr synth sch boards/blink.yaml --outdir <scratch-dir>  # one-sheet schematic, judged by KiCad's netlist and ERC; exit 0
+kfr route     boards/blink.yaml --outdir <scratch-dir>  # two-layer board, judged by KiCad DRC; exit 0
+kfr gate fab  boards/blink.yaml --outdir <scratch-dir>  # exits 6 (11 pass, 5 not verified): the correct result. Options: --waivers FILE, --registry FILE
+kfr evidence <root> <manifest.json>                     # re-check a manifest's hashes, for example the gate's fabrication_manifest.json
+kfr parity <expected.xml> <actual.xml> [--no-components] [--limit N]   # netlists as multisets
 ```
 
-The routing profile (JSON) carries preferences, never board rules: power nets
-and width, ground nets, pass schedule, and `autoroute_settings` with layer
-directions named `top`/`bottom`. `route-board` routes signal groups as bundles
-first ([signal-group bundles](skills/kicad-pcb/references/signal-group-bundles.md));
-`"bundle": false` turns that off. Measured results and pitfalls behind these
-commands are in [`docs/findings.md`](docs/findings.md).
+### Bring a design in, take edits back, export 3D, inspect
+```bash
+kfr convert <archive.f3z> --outdir <dir> [--name NAME] [--parity] [--schematic-only]
+python -m kicad_fusion.verify.keepouts <board> [--against <other-board>] [--offset-mm DX DY]   # a board may be KiCad or native Fusion
+python -m kicad_fusion.autoroute.boards dedupe-rule-areas <board> <out>   # removes exact duplicates only
+kfr exchange scan|capture|prepare|verify-copper ...   # saved KiCad edits; arguments in docs/exchange.md
+kfr project-links audit --board B --project P         # or: repair --board B --project P --netlist N --out O
+kfr fusion-pack <archive.f3z> [--board XML] [--schematic XML] [-o OUT]    # unverified, by its own help
+kfr step export --board B --expected E --expected-version V [--origin X Y] --out O
+kfr step inspect --step S --expected E --out O
+kfr fab-outlines --board B --models step-models.json [--models-dir D] [--output R] [--apply]   # plan only without --apply
+python -m kicad_fusion.ir.inspect_design <design.f3z> [--parts] [--nets] [--restricts] [--all] [--out O]   # from here down: read-only inspection
+python -m kicad_fusion.verify.interface_pins <designA> <REF> <designB> <REF> [--rule {straight,reversed,both}]   # two connectors, pin by pin
+python -m kicad_fusion.verify.keepout_history <project-root> [--archives] [--changes-only]   # where the keep-outs changed
+python -m kicad_fusion.document_page <draft.md> <draft.html>                 # a Markdown draft as one page
+node tests/browser/shot_page.mjs <page.html-or-url> <out-dir> 1920x1080      # screenshots at given sizes
+node tests/browser/screen_geometry.mjs                                       # the monitor, read from the operating system
+```
 
-Exit codes are the interface:
+### Open the review page
+```bash
+kfr review playground --root <new-playground> [--project <kicad-project>] [--fusion <archive.f3z>] [--strip-copper] [--no-publish] [--no-3d]
+kfr review refresh --root <playground> [--source FILE] [--prepare-only]   # build and publish
+kfr review verify  --root <playground>                                    # re-check every pinned hash
+kfr review serve   --root <playground> [--port PORT] [--mode {board,review}]   # needs KFR_KICAD_ROOT for the native-project button
+kfr review status  --root <playground>
+kfr review board3d --root <playground> [--board B] [--model-map M]
+```
 
+### Set the rules, then route a placed board
+Design rules are changed only by a person. A rule profile is applied with a name and a date, and never lowers a stricter rule.
+```bash
+python -m kicad_fusion.rules list          # high_bga, low_cost
+python -m kicad_fusion.rules apply <project.kicad_pro> high_bga --authorized-by NAME --date YYYY-MM-DD
+python -m kicad_fusion.rules check <project.kicad_pro>                     # exit 6 while a value is unconfirmed
+```
+
+Route. Every pass is gated: opens fall or stay, no new non-silkscreen DRC object, no net's copper splits. A pass
+never writes its input, and takes `--publish-root <playground>` to republish the review when it writes a board.
+```bash
+kfr route-board <board> --profile <profile.json> --work <dir>              # the whole chain
+kfr autoroute <board> --profile <p> --work <dir> --out <board>             # one general-router pass
+kfr stitch-islands <board> [--net NET] --work <dir> --out <board>          # contact vias for cut-off pour islands
+kfr close-links <board> --profile <p> --work <dir> --out <board> [--max-seconds N]   # short-link closer
+kfr pns-links <board> --profile <p> --work <dir> --out <board>             # KiCad's router, link by link
+kfr pns-ripup <board> --net <net> --profile <p> --work <dir> --out <board> [--max-blockers N]   # rip one blocker
+kfr pns-shorten <board> --profile <p> --work <dir> --out <board> [--net NET]   # re-route detours; --net is repeatable
+kfr remove-loops <board> --work <dir> --out <board>                        # delete redundant loop branches
+kfr silk-clear <board> --work <dir> --out <board>                          # clear silkscreen warnings, rules untouched
+python -m kicad_fusion.autoroute.diffpair <board> <work> <out_board> [--net NAME]
+python -m kicad_fusion.autoroute.tuning <board> <work> <out_board> --max-skew-mm X [--net NAME] [--max-coupled-span-mm Y]
+python -m kicad_fusion.autoroute.bundle <board> <profile.json> <work> <out_board>    # groups as parallel bundles
+python -m kicad_fusion.autoroute.native_ops fill <board> <out_dir>         # native zone fill
+```
+
+The routing profile (JSON) carries preferences, never board rules: power nets and width, ground nets, the pass
+schedule, and `autoroute_settings` with layer directions `top` and `bottom`. These keys change `route-board`:
+
+| Profile key | Effect |
+|---|---|
+| `"bundle": false` | Turns off routing [signal groups as bundles](skills/kicad-pcb/references/signal-group-bundles.md) first |
+| `"diff_pairs": {"nets": [...]}` | Routes these pairs first and protects them from every later pass, as `"protected_nets": [...]` does for copper already on the board |
+| `"length_match": {"max_skew_mm": X}` | Matches pair lengths last. Exit 5 when a pair is not routed as a pair or not matched, 6 when a length is unconfirmed |
+
+Diagnose, look and measure. Look before you judge: [see the route](skills/kicad-pcb/references/see-the-route.md).
+```bash
+python -m kicad_fusion.autoroute.groups <board> [profile.json] [--through-series]   # signal groups (takes no --help)
+python -m kicad_fusion.autoroute.cage <board> <REF.PAD> [--radius MM] [--out report.json]   # is a pin walled in?
+python -m kicad_fusion.autoroute.pns inner-trial <board> <work> <layer> [net]       # can the router use that layer?
+python -m kicad_fusion.autoroute.escape_slots --source <board> --config <cfg.json> --output <report> [--apply]
+python -m kicad_fusion.autoroute.check_timing <board> <work> [--repeat N]           # where a candidate check spends time
+python -m kicad_fusion.review.snapshot <board.kicad_pcb> <out.svg> both && node tests/browser/svg_to_png.mjs <out.svg> <out.png>
+python -m kicad_fusion.verify.route_quality <board> [<board> ...]
+```
+
+### Test and keep house
+```bash
+PYTHONPATH=src python -m unittest discover -s tests   # default suite, no KiCad needed; KFR_BROWSER_TESTS opts in to the browser tests
+KFR_KICAD_ROOT='<root-of-a-KiCad-install>' PYTHONPATH=src python -m unittest discover -s tests   # plus corpus and KiCad tests
+KFR_PARITY_CORPUS='<dir with netlist-*.xml>' PYTHONPATH=src python -m unittest tests.test_parity   # the netlist judge at real scale
+python -m kicad_fusion.project_data audit|archive|retire --root <project>   # external projects hold data only
+python -m kicad_fusion.ledger --check      # exit 5 when the feature tables are stale; without --check it rewrites them
+python tools/inventory.py <directory> [--check]   # index scripts by docstring into TOOLS.md
+python tools/eventlog.py status            # the local engineering event log
+```
+
+## Where things live
+```
+src/kicad_fusion/
+  ir/  libs/        format readers and writers, the ground-truth revision; spec part to KiCad symbol
+  synth/  emit/     spec to schematic and the one-row board; design objects written out as KiCad files
+  verify/  fab/     KiCad's own tools as judge (parity, ERC, keep-outs, route quality); the fabrication gate
+  autoroute/        routing a placed board: general-router bridge, KiCad's own router, pairs, tuning, bundles, escapes
+  review/  roundtrip/  procurement/   the review page; saved-edit exchange; draft BOM and placement-file code, no command yet
+native/             C++ sources of the router adapter and the native operations
+boards/  checks/    the sample spec and its part-number map; registry.yaml, 34 failure modes with detectors
+skills/             the doctrine: board-independent procedures. Read it before planning
+tools/  tests/      script index generator and event log; unit tests, browser tests under tests/browser/
+vendor/  toolchain.json   frozen predecessor code, hash-bound by PROVENANCE.md; the owned external tools with sha256
+```
+
+Only `emit/legacy_sch.py` may reach `vendor/`; it is the sanctioned adapter for `kfr convert`. No other module in
+`src/` imports from `vendor/`. `vendor/PROVENANCE.md` is the one file permitted to name where code came from. Nothing
+else names a board, a product or another checkout: two tests enforce that, for `src/` and for the doctrine and this file.
+
+## Which document for what
+| Read | For |
+|---|---|
+| [`AGENTS.md`](AGENTS.md), [`skills/README.md`](skills/README.md) | The working agreement: read it first. The doctrine: which skill is for what; read it before planning. |
+| [`docs/product-development-process.md`](docs/product-development-process.md), [`docs/review-process.md`](docs/review-process.md), [`docs/process-research.md`](docs/process-research.md) | The EPDP as a draft: gates, specification tree, profiles, bench end point, page requirements, open decisions; Appendix A maps it to what exists. The earlier, electronics-only draft, kept for its gap analysis. The research behind both: research, not rules. |
+| [`docs/product-spec.md`](docs/product-spec.md), [`docs/plan.md`](docs/plan.md), [`docs/large-board-routing-plan.md`](docs/large-board-routing-plan.md) | The specification of this tool, with the feature tables generated from the ledger; the roadmap and the reasoning behind the architecture; the plan for a six-layer board and which steps are done. |
+| [`docs/findings.md`](docs/findings.md) | Verified facts and measurements, each with the command that re-checks it. Read before re-deriving anything. |
+| [`docs/board-review.md`](docs/board-review.md), [`docs/schematic-review.md`](docs/schematic-review.md), [`docs/schematic-revisions.md`](docs/schematic-revisions.md), [`docs/pad-connections.md`](docs/pad-connections.md) | The review page: board, 3D, findings, schematic workspace; declared electrical changes applied to a fresh project copy. |
+| [`docs/exchange.md`](docs/exchange.md), [`docs/common-source-workflow.md`](docs/common-source-workflow.md), [`docs/data-only-projects.md`](docs/data-only-projects.md) | Saved-edit exchange, the ground-truth revision, the return path and what is not verified; external projects as data only, and linked import. |
+| [`docs/inspect-tools.md`](docs/inspect-tools.md); `TOOLS.md` in `tools/`, `docs/` and seven of the `src/kicad_fusion/` packages | The read-only inspection commands, one example each. The generated index of every script, with a status inferred from its docstring. |
+
+## Rules that are not negotiable
 | Code | Meaning |
 |---|---|
 | `0` | everything in scope passed |
-| `5` | findings present — a violation or a mismatch, not a crash |
+| `5` | findings present: a violation or a mismatch, not a crash |
 | `6` | a clause could not be verified and has not been waived |
 | `2` | tooling failure: bad input, missing KiCad, a hash that moved |
 
-`5` and `6` are never folded into `0`.
-
-## Testing
-
-```bash
-# default suite: milliseconds, no KiCad needed
-PYTHONPATH=src python -m unittest discover -s tests
-
-# with the library corpus and the KiCad-dependent tests: a few minutes
-KFR_KICAD_ROOT='<root-of-a-KiCad-install>' PYTHONPATH=src python -m unittest discover -s tests
-
-# the oracle's real-scale and cross-engine tests, against a corpus kept outside the tree
-KFR_PARITY_CORPUS='<dir with netlist-*.xml>' PYTHONPATH=src python -m unittest tests.test_parity
-```
-
-## Layout
-
-External trial projects contain data only. All automation is run from this
-repository; see [data-only project operations](docs/data-only-projects.md) for
-the audit, recoverable script retirement and complete linked-import workflow.
-
-```
-src/kicad_fusion/
-  ir/       format readers and writers; no design decisions
-  libs/     spec component -> KiCad symbol and footprint
-  synth/    partition, design, place, quantize, connect, wire
-  emit/     write design objects out as KiCad files
-  verify/   prove things using KiCad's own tools
-  autoroute/ the external-autorouter bridge: DSN/SES surgery and measurement
-  fab/      export and gate the fabrication-ready claim
-checks/     registry.yaml -- machine-readable failure modes and their detectors
-skills/     board-independent doctrine, kept in the repo so it travels with it
-vendor/     the frozen predecessor code, hash-bound -- see PROVENANCE.md
-tools/      supporting tools (the engineering event log)
-```
-
-`vendor/` is the one deliberate exception to the rest of this repository: it is a
-**provenance vault**, frozen and hash-bound, and naming where its code came from is
-the entire purpose of the file that describes it. Nothing else here names a board, a
-product or another checkout — `tests/test_no_literals.py` enforces that for `src/`
-and `tests/test_doctrine_generic.py` enforces it for the doctrine.
-
-Only `emit/legacy_sch.py` may reach `vendor/`; it is the sanctioned adapter for
-`kfr convert`. No other module in `src/` imports from `vendor/`.
-
-## Two rules worth knowing up front
-
-**The oracle is KiCad, not us.** Correctness is asserted by comparing the spec's
-intended connectivity against a netlist KiCad produced by reading our output —
-never by our own reader agreeing with our own writer. Do not call agreement between
-two tools using the same transform independent validation.
-
-**No clause is satisfied by weakening a rule.** Do not relax clearances, hole sizes
-or other board constraints just to obtain a passing result. The fabrication gate
-enforces that mechanically, by diffing the rule set against the previous run.
+- **Exit codes are the interface.** `5` and `6` are never folded into `0`.
+- **Never relax a rule to pass a check.** No clearance, hole size, netclass or DRC severity. The gate diffs the rule set.
+- **Never satisfy a clause by editing the clause.** A waiver needs a reason, an `authorized_by` and a date, from a person.
+- **Not verified stays `not_verified`.** A clause that cannot be checked is exit 6, not a pass.
+- **Evidence by hash.** Reports name the sha256 of each input. Compare hashes, never timestamps; multisets, not totals.
+- **The judge is KiCad, not this code.** KiCad reads the output back and judges it; this code agreeing with itself proves nothing.
+- **All code lives here.** Data projects hold data only, and nothing depends on another checkout: no path, tool or import.
+- **Agents propose, the owner decides.** Commits only on request; a commit is not a push, and each is separately authorized.
