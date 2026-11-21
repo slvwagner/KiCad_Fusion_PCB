@@ -3553,3 +3553,22 @@ using the router's own via-placement check could drop them before they are made.
 Re-check: `tests/test_contact_via_stitch.py` (the same vias as one-at-a-time, the
 first helping site in order, sites really side by side, one cluster read per round);
 re-run a link pass and compare its copper with an earlier run's.
+
+## A link pass filled a 2 TB drive with rejected candidates (2026-11-21)
+
+The six-layer link closer (`pns.close`) copied the whole project into every
+candidate folder and kept it. Measured on the drive afterwards: 2012 candidate
+folders of one pass held 51.3 GB (about 25 MB each); the next pass made 6448 and
+the drive reached 0 bytes free, so the run failed on a write mid-candidate. Only
+an accepted candidate's board is read again; a rejected one is evidence through
+its report rows and sha256.
+
+Now (`autoroute/disk.py`): after each batch the link closer and the shortener keep
+only the top-level `.json` files of every candidate folder (the accepted board was
+copied to `accepted-NN` first), and mark the entry `board_pruned`;
+`"search": {"keep_rejected_boards": true}` keeps them. Each chain step, link batch
+and shortener net first checks free space against `search.min_free_gb` (default
+5); below it the chain records `stopped_disk_space`, skips every later step, and
+exits 2 with the last accepted board.
+
+Re-check: `tests/test_disk.py`.

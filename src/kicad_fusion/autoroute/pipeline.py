@@ -37,7 +37,7 @@ import math
 import shutil
 from pathlib import Path
 
-from . import AutorouteError, boards, campaign, contact_via, loops, pns
+from . import AutorouteError, boards, campaign, contact_via, disk, loops, pns
 
 PAIR_KEYS = {'nets', 'jobs'}
 MATCH_KEYS = {'max_skew_mm', 'max_coupled_span_mm'}
@@ -189,12 +189,15 @@ def same_copper(before, after, tolerance=COPPER_TOLERANCE_MM):
 def exit_code(summary):
     """The chain's exit code from its summary: 0, 5, 6 or 2 -- never 5 or 6 folded into 0.
 
-    2 a pair or length-matching step failed as tooling; 6 a length could not
+    2 the chain stopped on low disk space, or a pair or length-matching
+    step failed as tooling; 6 a length could not
     be confirmed; 5 opens remain, or a requested pair is not routed as a
     pair, is open, or is not matched; 0 otherwise.
     """
     pairs = summary.get('pairs') or []
     matches = summary.get('length_match') or []
+    if summary.get('stopped'):
+        return 2                                # stopped before the disk filled: tooling
     if any(p.get('status') == 'failed' for p in pairs) or any(m.get('status') == 'failed' for m in matches):
         return 2
     if any(m.get('status') == 'not_verified' for m in matches) or any(p.get('unverified') for p in pairs):
@@ -233,14 +236,32 @@ def run(board, work, profile, publish_root=None, distro=pns.DEFAULT_DISTRO, log=
     protected = set(todo['protected'])
     guard = {'copper': protected_copper(current, protected) if protected else []}
     last = {}
+    floor_gb = disk.min_free(profile)
+    stopped = {}
 
     def step(name, fn, *args, guarded=True, **kwargs):
         nonlocal current
+        if stopped:
+            # the disk ran low: no later step writes, each is listed as skipped
+            steps.append({'step': name, 'verdict': 'skipped_disk_space', 'accepted': False})
+            last.update(code=2, report={'verdict': 'skipped_disk_space'}, accepted=False)
+            return False, stopped['opens']
         folder = work / ('%02d-%s' % (len(steps) + 1, name))
         out = folder / 'accepted' / current.name
         code, published = None, None
         try:
+            disk.require_space(work, floor_gb)
             code, report = fn(current, folder, out, *args, **kwargs)
+        except disk.DiskSpaceError as error:
+            # not one step's verdict: every later step would hit it too.  The
+            # chain stops here with the last accepted board (exit 2).
+            stopped.update(error=str(error), opens=boards.unconnected_count(current))
+            steps.append({'step': name, 'verdict': 'stopped_disk_space', 'accepted': False,
+                          'error': str(error), 'opens': stopped['opens']})
+            last.update(code=2, report={'verdict': 'stopped_disk_space', 'error': str(error)},
+                        accepted=False)
+            log(json.dumps(steps[-1]))
+            return False, stopped['opens']
         except Exception as error:
             # One step failing (a worker timeout, a refused input) is that
             # step's verdict, not the end of the chain: the board it was given
@@ -375,6 +396,8 @@ def run(board, work, profile, publish_root=None, distro=pns.DEFAULT_DISTRO, log=
             match_rows.append(row)
     summary = {'schema_version': 1, 'input': str(board), 'output': str(current),
                'opens': boards.unconnected_count(current), 'steps': steps}
+    if stopped:
+        summary['stopped'] = {'reason': 'disk_space', 'error': stopped['error']}
     if todo['pairs'] or protected:
         summary['pairs'] = pair_rows
         summary['protected_nets'] = sorted(protected)

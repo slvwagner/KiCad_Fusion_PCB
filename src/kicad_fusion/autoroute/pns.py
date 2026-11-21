@@ -28,7 +28,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import AutorouteError, boards, campaign, stack
+from . import AutorouteError, boards, campaign, disk, stack
 from .. import telemetry
 
 REPO = Path(__file__).resolve().parents[3]
@@ -463,6 +463,8 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
     jobs = parallel_jobs(profile)
     power_width = float(profile.get('power_width_mm') or rules['track_width'])
     work.mkdir(parents=True, exist_ok=True)
+    keep_boards, floor_gb = disk.keep_rejected(profile), disk.min_free(profile)
+    disk.require_space(work, floor_gb)
     current = work / 'input' / board_path.name
     copy_electronics(board_path.parent, current.parent)
     state, drc = _measure(current)
@@ -610,6 +612,7 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
         pairs = [(v, m) for v in list(_variants(row, pads, snap=snap))[:max_variants] for m in modes]
         for batch_start in range(0, len(pairs), jobs):
             batch = pairs[batch_start:batch_start + jobs]
+            disk.require_space(work, floor_gb)
             numbers = list(range(attempt_no + 1, attempt_no + 1 + len(batch)))
             attempt_no += len(batch)
             if jobs > 1 and len(batch) > 1:
@@ -632,6 +635,13 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
                 copy_electronics(current.parent, nxt)
                 shutil.copyfile(cand, nxt / board_path.name)
                 current, state = nxt / board_path.name, entry['after']
+            if not keep_boards:
+                # only an accepted board is read again (copied above); a
+                # rejected one stays evidence through its report and sha256
+                for (entry, _cand), number in zip(results, numbers):
+                    disk.prune_trial(work / ('try-%02d' % number))
+                    entry['board_pruned'] = True
+            if won:
                 break
         link['accepted'] = bool(link['tries'] and link['tries'][-1].get('accepted'))
         if link['accepted'] and row.get('join') is not None:
@@ -837,11 +847,13 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
                                      'class_of': {n: 'Power' for n in power}})
         width = power_width if net in power else rules['track_width']
         movable = movable_nets(_track_nets(ripped), ground, net, protected)
-        found = []
+        found, trial_dirs = [], []
+        disk.require_space(work, disk.min_free(profile))
         for variant in _variants(row, _board_pads(ripped), snap=snap):
             for mode in ('walkaround', 'shove'):
                 attempt_no += 1
                 trial_dir = work / ('try-%03d' % attempt_no)
+                trial_dirs.append(trial_dir)
                 copy_electronics(ripped.parent, trial_dir)
                 trial = trial_dir / ('candidate-' + board_path.name)
                 shutil.copyfile(ripped.with_suffix('.kicad_pro'), trial.with_suffix('.kicad_pro'))
@@ -881,6 +893,9 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
                              vias_in_request=len(variant.get('transitions', [])))
                 break
         entry.setdefault('accepted', False)
+        if not disk.keep_rejected(profile):
+            for folder in trial_dirs:      # an accepted board was copied out above
+                disk.prune_trial(folder)
         report['nets'].append(entry)
     report['final'] = state
     report['quality_after'] = route_quality.analyze(copper.read_copper(current))['totals']
