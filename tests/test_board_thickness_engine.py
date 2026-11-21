@@ -200,6 +200,8 @@ class ExportFollowsTheBoardFileTest(_Engine):
         bt.set_thickness(source, 1.0, target, 'a named person', '2026-01-02')
         self.assertEqual(bt.check(target)[0], 0)
         after = thickness3d.measure(target, self.work / 'after-3d')
+        # measuring exports a copy: the board is still the bytes its record binds
+        self.assertEqual(bt.check(target)[0], 0)
         self.assertEqual(after['status'], 'passed')
         self.assertAlmostEqual(after['body']['thickness_mm'], 0.91, places=3)
         comparison = thickness3d.compare(self.default, after)
@@ -219,7 +221,45 @@ class ExportFollowsTheBoardFileTest(_Engine):
                                                       model=boards.STOCK_MODEL))
         self.assertAlmostEqual(two['body']['thickness_mm'], 0.91, places=3)
         self.assertEqual(two['declared']['general_mm'], 1.6)
-        self.assertEqual(two['status'], 'passed')   # judged against the stack it follows
+        # The export follows the stack -- and that is a finding, not a pass: the
+        # board states 1.6 mm where a reader looks and is built 1.0 mm thick.
+        # Judging the body only against the stack it follows made this pass.
+        self.assertEqual(two['status'], 'findings')
+        finding, = two['findings']
+        self.assertEqual(finding['kind'], 'declaration_inconsistent')
+        self.assertEqual((finding['general_mm'], finding['stack_sum_mm']), (1.6, 1.0))
+        self.assertEqual(finding['body_follows'], 'stack')
+        self.assertAlmostEqual(finding['body_mm'], 0.91, places=3)
+        self.assertAlmostEqual(finding['body_if_general_mm'], 1.51, places=3)
+        # positive control, same stack: with the general value agreeing, it passes
+        one = self.measure('one-thing', boards.board(1.0, boards.stack(0.91),
+                                                     model=boards.STOCK_MODEL))
+        self.assertEqual((one['status'], one['findings']), ('passed', []))
+        self.assertAlmostEqual(one['body']['thickness_mm'], 0.91, places=3)
+
+    def test_the_command_exits_5_on_a_board_that_states_two_thicknesses(self):
+        import contextlib
+        import io
+        two = self.board('cli-two', boards.board(1.6, boards.stack(0.91),
+                                                 model=boards.STOCK_MODEL))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = thickness3d.main([str(two), '--out', str(self.work / 'cli-two-out')])
+        self.assertEqual(code, 5)
+        printed = json.loads(out.getvalue())
+        self.assertEqual(printed['status'], ['findings'])
+        self.assertEqual((printed['declared_thickness_mm'], printed['effective_thickness_mm']),
+                         (1.6, 1.0))
+        written = json.loads((self.work / 'cli-two-out' / 'thickness3d.json')
+                             .read_text(encoding='utf-8'))
+        finding, = written['first']['findings']
+        self.assertEqual((finding['general_mm'], finding['stack_sum_mm']), (1.6, 1.0))
+        # compared with a consistent board, the finding still decides the exit code
+        thin = self.board('cli-two-thin', boards.board(1.0, model=boards.STOCK_MODEL))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(thickness3d.main([str(thin), '--out',
+                                               str(self.work / 'cli-two-mixed'),
+                                               '--compare', str(two)]), 5)
 
     def test_outer_copper_is_outside_the_body_and_inner_copper_inside(self):
         heavy_outer = self.measure('heavy-outer', boards.board(

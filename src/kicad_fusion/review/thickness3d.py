@@ -14,11 +14,24 @@ measurements side by side, which is how a thickness change is shown before it
 is applied to a project.  The engine frame is y-up, in metres; every figure
 here is millimetres along that axis.
 
+What it judges, and how it can fail.  A board states its thickness in up to two
+places: ``(general (thickness ...))`` and the sum of a detailed stack.  The
+engine follows the stack, so a body compared only with "what the engine uses"
+agrees by construction and proves nothing.  Two judgements are made instead
+(``judge``), and either is a finding:
+
+- ``declaration_inconsistent`` -- the board states two thicknesses.  Both
+  numbers are reported, with the body each would give and which of them the
+  measured body follows.  The export is then following a value that a reader
+  of the general thickness does not see.
+- ``body_not_as_declared`` -- the measured body is not the declared thickness
+  less the outer copper and mask; both lengths and their difference are given.
+
 CLI: ``python -m kicad_fusion.review.thickness3d <board.kicad_pcb> --out <new
 directory> [--compare <other.kicad_pcb>] [--root <review project> [--model-map
-<json>]]``.  Exit 0 when the exported body follows the declared thickness of
-every board measured, 5 when it does not, 6 when a board declares no thickness,
-2 on a tooling failure.
+<json>]]``.  Exit 0 when every board measured states one thickness and its
+exported body follows it; 5 when a board states two or its body does not
+follow; 6 when a board declares no thickness; 2 on a tooling failure.
 """
 
 import argparse
@@ -194,9 +207,8 @@ def measure(board_path, out_dir, mapping=None):
                    'origin_up_mm': r['origin_up_mm'], 'body_up_mm': r['up_mm']}
                   for r in rows if r['name'] in sides]
     body_thickness = round(body['up_mm'][1] - body['up_mm'][0], 4)
-    allowance = board_thickness.engine_outer_allowance_mm(declared)
-    expected = None if declared['effective_mm'] is None or allowance is None \
-        else round(declared['effective_mm'] - allowance, 4)
+    verdict = judge(declared, body_thickness)
+    allowance, expected = verdict['outer_allowance_mm'], verdict['expected_thickness_mm']
     result = {
         'board': str(board_path), 'board_sha256': board_pin,
         'declared': declared, 'model_sha256': _sha(glb), 'model': str(glb),
@@ -211,12 +223,70 @@ def measure(board_path, out_dir, mapping=None):
         'placements': sorted(placements, key=lambda p: p['reference']),
         'surfaces': [{'name': r['name'], 'up_mm': r['up_mm']} for r in surfaces],
     }
-    if expected is None:
-        result['status'] = 'not_verified'
-    else:
-        result['status'] = 'passed' if abs(body_thickness - expected) <= _GLB_NOISE_MM \
-            else 'findings'
+    result['findings'] = verdict['findings']
+    result['status'] = verdict['status']
     return result
+
+
+def _follows(measured, expected):
+    return expected is not None and abs(measured - expected) <= _GLB_NOISE_MM
+
+
+def judge(declared, body_thickness):
+    """What a measured body says about the thickness a board declares.
+
+    ``declared`` is the report of ``board_thickness.read``; ``body_thickness`` is
+    the measured up-extent of the exported board body, in millimetres.  Returns
+    the expected body, the outer allowance, the findings and the status:
+    ``findings`` when the board declares two thicknesses or the body is not the
+    declared thickness less its outer copper and mask, ``not_verified`` when
+    the board declares nothing to hold the body against, ``passed`` otherwise.
+
+    Pure arithmetic on purpose: the judgement is exercised without the engine,
+    and the engine tests then show that the engine really produces these bodies.
+    """
+    allowance = board_thickness.engine_outer_allowance_mm(declared)
+    effective, general = declared['effective_mm'], declared['general_mm']
+    stack = declared['stackup']['sum_mm'] if declared['stackup'] else None
+
+    def body_for(thickness):
+        return None if thickness is None or allowance is None \
+            else round(thickness - allowance, 4)
+
+    expected = body_for(effective)
+    findings = []
+    if declared['consistent'] is False:
+        by_general, by_stack = body_for(general), body_for(stack)
+        follows = 'stack' if _follows(body_thickness, by_stack) else (
+            'general' if _follows(body_thickness, by_general) else 'neither')
+        findings.append({
+            'kind': 'declaration_inconsistent',
+            'general_mm': general, 'stack_sum_mm': stack,
+            'difference_mm': round(general - stack, 6),
+            'body_mm': body_thickness,
+            'body_if_general_mm': by_general, 'body_if_stack_mm': by_stack,
+            'body_follows': follows,
+            'message': 'the board states a general thickness of %s mm and a stack that '
+                       'sums to %s mm; the exported body is %s mm and follows %s'
+                       % (board_thickness.format_mm(general),
+                          board_thickness.format_mm(stack),
+                          board_thickness.format_mm(body_thickness),
+                          'neither' if follows == 'neither' else 'the ' + follows)})
+    if expected is not None and not _follows(body_thickness, expected):
+        findings.append({
+            'kind': 'body_not_as_declared',
+            'declared_mm': effective, 'outer_allowance_mm': allowance,
+            'expected_body_mm': expected, 'body_mm': body_thickness,
+            'difference_mm': round(body_thickness - expected, 4),
+            'message': 'the exported body is %s mm; the declared %s mm less %s mm of '
+                       'outer copper and mask is %s mm'
+                       % (board_thickness.format_mm(body_thickness),
+                          board_thickness.format_mm(effective),
+                          board_thickness.format_mm(allowance),
+                          board_thickness.format_mm(expected))})
+    status = 'findings' if findings else ('not_verified' if expected is None else 'passed')
+    return {'expected_thickness_mm': expected, 'outer_allowance_mm': allowance,
+            'findings': findings, 'status': status}
 
 
 def _origins(measurement, side):
@@ -231,6 +301,8 @@ def compare(first, second):
     def summary(m):
         return {'board_sha256': m['board_sha256'],
                 'declared_thickness_mm': m['declared']['general_mm'],
+                # what the engine works from: the stack sum when there is a stack
+                'effective_thickness_mm': m['declared'].get('effective_mm'),
                 'body_bottom_up_mm': m['body']['bottom_up_mm'],
                 'body_top_up_mm': m['body']['top_up_mm'],
                 'body_thickness_mm': m['body']['thickness_mm'],
@@ -282,9 +354,11 @@ def main(argv=None):
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         return EXIT_TOOLING
     shown = report.get('comparison') or {
-        'declared_thickness_mm': first['declared']['general_mm'], 'body': first['body'],
-        'outermost': first['outermost']}
-    print(json.dumps(dict(shown, status=[m['status'] for m in measured]), indent=2))
+        'declared_thickness_mm': first['declared']['general_mm'],
+        'effective_thickness_mm': first['declared']['effective_mm'],
+        'body': first['body'], 'outermost': first['outermost']}
+    print(json.dumps(dict(shown, status=[m['status'] for m in measured],
+                          findings=[m['findings'] for m in measured]), indent=2))
     statuses = {m['status'] for m in measured}
     if 'findings' in statuses:
         return EXIT_FINDINGS

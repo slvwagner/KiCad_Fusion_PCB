@@ -34,6 +34,8 @@ import json
 import re
 from pathlib import Path
 
+from .. import board_thickness
+
 __all__ = ['SpecError', 'parse_spec', 'parse_document', 'load_spec', 'spec_summary']
 
 _PAPERS = ('A4', 'A3', 'A2')
@@ -41,15 +43,19 @@ _REF = re.compile(r'^[A-Za-z][A-Za-z0-9_]*$')
 _PROJECT = re.compile(r'^[A-Za-z0-9._-]+$')
 _NET = re.compile(r'^[A-Za-z0-9_+.\-]+$')
 _TERMINAL = re.compile(r'^([A-Za-z][A-Za-z0-9_]*)\.(\S+)$')
-_INT = re.compile(r'^-?\d+$')
-_FLOAT = re.compile(r'^-?\d+\.\d+$')
+# ASCII digits only: Python's \d also matches every other script's digits, and a
+# number the grammar accepts must be one the command line accepts too
+# (kicad_fusion.board_thickness.thickness_mm states the shared spelling).
+_INT = re.compile(r'^-?[0-9]+$')
+_FLOAT = re.compile(r'^-?[0-9]+\.[0-9]+$')
 
 _COMPONENT_KEYS = frozenset([
     'ref', 'value', 'symbol', 'mpn', 'hint', 'footprint',
     'unit', 'rotate', 'mirror', 'near', 'around', 'supply', 'merge_units'])
 _SELECTORS = ('symbol', 'mpn', 'hint')
 _TOP_KEYS = frozenset(['project', 'paper', 'seed', 'mpn_map', 'libs', 'fabnotes',
-                       'board_thickness_mm', 'components', 'nets'])
+                       'board_thickness_mm', 'board_thickness_range_mm',
+                       'components', 'nets'])
 
 
 class SpecError(ValueError):
@@ -317,6 +323,16 @@ def _validate(spec, source):
         if not isinstance(spec['fabnotes'], str) or not spec['fabnotes'].strip():
             bad('fabnotes must name a markdown file next to the spec')
 
+    low = high = None
+    if 'board_thickness_range_mm' in spec:
+        bounds = spec['board_thickness_range_mm']
+        if not isinstance(bounds, list) or len(bounds) != 2:
+            bad('board_thickness_range_mm must be [low, high] in millimetres')
+        try:
+            low, high = board_thickness.accepted_range_mm(*bounds)
+        except board_thickness.BoardThicknessError as error:
+            bad(f'board_thickness_range_mm: {error}')
+
     if 'board_thickness_mm' in spec:
         # A board constraint, so it is stated or it is absent -- never defaulted
         # here.  A spec without the key gets no ``setdefault``: the absence has to
@@ -324,10 +340,24 @@ def _validate(spec, source):
         # labels it not_verified (kicad_fusion.board_thickness.declaration).  The
         # number is a plain decimal in millimetres; the grammar has no units and no
         # exponents, so "1.0mm" and "1e0" arrive as strings and are refused.
+        # The value itself is read by the one reader the command line also uses
+        # (board_thickness.thickness_mm), so the two cannot disagree about a
+        # spelling or about the accepted range.  That range is a guard against a
+        # slipped key, not a rule: a board outside it states its own with
+        # ``board_thickness_range_mm: [low, high]``, as ``set`` takes --min-mm and
+        # --max-mm.
         value = spec['board_thickness_mm']
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
-            bad(f'board_thickness_mm {value!r} must be a positive number of '
-                f'millimetres, written as a plain decimal (for example 1.0)')
+        try:
+            board_thickness.thickness_mm(
+                value, 'board_thickness_mm', minimum_mm=low, maximum_mm=high,
+                restate_with='board_thickness_range_mm: [low, high]')
+        except board_thickness.BoardThicknessError as error:
+            spelled = isinstance(value, (int, float)) and not isinstance(value, bool)
+            bad(str(error) + ('' if spelled else
+                              '; it is written as a plain decimal (for example 1.0)'))
+    elif 'board_thickness_range_mm' in spec:
+        bad('board_thickness_range_mm is the range board_thickness_mm is accepted in; '
+            'it means nothing without that key')
 
     components = spec['components']
     if not isinstance(components, list) or not components:

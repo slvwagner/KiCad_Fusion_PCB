@@ -19,14 +19,30 @@ names that default, so everything else can say where a value came from:
   ``layerstackup`` table.  Neither is applied to a board by this module.
 - ``import_statement`` -- the two put side by side for an import report, so an
   importer's default can never pass as a design fact.
+- ``thickness_mm`` -- the one reader of a thickness somebody typed.  The spec key
+  and the command line both go through it: a plain positive decimal (no sign, no
+  exponent, no digit separator, no unit) inside a stated range, or a refusal.
 - ``set_thickness`` -- writes a NEW board file with the thickness a person
   decided, and ``<new board>.board-thickness.json`` beside it: who, when, the old
   and new value, and the hashes of both files.  It refuses without
-  ``--authorized-by`` and ``--date``, and never writes its input.
-- ``check`` -- the board against its record.  Exit 0 when the board carries the
-  recorded thickness; 5 when it differs (a silent edit) or its stack contradicts
-  it; 6 when no decision is recorded (``not_verified``, never a pass); 2 on a
-  tooling failure.
+  ``--authorized-by`` and a real calendar ``--date``, and never writes its input.
+- ``check`` -- the board against its record.  Exit 0 only when a record names a
+  person and a date, is bound to exactly these board bytes, and the board carries
+  the recorded thickness.  5 when the thickness differs (a silent edit), when the
+  board's stack contradicts its own general thickness (with or without a record),
+  or when the board is not the bytes the record is bound to.  6 when no decision
+  is recorded, or the record names no person, no date or no board bytes
+  (``not_verified``, never a pass).  2 on a tooling failure.
+- ``bind`` -- after later work on a board: appends the board's present hash to
+  its record, by a named person on a date, and only when the board still carries
+  the recorded thickness.  It changes no board and no decision.
+
+Why ``check`` is bound to bytes.  A number is not a decision: a record that only
+has to state the value the board already carries is satisfied by the engine
+default, by a file copied from beside another board, and by a record nobody
+signed.  So the record is checked for who and when, and against the sha256 of
+the board it was made about; a board that has moved on is a finding until a
+person binds the record to it again.
 
 The stack rule ``set`` implements -- nothing is scaled silently.  The engine counts
 a board's thickness as copper + dielectric + solder mask of its stack.  When the
@@ -42,14 +58,17 @@ every record carries ``fabricator_confirmed: false``.
 
 CLI: ``python -m kicad_fusion.board_thickness set <board.kicad_pcb> <mm> --out
 <new.kicad_pcb> --authorized-by NAME --date YYYY-MM-DD [--dielectric-plan
-plan.json] | check <board.kicad_pcb> | show <board.kicad_pcb> | source
-<board.brd>``.
+plan.json] [--min-mm MM] [--max-mm MM] | check <board.kicad_pcb> | bind
+<board.kicad_pcb> --authorized-by NAME --date YYYY-MM-DD | show
+<board.kicad_pcb> | source <board.brd>``.
 """
 
 import argparse
+import datetime
 import hashlib
 import json
 import math
+import os
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -59,8 +78,11 @@ from .ir.eagle_compat import EagleCompatError, _copper_stack
 from .ir.sexpr import Node, SExprError, atoms, child, children, parse
 
 __all__ = ['BoardThicknessError', 'ThicknessFinding', 'ENGINE_DEFAULT_MM',
+           'THICKNESS_MIN_MM', 'THICKNESS_MAX_MM', 'thickness_mm', 'accepted_range_mm',
+           'iso_date',
            'declaration', 'read', 'source_stack', 'import_statement',
-           'set_thickness', 'check', 'engine_outer_allowance_mm', 'format_mm']
+           'set_thickness', 'check', 'bind', 'engine_outer_allowance_mm',
+           'format_mm']
 
 EXIT_OK, EXIT_FINDINGS, EXIT_NOT_VERIFIED, EXIT_TOOLING = 0, 5, 6, 2
 
@@ -76,6 +98,22 @@ ENGINE_DEFAULT_MM = 1.6
 TOLERANCE_MM = 1e-6
 
 RECORD_SUFFIX = '.board-thickness.json'
+RECORD_KIND = 'board_thickness_decision'
+
+# The range a stated board thickness is accepted in, unless the caller states
+# another.  It is a guard against a slipped key -- 100 and 0.01 are caught, 1.6
+# typed for 1.0 is not -- and not a fabrication rule: no fabricator's limits are
+# implied.  A board outside it is set by stating the range (``--min-mm`` /
+# ``--max-mm``), and the record carries the range that was used.
+THICKNESS_MIN_MM, THICKNESS_MAX_MM = 0.1, 10.0
+
+# A thickness as a person may type it: digits, optionally a point and more
+# digits.  ASCII digits only, so a string the eye reads one way is never parsed
+# another: no sign, no exponent, no ``_`` separator, no unit, no whitespace.
+# It is the spec grammar's own number token without the sign.
+_PLAIN_DECIMAL = re.compile(r'[0-9]+(?:\.[0-9]+)?')
+_ISO_DATE = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}')
+_SHA256 = re.compile(r'[0-9a-f]{64}')
 
 # The layer kinds the engine adds up to a board thickness.  Silkscreen and paste
 # carry no thickness in the stack and are not part of it.
@@ -101,18 +139,115 @@ def _sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def _number(value, what):
-    if isinstance(value, bool):
-        raise BoardThicknessError(f'{what} must be a number of millimetres')
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
+def _is_number(value):
+    """A number that arrived as a number: JSON's or the spec grammar's, not text."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _positive(value, what):
+    """A positive, finite length that arrived as a number -- never as text.
+
+    Nothing a person states reaches a bare ``float()``: it reads ``1_0`` as ten
+    and ``1e1`` as ten, and either is a typing slip to the person who wrote it.
+    (The tokens of a board file and of a source document are still read with it;
+    those are written by tools, and how the engine reads an odd one is not
+    established here.)
+    """
+    if not _is_number(value):
         raise BoardThicknessError(f'{what} must be a number of millimetres, '
-                                  f'found {value!r}') from None
+                                  f'found {value!r}')
+    number = float(value)
     if not math.isfinite(number) or number <= 0:
         raise BoardThicknessError(f'{what} must be a positive, finite number of '
                                   f'millimetres, found {value!r}')
     return number
+
+
+def _plain_decimal(text, what):
+    """The number a plain decimal spells, or a refusal that names the spelling."""
+    if not isinstance(text, str) or not _PLAIN_DECIMAL.fullmatch(text):
+        raise BoardThicknessError(
+            f'{what} {text!r} must be written as a plain decimal number of '
+            f'millimetres (for example 1.0): digits and at most one point, with no '
+            f'sign, exponent, digit separator, unit or space')
+    number = float(text)
+    if number <= 0:
+        raise BoardThicknessError(f'{what} must be a positive number of millimetres, '
+                                  f'found {text!r}')
+    return number
+
+
+def _stated(value, what, typed):
+    """A length somebody stated: a number, or (``typed``) a plain decimal's text."""
+    if isinstance(value, str):
+        if not typed:
+            raise BoardThicknessError(f'{what} must be a number of millimetres, '
+                                      f'found the text {value!r}')
+        return _plain_decimal(value, what)
+    return _positive(value, what)
+
+
+def accepted_range_mm(minimum_mm=None, maximum_mm=None, typed=False):
+    """``(low, high)``: the range a stated thickness is accepted in.
+
+    Either bound left out is the module's (``THICKNESS_MIN_MM``,
+    ``THICKNESS_MAX_MM``); a stated bound is read as strictly as a thickness.
+    """
+    low = THICKNESS_MIN_MM if minimum_mm is None else _stated(
+        minimum_mm, 'the lower bound of the accepted range', typed)
+    high = THICKNESS_MAX_MM if maximum_mm is None else _stated(
+        maximum_mm, 'the upper bound of the accepted range', typed)
+    if not low < high:
+        raise BoardThicknessError(f'the accepted range, {_fmt(low)} to {_fmt(high)} mm, '
+                                  f'is empty')
+    return low, high
+
+
+def thickness_mm(value, what='the board thickness', *, minimum_mm=None, maximum_mm=None,
+                 typed=False, restate_with='minimum_mm / maximum_mm'):
+    """A board thickness somebody stated, in millimetres -- or a refusal.
+
+    The one reader for a thickness a person wrote, shared by the spec key and
+    the command line so the two cannot disagree about a spelling.  ``value`` is
+    a number as the spec grammar produced it or, with ``typed=True``, the text
+    of a command-line argument, which must be a plain decimal: ``1_0``, ``1e1``,
+    ``+1.0``, ``1.0mm`` and ``' 1.0'`` are refused rather than read.  Text is
+    refused outright without ``typed``, as the spec refuses a quoted number.
+
+    ``minimum_mm`` and ``maximum_mm`` are inputs (:func:`accepted_range_mm`);
+    a value outside them is refused with the range named, and with
+    ``restate_with`` -- how this caller's user states another range.  Raises
+    :class:`BoardThicknessError`.
+    """
+    low, high = accepted_range_mm(minimum_mm, maximum_mm, typed)
+    number = _stated(value, what, typed)
+    if not low <= number <= high:
+        raise BoardThicknessError(
+            f'{what} {_fmt(number)} mm is outside the accepted range of {_fmt(low)} to '
+            f'{_fmt(high)} mm; a board that really is that thick or thin states its '
+            f'own range ({restate_with})')
+    return number
+
+
+def iso_date(value, what='the date'):
+    """``value`` when it is a real calendar date written YYYY-MM-DD, else a refusal.
+
+    The pattern alone accepts the 30th of February; the calendar alone accepts
+    spellings without hyphens and week dates.  Both are asked.
+    """
+    if isinstance(value, str) and _ISO_DATE.fullmatch(value):
+        try:
+            datetime.date.fromisoformat(value)
+        except ValueError:
+            pass
+        else:
+            return value
+    raise BoardThicknessError(f'{what} must be a real calendar date written '
+                              f'YYYY-MM-DD, found {value!r}')
+
+
+def _named(value):
+    return isinstance(value, str) and bool(value.strip())
 
 
 def _fmt(value):
@@ -143,7 +278,9 @@ def declaration(stated_mm):
         return {'value_mm': ENGINE_DEFAULT_MM, 'origin': 'engine_default',
                 'status': 'not_verified',
                 'label': 'not stated by the spec: engine default'}
-    return {'value_mm': _number(stated_mm, 'board_thickness_mm'), 'origin': 'spec',
+    # A number, never text.  The accepted range is asked where a person states the
+    # value -- the spec loader, which may carry its own range -- and not again here.
+    return {'value_mm': _positive(stated_mm, 'board_thickness_mm'), 'origin': 'spec',
             'status': 'stated', 'label': 'stated by the spec'}
 
 
@@ -567,7 +704,7 @@ def _load_plan(plan):
         values = value if isinstance(value, list) else [value]
         if not values:
             raise BoardThicknessError(f'dielectric plan entry {name!r} is empty')
-        loaded[str(name)] = [_number(item, f'dielectric plan entry {name!r}')
+        loaded[str(name)] = [_positive(item, f'dielectric plan entry {name!r}')
                              for item in values]
     return loaded
 
@@ -589,7 +726,17 @@ def _disagreement(layers, total, target):
     }
 
 
-def set_thickness(board, thickness_mm, output, authorized_by, date, dielectric_plan=None):
+def _who_and_when(authorized_by, date, act):
+    """The person and the date an act is recorded under, or a refusal."""
+    if not _named(authorized_by):
+        raise BoardThicknessError(f'{act} needs --authorized-by: it is a human decision')
+    if date is None:
+        raise BoardThicknessError(f'{act} needs --date YYYY-MM-DD')
+    return authorized_by.strip(), iso_date(date, f'the date of {act}')
+
+
+def set_thickness(board, thickness, output, authorized_by, date, dielectric_plan=None,
+                  minimum_mm=None, maximum_mm=None):
     """Write ``output``: ``board`` with the thickness a person decided.
 
     Returns the record, which is also written beside ``output``.  Raises
@@ -597,16 +744,21 @@ def set_thickness(board, thickness_mm, output, authorized_by, date, dielectric_p
     asked and :class:`ThicknessFinding` when the board's own stack contradicts
     the requested thickness.  ``board`` is never written.
 
+    ``thickness`` is a number, or the text of a command-line argument; either way
+    it is read by :func:`thickness_mm`, the reader the spec key uses, inside
+    ``minimum_mm`` .. ``maximum_mm`` (the module's range when left out).  The date
+    is a real calendar date.  A request that fails either is refused before
+    anything is read or written, so no record can carry a mistyped value.
+
     The edit is confined to the thickness tokens: the rest of the file keeps its
     bytes, and that is proved rather than assumed -- the written file is parsed
     again and must equal the input's tree with only those leaves replaced.
     """
-    if not str(authorized_by or '').strip():
-        raise BoardThicknessError('setting a board thickness needs --authorized-by: '
-                                  'it is a human decision')
-    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(date or '')):
-        raise BoardThicknessError('setting a board thickness needs --date YYYY-MM-DD')
-    target = _number(thickness_mm, 'the board thickness')
+    who, when = _who_and_when(authorized_by, date, 'setting a board thickness')
+    target = thickness_mm(thickness, 'the board thickness', minimum_mm=minimum_mm,
+                          maximum_mm=maximum_mm, typed=True,
+                          restate_with='--min-mm / --max-mm')
+    accepted = list(accepted_range_mm(minimum_mm, maximum_mm, typed=True))
     board, output = Path(board), Path(output)
     if not board.is_file():
         raise BoardThicknessError(f'no board at {board}')
@@ -709,8 +861,8 @@ def set_thickness(board, thickness_mm, output, authorized_by, date, dielectric_p
         output.unlink()
         raise BoardThicknessError('the input board changed while it was being read')
     record = {
-        'schema_version': 1, 'kind': 'board_thickness_decision',
-        'authorized_by': str(authorized_by).strip(), 'date': date,
+        'schema_version': 1, 'kind': RECORD_KIND,
+        'authorized_by': who, 'date': when,
         'input': {'path': str(board), 'sha256': input_sha},
         'output': {'path': output.name, 'sha256': hashlib.sha256(data).hexdigest()},
         'old': {'general_mm': before['general_mm'],
@@ -718,6 +870,8 @@ def set_thickness(board, thickness_mm, output, authorized_by, date, dielectric_p
                 'equals_engine_default': _same(before['general_mm'], ENGINE_DEFAULT_MM)},
         'new': {'general_mm': after['general_mm'],
                 'stack_sum_mm': after['stackup']['sum_mm'] if after['stackup'] else None},
+        'accepted_range_mm': accepted,
+        'range_is_default': minimum_mm is None and maximum_mm is None,
         'dielectric_plan': planned or None,
         'stack_rule': STACK_RULE,
         'tokens_changed': len(replacements),
@@ -753,49 +907,207 @@ def _prove_only_thickness_changed(before_text, after_text, target, planned):
                                   'nothing was written')
 
 
-def check(board):
-    """``(exit_code, report)`` -- the board against its recorded thickness decision."""
+def _load_record(record_path):
+    """``(record, recorded_mm)`` of a record file that states a thickness, or raise.
+
+    A file that is not JSON, not an object, or states no thickness as a number
+    cannot be judged at all: that is a tooling failure.  What a readable record
+    lacks to be a *decision* is :func:`_record_gaps`' subject, and not_verified.
+    """
+    try:
+        record = json.loads(record_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as error:
+        raise BoardThicknessError(f'unreadable record {record_path}: {error}') from None
+    new = record.get('new') if isinstance(record, dict) else None
+    number = new.get('general_mm') if isinstance(new, dict) else None
+    if not _is_number(number) or not math.isfinite(number) or number <= 0:
+        raise BoardThicknessError(f'unreadable record {record_path}: it states no '
+                                  f'thickness (new.general_mm) as a positive number')
+    return record, float(number)
+
+
+def _is_date(value):
+    try:
+        iso_date(value)
+    except BoardThicknessError:
+        return False
+    return True
+
+
+def _is_sha(value):
+    return isinstance(value, str) and bool(_SHA256.fullmatch(value))
+
+
+def _record_gaps(record):
+    """Everything a readable record lacks to be a decision bound to a board.
+
+    A person, a date, and the bytes it was made about -- for the record itself
+    and for every later binding it carries.  One gap is enough for
+    ``not_verified``: the number alone is what the engine default also is.
+    """
+    gaps = []
+    if record.get('kind') != RECORD_KIND:
+        gaps.append('the record is not a board thickness decision (kind is %r)'
+                    % (record.get('kind'),))
+    if not _named(record.get('authorized_by')):
+        gaps.append('the record names no person (authorized_by)')
+    if not _is_date(record.get('date')):
+        gaps.append('the record carries no real calendar date (date, YYYY-MM-DD)')
+    output = record.get('output')
+    if not (isinstance(output, dict) and _is_sha(output.get('sha256'))):
+        gaps.append('the record is bound to no board bytes (output.sha256)')
+    bindings = record.get('bindings', [])
+    if not isinstance(bindings, list):
+        gaps.append('the record\'s bindings are not a list')
+        bindings = []
+    for position, binding in enumerate(bindings, 1):
+        if not (isinstance(binding, dict) and _is_sha(binding.get('board_sha256'))
+                and _named(binding.get('authorized_by')) and _is_date(binding.get('date'))):
+            gaps.append('binding %d of the record lacks a board hash, a person or a '
+                        'real calendar date' % position)
+    return gaps
+
+
+def _bound_hashes(record):
+    """The board hashes a gap-free record is bound to: its output, then each binding."""
+    return [record['output']['sha256']] + [binding['board_sha256']
+                                           for binding in record.get('bindings', [])]
+
+
+def _judge(board):
+    """The board against its record: everything ``check`` and ``bind`` both need.
+
+    Returns ``(report, record, problems, gaps, unbound)``.  ``problems`` are
+    findings about the thickness itself; ``gaps`` say why there is no decision to
+    compare with; ``unbound`` is true when a decision exists and the board is
+    not the bytes it is bound to.
+    """
     board = Path(board)
     if not board.is_file():
         raise BoardThicknessError(f'no board at {board}')
-    declared = read(board)
-    report = {'board': str(board), 'board_sha256': _sha(board),
+    # One read: the hash and the declaration are about the same bytes.
+    raw = board.read_bytes()
+    text = raw.decode('utf-8-sig')
+    if not text.lstrip().startswith('('):
+        raise BoardThicknessError('not a KiCad board: no expression found')
+    declared = read(text)
+    report = {'board': str(board), 'board_sha256': hashlib.sha256(raw).hexdigest(),
               'general_mm': declared['general_mm'],
               'stack_sum_mm': declared['stackup']['sum_mm'] if declared['stackup'] else None,
               'stack_consistent': declared['consistent'],
               'equals_engine_default': _same(declared['general_mm'], ENGINE_DEFAULT_MM),
               'fabricator_confirmed': False}
-    record_path = _record_path(board)
-    if not record_path.is_file():
-        report.update(verdict='not_verified',
-                      reason='no thickness decision is recorded for this board'
-                      + ('; the value it carries equals the engine default'
-                         if report['equals_engine_default'] else ''))
-        return EXIT_NOT_VERIFIED, report
-    try:
-        record = json.loads(record_path.read_text(encoding='utf-8'))
-        recorded = float(record['new']['general_mm'])
-        report.update(authorized_by=record['authorized_by'], date=record['date'],
-                      recorded_mm=recorded,
-                      replaced_mm=record['old']['general_mm'],
-                      board_changed_since_record=report['board_sha256']
-                      != record['output']['sha256'])
-    except (ValueError, KeyError, TypeError) as error:
-        raise BoardThicknessError(f'unreadable record {record_path}: {error}') from None
     problems = []
-    if not _same(declared['general_mm'], recorded):
-        problems.append('the board carries %s mm, the record says %s mm'
-                        % ('no thickness' if declared['general_mm'] is None
-                           else _fmt(declared['general_mm']), _fmt(recorded)))
+    # A board that says two things is a finding whoever decided what: the engine
+    # follows the stack, and no record can make the general value true.
     if declared['consistent'] is False:
         problems.append('the board stack sums to %s mm, its general thickness is %s mm'
                         % (_fmt(declared['stackup']['sum_mm']), _fmt(declared['general_mm'])))
+    record_path = _record_path(board)
+    report['record'] = str(record_path)
+    if not record_path.is_file():
+        gaps = ['no thickness decision is recorded for this board'
+                + ('; the value it carries equals the engine default'
+                   if report['equals_engine_default'] else '')]
+        return report, None, problems, gaps, False
+    record, recorded = _load_record(record_path)
+    report['recorded_mm'] = recorded
+    gaps = _record_gaps(record)
+    if gaps:
+        # Not a decision, so there is nothing to hold the board against: the
+        # number is reported and deliberately not compared.
+        return report, record, problems, gaps, False
+    old = record.get('old')
+    bound = _bound_hashes(record)
+    report.update(authorized_by=record['authorized_by'].strip(), date=record['date'],
+                  replaced_mm=old.get('general_mm') if isinstance(old, dict) else None,
+                  bound_sha256=bound,
+                  board_changed_since_record=report['board_sha256'] != bound[0])
+    if not _same(declared['general_mm'], recorded):
+        problems.insert(0, 'the board carries %s mm, the record says %s mm'
+                        % ('no thickness' if declared['general_mm'] is None
+                           else _fmt(declared['general_mm']), _fmt(recorded)))
+    return report, record, problems, gaps, report['board_sha256'] not in bound
+
+
+def check(board):
+    """``(exit_code, report)`` -- the board against its recorded thickness decision.
+
+    0 needs all of: a record that names a person and a real date, a board that is
+    exactly the bytes that record is bound to, and the recorded thickness in the
+    board with a stack that agrees.  A number that merely equals the board's is
+    not enough -- the engine default equals itself.
+    """
+    report, _record, problems, gaps, unbound = _judge(board)
+    if unbound:
+        carried = not problems
+        report['thickness_unchanged'] = carried
+        problems.append(
+            'the board is not the bytes its record is bound to: the board is sha256 %s, '
+            'the record is bound to %s' % (report['board_sha256'],
+                                           ', '.join(report['bound_sha256'])))
+        if carried:
+            report['how_to_proceed'] = (
+                'the board still carries the recorded thickness; when the other '
+                'changes are intended, a person binds the record to this board: '
+                'python -m kicad_fusion.board_thickness bind <board> --authorized-by '
+                'NAME --date YYYY-MM-DD')
+    if gaps:
+        report['not_verified'] = gaps
     if problems:
         report.update(verdict='mismatch', problems=problems)
         return EXIT_FINDINGS, report
+    if gaps:
+        report.update(verdict='not_verified', reason='; '.join(gaps))
+        return EXIT_NOT_VERIFIED, report
     report.update(verdict='match',
-                  scope='the board carries the recorded decision; a fabricator\'s '
-                        'confirmation of the stack is a separate fact, not checked here')
+                  scope='the board is the bytes the record is bound to and carries the '
+                        'recorded decision; a fabricator\'s confirmation of the stack '
+                        'is a separate fact, not checked here')
+    return EXIT_OK, report
+
+
+def bind(board, authorized_by, date):
+    """``(exit_code, report)`` -- bind the board's record to the board as it is now.
+
+    A board is worked on after its thickness is decided, and every such change
+    moves its hash away from the one the record holds.  ``bind`` appends the
+    present hash to the record, with the person and the date, and does nothing
+    else: no board is written and the decision is not touched.
+
+    It can only confirm, never repair.  The record must already be a decision
+    (else 6), and the board must still carry it with an agreeing stack (else 5,
+    and the record keeps its bytes).  A board already bound is left as it is.
+    """
+    who, when = _who_and_when(authorized_by, date, 'binding a thickness record')
+    report, record, problems, gaps, unbound = _judge(board)
+    if gaps:
+        report['not_verified'] = gaps
+    if problems:
+        report.update(verdict='mismatch', problems=problems, bound=False,
+                      reason='nothing was bound: ' + '; '.join(problems))
+        return EXIT_FINDINGS, report
+    if gaps:
+        report.update(verdict='not_verified', bound=False,
+                      reason='; '.join(gaps) + '; there is no decision to bind')
+        return EXIT_NOT_VERIFIED, report
+    if not unbound:
+        report.update(verdict='match', bound=False,
+                      note='the record is already bound to these board bytes')
+        return EXIT_OK, report
+    record.setdefault('bindings', []).append({
+        'board_sha256': report['board_sha256'], 'authorized_by': who, 'date': when,
+        'general_mm': report['general_mm'], 'stack_sum_mm': report['stack_sum_mm'],
+        'note': 'the board changed after the decision and still carries it'})
+    record_path = Path(report['record'])
+    scratch = record_path.with_name(record_path.name + '.binding')
+    scratch.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
+    if _sha(board) != report['board_sha256']:
+        scratch.unlink()
+        raise BoardThicknessError('the board changed while its record was being bound')
+    os.replace(scratch, record_path)
+    report.update(verdict='match', bound=True, bound_sha256=_bound_hashes(record),
+                  bound_by=who, bound_on=when)
     return EXIT_OK, report
 
 
@@ -815,8 +1127,18 @@ def main(argv=None):
     setter.add_argument('--date', help='YYYY-MM-DD')
     setter.add_argument('--dielectric-plan', type=Path,
                         help='JSON: dielectric layer name -> new thickness in mm')
+    setter.add_argument('--min-mm', help='lower bound of the accepted range '
+                        '(default %s)' % _fmt(THICKNESS_MIN_MM))
+    setter.add_argument('--max-mm', help='upper bound of the accepted range '
+                        '(default %s)' % _fmt(THICKNESS_MAX_MM))
     checker = commands.add_parser('check', help='the board against its recorded decision')
     checker.add_argument('board', type=Path)
+    binder = commands.add_parser(
+        'bind', help='bind the record to the board as it is now, if it still carries '
+                     'the recorded thickness')
+    binder.add_argument('board', type=Path)
+    binder.add_argument('--authorized-by')
+    binder.add_argument('--date', help='YYYY-MM-DD')
     shower = commands.add_parser('show', help='what a board file declares')
     shower.add_argument('board', type=Path)
     source = commands.add_parser('source', help='what a source board document states')
@@ -828,11 +1150,13 @@ def main(argv=None):
                 raise BoardThicknessError('setting a board thickness needs --out '
                                           'NEW.kicad_pcb: the input board is never written')
             record = set_thickness(args.board, args.thickness_mm, args.out,
-                                   args.authorized_by, args.date, args.dielectric_plan)
+                                   args.authorized_by, args.date, args.dielectric_plan,
+                                   minimum_mm=args.min_mm, maximum_mm=args.max_mm)
             print(json.dumps(record, indent=2))
             return EXIT_OK
-        if args.command == 'check':
-            code, report = check(args.board)
+        if args.command in ('check', 'bind'):
+            code, report = check(args.board) if args.command == 'check' else bind(
+                args.board, args.authorized_by, args.date)
             print(json.dumps(report, indent=2))
             return code
         if args.command == 'show':

@@ -177,15 +177,30 @@ spec that states none still builds, with the engine default written out and repo
 `not_verified` (gate clause `F11_board_thickness`, exit 6). An imported board carries the
 importer's default whatever its source says, and the import says so. `set` scales nothing:
 a detailed stackup that sums to another total is refused (exit 5) until a
-`--dielectric-plan` says which dielectric layers change:
+`--dielectric-plan` says which dielectric layers change.
+
+The spec key and `set` read the value with one reader: a plain decimal in millimetres
+(`1.0`, not `1_0`, `1e0`, `+1.0` or `1.0mm`) inside an accepted range of 0.1 to 10 mm,
+and `--date` is a real calendar date; anything else is exit 2 and nothing is written.
+The range is a guard against a slipped key, not a fabrication rule: a board outside it
+states its own (`--min-mm` / `--max-mm`, or `board_thickness_range_mm: [low, high]` in
+a spec), and the record carries the range that was used.
+
+`check` passes only for a decision: a record that names a person and a date and is bound
+to exactly these board bytes. A number that merely equals the board's is not one, since
+the engine default equals itself. Work on the board after the decision moves its hash, and
+that is exit 5 until a person binds the record to the board again; `bind` refuses when
+the thickness itself changed.
 
 ```bash
 python -m kicad_fusion.board_thickness show <board.kicad_pcb>      # what the file declares
 python -m kicad_fusion.board_thickness source <board.brd>          # what a source document states
 python -m kicad_fusion.board_thickness set <board.kicad_pcb> 1.0 --out <new.kicad_pcb> \
-    --authorized-by NAME --date YYYY-MM-DD [--dielectric-plan plan.json]
-python -m kicad_fusion.board_thickness check <new.kicad_pcb>       # 0 match, 5 differs, 6 no record
+    --authorized-by NAME --date YYYY-MM-DD [--dielectric-plan plan.json] [--min-mm MM] [--max-mm MM]
+python -m kicad_fusion.board_thickness check <new.kicad_pcb>       # 0 decided and bound, 5 differs or other bytes, 6 no decision
+python -m kicad_fusion.board_thickness bind <new.kicad_pcb> --authorized-by NAME --date YYYY-MM-DD
 python -m kicad_fusion.review.thickness3d <board.kicad_pcb> --out <new dir> [--compare <other.kicad_pcb>]
+                                                                   # 5 when a board states two thicknesses
 ```
 
 The routing profile (JSON) carries preferences, never board rules: power nets

@@ -56,6 +56,8 @@ def repair(tree, *, dedupe_circles=False, remove_drill_overlays=False, thickness
                 tree.remove(circle)
                 changes.append(dict(kind='duplicate_board_edge_circle', uuid=value(circle,'uuid'), retained_in=matches[0][3]))
     if thickness_mm is not None:
+        # A number, never text and never a flag: ``True`` is finite and positive too.
+        if isinstance(thickness_mm, bool) or not isinstance(thickness_mm, (int, float)): raise ValueError('Positive board thickness required')
         if not math.isfinite(thickness_mm) or thickness_mm<=0: raise ValueError('Positive board thickness required')
         general = child(tree,'general'); thickness = child(general,'thickness')
         before = float(thickness[1])

@@ -3508,7 +3508,8 @@ What changed:
   not applied to the board.
 - `python -m kicad_fusion.board_thickness set` writes a new board with the thickness a
   person decided and a record beside it (who, when, old and new value, both hashes);
-  `check` compares a board with its record (0 match, 5 differs, 6 no record). The stack
+  `check` compares a board with its record (0 match, 5 differs, 6 no record; what a
+  match requires was tightened afterwards, see the next section). The stack
   rule: nothing is scaled. A detailed stack that sums to another total is refused with
   every layer named, until `--dielectric-plan` names the new thickness of each
   dielectric layer that changes; copper and mask are not changed by this command. The
@@ -3542,4 +3543,77 @@ KFR_KICAD_ROOT=<kicad> PYTHONPATH=src python -m unittest tests.test_board_thickn
 python -m kicad_fusion.board_thickness source <source board document>   # both statements
 python -m kicad_fusion.board_thickness check <board.kicad_pcb>          # 6 without a record
 python -m kicad_fusion.review.thickness3d <board> --out <new dir> --compare <other board>
+```
+
+## Board thickness: three checks that could not fail (2026-11-21)
+
+An independent reading of the work above found three places where a check passed
+without having checked anything. Each is the same shape: the instrument was compared
+with itself.
+
+- **The height instrument judged the export against the value the export follows.**
+  `review/thickness3d.py` derived its expected body from the stack sum, which is what
+  the engine uses, so a board stating 1.6 mm beside a stack summing to 1.0 mm was
+  `passed`, exit 0, and no test ever produced `findings`. Measured through the engine on
+  that board: body 0.91 mm, the stack's; the general value would give 1.51 mm. It is now
+  a finding (`declaration_inconsistent`, exit 5) carrying both numbers, the body each
+  would give, and which of them the measured body follows. A body that is not the
+  declared thickness less its outer copper and mask is a second finding
+  (`body_not_as_declared`). The judgement is plain arithmetic (`judge`), driven to both
+  findings without the engine by a stand-in exporter, and to the first one through the
+  engine.
+- **`check` matched any record whose number equalled the board's.** It asked for no
+  author and no date beyond the keys existing (blank strings passed), compared no hash,
+  and reported `board_changed_since_record` without acting on it. The engine default
+  equals itself: measured, a default board beside a record with a blank person, a blank
+  date, a hash of `x` and the number 1.6 was `match`, exit 0. Now exit 0 needs a record of the right kind that names a person and a real date and
+  is bound to exactly these bytes. A record lacking any of that is exit 6. A board that
+  is not the bytes the record is bound to is exit 5 with both hashes, also when its
+  thickness is unchanged; `bind` appends the board's present hash to the record, by a
+  named person on a date, and refuses (exit 5, record untouched) when the board no
+  longer carries the recorded thickness. A board whose stack contradicts its general
+  thickness is exit 5 with or without a record; before, a missing record hid it behind
+  exit 6.
+- **`set` read its argument with `float()`.** `1_0` became 10 mm and `1e0` 1 mm, and
+  `2026-02-30` passed a digit pattern; both went into the decision record. The spec
+  grammar already refused those spellings, so the two entry points disagreed. There is
+  now one reader, `board_thickness.thickness_mm`, used by the spec key and the command
+  line: digits and at most one point, ASCII only, inside an accepted range. The range is
+  an input with defaults of 0.1 to 10 mm (`--min-mm` / `--max-mm`,
+  `board_thickness_range_mm` in a spec); it is a guard against a slipped key and implies
+  no fabricator's limits. The record carries the range used. A date must match
+  `YYYY-MM-DD` and be a real calendar date: the pattern alone accepts 30 February, the
+  calendar alone accepts `20260102` and week dates. A refusal is exit 2 before anything
+  is read or written.
+
+Smaller, found by reading the same diff:
+
+- The spec grammar's number tokens used `\d`, which matches every script's digits; they
+  are ASCII now, so the grammar and the command line accept the same spellings.
+- A dielectric plan and a record state numbers as JSON numbers. Text is refused there
+  too: `"0_91"` was read as 0.91 by the same `float()`.
+- The import repair `thickness_mm` accepted `True` (finite and positive). It takes a
+  number.
+- `thickness3d` printed the general thickness as "declared" with nothing beside it; it
+  now prints the thickness the engine works from as well.
+
+Limits:
+
+- A record is not a signature. Anyone who can write the file can write a name, a date
+  and a hash; what changed is that doing so is now a deliberate act with a name on it,
+  not something a default does by itself.
+- The accepted range does not catch a plausible wrong value: 1.6 typed for 1.0 is
+  inside it.
+- `bind` trusts the person it names. It checks that the thickness is unchanged, not what
+  else changed in the board.
+- A date in the future is a real calendar date and is accepted.
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_board_thickness            # no KiCad
+KFR_KICAD_ROOT=<kicad> PYTHONPATH=src python -m unittest tests.test_board_thickness_engine
+python -m kicad_fusion.board_thickness set <board> 1_0 --out <new> --authorized-by NAME --date YYYY-MM-DD   # 2
+python -m kicad_fusion.board_thickness check <board.kicad_pcb>          # 5 after any later edit, until bound
+python -m kicad_fusion.review.thickness3d <board stating two thicknesses> --out <new dir>   # 5
 ```

@@ -17,6 +17,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from kicad_fusion import board_thickness as bt
 from kicad_fusion.emit import kicad_pcb, repair_geometry
@@ -103,6 +104,129 @@ class SpecDeclaresTheThicknessTest(unittest.TestCase):
     def test_the_board_model_carries_the_spec_value_and_its_absence(self):
         source = inspect.getsource(board_module.build_board)
         self.assertIn("spec.get('board_thickness_mm')", source)
+
+    def test_a_value_outside_the_accepted_range_is_refused_with_the_range(self):
+        for value in ('100', '16.5', '0.01', '0.09'):
+            with self.subTest(value=value):
+                with self.assertRaises(spec_module.SpecError) as raised:
+                    spec_module.parse_spec(SPEC % ('board_thickness_mm: %s\n' % value))
+                self.assertIn('outside the accepted range of 0.1 to 10 mm',
+                              str(raised.exception))
+                # the refusal names the way through, in the spec's own terms
+                self.assertIn('board_thickness_range_mm: [low, high]', str(raised.exception))
+                self.assertNotIn('plain decimal', str(raised.exception))
+        # positive control: the bounds themselves are inside the range
+        for value, parsed in (('0.1', 0.1), ('10', 10), ('10.0', 10.0)):
+            self.assertEqual(spec_module.parse_spec(
+                SPEC % ('board_thickness_mm: %s\n' % value))['board_thickness_mm'], parsed)
+
+    def test_the_accepted_range_is_an_input_not_a_rule(self):
+        wide = 'board_thickness_range_mm: [0.05, 20]\n'
+        self.assertEqual(spec_module.parse_spec(
+            SPEC % ('board_thickness_mm: 16.5\n' + wide))['board_thickness_mm'], 16.5)
+        self.assertEqual(spec_module.parse_spec(
+            SPEC % ('board_thickness_mm: 0.07\n' + wide))['board_thickness_mm'], 0.07)
+        # ...and a stated range still refuses what lies outside it
+        with self.assertRaises(spec_module.SpecError) as raised:
+            spec_module.parse_spec(SPEC % ('board_thickness_mm: 25\n' + wide))
+        self.assertIn('0.05 to 20 mm', str(raised.exception))
+        for bounds in ('[2, 1]', '[1, 1]', '[0, 5]', '[-1, 5]', '[1]', '[1, 2, 3]', '5',
+                       '["1", "2"]', '[true, 2]', '[1e0, 2]'):
+            with self.subTest(bounds=bounds):
+                with self.assertRaises(spec_module.SpecError) as raised:
+                    spec_module.parse_spec(SPEC % ('board_thickness_mm: 1.0\n'
+                                                   'board_thickness_range_mm: %s\n' % bounds))
+                self.assertIn('board_thickness_range_mm', str(raised.exception))
+        with self.assertRaises(spec_module.SpecError):       # a range with nothing to bound
+            spec_module.parse_spec(SPEC % wide)
+
+
+class OneReaderForATypedThicknessTest(unittest.TestCase):
+    """The spec key and the command line read a thickness the same way.
+
+    ``float()`` reads ``1_0`` as ten and ``1e1`` as ten.  Neither spelling is a
+    thickness to the person who typed it, the spec grammar refuses both, and the
+    command line used to accept both and write them into a decision record.
+    """
+
+    ACCEPTED = (('1.0', 1.0), ('1', 1.0), ('0.8', 0.8), ('1.037', 1.037), ('2', 2.0),
+                ('0.1', 0.1), ('10', 10.0), ('01.0', 1.0))
+    REFUSED = ('1_0', '1_000', '1e0', '1E1', '1e-1', '+1.0', '-1.0', ' 1.0', '1.0 ',
+               '1.', '.5', '1,0', '1.0.0', '0x1', 'inf', 'nan', 'Infinity', '1.0mm',
+               '1 mm', '', 'thin', '0', '0.0', '１.０', '١.٠',
+               '100', '0.01')
+
+    def _spec(self, text):
+        return spec_module.parse_spec(SPEC % ('board_thickness_mm: %s\n' % text))
+
+    def test_the_command_line_text_is_a_plain_decimal_or_refused(self):
+        for text, value in self.ACCEPTED:
+            self.assertEqual(bt.thickness_mm(text, typed=True), value, text)
+        for text in self.REFUSED:
+            with self.subTest(text=text):
+                with self.assertRaises(bt.BoardThicknessError):
+                    bt.thickness_mm(text, typed=True)
+
+    def test_what_float_would_have_read_is_exactly_what_is_refused(self):
+        # The instrument for this test: each of these IS a number to float(),
+        # so a reader built on it accepts them.  They must all be refused.
+        slips = {'1_0': 10.0, '1e0': 1.0, '1E1': 10.0, ' 1.0': 1.0, '+1.0': 1.0,
+                 '1.': 1.0, '.5': 0.5, '１.０': 1.0}
+        for text, read_by_float in slips.items():
+            self.assertEqual(float(text), read_by_float, text)
+            with self.assertRaises(bt.BoardThicknessError, msg=text):
+                bt.thickness_mm(text, typed=True)
+
+    def test_the_spec_key_and_the_command_line_agree_on_every_spelling(self):
+        for text, value in self.ACCEPTED:
+            with self.subTest(text=text):
+                self.assertEqual(float(self._spec(text)['board_thickness_mm']), value)
+        for text in self.REFUSED:
+            if text.strip() != text or not text:
+                continue        # the spec grammar strips a value and needs one
+            with self.subTest(text=text):
+                with self.assertRaises(spec_module.SpecError) as raised:
+                    self._spec(text)
+                self.assertIn('board_thickness_mm', str(raised.exception))
+
+    def test_text_is_only_read_where_text_is_what_arrives(self):
+        # A quoted number in a spec, or a string in a JSON plan, is not a number.
+        with self.assertRaises(bt.BoardThicknessError):
+            bt.thickness_mm('1.0')
+        self.assertEqual(bt.thickness_mm(1.0), 1.0)
+        self.assertEqual(bt.thickness_mm(2), 2.0)
+        for bad in (True, None, [1.0], float('nan'), float('inf'), 0, -1.0):
+            with self.assertRaises(bt.BoardThicknessError):
+                bt.thickness_mm(bad)
+
+    def test_the_range_is_stated_and_can_be_restated(self):
+        self.assertEqual((bt.THICKNESS_MIN_MM, bt.THICKNESS_MAX_MM), (0.1, 10.0))
+        self.assertEqual(bt.accepted_range_mm(), (0.1, 10.0))
+        for value in (0.0999, 10.001, 16, 100):
+            with self.assertRaises(bt.BoardThicknessError) as raised:
+                bt.thickness_mm(value)
+            self.assertIn('outside the accepted range of 0.1 to 10 mm', str(raised.exception))
+        self.assertEqual(bt.thickness_mm(16, maximum_mm=20), 16.0)
+        self.assertEqual(bt.thickness_mm('0.05', minimum_mm='0.01', typed=True), 0.05)
+        with self.assertRaises(bt.BoardThicknessError):          # still bounded
+            bt.thickness_mm(25, maximum_mm=20)
+        for low, high in ((2, 1), (1, 1), (0, 5), ('1_0', None), (None, '2e1'),
+                          (None, 'wide'), (True, 5)):
+            with self.subTest(low=low, high=high):
+                with self.assertRaises(bt.BoardThicknessError):
+                    bt.thickness_mm('1.0', minimum_mm=low, maximum_mm=high, typed=True)
+
+    def test_a_date_is_a_real_calendar_date_in_iso_form(self):
+        for good in ('2026-01-02', '2024-02-29', '1999-12-31'):
+            self.assertEqual(bt.iso_date(good), good)
+        for bad in ('2026-02-30', '2025-02-29', '2026-13-01', '2026-00-10', '2026-01-00',
+                    '2026-04-31', '0000-01-01', '20260102', '2026-W01-1', '2026-1-2',
+                    '02.01.2026', '2026/01/02', '2026-01-02T00:00', ' 2026-01-02',
+                    '2026-01-02\n', '٢٠٢٦-٠١-٠٢',
+                    '', None, 20260102):
+            with self.subTest(date=bad):
+                with self.assertRaises(bt.BoardThicknessError):
+                    bt.iso_date(bad)
 
 
 # --- the writer ---------------------------------------------------------------
@@ -484,6 +608,71 @@ class SetThicknessTest(_Workspace):
                 with self.assertRaises(bt.BoardThicknessError):
                     self._set(board, value)
 
+    def _nothing_written(self):
+        self.assertEqual(sorted(path.name for path in self.work.iterdir()),
+                         ['board.kicad_pcb'])
+
+    def test_a_mistyped_thickness_never_reaches_a_record(self):
+        # Each of these was read as a number and written into the record.
+        board = self.write('board.kicad_pcb', boards.board(1.6))
+        for value in ('1_0', '1e0', '1E1', '+1.0', ' 1.0', '1.0 ', '1.', '.5', '1,0',
+                      '1.0mm', 'nan', 'inf', '１.０', ''):
+            with self.subTest(value=value):
+                with self.assertRaises(bt.BoardThicknessError):
+                    self._set(board, value)
+                self._nothing_written()
+        # positive control: the plain spelling of the same request is carried out
+        record = self._set(board, '1.0')
+        self.assertEqual(record['new']['general_mm'], 1.0)
+        self.assertEqual(bt.read(self.work / 'new.kicad_pcb')['general_mm'], 1.0)
+
+    def test_a_thickness_outside_the_accepted_range_is_refused_until_the_range_is_stated(self):
+        board = self.write('board.kicad_pcb', boards.board(1.6))
+        for value in ('16', '100', '0.01', 16, 0.01):
+            with self.subTest(value=value):
+                with self.assertRaises(bt.BoardThicknessError) as raised:
+                    self._set(board, value)
+                self.assertIn('outside the accepted range of 0.1 to 10 mm',
+                              str(raised.exception))
+                self._nothing_written()
+        record = self._set(board, '1.0')
+        self.assertEqual(record['accepted_range_mm'], [0.1, 10.0])
+        self.assertIs(record['range_is_default'], True)
+        wide = self._set(board, '16', name='thick.kicad_pcb', maximum_mm='20')
+        self.assertEqual(wide['new']['general_mm'], 16.0)
+        self.assertEqual(wide['accepted_range_mm'], [0.1, 20.0])
+        self.assertIs(wide['range_is_default'], False)
+        for low, high in (('2', '1'), ('1_0', None), (None, '2e1'), ('0', None)):
+            with self.subTest(low=low, high=high):
+                with self.assertRaises(bt.BoardThicknessError):
+                    self._set(board, '1.0', name='other.kicad_pcb', minimum_mm=low,
+                              maximum_mm=high)
+                self.assertFalse((self.work / 'other.kicad_pcb').exists())
+
+    def test_an_impossible_date_never_reaches_a_record(self):
+        board = self.write('board.kicad_pcb', boards.board(1.6))
+        for when in ('2026-02-30', '2025-02-29', '2026-13-01', '2026-00-10', '2026-04-31',
+                     '0000-01-01', '20260102', '2026-W01-1', '9999-99-99',
+                     '٢٠٢٦-٠١-٠٢', 20260102):
+            with self.subTest(when=when):
+                with self.assertRaises(bt.BoardThicknessError) as raised:
+                    bt.set_thickness(board, 1.0, self.work / 'new.kicad_pcb', self.WHO, when)
+                self.assertIn('real calendar date', str(raised.exception))
+                self._nothing_written()
+        # positive control: a leap day is a real date
+        record = bt.set_thickness(board, 1.0, self.work / 'new.kicad_pcb', self.WHO,
+                                  '2024-02-29')
+        self.assertEqual(record['date'], '2024-02-29')
+
+    def test_a_plan_states_numbers_not_text(self):
+        board = self.write('board.kicad_pcb', boards.board(1.6, boards.stack(1.51)))
+        for plan in ({'dielectric 1': '0.91'}, {'dielectric 1': '0_91'},
+                     {'dielectric 1': True}, {'dielectric 1': [None]}):
+            with self.subTest(plan=plan):
+                with self.assertRaises(bt.BoardThicknessError):
+                    self._set(board, 1.0, dielectric_plan=plan)
+                self._nothing_written()
+
     def test_a_stack_that_sums_to_another_total_is_refused_with_its_layers(self):
         board = self.write('board.kicad_pcb', boards.board(1.6, boards.stack(1.51)))
         with self.assertRaises(bt.ThicknessFinding) as raised:
@@ -586,13 +775,226 @@ class CheckAgainstTheRecordTest(_Workspace):
         self.assertIs(report['fabricator_confirmed'], False)
         self.assertFalse(report['board_changed_since_record'])
 
-    def test_later_work_on_the_board_does_not_break_the_match(self):
+    def _record(self, name='new'):
+        return self.work / (name + '.board-thickness.json')
+
+    def _edit_record(self, change, name='new'):
+        path = self._record(name)
+        record = json.loads(path.read_text(encoding='utf-8'))
+        change(record)
+        path.write_text(json.dumps(record), encoding='utf-8')
+
+    def _move_a_part(self, board):
+        text = board.read_text(encoding='utf-8')
+        self.assertIn('(at 5 5)', text)
+        board.write_text(text.replace('(at 5 5)', '(at 6 5)'), encoding='utf-8')
+
+    def test_later_work_on_the_board_is_a_finding_until_the_record_is_bound_to_it(self):
+        # The record is about bytes.  A board that moved on is not those bytes,
+        # and reporting that without acting on it let any later file pass.
         new = self._decided()
-        new.write_text(new.read_text(encoding='utf-8').replace('(at 5 5)', '(at 6 5)'),
-                       encoding='utf-8')
+        bound_to = _sha(new)
+        self._move_a_part(new)
         code, report = bt.check(new)
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 5)
+        self.assertEqual(report['verdict'], 'mismatch')
         self.assertTrue(report['board_changed_since_record'])
+        self.assertIs(report['thickness_unchanged'], True)
+        self.assertEqual(len(report['problems']), 1)
+        self.assertIn('not the bytes its record is bound to', report['problems'][0])
+        self.assertIn(_sha(new), report['problems'][0])          # both hashes, by value
+        self.assertIn(bound_to, report['problems'][0])
+        self.assertIn('bind', report['how_to_proceed'])
+
+        code, bound = bt.bind(new, 'a named person', '2026-03-04')
+        self.assertEqual(code, 0)
+        self.assertIs(bound['bound'], True)
+        self.assertEqual(bound['bound_sha256'], [bound_to, _sha(new)])
+        record = json.loads(self._record().read_text(encoding='utf-8'))
+        self.assertEqual(record['bindings'], [{
+            'board_sha256': _sha(new), 'authorized_by': 'a named person',
+            'date': '2026-03-04', 'general_mm': 1.0, 'stack_sum_mm': None,
+            'note': 'the board changed after the decision and still carries it'}])
+        # the decision itself is as it was
+        self.assertEqual((record['authorized_by'], record['date'], record['new']['general_mm'],
+                          record['output']['sha256']),
+                         ('a named person', '2026-01-02', 1.0, bound_to))
+        code, report = bt.check(new)
+        self.assertEqual((code, report['verdict']), (0, 'match'))
+        self.assertTrue(report['board_changed_since_record'])    # still said, now bound
+        # and the next change is a finding again
+        new.write_text(new.read_text(encoding='utf-8').replace('(at 6 5)', '(at 7 5)'),
+                       encoding='utf-8')
+        self.assertEqual(bt.check(new)[0], 5)
+
+    def test_the_board_as_it_was_written_stays_bound_after_a_later_binding(self):
+        new = self._decided()
+        original = new.read_bytes()
+        self._move_a_part(new)
+        self.assertEqual(bt.bind(new, 'a named person', '2026-03-04')[0], 0)
+        new.write_bytes(original)
+        self.assertEqual(bt.check(new)[0], 0)
+
+    def test_binding_confirms_and_never_repairs(self):
+        new = self._decided()
+        new.write_text(new.read_text(encoding='utf-8').replace('(thickness 1)\n',
+                                                               '(thickness 1.6)\n'),
+                       encoding='utf-8')
+        before = self._record().read_bytes()
+        code, report = bt.bind(new, 'a named person', '2026-03-04')
+        self.assertEqual(code, 5)
+        self.assertIs(report['bound'], False)
+        self.assertIn('the board carries 1.6 mm, the record says 1 mm', report['problems'][0])
+        self.assertEqual(self._record().read_bytes(), before)
+        self.assertEqual(bt.check(new)[0], 5)
+        # a stack edited away from the decision cannot be bound either
+        stacked = self.write('stacked.kicad_pcb', boards.board(1.6, boards.stack(1.51)))
+        bt.set_thickness(stacked, 1.0, self.work / 'thin.kicad_pcb', 'a named person',
+                         '2026-01-02', dielectric_plan={'dielectric 1': 0.91})
+        thin = self.work / 'thin.kicad_pcb'
+        thin.write_text(thin.read_text(encoding='utf-8').replace('(thickness 0.91)',
+                                                                 '(thickness 1.51)'),
+                        encoding='utf-8')
+        before = self._record('thin').read_bytes()
+        self.assertEqual(bt.bind(thin, 'a named person', '2026-03-04')[0], 5)
+        self.assertEqual(self._record('thin').read_bytes(), before)
+
+    def test_binding_is_a_persons_act_on_a_real_date(self):
+        new = self._decided()
+        self._move_a_part(new)
+        before = self._record().read_bytes()
+        for who, when in ((None, '2026-03-04'), ('  ', '2026-03-04'),
+                          ('a named person', None), ('a named person', '2026-02-30'),
+                          ('a named person', '04.03.2026')):
+            with self.subTest(who=who, when=when):
+                with self.assertRaises(bt.BoardThicknessError):
+                    bt.bind(new, who, when)
+                self.assertEqual(self._record().read_bytes(), before)
+        self.assertEqual(bt.check(new)[0], 5)
+
+    def test_binding_an_unchanged_board_or_an_undecided_one_changes_nothing(self):
+        new = self._decided()
+        before = self._record().read_bytes()
+        code, report = bt.bind(new, 'a named person', '2026-03-04')
+        self.assertEqual((code, report['bound']), (0, False))
+        self.assertEqual(self._record().read_bytes(), before)
+        undecided = self.write('undecided.kicad_pcb', boards.board(1.6))
+        code, report = bt.bind(undecided, 'a named person', '2026-03-04')
+        self.assertEqual((code, report['verdict'], report['bound']), (6, 'not_verified', False))
+        self.assertFalse(self._record('undecided').exists())
+
+    def test_a_record_without_a_person_or_a_date_is_not_a_decision(self):
+        def drop(key):
+            return lambda record: record.pop(key)
+
+        def put(key, value):
+            return lambda record: record.__setitem__(key, value)
+
+        cases = (('authorized_by', drop('authorized_by')), ('authorized_by', put('authorized_by', '')),
+                 ('authorized_by', put('authorized_by', '   ')),
+                 ('authorized_by', put('authorized_by', None)),
+                 ('authorized_by', put('authorized_by', 7)),
+                 ('date', drop('date')), ('date', put('date', '')),
+                 ('date', put('date', '2026-02-30')), ('date', put('date', '02.01.2026')),
+                 ('date', put('date', 20260102)),
+                 ('kind', put('kind', 'something else')), ('kind', drop('kind')))
+        for word, change in cases:
+            with self.subTest(word=word):
+                new = self._decided()
+                self.assertEqual(bt.check(new)[0], 0)        # positive control
+                self._edit_record(change)
+                code, report = bt.check(new)
+                self.assertEqual(code, 6)
+                self.assertEqual(report['verdict'], 'not_verified')
+                self.assertIn(word, report['reason'])
+                # nobody is reported as having decided it, and nothing is compared
+                self.assertNotIn('authorized_by', report)
+                self.assertNotIn('problems', report)
+                for path in list(self.work.iterdir()):
+                    path.unlink()
+
+    def test_a_record_bound_to_no_board_bytes_is_not_verified(self):
+        for change in (lambda record: record.pop('output'),
+                       lambda record: record['output'].pop('sha256'),
+                       lambda record: record['output'].__setitem__('sha256', 'abc'),
+                       lambda record: record['output'].__setitem__('sha256', None)):
+            new = self._decided()
+            self._edit_record(change)
+            code, report = bt.check(new)
+            self.assertEqual((code, report['verdict']), (6, 'not_verified'))
+            self.assertIn('bound to no board bytes', report['reason'])
+            for path in list(self.work.iterdir()):
+                path.unlink()
+
+    def test_a_default_never_passes_as_a_decision(self):
+        # The defect: any record whose number equals the board's was a match --
+        # and the engine default equals itself.  Three ways to try it.
+        board = self.write('board.kicad_pcb', boards.board(bt.ENGINE_DEFAULT_MM))
+        number_only = {'new': {'general_mm': bt.ENGINE_DEFAULT_MM}}
+        self._record('board').write_text(json.dumps(number_only), encoding='utf-8')
+        code, report = bt.check(board)
+        self.assertEqual((code, report['verdict']), (6, 'not_verified'))
+        self.assertTrue(report['equals_engine_default'])
+        self.assertEqual(len(report['not_verified']), 4)     # kind, person, date, bytes
+
+        # ...with blanks where the person and the date should be
+        blanks = dict(number_only, kind='board_thickness_decision', authorized_by='',
+                      date='', output={'path': 'board.kicad_pcb', 'sha256': _sha(board)},
+                      old={'general_mm': None})
+        self._record('board').write_text(json.dumps(blanks), encoding='utf-8')
+        self.assertEqual(bt.check(board)[0], 6)
+
+        # ...and a real decision, made about another board, laid beside this one
+        other = self.write('other.kicad_pcb', boards.board(1.0, model=boards.STOCK_MODEL))
+        bt.set_thickness(other, bt.ENGINE_DEFAULT_MM, self.work / 'decided.kicad_pcb',
+                         'a named person', '2026-01-02')
+        self.assertEqual(bt.check(self.work / 'decided.kicad_pcb')[0], 0)   # control
+        self.assertNotEqual(_sha(self.work / 'decided.kicad_pcb'), _sha(board))
+        self._record('board').write_bytes(self._record('decided').read_bytes())
+        code, report = bt.check(board)
+        self.assertEqual((code, report['verdict']), (5, 'mismatch'))
+        self.assertIn('not the bytes its record is bound to', report['problems'][0])
+        self.assertIs(report['thickness_unchanged'], True)
+
+    def test_a_binding_without_a_person_a_date_or_a_hash_spoils_the_record(self):
+        for change in (lambda b: b.pop('authorized_by'), lambda b: b.pop('date'),
+                       lambda b: b.__setitem__('date', '2026-02-30'),
+                       lambda b: b.__setitem__('board_sha256', 'abc')):
+            new = self._decided()
+            self._move_a_part(new)
+            self.assertEqual(bt.bind(new, 'a named person', '2026-03-04')[0], 0)
+            self.assertEqual(bt.check(new)[0], 0)            # positive control
+            self._edit_record(lambda record: change(record['bindings'][0]))
+            code, report = bt.check(new)
+            self.assertEqual((code, report['verdict']), (6, 'not_verified'))
+            self.assertIn('binding 1', report['reason'])
+            for path in list(self.work.iterdir()):
+                path.unlink()
+        new = self._decided()
+        self._edit_record(lambda record: record.__setitem__('bindings', 'none'))
+        self.assertEqual(bt.check(new)[0], 6)
+
+    def test_a_board_that_says_two_things_is_a_finding_with_or_without_a_record(self):
+        board = self.write('two.kicad_pcb', boards.board(1.6, boards.stack(0.91)))
+        code, report = bt.check(board)
+        self.assertEqual((code, report['verdict']), (5, 'mismatch'))
+        self.assertIn('stack sums to 1 mm, its general thickness is 1.6 mm',
+                      report['problems'][0])
+        # the missing decision is still said, beside the finding
+        self.assertIn('no thickness decision is recorded', report['not_verified'][0])
+
+    def test_a_record_that_states_its_number_as_text_is_unreadable(self):
+        for value in ('1.0', '1_0', True, None, 0, -1.0):
+            new = self._decided()
+            self._edit_record(lambda record: record['new'].__setitem__('general_mm', value))
+            with self.assertRaises(bt.BoardThicknessError, msg=repr(value)):
+                bt.check(new)
+            for path in list(self.work.iterdir()):
+                path.unlink()
+        new = self._decided()
+        self._record().write_text('[1.0]', encoding='utf-8')
+        with self.assertRaises(bt.BoardThicknessError):
+            bt.check(new)
 
     def test_a_silent_edit_of_the_thickness_is_a_finding(self):
         new = self._decided()
@@ -655,6 +1057,88 @@ class CommandLineTest(_Workspace):
                                str(plan)] + decided)[0], 0)
         self.assertEqual(_run(['check', str(self.work / 'thin.kicad_pcb')])[0], 0)
         self.assertEqual(_run(['check', str(self.work / 'absent.kicad_pcb')])[0], 2)
+
+    def test_a_mistyped_request_is_exit_2_and_writes_nothing(self):
+        board = self.write('board.kicad_pcb', boards.board(1.6))
+        new = self.work / 'new.kicad_pcb'
+        decided = ['--authorized-by', 'a named person', '--date', '2026-01-02']
+
+        def attempt(thickness, *options):
+            code, out, err = _run(['set', str(board), thickness, '--out', str(new)]
+                                  + list(options))
+            self.assertEqual(out, '', thickness)
+            self.assertEqual(sorted(path.name for path in self.work.iterdir()),
+                             ['board.kicad_pcb'], thickness)
+            return code, json.loads(err)['error']
+
+        for thickness in ('1_0', '1e0', '1E1', '+1.0', ' 1.0', '1.', '.5', '1,0', '1.0mm'):
+            code, error = attempt(thickness, *decided)
+            self.assertEqual(code, 2, thickness)
+            self.assertIn('plain decimal', error)
+        for thickness in ('16', '0.01'):
+            code, error = attempt(thickness, *decided)
+            self.assertEqual(code, 2, thickness)
+            self.assertIn('outside the accepted range', error)
+            self.assertIn('--min-mm / --max-mm', error)
+        for when in ('2026-02-30', '2026-13-01', '20260102'):
+            code, error = attempt('1.0', '--authorized-by', 'a named person', '--date', when)
+            self.assertEqual(code, 2, when)
+            self.assertIn('real calendar date', error)
+        for bounds in (['--max-mm', '2e1'], ['--min-mm', '1_0'], ['--min-mm', '5']):
+            self.assertEqual(attempt('1.0', *(decided + bounds))[0], 2, bounds)
+
+        # positive controls: the same command with the request typed plainly
+        code, out, _ = _run(['set', str(board), '1.0', '--out', str(new)] + decided)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)['accepted_range_mm'], [0.1, 10.0])
+        code, out, _ = _run(['set', str(board), '16', '--out', str(self.work / 'thick.kicad_pcb'),
+                             '--max-mm', '20'] + decided)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)['new']['general_mm'], 16.0)
+
+    def test_check_and_bind_keep_the_exit_contract(self):
+        board = self.write('board.kicad_pcb', boards.board(1.6))
+        new = self.work / 'new.kicad_pcb'
+        record = self.work / 'new.board-thickness.json'
+        person = ['--authorized-by', 'a named person']
+        self.assertEqual(_run(['set', str(board), '1.0', '--out', str(new)] + person
+                              + ['--date', '2026-01-02'])[0], 0)
+        self.assertEqual(_run(['check', str(new)])[0], 0)
+
+        new.write_text(new.read_text(encoding='utf-8').replace('(at 5 5)', '(at 6 5)'),
+                       encoding='utf-8')
+        code, out, _ = _run(['check', str(new)])
+        self.assertEqual(code, 5)
+        self.assertIn('not the bytes its record is bound to', json.loads(out)['problems'][0])
+        # binding needs a person and a real date, like the decision did
+        self.assertEqual(_run(['bind', str(new)])[0], 2)
+        self.assertEqual(_run(['bind', str(new)] + person)[0], 2)
+        self.assertEqual(_run(['bind', str(new)] + person + ['--date', '2026-02-30'])[0], 2)
+        self.assertEqual(_run(['check', str(new)])[0], 5)
+        code, out, _ = _run(['bind', str(new)] + person + ['--date', '2026-03-04'])
+        self.assertEqual(code, 0)
+        self.assertIs(json.loads(out)['bound'], True)
+        self.assertEqual(_run(['check', str(new)])[0], 0)
+
+        # a record that loses its person is not verified: 6, not 0 and not 2
+        stripped = json.loads(record.read_text(encoding='utf-8'))
+        stripped['authorized_by'] = ''
+        record.write_text(json.dumps(stripped), encoding='utf-8')
+        code, out, _ = _run(['check', str(new)])
+        self.assertEqual(code, 6)
+        self.assertEqual(json.loads(out)['verdict'], 'not_verified')
+        self.assertEqual(_run(['bind', str(new)] + person + ['--date', '2026-03-05'])[0], 6)
+        # a silent edit of the thickness cannot be bound
+        stripped['authorized_by'] = 'a named person'
+        record.write_text(json.dumps(stripped), encoding='utf-8')
+        self.assertEqual(_run(['check', str(new)])[0], 0)
+        new.write_text(new.read_text(encoding='utf-8').replace('(thickness 1)\n',
+                                                               '(thickness 1.6)\n'),
+                       encoding='utf-8')
+        self.assertEqual(_run(['bind', str(new)] + person + ['--date', '2026-03-05'])[0], 5)
+        self.assertEqual(_run(['check', str(new)])[0], 5)
+        record.write_text('not json', encoding='utf-8')
+        self.assertEqual(_run(['check', str(new)])[0], 2)
 
     def test_the_source_command_reads_a_source_document(self):
         source = self.write('source.brd', _source(_params('(1*16)', SIXTEEN, FIFTEEN)).decode())
@@ -731,6 +1215,15 @@ class ImportRepairTest(unittest.TestCase):
         agreeing = sexpr.parse(boards.board(1.6, boards.stack(0.91)))
         repair_geometry.repair(agreeing, thickness_mm=1.0)
         self.assertTrue(bt.read(sexpr.dumps(agreeing))['consistent'])
+
+    def test_a_thickness_repair_takes_a_number_and_nothing_else(self):
+        for value in (True, '1.0', '1_0', [1.0], 0, -1.0, float('nan'), float('inf')):
+            tree = sexpr.parse(boards.board(1.6))
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError) as raised:
+                    repair_geometry.repair(tree, thickness_mm=value)
+                self.assertIn('Positive board thickness required', str(raised.exception))
+                self.assertEqual(bt.read(sexpr.dumps(tree))['general_mm'], 1.6)
 
 
 # --- the height instrument ----------------------------------------------------
@@ -819,6 +1312,145 @@ class HeightInstrumentTest(_Workspace):
                                            copper_layers=4))
         self.assertEqual(bt.engine_outer_allowance_mm(heavy_inner), 0.09)
         self.assertIsNone(bt.engine_outer_allowance_mm(bt.read(boards.board(None))))
+
+
+class HeightInstrumentCanFailTest(_Workspace):
+    """The instrument produces ``findings`` and exit 5, not only ``passed``.
+
+    Its expected body used to be derived from the very stack sum the engine
+    follows, so a board that states two thicknesses passed, and no test ever saw
+    the instrument fail.  Here the engine is replaced by an exporter that writes
+    a slab of a chosen thickness, so both judgements can be driven to a finding;
+    ``test_board_thickness_engine.py`` shows the same verdicts on real exports.
+    """
+
+    def _exporter(self, body_mm):
+        """A stand-in for the engine's export: a slab ``body_mm`` tall, a part a face."""
+        def export(_board, out_path):
+            top = body_mm / 1000.0
+            slab = [(0, 0, 0), (0.02, 0, 0.01), (0.02, top, 0.01), (0, top, 0)]
+            part = [(0, 0, 0), (0.001, 0.00045, 0.001)]
+            nodes = [{'name': 'root', 'children': [1, 2, 3]},
+                     {'name': 'body', 'mesh': 0},
+                     {'name': 'R1', 'translation': [0.005, top + 0.000085, 0.005],
+                      'children': [4]},
+                     {'name': 'R2', 'translation': [0.015, -0.000085, 0.005],
+                      'rotation': [1.0, 0.0, 0.0, 0.0], 'children': [5]},
+                     {'name': 'R1 shape', 'mesh': 1}, {'name': 'R2 shape', 'mesh': 1}]
+            _glb(out_path, nodes, [(slab, 0.0), (part, 0.0)])
+        return export
+
+    def _measure(self, name, text, body_mm):
+        board = self.write(name + '.kicad_pcb', text)
+        with mock.patch.object(thickness3d.board3d, 'export_model', self._exporter(body_mm)):
+            return thickness3d.measure(board, self.work / (name + '-3d'))
+
+    def _main(self, name, text, body_mm, compare=None):
+        argv = [str(self.write(name + '.kicad_pcb', text)), '--out',
+                str(self.work / (name + '-out'))]
+        if compare is not None:
+            argv += ['--compare', str(self.write(name + '-other.kicad_pcb', compare))]
+        out = io.StringIO()
+        with mock.patch.object(thickness3d.board3d, 'export_model', self._exporter(body_mm)), \
+                redirect_stdout(out), redirect_stderr(io.StringIO()):
+            code = thickness3d.main(argv)
+        written = json.loads((self.work / (name + '-out') / 'thickness3d.json')
+                             .read_text(encoding='utf-8'))
+        return code, json.loads(out.getvalue()), written
+
+    def test_a_body_that_follows_the_one_declared_thickness_passes(self):
+        # positive control for everything below: same exporter, consistent boards
+        plain = self._measure('plain', boards.board(1.0), 0.91)
+        self.assertEqual((plain['status'], plain['findings']), ('passed', []))
+        self.assertEqual(plain['body']['expected_thickness_mm'], 0.91)
+        stacked = self._measure('stacked', boards.board(1.0, boards.stack(0.91)), 0.91)
+        self.assertEqual((stacked['status'], stacked['findings']), ('passed', []))
+        self.assertEqual(self._main('ok', boards.board(1.0), 0.91)[0], 0)
+        # bottom-side parts hang below the bottom face, top-side parts stand on the top
+        sides = {p['reference']: (p['side'], p['origin_up_mm']) for p in plain['placements']}
+        self.assertEqual(sides, {'R1': ('top', 0.995), 'R2': ('bottom', -0.085)})
+
+    def test_a_board_that_states_two_thicknesses_is_a_finding_with_both_numbers(self):
+        # General 1.6 mm beside a stack summing to 1.0 mm; the export follows the
+        # stack (0.91 mm body), which is exactly what used to make this pass.
+        text = boards.board(1.6, boards.stack(0.91))
+        result = self._measure('two', text, 0.91)
+        self.assertEqual(result['status'], 'findings')
+        self.assertEqual(len(result['findings']), 1)
+        finding = result['findings'][0]
+        self.assertEqual(finding['kind'], 'declaration_inconsistent')
+        self.assertEqual((finding['general_mm'], finding['stack_sum_mm']), (1.6, 1.0))
+        self.assertEqual(finding['difference_mm'], 0.6)
+        self.assertEqual((finding['body_mm'], finding['body_if_general_mm'],
+                          finding['body_if_stack_mm']), (0.91, 1.51, 0.91))
+        self.assertEqual(finding['body_follows'], 'stack')
+        self.assertIn('general thickness of 1.6 mm', finding['message'])
+        self.assertIn('sums to 1 mm', finding['message'])
+
+        code, printed, written = self._main('two-cli', text, 0.91)
+        self.assertEqual(code, 5)
+        self.assertEqual(printed['status'], ['findings'])
+        self.assertEqual((printed['declared_thickness_mm'], printed['effective_thickness_mm']),
+                         (1.6, 1.0))
+        self.assertEqual(printed['findings'][0][0]['kind'], 'declaration_inconsistent')
+        self.assertEqual(written['first']['status'], 'findings')
+        self.assertEqual(written['first']['findings'][0]['stack_sum_mm'], 1.0)
+
+    def test_which_declaration_the_body_follows_is_measured_not_assumed(self):
+        text = boards.board(1.6, boards.stack(0.91))
+        by_general = self._measure('general', text, 1.51)['findings']
+        self.assertEqual([f['kind'] for f in by_general],
+                         ['declaration_inconsistent', 'body_not_as_declared'])
+        self.assertEqual(by_general[0]['body_follows'], 'general')
+        neither = self._measure('neither', text, 1.2)['findings']
+        self.assertEqual(neither[0]['body_follows'], 'neither')
+        self.assertEqual(len(neither), 2)
+
+    def test_a_body_that_does_not_follow_the_declared_thickness_is_a_finding(self):
+        # A board declared 1.0 mm whose export is the default's body.
+        result = self._measure('stale', boards.board(1.0), 1.51)
+        self.assertEqual(result['status'], 'findings')
+        finding, = result['findings']
+        self.assertEqual(finding['kind'], 'body_not_as_declared')
+        self.assertEqual((finding['declared_mm'], finding['expected_body_mm'],
+                          finding['body_mm'], finding['difference_mm']),
+                         (1.0, 0.91, 1.51, 0.6))
+        code, printed, written = self._main('stale-cli', boards.board(1.0), 1.51)
+        self.assertEqual(code, 5)
+        self.assertEqual(written['first']['findings'][0]['kind'], 'body_not_as_declared')
+        # the same holds with a detailed stack that agrees with the general value
+        stacked = self._measure('stale-stack', boards.board(1.0, boards.stack(0.91)), 0.8)
+        self.assertEqual([f['kind'] for f in stacked['findings']], ['body_not_as_declared'])
+
+    def test_the_tolerance_is_float_noise_and_no_more(self):
+        self.assertEqual(self._measure('near', boards.board(1.0), 0.911)['status'], 'passed')
+        self.assertEqual(self._measure('off', boards.board(1.0), 0.915)['status'], 'findings')
+        self.assertEqual(self._measure('under', boards.board(1.0), 0.905)['status'], 'findings')
+
+    def test_a_finding_is_never_outranked_by_not_verified_or_a_pass(self):
+        silent = boards.board(None)
+        self.assertEqual(self._measure('silent', silent, 1.51)['status'], 'not_verified')
+        self.assertEqual(self._main('silent-cli', silent, 1.51)[0], 6)
+        two = boards.board(1.6, boards.stack(0.91))
+        # one board passes or is unverified, the other has a finding: 5 either way
+        code, printed, _ = self._main('mixed', boards.board(1.0), 0.91, compare=two)
+        self.assertEqual((code, printed['status']), (5, ['passed', 'findings']))
+        code, printed, _ = self._main('mixed-silent', silent, 0.91, compare=two)
+        self.assertEqual((code, printed['status']), (5, ['not_verified', 'findings']))
+
+    def test_the_judgement_is_plain_arithmetic(self):
+        consistent = bt.read(boards.board(1.0, boards.stack(0.91)))
+        self.assertEqual(thickness3d.judge(consistent, 0.91),
+                         {'expected_thickness_mm': 0.91, 'outer_allowance_mm': 0.09,
+                          'findings': [], 'status': 'passed'})
+        heavy = bt.read(boards.board(1.6, boards.stack(0.84, copper_mm=0.07)))
+        verdict = thickness3d.judge(heavy, 0.84)
+        self.assertEqual(verdict['status'], 'findings')
+        self.assertEqual((verdict['findings'][0]['general_mm'],
+                          verdict['findings'][0]['stack_sum_mm'],
+                          verdict['findings'][0]['body_if_general_mm']), (1.6, 1.0, 1.44))
+        self.assertEqual(thickness3d.judge(bt.read(boards.board(None)), 1.51)['status'],
+                         'not_verified')
 
 
 class NoHeightOfItsOwnTest(unittest.TestCase):
