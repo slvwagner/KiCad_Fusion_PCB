@@ -3518,3 +3518,38 @@ Re-check: `python -m kicad_fusion.autoroute.check_timing <board> <work>`;
 agree, 5 one differs, 6 one could not be compared);
 `python -m kicad_fusion.autoroute.precheck_trial <board> <profile> <work>`;
 `tests/test_native_ops.py`, `tests/test_pns_precheck.py`.
+
+## Where a link pass really spends its time: the pour re-stitch, not the router (2026-11-20)
+
+After the native pre-check saved nothing (entry above), the same link pass was taken
+apart. On the two-layer board: 106 candidates, 572 s wall time, 8 side by side.
+
+- **Router calls took 64 s in total.** 99 of 106 candidates failed inside the router,
+  71 of them "Via waypoint blocked" (a via site the maze model calls legal that KiCad's
+  router cannot reach or place), but those fail in about a second each.
+- **Four candidates took most of the pass.** Each had closed its link but split the
+  ground pour, and went on to `contact_via.stitch`, which tried via sites one after
+  another, 12 to 21 per candidate at about 10 s each (a refill, a DRC and two cluster
+  reads per site): 149, 177, 192 and 82 s. Most sites sat on islands that could not
+  lower the open count.
+
+So `contact_via.stitch` now tries sites four at a time (`SITE_JOBS`, kept small because
+a stitch also runs inside each of the link closer's parallel candidates), and reads the
+round's unchanged starting board once instead of once per site. The first accepted
+site *in site order* still wins. One subtlety, caught by a test before it ran: a site
+judged after the winner of its batch was judged against a board that is no longer
+current, so it must stay untried and be tried again in the next round, as the
+one-at-a-time search does.
+
+Re-run of the same pass on the same board: 426 s against 572 s (26% less), with the
+same accepted links and the same final copper (multiset). The four stitches took 85,
+135, 120 and 69 s. Less than four times faster because each site trial has fixed costs
+and the stitches run inside candidates that are themselves running side by side.
+
+Not touched yet: the 71 "Via waypoint blocked" requests. They are cheap one by one, but
+each still costs a copy of the board's electronics and a router process; a pre-filter
+using the router's own via-placement check could drop them before they are made.
+
+Re-check: `tests/test_contact_via_stitch.py` (the same vias as one-at-a-time, the
+first helping site in order, sites really side by side, one cluster read per round);
+re-run a link pass and compare its copper with an earlier run's.

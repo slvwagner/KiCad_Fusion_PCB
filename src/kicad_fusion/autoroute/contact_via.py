@@ -26,11 +26,17 @@ from .. import telemetry
 
 
 @telemetry.routing_pass('autoroute.contact_via_stitch')
-def stitch(board_path, work, out_board, net=None, max_vias=8):
+def stitch(board_path, work, out_board, net=None, max_vias=8, jobs=None):
     """Gate-accept contact vias for ``net``'s islands; return ``(code, report)``.
 
     Exit 0 when the board ends with no opens, 5 otherwise (including "no via
     helped").  ``out_board`` is written only when at least one via is kept.
+
+    Sites are tried ``jobs`` at a time (default :data:`SITE_JOBS`), each in
+    its own folder; the first accepted site *in site order* is kept, so the
+    result is the one the one-at-a-time search gives (measured: a stitch
+    inside one routing candidate tried 12 to 21 sites at about 10 s each,
+    one after another, and took 82 to 192 s).
     """
     if net is None:
         # The most-poured net, read from the board -- not a name assumed.
@@ -55,30 +61,51 @@ def stitch(board_path, work, out_board, net=None, max_vias=8):
     report['baseline'] = state
     tried = set()
     kept = 0
+    jobs = max(1, int(jobs or SITE_JOBS))
     while kept < max_vias and state['unconnected']:
         sites = boards._run_worker('contact-via-sites', current, net, via[0], via[1],
                                    rules['hole_to_hole'])['sites']
         fresh = [s for s in sorted(sites, key=lambda s: (s['area_mm2'], s.get('rank', 0)))
                  if s['x'] is not None and (round(s['x'], 2), round(s['y'], 2)) not in tried]
         accepted = False
-        for site in fresh:
-            tried.add((round(site['x'], 2), round(site['y'], 2)))
-            trial = work / ('try-%02d' % len(report['attempts'])) / board_path.name
+        # the starting board of this round does not change while its sites
+        # are tried: its clusters are read once, not once per site
+        current_clusters = boards.net_clusters(current)
+
+        def attempt(index, site, current=current, state=state, current_clusters=current_clusters):
+            trial = work / ('try-%02d' % index) / board_path.name
             copy_electronics(current.parent, trial.parent)
             boards._run_worker('add-via', current, trial, net, site['x'], site['y'], *via)
             after = _measure(trial, trial.parent / 'drc.json')
-            clusters = boards.clusters_differ(boards.net_clusters(current),
-                                              boards.net_clusters(trial))
+            clusters = boards.clusters_differ(current_clusters, boards.net_clusters(trial))
             clauses = {'unconnected_falls': after['unconnected'] < state['unconnected'],
                        'non_silk_held': after['non_silk'] <= state['non_silk'],
                        'no_net_opened': not clusters['opened'] and not clusters['only_before']}
-            row = {'site': site, 'after': after, 'clauses': clauses,
-                   'accepted': all(clauses.values()), 'board': str(trial),
-                   'sha256': campaign.sha(trial)}
-            report['attempts'].append(row)
-            if row['accepted']:
-                current, state, accepted = trial, after, True
-                kept += 1
+            return {'site': site, 'after': after, 'clauses': clauses,
+                    'accepted': all(clauses.values()), 'board': str(trial),
+                    'sha256': campaign.sha(trial)}
+
+        for start in range(0, len(fresh), jobs):
+            batch = fresh[start:start + jobs]
+            first = len(report['attempts'])
+            if jobs > 1 and len(batch) > 1:
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                    rows = list(pool.map(lambda a: attempt(*a),
+                                         [(first + i, site) for i, site in enumerate(batch)]))
+            else:
+                rows = [attempt(first + i, site) for i, site in enumerate(batch)]
+            for row in rows:
+                # tried = judged on this round's board; a site after the
+                # winner was judged against a board that is no longer current
+                # and must be tried again on the new one, as one at a time does
+                tried.add((round(row['site']['x'], 2), round(row['site']['y'], 2)))
+                report['attempts'].append(row)
+                if row['accepted']:
+                    current, state, accepted = Path(row['board']), row['after'], True
+                    kept += 1
+                    break
+            if accepted:
                 break
         if not accepted:
             break
@@ -93,6 +120,12 @@ def stitch(board_path, work, out_board, net=None, max_vias=8):
     (work / 'stitch.json').write_text(json.dumps(report, indent=2, default=str) + '\n',
                                       encoding='utf-8')
     return (0 if not state['unconnected'] else 5), report
+
+
+# Sites tried side by side.  Not more: a stitch also runs inside each of the
+# link closer's parallel candidates, and every site trial starts engine
+# processes of its own.
+SITE_JOBS = 4
 
 
 def _measure(board, drc_path):
