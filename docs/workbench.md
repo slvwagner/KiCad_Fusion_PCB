@@ -1,0 +1,247 @@
+# EPDP: the product workbench page
+
+**EPDP** (Electronic Product Development Process) is the name the page shows, in
+its title and in the link from the review page. The files, the module and the
+command keep the name they were built under: `workbench.html`,
+`kicad_fusion.review.workbench`, and both `/epdp` and `/workbench` open the page.
+
+It is the page where a product is developed: gates, what waits on the owner,
+the specification, the decisions behind it, and the live schematic and board,
+in one fixed-height window. This is the **second slice**. It is a second page of
+an ordinary review preparation, built by the same build and served by the same
+loopback server as `review.html` ([board-review.md](board-review.md),
+[schematic-review.md](schematic-review.md)). Requirements for the page:
+[product-development-process.md](product-development-process.md) section 11.
+
+## Open it
+
+```bash
+# once per project, and again whenever a bound file changes or a new revision is taken
+python -m kicad_fusion.review.workbench bind --root <project> \
+    --specification <specification.yaml> [--decision-sheet <sheet.md>] \
+    [--decisions <decision-record.md>] [--statements <later-statements.md>] \
+    [--model-map <model-map.json>] [--model-check <model-fit.json>]
+python -m kicad_fusion.cli review refresh --root <project>
+python -m kicad_fusion.cli review serve   --root <project> --port <port>
+# then open  http://127.0.0.1:<port>/epdp      (or /workbench)
+```
+
+`bind` (exit `0`, or `2` on a missing, outside-the-root or unreadable file)
+declares the named files as inputs in `review-source.json` with their sha256,
+sets `page.workbench` and one role key per file in the policy, and re-pins the
+policy. Every option is optional; roles that are not named keep their binding,
+and a specification must be bound or given. From then on the files are inputs
+like the board: a changed file makes `review refresh` fail with exit `2`
+(*Source hash mismatch*) until it is bound again, the delivery keeps an
+immutable copy, and the page reads only that copy.
+
+**A revision switch is a bind.** Naming a role again, with the same file after
+an edit or with another file such as the next revision of the specification,
+replaces the binding. The report has one entry per named role: what the file
+contains (rows, revision, superseded rows, questions, decisions, statements,
+parts and mismatches), `previous` (the record it replaced, or `null`), `changed`,
+and for the specification `previous_revision` and `switched_file`.
+
+**A bind writes both of its files or neither.** Each is written in full beside
+its target and then moved over it. Measured on a volume with no free space: the
+first version wrote in place and left a pinned policy of zero bytes.
+
+A project that did not opt in gets no `workbench.html` and no link. An opted-in
+`review.html` differs by one navigation link, *EPDP*; the server only serves
+pages linked from the entry page.
+
+The schematic pane needs schematic evidence
+(`python -m kicad_fusion.review.schematic`, see schematic-review.md). Without
+it the pane says so and the board still takes selections.
+
+## What is real
+
+- **Schematic and board panes** are the review page's own modules, data blobs
+  and DOM (`page.board_fragment()`, `page.board_blob_lines()`,
+  `schematic.render()`), not copies. 2D, 3D, layers, pours, findings and the
+  shared component selection behave as on the review page, and the task API
+  sees the same review identity.
+- **Board pane, sized to the board.** The shape is read from the viewer's own
+  fit view (`DATA.fit_view`). A long, thin board (fit view at least 2.5 times
+  wider than tall) gets the full width of its pane at the height that fit view
+  needs, and the layers panel sits under the stage; any other board keeps the
+  panel at the side. Nothing is zoomed by the shell: the stage has the shape of
+  the fit view and the viewer's own `Fit board` does the rest, on load and on
+  every resize. In 3D the page asks the viewer for its pane fit
+  (`window.BOARD3D_OPTIONS={fit:'pane'}`, set by this page only): a view preset
+  is placed so the model's bounding box fills the canvas in its limiting
+  direction, and a resize frames it again while the camera is still where the
+  preset left it. Without the option the viewer's preset distance is unchanged.
+- **Schematic pane.** The check badges are in the pane header and the evidence
+  sections in an *Evidence* popover there, so the drawing has the height of the
+  pane. It opens at the viewer's own *Whole sheet* fit.
+- **Max** on a pane header gives that pane the whole work area; the same button
+  restores the layout. Not on the one-view layout.
+- **Specification pane**: every requirement of the bound file (id, statement,
+  value, status, origin). `O` marks a statement of the owner, `A` a proposal of
+  the agent, `D` a derived or recovered row. A row with `source.decided` carries
+  the mark *your decision* (`owner`) or *your decision on recommendation*
+  (`owner-on-recommendation`); `source.wording: agent` is said in the inspector.
+  Filters by origin and status. The headline counts the rows that are **not
+  verified**; no verification record is bound, so that is every row that still
+  stands.
+- **Superseded rows** (`status: superseded`) are shown struck through with a
+  button to the row in `superseded_by`, the reason and the status they had
+  before. They are not open requirements: the headline total leaves them out
+  and says how many, and the *superseded rows* filter shows or hides them.
+- **Decisions view** (rail entry *Decis.*, a pane beside the specification):
+  one card per decision of the bound decision record, with who decided as the
+  record says it, expandable to the full text of the file rendered from parsed
+  blocks. **Not decided** items of the record are listed apart as *not decided*
+  and are never cards. **Your statements** lists the bound later statements
+  with what each replaces or adds.
+- **Links, both ways.** A requirement whose `source.ref` holds a decision's
+  identifier shows that decision as a chip and jumps to it; a decision lists the
+  rows that cite it, and selecting it (opening the card, or *Show these rows*)
+  filters the specification to them. A statement lists the rows whose
+  statement, rationale or supersession reason says `addendum N` or
+  `statement N`; that link is a reading of prose and is labelled *named in the
+  row's text ... (not an approved trace)*. A row that cites the record or the
+  statements file as a whole (through an entry of the specification's
+  `references` list whose path ends in the bound file's name) is listed as
+  citing the file, not one decision.
+- **Live link to the design**: selecting a requirement selects, in both
+  viewers, the parts whose reference designator occurs literally in its
+  statement or criteria and exists in the design. The inspector labels this
+  *named in the requirement text (not an approved allocation)*; a row that
+  names nothing says *no design element named*. Selecting a part lists the
+  requirements that name it.
+- **3D model status** in the inspector, for a selected part: the source the
+  model map names, each check of the bound model check result with its status
+  (`pass`, `mismatch`, `not checked` with its reason) and measured values, and a
+  plain summary. A part without a model says *no model:* and the reason; a
+  project without a check result says *not checked*. The mismatches are also
+  listed in the findings area as findings of their own kind, with the part
+  selectable. **Nothing is checked in the browser or by this page**: every
+  status and value is the report's. A result recorded for another board or
+  another model map, a summary that does not list the mismatches of its parts,
+  and a status outside the three above are refused with exit `2`.
+- **Waiting on you**: the first-questions table of the decision sheet (section
+  `A.`), one card per question; the inspector shows the question, why it
+  matters and what it unblocks. *All* lists every question and, collapsed under
+  them, the sheet's *Answered ...* table. Read-only.
+- **Status bar**: sha256 of the review, board, schematic, specification and
+  decision sheet from the build, and of the page itself from the server
+  (`/health` `page_hashes`); on the two widest layouts also of the decision
+  record, the statements and the model check. The Decisions pane header shows
+  the decision record's hash on every layout.
+- **Findings** tab: the review page's findings panel, moved as a node, under the
+  model check list.
+- **Scope** button in the board pane header: the review page's own *Board view
+  scope and limitations* note (`page.scope_note()`).
+- **Profiles**: read from the specification; `Profiles N` states the total and
+  lists every profile with its full text.
+- **Nothing on the rails is cut mid-item.** Gate names give way first; a waiting
+  card or profile chip that does not fit is not drawn, and `All N` /
+  `Profiles N` state the total and open the rest.
+
+## What is empty, and says so
+
+Plan (*No dates yet. You set them.*), Cost (*No cost workbook yet.*), Chat
+(*Chat: not connected in this version.*). The gate rail is fixed text (PG1 in
+work, the rest not started) and is marked as not read from gate records.
+Decisions are not recorded: *read-only: decisions are recorded in the next
+step*. Without the file: *No decision record is bound.*, *No owner statements
+are bound.*, *not checked: no model map and no model check result are bound to
+this review*.
+
+## Measured limits
+
+- **Whole-sheet schematic text stays small.** A schematic sheet is drawn at one
+  scale; on a sheet about 440 x 330 drawing units with 1.27-unit labels, labels
+  are about 3 px at 3440 x 1440 and 2 px at 1920 x 1080 and 1366 x 768 however
+  the pane is arranged (the probe prints the viewer's own figure). Reading is
+  the viewer's *Read labels* mode (16 px labels), the wheel, a double-click, or
+  selecting a requirement or part, which moves the schematic to that part at
+  reading size.
+- **Fiducials without a pad are not drawn in 2D** on either side; they are
+  selectable there and drawn in 3D.
+- **3D isometric views** are framed by the model's bounding box, so a long
+  board seen diagonally is limited by its near corner and does not span the
+  pane; the *Top* and *Bottom* views do.
+
+## Not built
+
+- Net links. The viewers select parts only; a requirement that names a net
+  links to nothing.
+- An allocation table, verification records, any verdict other than
+  `not_verified`.
+- Recording a decision or an answer; mapping a question's "unblocks" text to
+  requirement rows; linking a decision's own cross-references in the
+  specification (`system_context.decisions`) - only `source.ref` is read.
+- Parts, Release, Work and Files views (they are links to `review.html`),
+  KiCad mode and its *Open KiCad project* shortcut, splitters and per-screen
+  layout memory.
+- A live *stale* mark. The page is a frozen build: a changed input is caught by
+  the next refresh and by the hash in the status bar.
+
+## Known traps
+
+- `kfr review playground` rewrites `review-source.json` and
+  `review-policy.json`, which drops every role bound here and the schematic
+  role without a message. The page then says *No project specification*; bind
+  again.
+- A bound file that cannot be read stops the whole review build with exit `2`,
+  like any other declared input. That includes a model check result whose
+  board or model-map hash is not the bound one: run the check again, then bind
+  it again.
+- The specification is read by `ir.spec.parse_document(flow=True)`. An entry
+  of a flow mapping without `key: value` is a key without a value, as YAML
+  defines; the file is valid and each such entry is listed under the rows as a
+  reader note. `tests/test_spec_flow_reference.py` compares the reader with a
+  strict load of the same data.
+
+## Check it
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_review_workbench tests.test_review_workbench_inputs \
+    tests.test_spec_flow tests.test_spec_flow_reference tests.test_review_project_spec \
+    tests.test_review_spec_revision tests.test_review_decision_sheet tests.test_review_decision_record \
+    tests.test_review_model_status tests.test_review_requirement_links tests.test_review_server
+node tests/browser/probe_workbench.mjs http://127.0.0.1:<port>/epdp <screenshot folder>
+```
+
+The probe opens the page at 3440x1440, 2560x1440, 1920x1080 and 1366x768. At
+each size it asserts that the document does not scroll and nothing reaches past
+the right edge, that no gate, chip or card is cut, that a long board spans its
+pane and the schematic stage uses its pane, that the page's own Top and Bottom
+buttons show every part of that side and a bottom part can be picked with a
+real click, the requirement, decision, statement and superseded-row links, the
+answered list, and the 3D model status against the bound report. At the widest
+and the smallest size it drives the page's 3D control and the viewer's Top and
+Bottom views and checks that every modelled part of that side is in the scene,
+in the frame and on that side of the board body. It writes seven screenshots at
+those two sizes and four at the others, then checks the review page beside it.
+It sends nothing to the task API, and every expected value is taken from the
+page's own data, never from a name written in the probe.
+
+The viewers' own selection contract (real clicks on board, schematic and 3D,
+the separate schematic tab) is the check exported by
+`tests/browser/probe_component_selection.mjs`. `probe_schematic_review.mjs`
+reaches it only after theme, notes and workspace assertions that need a
+schematic with wires of the default colour, so on a project without them it
+stops first. `probe_review_selection.mjs` runs that same unedited check alone:
+
+```bash
+node tests/browser/probe_review_selection.mjs <served review.html URL> <folder>
+node tests/browser/probe_review_selection.mjs <served workbench.html URL> <folder> --window=2000x1100
+```
+
+On the workbench it needs a window that shows schematic and board side by side
+(1600 px of page width or more); in a narrower one the page shows one view at a
+time, the check's schematic clicks land on the board, and it fails.
+
+`tests/browser/eval_page.mjs <URL> <W>x<H> <ready expression> [expression ...]
+[--shot=out.png]` prints values measured on the served page at a window size;
+it is the instrument behind the layout statements above.
+
+## Next
+
+Record the owner's decisions and answers; an allocation table to replace the
+text link; verification records behind the verdict; gate states from gate
+records; net selection in the viewers; plan and cost inputs.

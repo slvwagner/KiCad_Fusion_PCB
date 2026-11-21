@@ -5,7 +5,8 @@ duplicated by footprint Edge.Cuts, or footprint circles wholly inside a co-centr
 round NPTH drill. Unknown shapes stay untouched. Corrections are opt-in inputs.
 """
 import math
-from ..ir.sexpr import child, children, value
+from .. import board_thickness
+from ..ir.sexpr import Node, child, children, dumps, value
 
 
 def _xy(node, tag):
@@ -55,10 +56,32 @@ def repair(tree, *, dedupe_circles=False, remove_drill_overlays=False, thickness
                 tree.remove(circle)
                 changes.append(dict(kind='duplicate_board_edge_circle', uuid=value(circle,'uuid'), retained_in=matches[0][3]))
     if thickness_mm is not None:
+        # A number, never text and never a flag: ``True`` is finite and positive too.
+        if isinstance(thickness_mm, bool) or not isinstance(thickness_mm, (int, float)): raise ValueError('Positive board thickness required')
         if not math.isfinite(thickness_mm) or thickness_mm<=0: raise ValueError('Positive board thickness required')
         general = child(tree,'general'); thickness = child(general,'thickness')
         before = float(thickness[1])
+        # The engine works from a detailed stack when the board carries one, so a
+        # general thickness set beside a stack that sums to another total would
+        # be a value the 3D export and the fabrication outputs do not follow.
+        # Nothing is scaled here: that case goes through
+        # ``python -m kicad_fusion.board_thickness set`` with a dielectric plan.
+        stack_sum = _stack_sum(tree)
+        if stack_sum is not None and abs(stack_sum - thickness_mm) > board_thickness.TOLERANCE_MM:
+            raise ValueError('Board stack sums to %s mm, not the requested %s mm; '
+                             'set the thickness with a dielectric plan instead'
+                             % (board_thickness.format_mm(stack_sum), board_thickness.format_mm(thickness_mm)))
         if before != thickness_mm:
             thickness[1] = str(thickness_mm)
             changes.append(dict(kind='source_board_thickness', before_mm=before, after_mm=thickness_mm))
     return changes
+
+
+def _stack_sum(tree):
+    """The total of the board's detailed stack, or ``None`` when it carries none."""
+    setup = child(tree, 'setup')
+    stackup = child(setup, 'stackup') if setup is not None else None
+    if stackup is None:
+        return None
+    probe = Node(['kicad_pcb', Node(['setup', stackup])])
+    return board_thickness.read(dumps(probe))['stackup']['sum_mm']

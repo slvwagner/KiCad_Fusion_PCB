@@ -14,3 +14,10 @@ reference reached only through an adapter in the layer that needs it.
 """
 
 __version__ = "0.1.0"
+
+# ``import OCP`` anywhere in the process resolves through the owned, hash-checked
+# bindings (see kicad_fusion.ocp).  Registering the finder costs nothing; the tree
+# is only looked at when OCP is first imported.
+from . import ocp as _ocp  # noqa: E402
+
+_ocp.install()

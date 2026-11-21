@@ -26,13 +26,13 @@ import json
 import subprocess
 from pathlib import Path
 
-from .. import env, io
+from .. import board_thickness, env, evidence, io
 from ..ir.eagle_compat import EagleCompatError, normalize_for_kicad
 from . import pours
 from ..ir.sexpr import Node, Q, atoms, child, children, dumps, parse
 
 __all__ = ['BoardImportError', 'import_board', 'apply_design_rules',
-           'render_board', 'write_board', 'LAYERS']
+           'render_board', 'write_board', 'thickness_declaration', 'LAYERS']
 
 # Where annotations land when the importer has no mapping for their EAGLE layer.
 # EAGLE's "Info" layer is the documentation layer -- the source project's own
@@ -120,7 +120,10 @@ def import_board(brd_path, output, cli=None):
         raise BoardImportError(
             f'the board with rebuilt pours does not load: {problem}')
 
+    thickness = _thickness_statement(brd_path, output)
+
     return {
+        'board_thickness': thickness,
         'source_board': str(brd_path),
         'output_board': str(output),
         'import_cli': str(cli),
@@ -135,6 +138,28 @@ def import_board(brd_path, output, cli=None):
         'warnings': importer.get('warnings', []),
         'layer_mapping': importer.get('layer_mapping', {}),
     }
+
+
+def _thickness_statement(brd_path, output):
+    """What the importer wrote for the board thickness, beside what the source says.
+
+    The importer does not read the source's layer stack: the board it writes
+    carries the engine default whatever the source states.  That is not repaired
+    here -- a thickness changes only by a recorded decision -- but it is said,
+    in the returned report and in ``<board>.import-thickness.json`` beside the
+    board, so the default cannot be read later as a fact about the design.  The
+    source is the document as it was handed in, not the normalized intermediate.
+    """
+    try:
+        source = board_thickness.source_stack(brd_path.read_bytes())
+        written = board_thickness.read(output)['general_mm']
+    except board_thickness.BoardThicknessError as error:
+        raise BoardImportError(f'board thickness could not be read: {error}') from None
+    statement = board_thickness.import_statement(written, source)
+    statement['source_sha256'] = evidence.digest(brd_path)
+    statement['board_sha256_at_import'] = evidence.digest(output)
+    io.write_json(output.with_name(output.stem + '.import-thickness.json'), statement)
+    return statement
 
 
 def _round(value, places=4):
@@ -348,12 +373,25 @@ def _embed_footprint(lib_id, ref, value, x, y, angle, pad_nets, source_text):
     return node
 
 
+def thickness_declaration(model):
+    """The thickness ``model`` is written with, and where that value came from.
+
+    The model carries ``board_thickness_mm`` as the spec stated it.  A model
+    without one -- the spec stated none -- is still written, with the engine
+    default spelled out, and the declaration says ``not_verified``: the engine
+    would apply the same default to a silent file anyway, so writing it changes
+    nothing about the board and labelling it changes what a reader may believe.
+    """
+    return board_thickness.declaration(model.get('board_thickness_mm'))
+
+
 def render_board(model):
     """Serialize a board model to ``.kicad_pcb`` text.  Pure: same model, same bytes."""
     root = Node(['kicad_pcb'])
     root.append(Node(['version', '20260206']))
     root.append(Node(['generator', 'kfr']))
-    root.append(Node(['general', Node(['thickness', '1.6'])]))
+    thickness = board_thickness.format_mm(thickness_declaration(model)['value_mm'])
+    root.append(Node(['general', Node(['thickness', thickness])]))
     layers = Node(['layers'])
     for number, name, kind in LAYERS:
         layers.append(Node([str(number), Q(name), kind]))
@@ -439,12 +477,20 @@ def _write_board_facts(model, outdir):
     The facts state what the board *is* -- layers, thickness, rules, counts -- and
     flag the fabrication *decisions* (finish, mask colour, copper weight) as open,
     so a generated board never silently asserts a choice only a human can make.
+    The thickness is printed as the board file carries it, with its origin: the
+    spec's own value, or the engine default labelled as not_verified.
     This file is a review aid: it is ``board-facts.md``, never ``fab-notes.md``.
     The gate's F9 clause reads ``fab-notes.md``, and a file this writer produced
     on its own would make that clause unfailable -- the defect this split exists
     to close.  Designer notes come only from the spec, via :func:`write_board`'s
     ``fabnotes``.
     """
+    thickness = thickness_declaration(model)
+    thickness_line = (f'- board thickness: {board_thickness.format_mm(thickness["value_mm"])}'
+                      f' mm ({thickness["label"]})')
+    if thickness['status'] != 'stated':
+        thickness_line += (' -- not_verified: nobody decided this value; state '
+                           'board_thickness_mm in the spec')
     notes = [
         f'# Board facts -- {model["project"]}',
         '',
@@ -453,7 +499,7 @@ def _write_board_facts(model, outdir):
         '',
         '## Board',
         f'- copper layers: 2 (F.Cu, B.Cu)',
-        '- board thickness: 1.6 mm',
+        thickness_line,
         f'- clearance: {model["clearance"]:.2f} mm',
         f'- track width: {model["track_width"]:.2f} mm',
         '',
@@ -496,4 +542,5 @@ def write_board(model, outdir, fabnotes=None):
             pass
     else:
         io.write_bytes(notes_path, fabnotes.encode('utf-8'))
-    return {'board': board, 'project': outdir / f'{model["project"]}.kicad_pro'}
+    return {'board': board, 'project': outdir / f'{model["project"]}.kicad_pro',
+            'board_thickness': thickness_declaration(model)}

@@ -6,7 +6,7 @@ import subprocess
 import zipfile
 import xml.etree.ElementTree as ET
 
-from .. import env
+from .. import env, ocp
 from ..evidence import digest
 from ..ir.fusion import FusionArchive
 from ..review import project_links
@@ -129,6 +129,9 @@ def run_step(args):
     except step.StepMismatch as error:
         print('step: ' + str(error), file=sys.stderr)
         return 5
+    except ocp.Changed as error:
+        print('step: ' + str(error), file=sys.stderr)
+        return 2
     except ImportError as error:
         print('not_verified: optional OCP reader unavailable: ' + str(error), file=sys.stderr)
         return 6

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "note": "External routing tools, owned by this checkout: fetched from the official upstream release into .tools/toolchain/ and hash-checked before every run. Never taken from another project's checkout.",
+  "note": "External tools, owned by this checkout: fetched from the official upstream release into .tools/toolchain/ and hash-checked before every run. Never taken from another project's checkout.",
   "assets": {
     "freerouting_jar": {
       "version": "2.5.0",
@@ -15,6 +15,18 @@
       "unpack": "temurin-jre-25.0.5_8",
       "install": "temurin-jre-25.0.5_8/jdk-25.0.5+8-jre/bin/java.exe",
       "install_sha256": "f961fb8db73c7c546821bc6d30fdaa8ce2458da460a5e75e2c39189cd107e6ba"
+    },
+    "ocp_bindings": {
+      "version": "cadquery-ocp-novtk 7.9.3.1 (OpenCascade 7.9.3 Python bindings, built without VTK), CPython 3.11, windows x64",
+      "url": "https://files.pythonhosted.org/packages/49/79/ae9a2a491c20fd4e45de6989382b35e14e107c7a862f049cf804e70e7001/cadquery_ocp_novtk-7.9.3.1-cp311-cp311-win_amd64.whl",
+      "sha256": "cbd88d73f779fc3c6c0c151c63d0ffee3c73d740c6af9f41299606c14c20854b",
+      "unpack": "cadquery-ocp-novtk-7.9.3.1-cp311-win_amd64",
+      "install": "cadquery-ocp-novtk-7.9.3.1-cp311-win_amd64/cadquery_ocp_novtk-7.9.3.1.dist-info/RECORD",
+      "install_sha256": "cc11598a3fb83cf7ac9ebb69a0c527348494578df74ece02cf7fd45d8df0c553",
+      "tree": "wheel-record",
+      "python": "cp311",
+      "platform": "win_amd64",
+      "note": "pinned 2026-11-20; sha256 is the digest PyPI publishes for this file. One wheel is the whole dependency: the novtk build needs no vtk, and its declared cadquery-ocp-proxy requirement is a version-tracking package with no code that importing OCP uses (measured: STEP read, mesh, XCAF and glTF writer all import from this tree alone). install is the wheel's own RECORD; every file it names is re-hashed before OCP is imported."
     },
     "kicad_source": {
       "scope": "wsl",

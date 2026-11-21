@@ -1,10 +1,10 @@
 """Independent OpenCascade readback of the assembled STEP download.
 
-Source and adaptations: vendor/PROVENANCE.md. Requires optional OCP bindings."""
+Source and adaptations: vendor/PROVENANCE.md. Requires the OCP bindings, which
+``kicad_fusion.ocp`` resolves from the pinned toolchain record (or from the
+explicit ``KFR_OCP_BINDINGS`` override) when ``OCP`` is imported."""
 from pathlib import Path
-import json,sys,hashlib,re,os
-if os.environ.get('KFR_OCP_BINDINGS'):
-    sys.path.insert(0, os.environ['KFR_OCP_BINDINGS'])
+import json,sys,hashlib,re
 from OCP.STEPCAFControl import STEPCAFControl_Reader
 from OCP.TDocStd import TDocStd_Document
 from OCP.TCollection import TCollection_ExtendedString

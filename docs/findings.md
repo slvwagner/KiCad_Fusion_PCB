@@ -1291,6 +1291,7 @@ curl -s http://127.0.0.1:8793/health | python -c "import json,sys; h=json.load(s
 PROFILE=<dir> node tests/browser/probe_superseded.mjs http://127.0.0.1:8795/   # banner loops (repro)
 PROFILE=<same> node tests/browser/probe_superseded.mjs "http://127.0.0.1:8795/?open=1"  # lands quiet
 ```
+
 ## Extracted 3D models compose by a measured engine law -- probe it, never derive it
 
 A family model extracted from a Fusion STEP must be written in the def frame the
@@ -2097,8 +2098,8 @@ real board, so Fab-graphics detection must look at drawn
 `fp_poly/fp_line/fp_circle/fp_rect`, never at layer-attribute strings.
 
 ```bash
-PYTHONPATH=src KFR_OCP_BINDINGS=<the-OCP-bindings-directory> \
-  python -m unittest tests.test_emit_fab_outlines
+PYTHONPATH=src python -m kicad_fusion.toolchain fetch ocp_bindings   # once
+PYTHONPATH=src python -m unittest tests.test_emit_fab_outlines
 ```
 
 
@@ -2227,7 +2228,7 @@ Re-check:
 ```powershell
 $env:PYTHONPATH = 'src'
 python -m unittest tests.test_exchange_workflow tests.test_roundtrip_readback tests.test_roundtrip_overlays tests.test_step_verification
-# Set KFR_KICAD_ROOT and KFR_OCP_BINDINGS to run the native check:
+# Set KFR_KICAD_ROOT and fetch the bindings (toolchain fetch ocp_bindings) to run the native check:
 python -m unittest tests.test_step_native
 ```
 
@@ -3572,3 +3573,458 @@ and shortener net first checks free space against `search.min_free_gb` (default
 exits 2 with the last accepted board.
 
 Re-check: `tests/test_disk.py`.
+
+## Model fit is checked before a model is used, on both sides (2026-11-20)
+
+`verify/model_fit.py` checks every assigned 3D model against its footprint: file
+hash, units, plan position, pads reached, side, seat, height and orientation. It
+reads only. The OpenCascade bindings it needs are now a recorded tool
+(`toolchain.json` `ocp_bindings`, one PyPI wheel, every file re-hashed before
+`import OCP`); `KFR_OCP_BINDINGS` is an explicit override only.
+
+Measured while building it:
+
+- **The placement law, against the engine.** A model point lands at footprint-local
+  `(x, -y)` on top and `(x, y)` on the bottom, after scale, `Rz(-rz) Ry(-ry) Rx(-rx)`
+  and the offset; its z is its height above the seat plane of its own side. KiCad
+  10.0.6 exported a synthetic board (top and bottom parts, footprint angles 0, 30,
+  90, 180, a model offset, model rotations about z and about x) and the read-back
+  bounds equal the prediction within 0.002 mm in x, y and z.
+- **The engine's seat planes are not the stated thickness apart.** On a 1.6 mm board
+  without a stackup the exported board body is 1.51 mm thick (z 0 to 1.51) and
+  models seat at z = 1.595 (top) and z = -0.085 (bottom): 1.68 mm apart. The same
+  two numbers were already recorded above from the GLB export.
+- **A footprint without a courtyard still has a body reference.** Converted
+  footprints here carry a drawn Fab body and no courtyard; the check falls back to
+  the Fab outline and names the reference it used. Without either, centre and
+  outline are `not checked`, not passed.
+- **Reaching a pad is not an orientation proof.** A connector body covers its pad
+  row in a half turn as well, and a square package in all four quarter turns. The
+  orientation check passes only when the assigned turn alone reaches every pad;
+  otherwise it says `not checked: no orientation feature`.
+- **Four captures can be one picture.** The first both-sides capture wrote four
+  byte-identical images: the board panel was below the viewport, so every press of
+  Top or Bottom was photographed as the page header. `shot_review_sides.mjs` now
+  scrolls the view's own panel into the viewport and fails (exit 5) when two
+  captures have the same sha256.
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m kicad_fusion.toolchain verify ocp_bindings
+PYTHONPATH=src python -m unittest tests.test_ocp_bindings tests.test_model_fit
+# with KFR_KICAD_ROOT set: the law against the engine's STEP export
+PYTHONPATH=src python -m unittest tests.test_model_fit_native
+node tests/browser/shot_review_sides.mjs <served-url> <out-dir>
+```
+
+## Board thickness: the 1.6 mm nobody decided, and which face the 3D heights hang from (2026-11-20)
+
+A board whose owner states 1.0 mm carried 1.6 mm everywhere, and nothing reported it as
+a default. The value had three independent origins, none of them a decision:
+
+- **The synthesis writer held a literal.** `emit/kicad_pcb.py` wrote
+  `(general (thickness 1.6))` for every spec, and the generated facts file printed
+  "board thickness: 1.6 mm" as a fact about the board.
+- **The importer writes its default whatever the source says.** Measured with three
+  invented two-layer sources: one stating no stack, one whose legacy parameters sum to
+  0.536 mm, one whose layer stack table sums to 0.77 mm. All three arrived at 1.6 mm,
+  with no `(stackup ...)` section. The importer does not read either statement.
+- **A board file that states no thickness is exported at 1.6 mm too.** The engine
+  supplies the default silently.
+
+A source document can state its stack twice, and the two need not agree:
+
+- The legacy design-rule parameters: `layerSetup` names the copper layers, entry *n* of
+  `mtCopper` is layer *n*, entry *n* of `mtIsolate` the isolation below it. That rule is
+  the documented one; it has not been checked against the source tool here.
+- A native document numbers its layers past the end of those 16-entry lists
+  (`(1+2*63+64)`), so the rule has no entry to read. That is reported as
+  `not_resolvable`, with the same figures read by stack position given beside it and
+  labelled as a reading. On one native four-layer document: 1.99 mm by position.
+- The per-layer `layerstackup` table of a native document. On the same document:
+  0.14 mm copper + 0.967 mm dielectric = 1.107 mm, 1.1978 mm with solder mask and
+  surface finish. The slab of that document's 3D assembly is recorded as 1.037 mm (not
+  re-measured here): the table's total less its two 0.035 mm outer copper layers.
+  Whether the table is a designer's stack or a template default cannot be told from
+  the file; the owner's stated value was neither.
+
+What the engine does with a thickness (measured on synthetic boards, one stock model on
+each face, through `kicad-cli pcb export glb`):
+
+- Board thickness is copper + dielectric + solder mask of the stack. A board with no
+  `(stackup ...)` gets a default stack around its general thickness: 0.035 mm per copper
+  layer, 0.01 mm per mask.
+- The exported body is everything between the two outer copper layers. Inner copper is
+  inside it: a four-layer stack with 0.07 mm inner copper exports the same 0.91 mm body
+  as one with 0.035 mm. Outer copper is not: 0.07 mm outer copper on a 1.0 mm board
+  gives 0.84 mm. So the body is thinner than the declared thickness by the outer copper
+  and both masks, 0.09 mm on the default stack. A check that compares a declared
+  thickness with a measured slab is comparing two different lengths.
+- **A detailed stack wins over the general thickness.** General 1.6 mm beside a stack
+  summing to 1.0 mm exports a 0.91 mm body. Setting the general value alone on such a
+  board changes nothing the export follows.
+- **The export hangs the board upward from its bottom face.** The bottom dielectric face
+  is at up = 0 for every thickness. A thinner board keeps every bottom-side height and
+  lowers its top:
+
+  | declared | body bottom | body top | top model origin | bottom model origin |
+  |---|---|---|---|---|
+  | 1.6 mm | 0 | 1.51 | 1.595 | -0.085 |
+  | 1.0 mm | 0 | 0.91 | 0.995 | -0.085 |
+  | 0.4 mm | 0 | 0.31 | 0.395 | -0.085 |
+
+  The two model-origin planes are one board thickness plus 0.08 mm apart. This is the
+  board-independent form of the "1.595 / -0.085" figures recorded above for a 1.6 mm
+  stack; only the first of them depends on the thickness.
+- The engine leaves a `.kicad_prl` beside any board it exports. Measuring a board in
+  place writes into its project.
+
+What changed:
+
+- A spec states `board_thickness_mm` (a positive plain decimal; no default is filled
+  in). The writer writes that value and the facts file prints it with its origin.
+- A spec that states none still builds. Refusing it would stop every existing spec over
+  a value that changes no netlist and no DRC result, and the engine applies its default
+  to a silent file anyway. So the default is written explicitly and reported for what
+  it is: the facts file says `not_verified`, `kfr route` exits 6 on an otherwise clean
+  board, and the gate's new hard clause `F11_board_thickness` is `not_verified`. A hard
+  clause takes no waiver; the way through is a person stating the value in the spec.
+  The clause fails (exit 5) when the board carries another value than the spec, or when
+  its stack and its general thickness disagree.
+- An import reports `board_thickness` in its report and in
+  `<board>.import-thickness.json`: the value the importer wrote, what the board
+  carries (`engine default`), and either `not stated by source: engine default` or
+  `source stack sum X mm` with the basis. `verified` is always false. The source sum is
+  not applied to the board.
+- `python -m kicad_fusion.board_thickness set` writes a new board with the thickness a
+  person decided and a record beside it (who, when, old and new value, both hashes);
+  `check` compares a board with its record (0 match, 5 differs, 6 no record; what a
+  match requires was tightened afterwards, see the next section). The stack
+  rule: nothing is scaled. A detailed stack that sums to another total is refused with
+  every layer named, until `--dielectric-plan` names the new thickness of each
+  dielectric layer that changes; copper and mask are not changed by this command. The
+  rewrite is confined to the thickness tokens and that is checked by parsing both files.
+- The import repair `thickness_mm` now refuses the same disagreement instead of writing
+  a general value the export would not follow.
+- `review/thickness3d.py` measures where an export puts the faces and each placed
+  model, on a copy in a new directory, and compares two boards.
+
+Limits, none of them repaired here:
+
+- `review/glb_features.py` finds the board body as "taller than 0.5 mm". Measured on the
+  default stack: boards declared 1.0, 0.6 and 0.59 mm pass that step, a 0.4 mm board
+  (0.31 mm body) stops it with an assertion, and with it the review's 3D build.
+  `thickness3d` takes the tallest non-metal surface instead.
+- `review/step3d.py` and `review/assembly_models.py` compare the board's general
+  thickness with a source assembly's slab. By the measurement above those are different
+  lengths, and a board with a detailed stack is read by its general value there.
+- A model offset taken from a source assembly as "origin above the slab" is added on
+  top of the engine's own 0.085 mm. On one board with such offsets (0.0804 mm each) the
+  model origins sit 0.1654 mm off the body faces, on both sides, at either thickness.
+- The STEP export was not measured, only the GLB export.
+- The record is the designer's requirement. A fabricator's confirmation of the stack is
+  a separate fact and stays `not_verified`.
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_board_thickness            # no KiCad
+KFR_KICAD_ROOT=<kicad> PYTHONPATH=src python -m unittest tests.test_board_thickness_engine
+python -m kicad_fusion.board_thickness source <source board document>   # both statements
+python -m kicad_fusion.board_thickness check <board.kicad_pcb>          # 6 without a record
+python -m kicad_fusion.review.thickness3d <board> --out <new dir> --compare <other board>
+```
+
+## Board thickness: three checks that could not fail (2026-11-21)
+
+An independent reading of the work above found three places where a check passed
+without having checked anything. Each is the same shape: the instrument was compared
+with itself.
+
+- **The height instrument judged the export against the value the export follows.**
+  `review/thickness3d.py` derived its expected body from the stack sum, which is what
+  the engine uses, so a board stating 1.6 mm beside a stack summing to 1.0 mm was
+  `passed`, exit 0, and no test ever produced `findings`. Measured through the engine on
+  that board: body 0.91 mm, the stack's; the general value would give 1.51 mm. It is now
+  a finding (`declaration_inconsistent`, exit 5) carrying both numbers, the body each
+  would give, and which of them the measured body follows. A body that is not the
+  declared thickness less its outer copper and mask is a second finding
+  (`body_not_as_declared`). The judgement is plain arithmetic (`judge`), driven to both
+  findings without the engine by a stand-in exporter, and to the first one through the
+  engine.
+- **`check` matched any record whose number equalled the board's.** It asked for no
+  author and no date beyond the keys existing (blank strings passed), compared no hash,
+  and reported `board_changed_since_record` without acting on it. The engine default
+  equals itself: measured, a default board beside a record with a blank person, a blank
+  date, a hash of `x` and the number 1.6 was `match`, exit 0. Now exit 0 needs a record of the right kind that names a person and a real date and
+  is bound to exactly these bytes. A record lacking any of that is exit 6. A board that
+  is not the bytes the record is bound to is exit 5 with both hashes, also when its
+  thickness is unchanged; `bind` appends the board's present hash to the record, by a
+  named person on a date, and refuses (exit 5, record untouched) when the board no
+  longer carries the recorded thickness. A board whose stack contradicts its general
+  thickness is exit 5 with or without a record; before, a missing record hid it behind
+  exit 6.
+- **`set` read its argument with `float()`.** `1_0` became 10 mm and `1e0` 1 mm, and
+  `2026-02-30` passed a digit pattern; both went into the decision record. The spec
+  grammar already refused those spellings, so the two entry points disagreed. There is
+  now one reader, `board_thickness.thickness_mm`, used by the spec key and the command
+  line: digits and at most one point, ASCII only, inside an accepted range. The range is
+  an input with defaults of 0.1 to 10 mm (`--min-mm` / `--max-mm`,
+  `board_thickness_range_mm` in a spec); it is a guard against a slipped key and implies
+  no fabricator's limits. The record carries the range used. A date must match
+  `YYYY-MM-DD` and be a real calendar date: the pattern alone accepts 30 February, the
+  calendar alone accepts `20260102` and week dates. A refusal is exit 2 before anything
+  is read or written.
+
+Smaller, found by reading the same diff:
+
+- The spec grammar's number tokens used `\d`, which matches every script's digits; they
+  are ASCII now, so the grammar and the command line accept the same spellings.
+- A dielectric plan and a record state numbers as JSON numbers. Text is refused there
+  too: `"0_91"` was read as 0.91 by the same `float()`.
+- The import repair `thickness_mm` accepted `True` (finite and positive). It takes a
+  number.
+- `thickness3d` printed the general thickness as "declared" with nothing beside it; it
+  now prints the thickness the engine works from as well.
+
+Limits:
+
+- A record is not a signature. Anyone who can write the file can write a name, a date
+  and a hash; what changed is that doing so is now a deliberate act with a name on it,
+  not something a default does by itself.
+- The accepted range does not catch a plausible wrong value: 1.6 typed for 1.0 is
+  inside it.
+- `bind` trusts the person it names. It checks that the thickness is unchanged, not what
+  else changed in the board.
+- A date in the future is a real calendar date and is accepted.
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_board_thickness            # no KiCad
+KFR_KICAD_ROOT=<kicad> PYTHONPATH=src python -m unittest tests.test_board_thickness_engine
+python -m kicad_fusion.board_thickness set <board> 1_0 --out <new> --authorized-by NAME --date YYYY-MM-DD   # 2
+python -m kicad_fusion.board_thickness check <board.kicad_pcb>          # 5 after any later edit, until bound
+python -m kicad_fusion.review.thickness3d <board stating two thicknesses> --out <new dir>   # 5
+```
+
+## Pour fill, KiCad against Fusion: the file stores the fill, and two real boards agree to 0.5 % (2026-11-20)
+
+The claim to test was the designer's: a pour fills almost the same in KiCad and in
+Fusion when the parameters are right. Everything about Fusion below is read from files
+it saved and from this repository's code. Nothing was run in the application.
+
+**A saved Fusion board holds its computed fill.** Each `<polygonpour>` carries the drawn
+ring as its direct `<polygonoutlineobjects>` and the fill in `<polygonfilldetails>`: one
+`<polygonshape>` per island, with `<polygonoutlinesegments>` (the closed boundary) and
+`<polygonholelist>/<polygonholesegments>`. In three archives read, every stored shape is
+a valid polygon of straight vertices, and its boundary is the copper edge itself, not a
+centre line to be widened. So no Gerber export is needed to compare. A board this
+repository exports carries no such element: the fill appears after Fusion has opened,
+filled and saved it. One returned archive shows that happening for a pour the exporter
+wrote (`isolate`, `rank`, `orphans` as written; Fusion added `hatchspacing="1.27"` and
+the fill).
+
+**The instrument.** `verify/pour_fill.py` reads KiCad's saved `filled_polygon` rings
+(holes are cut in by slits; the ring's own signed area is the check on resolving them)
+and the stored Fusion shapes, and reports per copper layer and net: both areas, the
+symmetric difference, and the distance between the two edges sampled every 0.05 mm
+(largest, median, 95th percentile, share beyond the tolerance). Fusion `(x, y)` is KiCad
+`(x + dx, dy - y)`; the frame is the export report's or `0 0` after the importer, and
+is never fitted. Stated tolerances: 0.05 mm at an edge, 2 % of the larger area. A file
+with no stored fill is `not_verified`, exit 6.
+
+**Two real boards, no export involved.** A four-layer design's Fusion board was imported
+(the importer rebuilds its pours, `apply_design_rules` carries the source rules), KiCad
+10.0.6 filled it, and that fill was compared with the fill stored in the same Fusion
+file. Then the same for that design as Fusion returned it after an export.
+
+| board | layer / net | KiCad mm2 | Fusion mm2 | area | sym. diff | edge p50 | edge p95 | edge max | edge beyond 0.05 mm | islands K / F |
+|---|---|---|---|---|---|---|---|---|---|---|
+| as designed in Fusion | top, pour net without pads | 1367.93 | 1366.53 | -0.10 % | 0.15 % | 0.0005 | 0.024 | 0.808 | 0.21 % | 7 / 8 |
+| | bottom, same net | 1441.06 | 1439.60 | -0.10 % | 0.13 % | 0.0005 | 0.026 | 0.066 | 0.08 % | 8 / 8 |
+| | inner 1, ground | 1544.01 | 1542.79 | -0.08 % | 0.10 % | 0.0005 | 0.036 | 0.058 | 0.13 % | 1 / 1 |
+| returned after an export | top, ground | 1288.50 | 1282.35 | -0.48 % | 0.54 % | 0.0005 | 0.025 | 0.766 | 0.62 % | 4 / 2 |
+| | bottom, ground | 1407.85 | 1401.91 | -0.42 % | 0.46 % | 0.0025 | 0.025 | 0.424 | 0.85 % | 3 / 1 |
+| | inner 1, ground (two pours) | 1533.72 | 1527.44 | -0.41 % | 0.51 % | 0.0245 | 0.036 | 0.361 | 1.39 % | 1 / 1 |
+
+Both exit 5: a largest edge distance is beyond 0.05 mm on every layer. What the numbers
+say and what was traced:
+
+- **The median of 0.0005 mm is KiCad's own margin**, not luck. KiCad's fill stands
+  0.0005 mm further off than the clearance asked for (measured on the test board: 0.3005
+  for 0.3, 1.0165 for 1.016). Fusion's stored edge sits on the clearance.
+- **Fusion measures the edge clearance from the edge of the outline line; KiCad from its
+  centre.** On the first board the outline is drawn with zero width and the two fills
+  meet at 0.0005 mm. On the returned board the exporter had written the outline with its
+  KiCad width of 0.05 mm, and KiCad's copper reaches 0.0244 mm further out along every
+  board edge (0.025 less the margin). That band is most of the 0.4 % area difference.
+  The exporter writes the line width as drawn and does not correct for this.
+- **KiCad does not save a zero-width outline**: `(stroke (width 0))` on `Edge.Cuts` comes
+  back as 0.1. A width of 0.002 is kept.
+- **One speck.** On the first board's top layer Fusion keeps a 0.2 x 0.2 mm piece
+  (0.033 mm2) that KiCad drops; without it the largest edge distance there is 0.096 mm.
+  Cause not established.
+- **Around mounting holes and fiducials KiCad's copper comes about 0.015 mm closer**
+  (bands 0.014 and 0.016 mm thick that only KiCad has, at four holes and two
+  fiducials). The other largest edge distances of that board, 0.058 and 0.066 mm, were
+  not traced.
+- **Through pads inside a pour.** On the returned board the stored Fusion fill covers
+  the 0.35 mm drills of three pads of one part and KiCad's does not, and the copper
+  between those pads differs (0.25 mm2 pieces, slivers of 0.1 mm2). That is where the
+  largest edge distances of that board are. Not resolved; features A and B of the test
+  board exist to measure it.
+
+The comparison of the second board goes through an export and an import, so a
+difference there can be a conversion difference and not a fill difference. One known:
+the pads in question arrive in KiCad 0.058 mm larger than the Fusion file states them
+(the native minimum annulus, recorded above).
+
+**What the exporter carries per pour** is `fusion_board.POUR_SETTINGS`, bound to the
+written attributes by a test: net, layer, outline, clearance (`isolate`), minimum width
+(`width`), spoke width (`thermalwidth`), priority (`rank = 6 - priority`), island
+removal (`orphans`), and per pad solid or relief (`thermals`). Not written: the thermal
+gap, the edge clearance and the net class clearance, which stay the template's design
+rules (`slThermalIsolate`, `mdCopperDimension`, `mdWireWire` and the like); the zone's
+own pad connection mode; hatch fill; a pad's spoke angle. A zone on several layers is
+written once per layer and reported; an outline with an arc is refused. The defect
+recorded under the keepouts above is fixed: a pour written with `(layers ...)` no
+longer fails the export with `KeyError: 'None'`.
+
+**The test board** (`boards/pour-fill-test.json`, `verify/pour_fill_fixture.py`) is
+generated: two layers, 50 x 30 mm, features A to K labelled in silkscreen, each with
+its probes and the value the description intends. Its retained-rule values are set
+equal to the template's rules, and the mapping table checks that from the two files.
+KiCad fills every feature as intended: four spokes of 0.4 mm and a 0.254 mm gap; solid
+pads; 0.3005 mm to another net's pad, track and via; the 0.30 mm neck present at
+0.299 mm and the 0.20 mm neck gone; the enclosed island removed; the keep-out empty with
+the copper stopping on its line; the lower-priority pour kept out of the overlap;
+1.0165 mm to the board edge and to a cut-out drawn with a 0.2 mm line; the copper ending
+on a drawn pour edge.
+
+A new board has no native document. `fusion_board.new_board_template` derives one from
+an archive that exists as data: stack, rules and settings kept; the other board's
+elements, libraries, signals, sketch link and cached `boardshape` dropped, and the
+shape written again from the new outline in the form read from saved documents. The
+archive is repacked with only the board replaced, so it still holds the template's
+schematic and 3D document; the board is also written alone as `.brd`.
+
+The dry run proves the comparison and nothing about Fusion: KiCad's own fill written
+into the exported board in the stored form compares at exactly zero (exit 0); the same
+with one relief closed and one layer shrunk by 0.1 mm names features A, D and K and
+both layers (exit 5); the untouched export is exit 6; a missing file is exit 2. An
+agreement at exactly zero is what writing and reading the same polygons must give. It
+says the two readers and the frame are consistent with the exporter's outline, which
+is written by other code, and the tests read Fusion XML written by hand in Fusion's
+frame.
+
+Not verified: that Fusion opens the generated archive or the bare board; what it does
+with a written `boardshape`; how it fills the test board. That is the measurement the
+returned file gives. (The archive is no longer what is uploaded, and the dry run has
+five cases: see the next section.)
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_pour_fill tests.test_pour_fill_fixture tests.test_fusion_pour_export
+# the engine tier of test_pour_fill_fixture needs KFR_KICAD_ROOT
+
+python -m kicad_fusion.verify.pour_fill_fixture package boards/pour-fill-test.json <template.f3z> <new folder>
+#   exit 6: built and self-checked, Fusion's side not verified; 5: KiCad's fill is not as intended; 2: tooling
+python -m kicad_fusion.verify.pour_fill <filled.kicad_pcb> <returned .f3z|.fbrd|.brd> \
+    --export-report export-report.json --features <name>.features.json --exported <exported file>
+#   exit 0 within tolerance, 5 beyond, 6 no stored fill, 2 bad input
+python -m kicad_fusion.verify.pour_fill_fixture import-compare <fusion .f3z|.brd> <new folder>
+#   a real design: import, fill in KiCad, compare with the fill the file stores
+```
+
+## Pour fill test: upload the board alone, return a board file, check the design first (2026-11-20)
+
+The first test package was judged not ready on four counts. Each is settled below from
+files; everything about Fusion is read from files it saved. Nothing was run in the
+application.
+
+**A repacked design archive is the template design to whoever opens it.** Read from the
+two-layer archive used as template: its design's name is stored in the design
+description (12 times), in the manifests of the board (5), schematic (1) and project (9)
+documents and in two streams of the project document (4 each), the last five as UTF-16
+inside binary members; the project document embeds four pictures; and the members of the
+3D document are zip-compressed with method 93, which the standard library of Python 3.11
+does not read. `emit/fusion.repack` replaces the board and copies the rest, so the
+archive would arrive under the other design's name with its schematic and 3D model. One
+earlier round trip is consistent with Fusion taking the name from inside the archive:
+every archive exported there carried a generic file name, and the design that came back
+is named as the archive's inside says. Which file was uploaded under which name is not
+recorded, so that is an observation, not a proof.
+
+**The upload is therefore the board document alone, a `.brd`.** It holds no schematic,
+no 3D document, no project and no name of the template; `pour_fill_fixture.export`
+searches the written bytes for every name the template's design description states and
+refuses to write a board that contains one. What it keeps of the template is listed per
+section in the export report: design rules with the layer stack, layer table, net
+classes, grid, editor, autorouter and preview-colour settings, each unchanged. The board
+says what it is in silkscreen. Not verified: that Fusion opens a bare board document
+written by this exporter, and what name it gives it.
+
+**Which saved form holds the stored fill.** `pour_fill.stored_fill_survey`, on the files
+available:
+
+| form | files read | pours | pours with a stored fill |
+|---|---|---|---|
+| design archive `.f3z` | 4 | 14 | 14 |
+| board file `.fbrd`, saved on its own | 1 | 5 | 5 |
+| plain `.brd` written by Fusion | 0 | - | - |
+
+The one board file holds the same board document, byte for byte, as the board inside
+that design's archive exported a minute later. Its manifest is 444 bytes and does not
+contain the design's name; the board document nested in an archive has one of 5 to 15 kB
+that does. So the return form named to the designer is `.fbrd` (`pour_fill.RETURN_FORM`),
+a plain `.brd` is "not proven", which is not "does not carry it", and a returned file
+without a fill is told which form to export (`no_fill_advice`). One file is thin
+evidence for a form; it is the only one there is.
+
+**The design is compared before the fill.** `pour_fill.design_changes` holds the returned
+file to the exported one as multisets of pads (where their part puts them), tracks,
+vias, outline shapes and holes, keep-outs, pour outlines, pour settings and design
+rules, lengths within 0.0001 mm. A change is the verdict `design_changed` (exit 5),
+listed first, and the fill of each copper layer it bears on is `not_comparable` with its
+numbers kept.
+
+The instrument was pointed at one real pair first, an archive this repository exported
+and the design Fusion returned: 145 of 145 pads, 36 of 36 vias, 8 of 8 outline shapes,
+30 of 30 keep-outs and 4 of 4 pour outlines matched. What Fusion had re-spelled on
+saving, and the comparison has to see through:
+
+- a pour exported with `isolate="0"` and `orphans="no"` saved without either attribute;
+  a rank and a non-zero isolate kept as written; `hatchspacing="1.27"` added;
+- a pad's `rot="R0"`, `thermals="yes"`, `stop`, `cream` and `shape="round"` left out,
+  `solderMask` added; a via's `shape="round"` left out;
+- the library renamed and given a urn, package names upper-cased;
+- a part's `x="-16.649999"` saved as `-16.65`;
+- a restrict written as `<polygon layer="41">` saved as `<polygonshape layer="41"
+  restrictlayers="1">` (read back through `eagle_compat`, as the importer does);
+- eight airwires on layer 19 inside the signals, which are not tracks.
+
+What was left on that pair: two tracks of one net gone and four new (a re-route), and
+three annular-ring rule values, `0.2032mm` in every exported archive and `10mil` in the
+return and in the original design. Whether Fusion or the designer set them back is not
+established. A rule the export does not state at all is listed as written by Fusion, not
+as a change.
+
+The dry run now reaches five verdicts on synthetic returns: agreement as a bare document
+and in the container form of the return (0), a different fill (5), an edited design --
+a surface part moved 0.5 mm, a top track deleted, the top pour's isolate changed -- named
+as pad, track and pour setting with only the top layer taken out of the comparison (5),
+and the unfilled export (6) with the advice to export a board file.
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_pour_fill tests.test_pour_fill_fixture
+python -m kicad_fusion.verify.pour_fill_fixture forms <files Fusion saved> ...
+#   exit 0: a board file holds the fill of every pour; 6: none of the files shows it
+python -m kicad_fusion.verify.pour_fill_fixture package boards/pour-fill-test.json <template.f3z> <new folder> \
+    --evidence <files Fusion saved> ...
+#   exit 6: built and self-checked, Fusion's side not verified
+```

@@ -7,7 +7,9 @@ policy/evidence inputs bound by the preparation, nothing is computed in the
 browser.  The page must also open from ``file://`` -- the download guard is
 inlined, not referenced.
 """
+import html
 import json
+import re
 from pathlib import Path
 
 ASSETS = Path(__file__).resolve().parent / 'assets'
@@ -500,8 +502,82 @@ def _kicad_review_panel(doc):
     return style + section + script
 
 
-def write(root, prep, data, alias_names=()):
+BOARD_FRAGMENT_START = '<main id="board-view" hidden>'
+BOARD_FRAGMENT_END = '</form></dialog>'
+WORKBENCH_NAV_ANCHOR = '<nav id="review-navigation" aria-label="Review sections">'
+
+
+def board_blob_lines(data):
+    """The ``const DATA`` / ``const FINDING_REVIEW`` statements of a board-bound page.
+
+    One shape for every page that hosts the board viewer: the review server
+    parses exactly this assignment out of each crawled page to learn the review
+    identity, so a second page built from the same data registers the same one.
+    Empty when no board is bound.
+    """
+    board_blob = data.get('board')
+    if board_blob is None:
+        return ''
+    board_json = json.dumps(board_blob, separators=(',', ':'), ensure_ascii=False).replace('</', '<\\/')
+    return 'const DATA = ' + board_json + ';\nconst FINDING_REVIEW = ' \
+        + (json.dumps(data.get('findings_review'), separators=(',', ':'), ensure_ascii=False).replace('</', '<\\/')
+           if data.get('findings_review') else 'null') + ';'
+
+
+def board_fragment():
+    """The board viewer's DOM, sliced out of the owned review template.
+
+    ``<main id="board-view">`` through the ignore dialog: every id the board,
+    findings, display-control and 3D modules look up.  Another page that hosts
+    the same viewer takes this slice instead of a copy, so the two cannot
+    drift; a template that lost either boundary fails loudly.  The ``hidden``
+    attribute is dropped -- the caller shows the viewer only when a board is
+    bound.
+    """
     template = _load('release_review.html')
+    if template.count(BOARD_FRAGMENT_START) != 1 or template.count(BOARD_FRAGMENT_END) != 1:
+        raise ValueError('Review template lost or duplicated a board fragment boundary')
+    body = template.split(BOARD_FRAGMENT_START, 1)[1]
+    if BOARD_FRAGMENT_END not in body:
+        raise ValueError('Review template board fragment boundaries are out of order')
+    body = body.split(BOARD_FRAGMENT_END, 1)[0]
+    if '/*__' in body:
+        raise ValueError('The board fragment must not contain a template marker')
+    return '<main id="board-view">' + body + BOARD_FRAGMENT_END
+
+
+SCOPE_NOTE_START = '<details id="artwork-notes">'
+
+
+def scope_note():
+    """``(title, text)`` of the board view's scope disclosure, from the owned template.
+
+    The summary line and the note paragraph of ``<details id="artwork-notes">``,
+    as markup-free text with its whitespace collapsed.  Another page that hosts
+    the board viewer states the same limits by taking them from here, not by
+    carrying a second wording; a template that lost the disclosure fails loudly.
+    """
+    template = _load('release_review.html')
+    if template.count(SCOPE_NOTE_START) != 1:
+        raise ValueError('Review template lost or duplicated its scope disclosure')
+    body = template.split(SCOPE_NOTE_START, 1)[1].split('</details>', 1)[0]
+    title = re.search(r'<summary>(.*?)</summary>', body, re.S)
+    note = re.search(r'<p class="note">(.*?)</p>', body, re.S)
+    if not title or not note or '<' in title.group(1) or '<' in note.group(1):
+        raise ValueError('Review template scope disclosure is not a summary and one plain note')
+    return tuple(' '.join(html.unescape(part.group(1)).split()) for part in (title, note))
+
+
+def write(root, prep, data, alias_names=(), workbench_href=None):
+    template = _load('release_review.html')
+    if workbench_href:
+        # The server serves only pages linked from the entry page, so a
+        # workbench page built beside this one needs exactly one anchor here.
+        if template.count(WORKBENCH_NAV_ANCHOR) != 1:
+            raise ValueError('Review template lost its navigation anchor')
+        template = template.replace(
+            WORKBENCH_NAV_ANCHOR,
+            WORKBENCH_NAV_ANCHOR + '<a href="' + _esc(workbench_href) + '" title="Electronic Product Development Process">EPDP</a>')
     for marker in (MODEL_MARKER, GUARD_MARKER, DOWNLOADS_MARKER, VIEWS3D_MARKER,
                    KICAD_MARKER, BOARD_CSS_MARKER, BOARD_BLOBS_MARKER,
                    BOARD_ASSETS_MARKER, PREP_MARKER, RELEASE_CSS_MARKER,
@@ -514,12 +590,7 @@ def write(root, prep, data, alias_names=()):
     prep_assets = PREP_ASSET_FILES \
         + (('kicad_review.js','kicad_readback_ui.js') if data.get('kicad_review') else ())
     board_blob = data.get('board')
-    blobs_lines = ''
-    if board_blob is not None:
-        board_json = json.dumps(board_blob, separators=(',', ':'), ensure_ascii=False).replace('</', '<\\/')
-        blobs_lines = 'const DATA = ' + board_json + ';\nconst FINDING_REVIEW = ' \
-            + (json.dumps(data.get('findings_review'), separators=(',', ':'), ensure_ascii=False).replace('</', '<\\/')
-               if data.get('findings_review') else 'null') + ';'
+    blobs_lines = board_blob_lines(data)
     assets_lines = ''
     if board_blob is not None:
         assets_lines = '\n'.join(_load(name) for name in BOARD_ASSET_FILES + COMPONENT_ASSET_FILES)
