@@ -388,7 +388,14 @@ def build_preparation(root, context_path, policy, payload, publish=False, runner
         from . import schematic_workspace
         schematic_workspace.write(root, prep, data)
         data['schematic_workspace_href'] = 'schematic-review.html'
-    page_mod.write(root, prep, data, alias_names=alias_names)
+    workbench_href = None
+    if policy.get('page', {}).get('workbench'):
+        # Opt-in second page of this preparation; written before the manifest
+        # so it is hash-bound like every other file here.
+        from . import workbench
+        workbench.write(root, prep, data, workbench.model(context_inputs, policy, data))
+        workbench_href = workbench.PAGE_NAME
+    page_mod.write(root, prep, data, alias_names=alias_names, workbench_href=workbench_href)
     layout = policy.get('page', {}).get('layout', 'combined')
     if layout != 'combined' and 'board-review.html' not in alias_names:
         stub = ('<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=review.html">'

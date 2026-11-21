@@ -21,12 +21,15 @@ not verified, no rule is relaxed to pass a check, and the owner decides. They ar
   from a written specification to a bench-tested unit. Typed `epdp`, it means the same. It is written down in
   [`docs/product-development-process.md`](docs/product-development-process.md), a draft for the owner's decision.
 - **The EPDP page** is where the owner works: specification, schematic and board views, findings, plan, cost, gates
-  and a chat with the project-lead agent. Today the only page committed here is the review page, opened with
-  `kfr review serve`. The EPDP page is being built beside it and does not carry the name yet.
-- `kfr`, the command-line tool, keeps its name. No file, command or repository has been renamed.
+  and a chat with the project-lead agent. Two pages are committed here, both opened with `kfr review serve`: the
+  review page, and beside it the EPDP page in its second slice, at `/epdp`, for a project that has bound a
+  specification. It carries the name in its title; plan, cost and chat on it are explicit empty states
+  ([`docs/workbench.md`](docs/workbench.md)).
+- `kfr`, the command-line tool, keeps its name. No file, command or repository has been renamed: the page's files
+  and module are still called `workbench`.
 
 ## Status
-Status as of 2026-11-20. Table 1 is committed on the branch that carries this file, and each row names a command
+Status as of 2026-11-21. Table 1 is committed on the branch that carries this file, and each row names a command
 or a guide (`kfr` is the shell function from [Setup](#setup)). Table 2 is decided and in progress; nothing in it is
 finished. Table 3 is planned. No dates are promised. The feature ledger in [`docs/product-spec.md`](docs/product-spec.md)
 has 132 rows (35 done, 2 not verified, 27 partial, 68 missing). Last changed 2026-11-18, it lags the routing work since.
@@ -56,6 +59,7 @@ has 132 rows (35 done, 2 not verified, 27 partial, 68 missing). Last changed 202
 | Playground (a project folder that holds data only) derived from a KiCad project or a Fusion archive | `kfr review playground --root <new-playground> --project <kicad-project>` | |
 | Hash-bound build, re-check and loopback serve | `kfr review refresh --root <playground>`, then `verify`, `serve` | No background workers that resume after a restart |
 | 2D board, 3D, findings queue, component review, release checklist, gate subpages | [`docs/board-review.md`](docs/board-review.md) | Applying changes back to the common source (the shared ground truth) is disabled |
+| EPDP page beside the review page, second slice: the bound specification row by row (superseded rows, decided marks), the decision record and the owner's later statements linked to the rows both ways, a requirement selects the parts its text names in schematic and board, 3D model status of a part from a bound model check | `python -m kicad_fusion.review.workbench bind --root <project> --specification <specification.yaml>`, then `kfr review refresh` and `kfr review serve`; open `/epdp`. [`docs/workbench.md`](docs/workbench.md) | Read-only: no decision or answer is recorded. Every standing row is `not_verified`. A link from a row to a part is a literal reading of its text, not an approved allocation. Plan, cost and chat are empty states; the gate rail is fixed text |
 | 3D model fit check on top and bottom: nine checks per modelled part (file, scale, centre, outline, pads, side, seat, height, orientation), each with measured values. The STEP geometry bindings are an owned, hash-checked tool | `python -m kicad_fusion.toolchain fetch ocp_bindings` once; `python -m kicad_fusion.verify.model_fit --board <board.kicad_pcb> --root <playground> --output <report.json>` | A fit screen: it does not qualify a model against a manufacturer drawing. The bindings are one wheel for CPython 3.11 on Windows x64; on another interpreter the STEP clause is `not_verified` |
 | Schematic workspace, schematic revisions, added-pad connections, 3D from a [supplied STEP assembly](docs/board-review.md#supplied-step-assembly), linked import | [`docs/schematic-review.md`](docs/schematic-review.md) and the guides in the document table | `python -m` modules, not `kfr` subcommands |
 
@@ -73,7 +77,6 @@ has 132 rows (35 done, 2 not verified, 27 partial, 68 missing). Last changed 202
 | Item | State |
 |---|---|
 | The EPDP itself | Draft. Every MUST in the process document is a proposal until the owner accepts it. No decision is recorded yet. |
-| EPDP page, first slice (the first usable part) | On branch `workbench-first-slice`, not merged. A second page beside the review page: a specification pane, and a requirement selects the parts its text names. Still under a working title. |
 | Layer-setup templates (2, 4, 6 layers; model up to 32) | In progress; nothing committed on any branch yet. Today the import path refuses a copper stack deeper than it can carry. |
 | Design record ("ground truth") architecture | Assessed and planned, **not built**. Today the ground-truth folder is a captured copy of a KiCad project, and conversions still run tool to tool. |
 | Six-layer board with a ball-grid part, routed to completion | Steps 0 and 2 of [`docs/large-board-routing-plan.md`](docs/large-board-routing-plan.md) are done; the rest are open. |
@@ -84,7 +87,7 @@ has 132 rows (35 done, 2 not verified, 27 partial, 68 missing). Last changed 202
 | Project specification | A hashed, owner-approved baseline with a requirement tree | "Spec" in the code means the parts-and-nets input, `boards/*.yaml` |
 | Gates, records, release | Process gates, gate and change records, one revision identity, an immutable release | Release gates exist as doctrine only (procedures under `skills/`), with no tracking |
 | Profiles | Market (CE first), discipline, product type, manufacturer, build stage | `rule_profiles.json` only. Nothing for firmware or mechanics |
-| Full EPDP page | Specification tree, coverage, gate status, plan, cost, owner queue | The review page |
+| Full EPDP page | Specification tree, coverage, gate status, plan, cost, owner queue | The review page, and the EPDP page's second slice (table 1) |
 | Cost and plan | Cost roll-up, supplier offers, task plan with Gantt | Draft BOM and placement-file code with no command; the event log |
 | Bench end point | Bring-up procedure, verification test plan and record | Nothing |
 | Placement and assembly checks | Support parts at their pins, repeated circuits, fiducials, orientation marks | Doctrine for repeated circuits; no tool |
@@ -158,6 +161,8 @@ kfr review verify  --root <playground>                                    # re-c
 kfr review serve   --root <playground> [--port PORT] [--mode {board,review}]   # needs KFR_KICAD_ROOT for the native-project button
 kfr review status  --root <playground>
 kfr review board3d --root <playground> [--board B] [--model-map M]
+python -m kicad_fusion.review.workbench bind --root <project> --specification <specification.yaml> [--decision-sheet S] [--decisions D] \n    [--statements T] [--model-map M] [--model-check <model-fit.json>]   # opt in to the EPDP page; then refresh, serve, open /epdp
+node tests/browser/probe_workbench.mjs http://127.0.0.1:<port>/epdp <screenshot-folder>   # the EPDP page at four window sizes, both board sides
 python -m kicad_fusion.verify.model_fit --board <board.kicad_pcb> --root <playground> [--model-map M] [--stated-thickness LABEL=MM] \n    [--height-limit-top-mm MM] [--height-limit-bottom-mm MM] [--set NAME=VALUE] --output <report.json>   # read-only; 0 all pass, 5 a mismatch, 6 a check not run
 node tests/browser/shot_review_sides.mjs <served-url> <out-dir>          # top and bottom, 2D and 3D: four images; exit 5 when two are identical
 ```
@@ -262,7 +267,7 @@ else names a board, a product or another checkout: two tests enforce that, for `
 | [`docs/product-development-process.md`](docs/product-development-process.md), [`docs/review-process.md`](docs/review-process.md), [`docs/process-research.md`](docs/process-research.md) | The EPDP as a draft: gates, specification tree, profiles, bench end point, page requirements, open decisions; Appendix A maps it to what exists. The earlier, electronics-only draft, kept for its gap analysis. The research behind both: research, not rules. |
 | [`docs/product-spec.md`](docs/product-spec.md), [`docs/plan.md`](docs/plan.md), [`docs/large-board-routing-plan.md`](docs/large-board-routing-plan.md) | The specification of this tool, with the feature tables generated from the ledger; the roadmap and the reasoning behind the architecture; the plan for a six-layer board and which steps are done. |
 | [`docs/findings.md`](docs/findings.md) | Verified facts and measurements, each with the command that re-checks it. Read before re-deriving anything. |
-| [`docs/board-review.md`](docs/board-review.md), [`docs/schematic-review.md`](docs/schematic-review.md), [`docs/schematic-revisions.md`](docs/schematic-revisions.md), [`docs/pad-connections.md`](docs/pad-connections.md) | The review page: board, 3D, findings, schematic workspace; declared electrical changes applied to a fresh project copy. |
+| [`docs/board-review.md`](docs/board-review.md), [`docs/schematic-review.md`](docs/schematic-review.md), [`docs/schematic-revisions.md`](docs/schematic-revisions.md), [`docs/pad-connections.md`](docs/pad-connections.md), [`docs/workbench.md`](docs/workbench.md) | The review page: board, 3D, findings, schematic workspace; declared electrical changes applied to a fresh project copy. The EPDP page: how to bind and open it, what is real, what is empty, what is not built. |
 | [`docs/exchange.md`](docs/exchange.md), [`docs/common-source-workflow.md`](docs/common-source-workflow.md), [`docs/data-only-projects.md`](docs/data-only-projects.md) | Saved-edit exchange, the ground-truth revision, the return path and what is not verified; external projects as data only, and linked import. |
 | [`docs/inspect-tools.md`](docs/inspect-tools.md); `TOOLS.md` in `tools/`, `docs/` and seven of the `src/kicad_fusion/` packages | The read-only inspection commands, one example each. The generated index of every script, with a status inferred from its docstring. |
 
