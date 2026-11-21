@@ -54,6 +54,7 @@ has 132 rows (35 done, 2 not verified, 27 partial, 68 missing). Last changed 202
 | Playground (a project folder that holds data only) derived from a KiCad project or a Fusion archive | `kfr review playground --root <new-playground> --project <kicad-project>` | |
 | Hash-bound build, re-check and loopback serve | `kfr review refresh --root <playground>`, then `verify`, `serve` | No background workers that resume after a restart |
 | 2D board, 3D, findings queue, component review, release checklist, gate subpages | [`docs/board-review.md`](docs/board-review.md) | Applying changes back to the common source (the shared ground truth) is disabled |
+| 3D model fit check on top and bottom: nine checks per modelled part (file, scale, centre, outline, pads, side, seat, height, orientation), each with measured values. The STEP geometry bindings are an owned, hash-checked tool | `python -m kicad_fusion.toolchain fetch ocp_bindings` once; `python -m kicad_fusion.verify.model_fit --board <board.kicad_pcb> --root <playground> --output <report.json>` | A fit screen: it does not qualify a model against a manufacturer drawing. The bindings are one wheel for CPython 3.11 on Windows x64; on another interpreter the STEP clause is `not_verified` |
 | Schematic workspace, schematic revisions, added-pad connections, 3D from a [supplied STEP assembly](docs/board-review.md#supplied-step-assembly), linked import | [`docs/schematic-review.md`](docs/schematic-review.md) and the guides in the document table | `python -m` modules, not `kfr` subcommands |
 
 | Route a placed board | Command or guide | Limit |
@@ -72,7 +73,6 @@ has 132 rows (35 done, 2 not verified, 27 partial, 68 missing). Last changed 202
 | The EPDP itself | Draft. Every MUST in the process document is a proposal until the owner accepts it. No decision is recorded yet. |
 | EPDP page, first slice (the first usable part) | On branch `workbench-first-slice`, not merged. A second page beside the review page: a specification pane, and a requirement selects the parts its text names. Still under a working title. |
 | Board thickness taken from the spec, no longer hardcoded; pour export and a pour fill test | On branches `board-thickness` and `pour-fill-test`, not merged. |
-| Owned STEP geometry dependency with 3D model fit checks | Uncommitted work, no commit yet. Today the STEP assembly builder needs optional bindings named by `KFR_OCP_BINDINGS`. |
 | Layer-setup templates (2, 4, 6 layers; model up to 32) | In progress; nothing committed on any branch yet. Today the import path refuses a copper stack deeper than it can carry. |
 | Design record ("ground truth") architecture | Assessed and planned, **not built**. Today the ground-truth folder is a captured copy of a KiCad project, and conversions still run tool to tool. |
 | Six-layer board with a ball-grid part, routed to completion | Steps 0 and 2 of [`docs/large-board-routing-plan.md`](docs/large-board-routing-plan.md) are done; the rest are open. |
@@ -97,7 +97,8 @@ Needs Python 3.11 or newer and KiCad 10.0.6. No path is hardcoded anywhere. Work
 export KFR_KICAD_ROOT='<root-of-a-KiCad-install>'
 export PYTHONPATH=src
 kfr() { PYTHONPATH=src python -m kicad_fusion.cli "$@"; }
-python -m kicad_fusion.toolchain fetch     # from here down, only for routing a placed board: fetch the owned external tools
+python -m kicad_fusion.toolchain fetch ocp_bindings   # once, for STEP read-back and the 3D model check: the OpenCascade bindings (about 46 MB)
+python -m kicad_fusion.toolchain fetch     # from here down, only for routing a placed board: fetch every owned external tool
 python -m kicad_fusion.toolchain verify    # re-check the fetched tools' sha256 (native builds are re-hashed when used)
 python -m kicad_fusion.autoroute.pns build [--distro Ubuntu-24.04]         # optional, once: KiCad's own router in WSL, from pinned source
 python -m kicad_fusion.autoroute.pns_windows all [--root DIR] [--jobs N]   # optional, once: native Windows; Visual Studio with C++
@@ -153,6 +154,8 @@ kfr review verify  --root <playground>                                    # re-c
 kfr review serve   --root <playground> [--port PORT] [--mode {board,review}]   # needs KFR_KICAD_ROOT for the native-project button
 kfr review status  --root <playground>
 kfr review board3d --root <playground> [--board B] [--model-map M]
+python -m kicad_fusion.verify.model_fit --board <board.kicad_pcb> --root <playground> [--model-map M] [--stated-thickness LABEL=MM] \n    [--height-limit-top-mm MM] [--height-limit-bottom-mm MM] [--set NAME=VALUE] --output <report.json>   # read-only; 0 all pass, 5 a mismatch, 6 a check not run
+node tests/browser/shot_review_sides.mjs <served-url> <out-dir>          # top and bottom, 2D and 3D: four images; exit 5 when two are identical
 ```
 
 ### Set the rules, then route a placed board

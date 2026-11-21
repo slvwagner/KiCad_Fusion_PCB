@@ -1291,6 +1291,7 @@ curl -s http://127.0.0.1:8793/health | python -c "import json,sys; h=json.load(s
 PROFILE=<dir> node tests/browser/probe_superseded.mjs http://127.0.0.1:8795/   # banner loops (repro)
 PROFILE=<same> node tests/browser/probe_superseded.mjs "http://127.0.0.1:8795/?open=1"  # lands quiet
 ```
+
 ## Extracted 3D models compose by a measured engine law -- probe it, never derive it
 
 A family model extracted from a Fusion STEP must be written in the def frame the
@@ -2097,8 +2098,8 @@ real board, so Fab-graphics detection must look at drawn
 `fp_poly/fp_line/fp_circle/fp_rect`, never at layer-attribute strings.
 
 ```bash
-PYTHONPATH=src KFR_OCP_BINDINGS=<the-OCP-bindings-directory> \
-  python -m unittest tests.test_emit_fab_outlines
+PYTHONPATH=src python -m kicad_fusion.toolchain fetch ocp_bindings   # once
+PYTHONPATH=src python -m unittest tests.test_emit_fab_outlines
 ```
 
 
@@ -2227,7 +2228,7 @@ Re-check:
 ```powershell
 $env:PYTHONPATH = 'src'
 python -m unittest tests.test_exchange_workflow tests.test_roundtrip_readback tests.test_roundtrip_overlays tests.test_step_verification
-# Set KFR_KICAD_ROOT and KFR_OCP_BINDINGS to run the native check:
+# Set KFR_KICAD_ROOT and fetch the bindings (toolchain fetch ocp_bindings) to run the native check:
 python -m unittest tests.test_step_native
 ```
 
@@ -3553,3 +3554,47 @@ using the router's own via-placement check could drop them before they are made.
 Re-check: `tests/test_contact_via_stitch.py` (the same vias as one-at-a-time, the
 first helping site in order, sites really side by side, one cluster read per round);
 re-run a link pass and compare its copper with an earlier run's.
+
+## Model fit is checked before a model is used, on both sides (2026-11-20)
+
+`verify/model_fit.py` checks every assigned 3D model against its footprint: file
+hash, units, plan position, pads reached, side, seat, height and orientation. It
+reads only. The OpenCascade bindings it needs are now a recorded tool
+(`toolchain.json` `ocp_bindings`, one PyPI wheel, every file re-hashed before
+`import OCP`); `KFR_OCP_BINDINGS` is an explicit override only.
+
+Measured while building it:
+
+- **The placement law, against the engine.** A model point lands at footprint-local
+  `(x, -y)` on top and `(x, y)` on the bottom, after scale, `Rz(-rz) Ry(-ry) Rx(-rx)`
+  and the offset; its z is its height above the seat plane of its own side. KiCad
+  10.0.6 exported a synthetic board (top and bottom parts, footprint angles 0, 30,
+  90, 180, a model offset, model rotations about z and about x) and the read-back
+  bounds equal the prediction within 0.002 mm in x, y and z.
+- **The engine's seat planes are not the stated thickness apart.** On a 1.6 mm board
+  without a stackup the exported board body is 1.51 mm thick (z 0 to 1.51) and
+  models seat at z = 1.595 (top) and z = -0.085 (bottom): 1.68 mm apart. The same
+  two numbers were already recorded above from the GLB export.
+- **A footprint without a courtyard still has a body reference.** Converted
+  footprints here carry a drawn Fab body and no courtyard; the check falls back to
+  the Fab outline and names the reference it used. Without either, centre and
+  outline are `not checked`, not passed.
+- **Reaching a pad is not an orientation proof.** A connector body covers its pad
+  row in a half turn as well, and a square package in all four quarter turns. The
+  orientation check passes only when the assigned turn alone reaches every pad;
+  otherwise it says `not checked: no orientation feature`.
+- **Four captures can be one picture.** The first both-sides capture wrote four
+  byte-identical images: the board panel was below the viewport, so every press of
+  Top or Bottom was photographed as the page header. `shot_review_sides.mjs` now
+  scrolls the view's own panel into the viewport and fails (exit 5) when two
+  captures have the same sha256.
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m kicad_fusion.toolchain verify ocp_bindings
+PYTHONPATH=src python -m unittest tests.test_ocp_bindings tests.test_model_fit
+# with KFR_KICAD_ROOT set: the law against the engine's STEP export
+PYTHONPATH=src python -m unittest tests.test_model_fit_native
+node tests/browser/shot_review_sides.mjs <served-url> <out-dir>
+```

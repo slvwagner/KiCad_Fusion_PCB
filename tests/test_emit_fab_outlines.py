@@ -3,7 +3,8 @@
 Pure-tier tests cover everything that needs no OCCT: the fp_poly writer,
 the text-span scanner (quoted parens are not structure), pose reading, the
 referee's three verdict shapes, and the one-shot/idempotence law.  The
-STEP/shadow half runs only with KFR_OCP_BINDINGS and is skipped otherwise.
+STEP/shadow half runs only when the OCP bindings are in place (fetched from
+the toolchain record, or the explicit override) and is skipped otherwise.
 """
 import hashlib
 import json
@@ -14,6 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from kicad_fusion import ocp
 from kicad_fusion.emit import fab_outlines
 
 
@@ -246,7 +248,7 @@ class FabOutlinePureTests(unittest.TestCase):
         self.assertEqual(code, 2)
 
 
-@unittest.skipUnless(os.environ.get('KFR_OCP_BINDINGS'), 'needs the OCP bindings')
+@unittest.skipUnless(ocp.available(), 'needs the OCP bindings (toolchain fetch ocp_bindings)')
 class ShadowEngineTests(unittest.TestCase):
     def test_placed_body_shadow_retains_world_coordinates(self):
         import math

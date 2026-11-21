@@ -2,19 +2,17 @@
 import json
 import os
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 
-from kicad_fusion import env
+from kicad_fusion import env, ocp
 from kicad_fusion.fab import step
 
 
-@unittest.skipUnless(os.environ.get('KFR_KICAD_ROOT') and os.environ.get('KFR_OCP_BINDINGS'),
-                     'set KFR_KICAD_ROOT and KFR_OCP_BINDINGS for native STEP verification')
+@unittest.skipUnless(os.environ.get('KFR_KICAD_ROOT') and ocp.available(),
+                     'set KFR_KICAD_ROOT and fetch ocp_bindings for native STEP verification')
 class NativeStepTest(unittest.TestCase):
     def test_export_readback_and_closed_cutout_negative_control(self):
-        sys.path.insert(0, os.environ['KFR_OCP_BINDINGS'])
         from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
         from OCP.STEPControl import STEPControl_Writer, STEPControl_AsIs
         with tempfile.TemporaryDirectory() as temp:

@@ -39,8 +39,6 @@ import argparse
 import hashlib
 import json
 import math
-import os
-import sys
 import time
 import uuid
 from pathlib import Path
@@ -68,20 +66,17 @@ def _digest(path):
 
 
 def _ocp():
-    """The OCP/OCCT bindings, from KFR_OCP_BINDINGS — an optional binding
-    (the sibling tooling's bindings directory today; no install is
-    guessed).  The pure half of this module works without it; only the
-    STEP/shadow half needs it."""
-    bindings = os.environ.get('KFR_OCP_BINDINGS')
-    if bindings and bindings not in sys.path:
-        sys.path.insert(0, bindings)
+    """The OCP/OCCT bindings this checkout owns: the wheel pinned in
+    ``toolchain.json`` (``python -m kicad_fusion.toolchain fetch
+    ocp_bindings``), hash-checked before the import by
+    :mod:`kicad_fusion.ocp`; ``KFR_OCP_BINDINGS`` is an explicit override
+    only.  The pure half of this module works without them; only the
+    STEP/shadow half needs them."""
     try:
         import OCP  # noqa: F401
         return OCP
     except ImportError as error:
-        raise ValueError(
-            'KFR_OCP_BINDINGS is not set to a directory importable for OCP; '
-            'the Fab-outline STEP half needs it (%s)' % error)
+        raise ValueError('the Fab-outline STEP half needs the OCP bindings: %s' % error)
 
 
 def shadow_polys(solid, deflection=SHADOW_DEFLECTION):
