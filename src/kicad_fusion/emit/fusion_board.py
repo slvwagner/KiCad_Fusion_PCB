@@ -15,10 +15,20 @@ via keepout, and every conversion round added one per copper keepout (measured:
 cannot state is refused, not approximated, and one they state only as several
 shapes is written and reported in the build report's ``limitations``
 (``restrict_targets`` says which is which, and what a round trip guarantees).
+
+A copper pour is written as one native pour per copper layer it fills. KiCad
+states a zone's layers either as ``(layer "F.Cu")`` or as ``(layers ...)``; both
+are read (``zone_layers``). A pour rebuilt by a fresh import carries the second
+form, and reading only the first failed on it with ``KeyError: 'None'``. A zone
+on several layers has no single native pour, so it is written once per layer and
+listed in ``limitations``; an outline with an arc is refused, as for a restrict.
+What is and is not carried per pour is ``POUR_SETTINGS`` -- the table a
+cross-engine fill comparison has to start from.
 """
 from collections import Counter
 import copy
 import math
+from xml.etree.ElementTree import Element as ET_element
 from ..ir.sexpr import parse,child,children,value
 from ..review.schematic_revision import props
 from ..roundtrip.merge import matrix
@@ -36,6 +46,54 @@ def copper_layers(template, tree):
     current=[str(n[1]) for n in child(tree,'layers')[1:] if isinstance(n,list) and str(n[1]).endswith('.Cu')]
     if len(native)!=len(current):raise ValueError('Native and KiCad copper stack coverage differs')
     return dict(zip(current,native))
+
+
+# One row per pour setting: (KiCad setting, native setting, how this module carries it).
+# ``written`` rows are attributes of the native pour (or pad); ``retained`` rows are
+# native design rules kept from the template, so the KiCad value is NOT carried;
+# ``not written`` rows have no counterpart in the output at all. Read from the code
+# below, not verified in the native application.
+POUR_SETTINGS=(
+    ('zone net','signal holding the pour','written'),
+    ('zone layer(s)','polygonpour layer, one pour per layer','written'),
+    ('zone outline (straight vertices)','polygonoutlineobjects vertices','written'),
+    ('connect_pads clearance','polygonpour isolate','written'),
+    ('min_thickness','polygonpour width','written'),
+    ('fill thermal_bridge_width','polygonpour thermalwidth','written'),
+    ('priority (higher fills first)','polygonpour rank = 6 - priority (1 fills first)','written'),
+    ('fill island_removal_mode 0 / 1','polygonpour orphans no / yes','written'),
+    ('fill island_removal_mode 2 (area limit)','none','refused'),
+    ('pad zone_connect 2 (solid)','pad or smd thermals no','written'),
+    ('pad zone_connect other or absent','pad or smd thermals yes','written'),
+    ('fill thermal_gap','design rule slThermalIsolate','retained'),
+    ('board copper-to-edge clearance','design rule mdCopperDimension','retained'),
+    ('net class clearance','design rules mdWireWire, mdWirePad, mdPadPad and the like','retained'),
+    ('board outline line width','layer 20 wire or circle width','written'),
+    ('zone connect_pads mode (solid, none, through-hole only)','polygonpour thermals','not written'),
+    ('fill mode hatch and its width, gap, orientation','polygonpour pour, hatchspacing','not written'),
+    ('fill smoothing and radius','none','not written'),
+    ('pad thermal spoke angle, width or gap override','none','not written'),
+    ('zone outline arc','none','refused'),
+)
+
+
+def zone_layers(zone,copper):
+    """The layer names a zone or rule area is on, compressed scopes expanded.
+
+    KiCad writes ``(layer "F.Cu")`` for one layer and ``(layers "F.Cu" "B.Cu")``
+    for several -- and ``(layers "F.Cu")`` for one as well, which is the form a
+    rebuilt pour carries. ``copper`` is the board's own copper layer names, top to
+    bottom; ``*.Cu`` and ``F&B.Cu`` are expanded against it, never against an
+    assumed stack. Each layer once, in the order written.
+    """
+    if child(zone,'layer') is not None:names=[str(value(zone,'layer'))]
+    elif child(zone,'layers') is not None:names=list(map(str,child(zone,'layers')[1:]))
+    else:names=[]
+    found=[]
+    for name in names:
+        found.extend(copper if name=='*.Cu' else ('F.Cu','B.Cu') if name=='F&B.Cu' else (name,))
+    if not found:raise ValueError('Zone states no layer')
+    return list(dict.fromkeys(found))
 
 
 def restrict_targets(zone,copper):
@@ -79,12 +137,7 @@ def restrict_targets(zone,copper):
       would be written, which is a different outline.
     """
     keepout=child(zone,'keepout')
-    names=[str(value(zone,'layer'))] if child(zone,'layer') else list(map(str,child(zone,'layers')[1:]))
-    faces=set()
-    for name in names:
-        if name=='*.Cu':faces.update(copper)
-        elif name=='F&B.Cu':faces.update(('F.Cu','B.Cu'))
-        else:faces.add(name)
+    faces=set(zone_layers(zone,copper))
     denied={k:value(keepout,k)=='not_allowed' for k in ('tracks','vias','pads','copperpour','footprints')}
     forbidden=[denied[k] for k in ('tracks','pads','copperpour')]
     if any(forbidden) and not all(forbidden):raise ValueError('Native restrict cannot represent partial copper restrictions')
@@ -142,6 +195,83 @@ def frame(template,tree):
     right=Counter(key((xy(n,'start')[0]-dx,dy-xy(n,'start')[1]),(xy(n,'end')[0]-dx,dy-xy(n,'end')[1])) for n in actual)
     if left!=right:raise ValueError('Outline geometry changed; native boardshape regeneration required')
     return dx,dy
+
+
+def new_board_template(template,tree,circle_segments=88):
+    """A template for a board the template document was not drawn for.
+
+    ``build`` compiles a board into the document it came from: ``frame`` insists
+    the outline equals the template's, because the native document caches the
+    outline as ``boardshape`` and a kept cache for a moved outline would be
+    wrong without a word. A new board has no such document. This derives one:
+    the stack, rules, layers and settings stay the template's own, and
+    everything that describes the other board goes -- its elements, libraries,
+    signals and approved errors, the outline, the outline's link to a 3D sketch
+    (``sketches``) and the cached ``boardshape``, which is written again from
+    the new outline in the form read from saved documents (a closed boundary,
+    counter-clockwise, and one closed ring per cut-out, a circle as
+    ``circle_segments`` straight pieces).
+
+    Supported outline: straight ``gr_line`` rings and circular ``gr_circle``
+    cut-outs at board level. Anything else on ``Edge.Cuts`` is refused.
+
+    Not verified in the native application: that it accepts a written
+    ``boardshape`` or recomputes it, and what it does with the 3D document and
+    the schematic of the archive, which still describe the other board.
+    """
+    result=copy.deepcopy(template);board=result.find('drawing/board')
+    if board is None:raise ValueError('Template holds no board document')
+    edge=[n for n in tree[1:] if isinstance(n,list) and str(n[0]).startswith('gr_') and value(n,'layer')=='Edge.Cuts']
+    lines=[n for n in edge if n[0]=='gr_line'];circles=[n for n in edge if n[0]=='gr_circle']
+    if len(lines)+len(circles)!=len(edge):raise ValueError('New-board outline supports straight lines and circular cut-outs only')
+    for fp in children(tree,'footprint'):
+        if any(isinstance(n,list) and str(n[0]).startswith('fp_') and value(n,'layer')=='Edge.Cuts' for n in fp[1:]):
+            raise ValueError('New-board outline supports board-level outline graphics only')
+    key=lambda p:(round(p[0],6),round(p[1],6))
+    pending=[(xy(n,'start'),xy(n,'end')) for n in lines];rings=[]
+    while pending:
+        a,b=pending.pop(0);ring=[a,b]
+        while key(ring[-1])!=key(ring[0]):
+            step=next((i for i,(c,d) in enumerate(pending) if key(c)==key(ring[-1]) or key(d)==key(ring[-1])),None)
+            if step is None:raise ValueError('Board outline is not closed')
+            c,d=pending.pop(step);ring.append(d if key(c)==key(ring[-1]) else c)
+        rings.append(ring[:-1])
+    if not rings:raise ValueError('Board has no outline')
+    area=lambda r:sum(x1*y2-x2*y1 for (x1,y1),(x2,y2) in zip(r,r[1:]+r[:1]))/2
+    rings.sort(key=lambda r:-abs(area(r)));outer=rings[0]
+    x0=min(x for x,_ in outer);y1=max(y for _,y in outer)
+    to_native=lambda p:(p[0]-x0,y1-p[1])
+    for tag in ('plain','libraries','elements','signals','errors'):
+        node=board.find(tag)
+        if node is not None:node.clear()
+    plain=board.find('plain')
+    if plain is None:raise ValueError('Template board has no plain section')
+    for n in lines:
+        a,b=to_native(xy(n,'start')),to_native(xy(n,'end'))
+        element(plain,'wire',x1=number(a[0]),y1=number(a[1]),x2=number(b[0]),y2=number(b[1]),width=number(float(value(child(n,'stroke'),'width',0)) if child(n,'stroke') else 0),layer='20')
+    removed=[]
+    for node in board.findall('sketches'):board.remove(node);removed.append('sketches')
+    # The cache keeps its place in the document: after the colours, before the errors.
+    place=len(board)
+    for node in board.findall('boardshape'):
+        place=list(board).index(node);board.remove(node);removed.append('boardshape')
+    shape=ET_element('boardshape')
+    def ccw(ring):
+        ring=[to_native(p) for p in ring]
+        return ring if area(ring)>0 else ring[::-1]
+    def write(parent,tag,ring):
+        node=element(parent,tag)
+        for x,y in ring+ring[:1]:element(node,'vertex',x=number(x),y=number(y))
+    write(shape,'polygonoutlinesegments',ccw(outer))
+    holes=element(shape,'polygonholelist')
+    for ring in rings[1:]:write(holes,'polygonholesegments',ccw(ring))
+    for n in circles:
+        cx,cy=to_native(xy(n,'center'));r=math.dist(xy(n,'center'),xy(n,'end'))
+        write(holes,'polygonholesegments',[(cx+r*math.cos(2*math.pi*i/circle_segments),cy+r*math.sin(2*math.pi*i/circle_segments)) for i in range(circle_segments)])
+    board.insert(place,shape)
+    return result,dict(origin_mm=[x0,y1],outline_rings=len(rings),circular_cutouts=len(circles),removed=sorted(set(removed)),
+        boardshape='written from the new outline; not verified in the native application',
+        retained=['layers','designrules','settings','grid','classes','autorouter','mfgpreviewcolors'])
 
 
 def aperture(parent,at,size,radius,angle,layer):
@@ -276,10 +406,19 @@ def build(template, board_path, net_names, project_settings):
             islands=int(value(fill,'island_removal_mode',0));priority=int(value(item,'priority',0))
             if islands not in (0,1):raise ValueError('Area-threshold island removal needs native mapping')
             if priority not in range(6):raise ValueError('Native pour rank has only six levels')
-            pour=element(signal(n),'polygonpour',layer=layers[str(value(item,'layer'))],width=number(value(item,'min_thickness')),thermalwidth=number(value(fill,'thermal_bridge_width')),isolate=number(value(connect,'clearance',0)),rank=str(6-priority),orphans='yes' if islands==1 else 'no')
-            outline=element(pour,'polygonoutlineobjects')
-            for p in children(child(polys[0],'pts'),'xy'):
-                x,y=to_native(tuple(map(float,p[1:3])));element(outline,'vertex',x=number(x),y=number(y))
+            zone_uuid=str(value(item,'uuid','') or '')
+            if any(isinstance(p,list) and p[0]!='xy' for p in child(polys[0],'pts')[1:]):
+                raise ValueError('Native pour outline is written from straight vertices; a zone outline with an arc has no verified native mapping (zone %s)'%(zone_uuid or 'without uuid'))
+            on=zone_layers(item,stack)
+            unmapped=[name for name in on if name not in stack]
+            if unmapped:raise ValueError('Copper pour on a layer outside the copper stack: %s (zone %s)'%(', '.join(unmapped),zone_uuid or 'without uuid'))
+            for name in on:
+                pour=element(signal(n),'polygonpour',layer=layers[name],width=number(value(item,'min_thickness')),thermalwidth=number(value(fill,'thermal_bridge_width')),isolate=number(value(connect,'clearance',0)),rank=str(6-priority),orphans='yes' if islands==1 else 'no')
+                outline=element(pour,'polygonoutlineobjects')
+                for p in children(child(polys[0],'pts'),'xy'):
+                    x,y=to_native(tuple(map(float,p[1:3])));element(outline,'vertex',x=number(x),y=number(y))
+            if len(on)>1:
+                notes.append(dict(kind='pour_written_as_several_pours',zone_uuid=zone_uuid,pours=len(on),status='not_verified',reason='One zone on %d copper layers is written as %d native pours with the same outline and settings; an import returns %d zones, not the one.'%(len(on),len(on),len(on))))
             notes.append(dict(kind='native_thermal_gap_mapping',zone_uuid=str(value(item,'uuid')),kicad_gap_mm=float(value(fill,'thermal_gap')),status='not_verified',reason='Native global thermal rules retained; per-zone KiCad gap has no verified native mapping.'))
         elif item[0]=='dimension':notes.append(dict(kind='dimension_annotation',status='not_verified',reason='KiCad dimension annotation retained in source, not emitted in native board.'))
     if __import__('xml.etree.ElementTree',fromlist=['']).tostring(board.find('designrules'))!=__import__('xml.etree.ElementTree',fromlist=['']).tostring(source_rules):raise ValueError('Native rules changed')

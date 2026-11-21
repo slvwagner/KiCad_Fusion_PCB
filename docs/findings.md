@@ -3789,3 +3789,223 @@ python -m kicad_fusion.board_thickness set <board> 1_0 --out <new> --authorized-
 python -m kicad_fusion.board_thickness check <board.kicad_pcb>          # 5 after any later edit, until bound
 python -m kicad_fusion.review.thickness3d <board stating two thicknesses> --out <new dir>   # 5
 ```
+
+## Pour fill, KiCad against Fusion: the file stores the fill, and two real boards agree to 0.5 % (2026-11-20)
+
+The claim to test was the designer's: a pour fills almost the same in KiCad and in
+Fusion when the parameters are right. Everything about Fusion below is read from files
+it saved and from this repository's code. Nothing was run in the application.
+
+**A saved Fusion board holds its computed fill.** Each `<polygonpour>` carries the drawn
+ring as its direct `<polygonoutlineobjects>` and the fill in `<polygonfilldetails>`: one
+`<polygonshape>` per island, with `<polygonoutlinesegments>` (the closed boundary) and
+`<polygonholelist>/<polygonholesegments>`. In three archives read, every stored shape is
+a valid polygon of straight vertices, and its boundary is the copper edge itself, not a
+centre line to be widened. So no Gerber export is needed to compare. A board this
+repository exports carries no such element: the fill appears after Fusion has opened,
+filled and saved it. One returned archive shows that happening for a pour the exporter
+wrote (`isolate`, `rank`, `orphans` as written; Fusion added `hatchspacing="1.27"` and
+the fill).
+
+**The instrument.** `verify/pour_fill.py` reads KiCad's saved `filled_polygon` rings
+(holes are cut in by slits; the ring's own signed area is the check on resolving them)
+and the stored Fusion shapes, and reports per copper layer and net: both areas, the
+symmetric difference, and the distance between the two edges sampled every 0.05 mm
+(largest, median, 95th percentile, share beyond the tolerance). Fusion `(x, y)` is KiCad
+`(x + dx, dy - y)`; the frame is the export report's or `0 0` after the importer, and
+is never fitted. Stated tolerances: 0.05 mm at an edge, 2 % of the larger area. A file
+with no stored fill is `not_verified`, exit 6.
+
+**Two real boards, no export involved.** A four-layer design's Fusion board was imported
+(the importer rebuilds its pours, `apply_design_rules` carries the source rules), KiCad
+10.0.6 filled it, and that fill was compared with the fill stored in the same Fusion
+file. Then the same for that design as Fusion returned it after an export.
+
+| board | layer / net | KiCad mm2 | Fusion mm2 | area | sym. diff | edge p50 | edge p95 | edge max | edge beyond 0.05 mm | islands K / F |
+|---|---|---|---|---|---|---|---|---|---|---|
+| as designed in Fusion | top, pour net without pads | 1367.93 | 1366.53 | -0.10 % | 0.15 % | 0.0005 | 0.024 | 0.808 | 0.21 % | 7 / 8 |
+| | bottom, same net | 1441.06 | 1439.60 | -0.10 % | 0.13 % | 0.0005 | 0.026 | 0.066 | 0.08 % | 8 / 8 |
+| | inner 1, ground | 1544.01 | 1542.79 | -0.08 % | 0.10 % | 0.0005 | 0.036 | 0.058 | 0.13 % | 1 / 1 |
+| returned after an export | top, ground | 1288.50 | 1282.35 | -0.48 % | 0.54 % | 0.0005 | 0.025 | 0.766 | 0.62 % | 4 / 2 |
+| | bottom, ground | 1407.85 | 1401.91 | -0.42 % | 0.46 % | 0.0025 | 0.025 | 0.424 | 0.85 % | 3 / 1 |
+| | inner 1, ground (two pours) | 1533.72 | 1527.44 | -0.41 % | 0.51 % | 0.0245 | 0.036 | 0.361 | 1.39 % | 1 / 1 |
+
+Both exit 5: a largest edge distance is beyond 0.05 mm on every layer. What the numbers
+say and what was traced:
+
+- **The median of 0.0005 mm is KiCad's own margin**, not luck. KiCad's fill stands
+  0.0005 mm further off than the clearance asked for (measured on the test board: 0.3005
+  for 0.3, 1.0165 for 1.016). Fusion's stored edge sits on the clearance.
+- **Fusion measures the edge clearance from the edge of the outline line; KiCad from its
+  centre.** On the first board the outline is drawn with zero width and the two fills
+  meet at 0.0005 mm. On the returned board the exporter had written the outline with its
+  KiCad width of 0.05 mm, and KiCad's copper reaches 0.0244 mm further out along every
+  board edge (0.025 less the margin). That band is most of the 0.4 % area difference.
+  The exporter writes the line width as drawn and does not correct for this.
+- **KiCad does not save a zero-width outline**: `(stroke (width 0))` on `Edge.Cuts` comes
+  back as 0.1. A width of 0.002 is kept.
+- **One speck.** On the first board's top layer Fusion keeps a 0.2 x 0.2 mm piece
+  (0.033 mm2) that KiCad drops; without it the largest edge distance there is 0.096 mm.
+  Cause not established.
+- **Around mounting holes and fiducials KiCad's copper comes about 0.015 mm closer**
+  (bands 0.014 and 0.016 mm thick that only KiCad has, at four holes and two
+  fiducials). The other largest edge distances of that board, 0.058 and 0.066 mm, were
+  not traced.
+- **Through pads inside a pour.** On the returned board the stored Fusion fill covers
+  the 0.35 mm drills of three pads of one part and KiCad's does not, and the copper
+  between those pads differs (0.25 mm2 pieces, slivers of 0.1 mm2). That is where the
+  largest edge distances of that board are. Not resolved; features A and B of the test
+  board exist to measure it.
+
+The comparison of the second board goes through an export and an import, so a
+difference there can be a conversion difference and not a fill difference. One known:
+the pads in question arrive in KiCad 0.058 mm larger than the Fusion file states them
+(the native minimum annulus, recorded above).
+
+**What the exporter carries per pour** is `fusion_board.POUR_SETTINGS`, bound to the
+written attributes by a test: net, layer, outline, clearance (`isolate`), minimum width
+(`width`), spoke width (`thermalwidth`), priority (`rank = 6 - priority`), island
+removal (`orphans`), and per pad solid or relief (`thermals`). Not written: the thermal
+gap, the edge clearance and the net class clearance, which stay the template's design
+rules (`slThermalIsolate`, `mdCopperDimension`, `mdWireWire` and the like); the zone's
+own pad connection mode; hatch fill; a pad's spoke angle. A zone on several layers is
+written once per layer and reported; an outline with an arc is refused. The defect
+recorded under the keepouts above is fixed: a pour written with `(layers ...)` no
+longer fails the export with `KeyError: 'None'`.
+
+**The test board** (`boards/pour-fill-test.json`, `verify/pour_fill_fixture.py`) is
+generated: two layers, 50 x 30 mm, features A to K labelled in silkscreen, each with
+its probes and the value the description intends. Its retained-rule values are set
+equal to the template's rules, and the mapping table checks that from the two files.
+KiCad fills every feature as intended: four spokes of 0.4 mm and a 0.254 mm gap; solid
+pads; 0.3005 mm to another net's pad, track and via; the 0.30 mm neck present at
+0.299 mm and the 0.20 mm neck gone; the enclosed island removed; the keep-out empty with
+the copper stopping on its line; the lower-priority pour kept out of the overlap;
+1.0165 mm to the board edge and to a cut-out drawn with a 0.2 mm line; the copper ending
+on a drawn pour edge.
+
+A new board has no native document. `fusion_board.new_board_template` derives one from
+an archive that exists as data: stack, rules and settings kept; the other board's
+elements, libraries, signals, sketch link and cached `boardshape` dropped, and the
+shape written again from the new outline in the form read from saved documents. The
+archive is repacked with only the board replaced, so it still holds the template's
+schematic and 3D document; the board is also written alone as `.brd`.
+
+The dry run proves the comparison and nothing about Fusion: KiCad's own fill written
+into the exported board in the stored form compares at exactly zero (exit 0); the same
+with one relief closed and one layer shrunk by 0.1 mm names features A, D and K and
+both layers (exit 5); the untouched export is exit 6; a missing file is exit 2. An
+agreement at exactly zero is what writing and reading the same polygons must give. It
+says the two readers and the frame are consistent with the exporter's outline, which
+is written by other code, and the tests read Fusion XML written by hand in Fusion's
+frame.
+
+Not verified: that Fusion opens the generated archive or the bare board; what it does
+with a written `boardshape`; how it fills the test board. That is the measurement the
+returned file gives. (The archive is no longer what is uploaded, and the dry run has
+five cases: see the next section.)
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_pour_fill tests.test_pour_fill_fixture tests.test_fusion_pour_export
+# the engine tier of test_pour_fill_fixture needs KFR_KICAD_ROOT
+
+python -m kicad_fusion.verify.pour_fill_fixture package boards/pour-fill-test.json <template.f3z> <new folder>
+#   exit 6: built and self-checked, Fusion's side not verified; 5: KiCad's fill is not as intended; 2: tooling
+python -m kicad_fusion.verify.pour_fill <filled.kicad_pcb> <returned .f3z|.fbrd|.brd> \
+    --export-report export-report.json --features <name>.features.json --exported <exported file>
+#   exit 0 within tolerance, 5 beyond, 6 no stored fill, 2 bad input
+python -m kicad_fusion.verify.pour_fill_fixture import-compare <fusion .f3z|.brd> <new folder>
+#   a real design: import, fill in KiCad, compare with the fill the file stores
+```
+
+## Pour fill test: upload the board alone, return a board file, check the design first (2026-11-20)
+
+The first test package was judged not ready on four counts. Each is settled below from
+files; everything about Fusion is read from files it saved. Nothing was run in the
+application.
+
+**A repacked design archive is the template design to whoever opens it.** Read from the
+two-layer archive used as template: its design's name is stored in the design
+description (12 times), in the manifests of the board (5), schematic (1) and project (9)
+documents and in two streams of the project document (4 each), the last five as UTF-16
+inside binary members; the project document embeds four pictures; and the members of the
+3D document are zip-compressed with method 93, which the standard library of Python 3.11
+does not read. `emit/fusion.repack` replaces the board and copies the rest, so the
+archive would arrive under the other design's name with its schematic and 3D model. One
+earlier round trip is consistent with Fusion taking the name from inside the archive:
+every archive exported there carried a generic file name, and the design that came back
+is named as the archive's inside says. Which file was uploaded under which name is not
+recorded, so that is an observation, not a proof.
+
+**The upload is therefore the board document alone, a `.brd`.** It holds no schematic,
+no 3D document, no project and no name of the template; `pour_fill_fixture.export`
+searches the written bytes for every name the template's design description states and
+refuses to write a board that contains one. What it keeps of the template is listed per
+section in the export report: design rules with the layer stack, layer table, net
+classes, grid, editor, autorouter and preview-colour settings, each unchanged. The board
+says what it is in silkscreen. Not verified: that Fusion opens a bare board document
+written by this exporter, and what name it gives it.
+
+**Which saved form holds the stored fill.** `pour_fill.stored_fill_survey`, on the files
+available:
+
+| form | files read | pours | pours with a stored fill |
+|---|---|---|---|
+| design archive `.f3z` | 4 | 14 | 14 |
+| board file `.fbrd`, saved on its own | 1 | 5 | 5 |
+| plain `.brd` written by Fusion | 0 | - | - |
+
+The one board file holds the same board document, byte for byte, as the board inside
+that design's archive exported a minute later. Its manifest is 444 bytes and does not
+contain the design's name; the board document nested in an archive has one of 5 to 15 kB
+that does. So the return form named to the designer is `.fbrd` (`pour_fill.RETURN_FORM`),
+a plain `.brd` is "not proven", which is not "does not carry it", and a returned file
+without a fill is told which form to export (`no_fill_advice`). One file is thin
+evidence for a form; it is the only one there is.
+
+**The design is compared before the fill.** `pour_fill.design_changes` holds the returned
+file to the exported one as multisets of pads (where their part puts them), tracks,
+vias, outline shapes and holes, keep-outs, pour outlines, pour settings and design
+rules, lengths within 0.0001 mm. A change is the verdict `design_changed` (exit 5),
+listed first, and the fill of each copper layer it bears on is `not_comparable` with its
+numbers kept.
+
+The instrument was pointed at one real pair first, an archive this repository exported
+and the design Fusion returned: 145 of 145 pads, 36 of 36 vias, 8 of 8 outline shapes,
+30 of 30 keep-outs and 4 of 4 pour outlines matched. What Fusion had re-spelled on
+saving, and the comparison has to see through:
+
+- a pour exported with `isolate="0"` and `orphans="no"` saved without either attribute;
+  a rank and a non-zero isolate kept as written; `hatchspacing="1.27"` added;
+- a pad's `rot="R0"`, `thermals="yes"`, `stop`, `cream` and `shape="round"` left out,
+  `solderMask` added; a via's `shape="round"` left out;
+- the library renamed and given a urn, package names upper-cased;
+- a part's `x="-16.649999"` saved as `-16.65`;
+- a restrict written as `<polygon layer="41">` saved as `<polygonshape layer="41"
+  restrictlayers="1">` (read back through `eagle_compat`, as the importer does);
+- eight airwires on layer 19 inside the signals, which are not tracks.
+
+What was left on that pair: two tracks of one net gone and four new (a re-route), and
+three annular-ring rule values, `0.2032mm` in every exported archive and `10mil` in the
+return and in the original design. Whether Fusion or the designer set them back is not
+established. A rule the export does not state at all is listed as written by Fusion, not
+as a change.
+
+The dry run now reaches five verdicts on synthetic returns: agreement as a bare document
+and in the container form of the return (0), a different fill (5), an edited design --
+a surface part moved 0.5 mm, a top track deleted, the top pour's isolate changed -- named
+as pad, track and pour setting with only the top layer taken out of the comparison (5),
+and the unfilled export (6) with the advice to export a board file.
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_pour_fill tests.test_pour_fill_fixture
+python -m kicad_fusion.verify.pour_fill_fixture forms <files Fusion saved> ...
+#   exit 0: a board file holds the fill of every pour; 6: none of the files shows it
+python -m kicad_fusion.verify.pour_fill_fixture package boards/pour-fill-test.json <template.f3z> <new folder> \
+    --evidence <files Fusion saved> ...
+#   exit 6: built and self-checked, Fusion's side not verified
+```

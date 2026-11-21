@@ -44,6 +44,7 @@ has 132 rows (35 done, 2 not verified, 27 partial, 68 missing). Last changed 202
 |---|---|---|
 | Fusion archive to KiCad project, each sheet's netlist proven | `kfr convert <archive.f3z> --outdir <dir> --parity` | |
 | Keep-out (restrict) areas survive the Fusion and KiCad round trip | `python -m kicad_fusion.verify.keepouts <board> --against <other-board>` | Not verified: that Fusion reopens the export as intended |
+| Pour fill compared copper against copper: KiCad's fill against the fill a Fusion file stores, per layer and net, after the returned design is held to the exported one. A generated pour-fill test board with its upload package. A pour is exported whichever way KiCad wrote its layers | `python -m kicad_fusion.verify.pour_fill <filled.kicad_pcb> <fusion-file>`; `python -m kicad_fusion.verify.pour_fill_fixture package boards/pour-fill-test.json <template.f3z> <new-folder>` | `package` exits 6: whether Fusion opens the bare board file, and how it fills it, is not verified until a filled file comes back. A Fusion file with no stored fill is exit 6, never an agreement on nothing |
 | Read-only inspection: what a Fusion design file holds; two connectors compared pin by pin across two designs | `python -m kicad_fusion.ir.inspect_design <design.f3z>`; `python -m kicad_fusion.verify.interface_pins <designA> <REF> <designB> <REF>` | The listing judges nothing |
 | Saved KiCad edits: scan, immutable capture, bounded return candidate, copper comparison | `kfr exchange scan --archive A --workspace W --out O` | `prepare` stays exit 6: acceptance in Fusion is not verified |
 | Schematic-to-board identity audit; repair to a new board copy | `kfr project-links audit --board B --project P` | Repair reports `not_verified` |
@@ -73,7 +74,6 @@ has 132 rows (35 done, 2 not verified, 27 partial, 68 missing). Last changed 202
 |---|---|
 | The EPDP itself | Draft. Every MUST in the process document is a proposal until the owner accepts it. No decision is recorded yet. |
 | EPDP page, first slice (the first usable part) | On branch `workbench-first-slice`, not merged. A second page beside the review page: a specification pane, and a requirement selects the parts its text names. Still under a working title. |
-| Pour export and a pour fill test | On branch `pour-fill-test`, not merged. |
 | Layer-setup templates (2, 4, 6 layers; model up to 32) | In progress; nothing committed on any branch yet. Today the import path refuses a copper stack deeper than it can carry. |
 | Design record ("ground truth") architecture | Assessed and planned, **not built**. Today the ground-truth folder is a captured copy of a KiCad project, and conversions still run tool to tool. |
 | Six-layer board with a ball-grid part, routed to completion | Steps 0 and 2 of [`docs/large-board-routing-plan.md`](docs/large-board-routing-plan.md) are done; the rest are open. |
@@ -133,6 +133,9 @@ kfr parity <expected.xml> <actual.xml> [--no-components] [--limit N]   # netlist
 kfr convert <archive.f3z> --outdir <dir> [--name NAME] [--parity] [--schematic-only]
 python -m kicad_fusion.verify.keepouts <board> [--against <other-board>] [--offset-mm DX DY]   # a board may be KiCad or native Fusion
 python -m kicad_fusion.autoroute.boards dedupe-rule-areas <board> <out>   # removes exact duplicates only
+python -m kicad_fusion.verify.pour_fill <filled.kicad_pcb> <fusion .f3z|.fbrd|.brd> [--export-report R | --frame-mm DX DY] \n    [--features F] [--exported <the file given to Fusion>] [--json O] [--markdown O]   # read-only; 6 when the Fusion file stores no fill
+python -m kicad_fusion.verify.pour_fill_fixture package boards/pour-fill-test.json <template.f3z> <new-folder> [--evidence <file Fusion saved> ...]
+python -m kicad_fusion.verify.pour_fill_fixture forms <file Fusion saved> ...   # which saved forms hold a stored fill; also: board, import-compare
 kfr exchange scan|capture|prepare|verify-copper ...   # saved KiCad edits; arguments in docs/exchange.md
 kfr project-links audit --board B --project P         # or: repair --board B --project P --netlist N --out O
 kfr fusion-pack <archive.f3z> [--board XML] [--schematic XML] [-o OUT]    # unverified, by its own help
@@ -242,7 +245,7 @@ src/kicad_fusion/
   autoroute/        routing a placed board: general-router bridge, KiCad's own router, pairs, tuning, bundles, escapes
   review/  roundtrip/  procurement/   the review page; saved-edit exchange; draft BOM and placement-file code, no command yet
 native/             C++ sources of the router adapter and the native operations
-boards/  checks/    the sample spec and its part-number map; registry.yaml, 35 failure modes with detectors
+boards/  checks/    the sample spec and its part-number map, the pour-fill test description; registry.yaml, 35 failure modes with detectors
 skills/             the doctrine: board-independent procedures. Read it before planning
 tools/  tests/      script index generator and event log; unit tests, browser tests under tests/browser/
 vendor/  toolchain.json   frozen predecessor code, hash-bound by PROVENANCE.md; the owned external tools with sha256
