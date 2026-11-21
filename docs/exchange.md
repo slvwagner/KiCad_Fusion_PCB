@@ -290,10 +290,13 @@ both inputs with the same transform does not establish independent correctness.
 
 ## Export and independently read back an assembled STEP
 
-Set `KFR_KICAD_ROOT` to the pinned installation. OCP is optional and loaded only
-for STEP readback; install it for the interpreter running `kfr`, or point
-`KFR_OCP_BINDINGS` at an existing compatible bindings directory. Missing OCP is
-reported as `not_verified` (exit `6`).
+Set `KFR_KICAD_ROOT` to the pinned installation. OCP is loaded only for STEP
+readback, from the wheel pinned in `toolchain.json`: run
+`python -m kicad_fusion.toolchain fetch ocp_bindings` once (CPython 3.11,
+Windows x64). `KFR_OCP_BINDINGS` is an explicit override for another bindings
+directory and is not hash-checked. Missing OCP is reported as `not_verified`
+(exit `6`); bindings whose bytes no longer match the record are a tooling
+failure (exit `2`).
 
 The expectations file declares modelled component references, board bounds and
 cutout probe points in **exported STEP XY millimetres**. With KiCad 10.0.6 and
@@ -400,7 +403,7 @@ plans, CAD, models and generated evidence only.
 
 ```powershell
 python -m unittest tests.test_roundtrip_readback tests.test_roundtrip_overlays tests.test_exchange_workflow tests.test_step_verification tests.test_review_kicad_package
-# Requires KFR_KICAD_ROOT and KFR_OCP_BINDINGS:
+# Requires KFR_KICAD_ROOT and the fetched bindings (toolchain fetch ocp_bindings):
 python -m unittest tests.test_step_native
 ```
 

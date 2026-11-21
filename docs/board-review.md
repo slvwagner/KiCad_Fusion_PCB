@@ -85,9 +85,12 @@ and schematic task queues retain their separate identities.
 ## Supplied STEP assembly
 
 When a review has no KiCad component models, a named STEP assembly can provide
-the actual source geometry. The reusable builder uses optional OCP bindings;
-point `KFR_OCP_BINDINGS` at an environment containing `OCP` if it is not on the
-Python import path. No project-specific script is needed:
+the actual source geometry. The reusable builder needs the OCP bindings, which
+this checkout owns: `python -m kicad_fusion.toolchain fetch ocp_bindings` unpacks
+the wheel pinned in `toolchain.json` under `.tools/toolchain/`, and every file of
+it is re-hashed before `OCP` is imported. `KFR_OCP_BINDINGS` is an explicit
+override only (used as given, reported as not hash-checked). No project-specific
+script is needed:
 
 ```powershell
 $env:PYTHONPATH='src'
@@ -125,6 +128,39 @@ pad contact, full board-outline equivalence and native F8 update behavior remain
 separate. Empty STEP occurrences count as missing solids; their verified origins
 can be marked for selection. Pad-centre rotation calibration is unavailable for
 this import, so the existing adjustment panel explains why its edits are disabled.
+
+## Model fit pre-check
+
+Before a 3D model is trusted as evidence, check it against its footprint. The
+command reads the board, the model map and the models, and writes only its report:
+
+```powershell
+$env:PYTHONPATH='src'
+python -m kicad_fusion.toolchain fetch ocp_bindings      # once
+python -m kicad_fusion.verify.model_fit --board <board.kicad_pcb> --root <playground> `
+  --stated-thickness owner=1.0 --height-limit-top-mm 4 --height-limit-bottom-mm 2.5 `
+  --output <playground>/evidence/model-checks/model-fit.json
+```
+
+Every modelled part on the top **and** on the bottom gets the same nine checks:
+`file` (exists, sha256 equals the recorded one), `scale` (a factor-10 or 25.4 units
+error is named), `centre` and `outline` (plan shadow against the courtyard, else the
+drawn Fab body), `pads` (copper pads the model reaches), `side`, `seat` (not sunk,
+not floating above the allowed standoff), `height` (against a limit when one is
+given) and `orientation` (only where the pad contact pattern is met in one quarter
+turn alone; otherwise `not checked: no orientation feature`). Each result carries
+its measured values and one of `pass`, `mismatch`, `not checked: <reason>`. A part
+without a model is `not checked` unless the map lists it under `missing_models`.
+Tolerances are inputs (`--set name=value`); the report repeats the values used.
+
+Exit `0` all pass, `5` any mismatch, `6` no mismatch but a check not run, `2` tooling
+failure. It is a fit screen: it does not qualify a model against a manufacturer
+drawing. The placement law it uses is checked against the engine's own STEP export
+by `tests/test_model_fit_native.py`.
+
+To look at both sides, `node tests/browser/shot_review_sides.mjs <served-url> <out-dir>`
+captures top and bottom in 2D and in 3D through the page's own buttons (four images)
+and fails when two of them are byte-identical.
 
 ## Verification
 

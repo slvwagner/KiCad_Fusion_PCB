@@ -120,7 +120,8 @@ binds supplied component geometry without adding project-local tools.
 Every pass below is gated (opens strictly fall or stay, no new non-silkscreen
 DRC object, no net's copper splits), never writes its input, and takes
 `--publish-root <playground>` to republish the review when it writes a board.
-Tools are fetched and hash-checked by `python -m kicad_fusion.toolchain fetch`;
+Tools are fetched and hash-checked by `python -m kicad_fusion.toolchain fetch`
+(this includes the OpenCascade bindings the STEP readers import, `ocp_bindings`);
 KiCad's own push-and-shove router is built once with
 `python -m kicad_fusion.autoroute.pns build` (WSL, pinned KiCad source).
 On Windows it can also be built natively (Visual Studio with C++, about 75 min

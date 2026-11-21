@@ -1,4 +1,4 @@
-"""The external routing tools this checkout owns, and their hash check.
+"""The external tools this checkout owns, and their hash check.
 
 ``toolchain.json`` (repository root) names each tool's official upstream
 release URL and full sha256.  ``fetch`` downloads them into the gitignored
@@ -7,9 +7,18 @@ them -- a missing or changed file is a tooling failure (exit 2), never a run
 on whatever happens to be on disk.  Nothing is taken from another project's
 checkout: a tool this repository needs is a tool it fetches and pins itself.
 
-Usage: ``python -m kicad_fusion.toolchain fetch|verify``.
+An asset whose record says ``"tree": "wheel-record"`` is an unpacked Python
+wheel: its ``install`` is the wheel's own ``RECORD`` (pinned by
+``install_sha256``), and ``resolve_tree`` re-hashes every file that RECORD
+names and refuses a file it does not name -- so one pinned hash covers the
+whole tree, not just one entry file.
+
+Usage: ``python -m kicad_fusion.toolchain fetch|verify [name ...]``
+(no name: every unscoped tool).
 """
 
+import base64
+import csv
 import hashlib
 import json
 import os
@@ -57,20 +66,86 @@ def resolve(name):
     return path
 
 
-def fetch():
-    """Download every missing tool from its recorded URL; verify, then install."""
-    home = _home()
-    done = {}
-    for name, asset in _record().items():
-        if asset.get('scope'):
-            # a scoped asset belongs to the module that builds or fetches it:
-            # 'wsl' (autoroute.pns), 'windows-native*' (autoroute.pns_windows)
+def resolve_tree(name):
+    """Root folder of one recorded wheel tree, every file re-hashed now.
+
+    The trust chain is ``toolchain.json`` -> the wheel's ``RECORD`` (through
+    :func:`resolve`) -> each file RECORD names.  A file that is missing,
+    changed, or present without being named raises; the bytecode caches the
+    interpreter writes beside the sources are the one tolerated addition.
+    """
+    asset = _record()[name]
+    if asset.get('tree') != 'wheel-record':
+        raise ToolchainError('%s is not recorded as a wheel tree' % name)
+    record = resolve(name)
+    root = (_home() / asset['unpack']).resolve()
+    named = set()
+    with open(record, newline='', encoding='utf-8') as handle:
+        for row in csv.reader(handle):
+            if not row:
+                continue
+            relative, digest = row[0], row[1] if len(row) > 1 else ''
+            path = (root / relative).resolve()
+            if not path.is_relative_to(root):
+                raise ToolchainError('%s names a file outside its folder: %s' % (name, relative))
+            named.add(path)
+            if not digest:
+                continue        # RECORD's line for itself; resolve() pinned it
+            kind, _, want = digest.partition('=')
+            if kind != 'sha256':
+                raise ToolchainError('%s records %s with an unsupported digest' % (name, relative))
+            if not path.is_file():
+                raise ToolchainError('%s is incomplete: %s is missing; move %s away and run '
+                                     '"python -m kicad_fusion.toolchain fetch %s"'
+                                     % (name, relative, root, name))
+            got = base64.urlsafe_b64encode(bytes.fromhex(sha(path))).rstrip(b'=').decode()
+            if got != want:
+                raise ToolchainError('%s changed on disk: %s no longer matches its RECORD'
+                                     % (name, relative))
+    for path in root.rglob('*'):
+        if path.is_dir() or '__pycache__' in path.parts:
             continue
+        if path not in named:
+            raise ToolchainError('%s changed on disk: %s is not named by its RECORD'
+                                 % (name, path.relative_to(root).as_posix()))
+    return root
+
+
+def _checked(name):
+    asset = _record()[name]
+    return resolve_tree(name) if asset.get('tree') == 'wheel-record' else resolve(name)
+
+
+def _selected(names):
+    record = _record()
+    unknown = [name for name in names or () if name not in record]
+    if unknown:
+        raise ToolchainError('not in toolchain.json: ' + ', '.join(unknown))
+    # a scoped asset belongs to the module that builds or fetches it:
+    # 'wsl' (autoroute.pns), 'windows-native*' (autoroute.pns_windows)
+    scoped = [name for name in names or () if record[name].get('scope')]
+    if scoped:
+        raise ToolchainError('built or fetched by its own module, not here: ' + ', '.join(scoped))
+    return {name: asset for name, asset in record.items()
+            if not asset.get('scope') and (not names or name in names)}
+
+
+def fetch(names=None):
+    """Download the missing tools from their recorded URLs; verify, then install.
+
+    ``names`` limits the run to those assets; without it every unscoped tool
+    is fetched.
+    """
+    home = _home()
+    home.mkdir(parents=True, exist_ok=True)
+    done = {}
+    for name, asset in _selected(names).items():
         target = home / asset['install']
         if target.is_file():
-            done[name] = str(resolve(name))
+            done[name] = str(_checked(name))
             continue
-        with tempfile.TemporaryDirectory(dir=home.parent if home.parent.exists() else None) as tmp:
+        # the download lands beside its destination: a rename across drives fails
+        with tempfile.TemporaryDirectory(dir=home) as tmp:
             download = Path(tmp) / Path(asset['url']).name
             urllib.request.urlretrieve(asset['url'], download)
             if sha(download) != asset['sha256']:
@@ -87,17 +162,22 @@ def fetch():
             else:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 download.replace(target)
-        done[name] = str(resolve(name))
+        done[name] = str(_checked(name))
     return done
+
+
+def verify(names=None):
+    """Re-hash the installed tools against the record; raises on the first difference."""
+    return {name: str(_checked(name)) for name in _selected(names)}
 
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if argv not in (['fetch'], ['verify']):
-        print(__doc__.strip().splitlines()[-1], file=sys.stderr)
+    if not argv or argv[0] not in ('fetch', 'verify') or any(a.startswith('-') for a in argv):
+        print(' '.join(line.strip() for line in __doc__.strip().splitlines()[-2:]), file=sys.stderr)
         return 2
     try:
-        result = fetch() if argv == ['fetch'] else {n: str(resolve(n)) for n, a in _record().items() if not a.get('scope')}
+        result = (fetch if argv[0] == 'fetch' else verify)(argv[1:] or None)
     except (ToolchainError, OSError, KeyError) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         return 2

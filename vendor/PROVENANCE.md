@@ -918,3 +918,25 @@ match the existing token specificity; panel-token aliases and legacy board-panel
 surface overrides were added, preserving finding severity accents. Both combined and dedicated schematic renderers inline this
 owned asset. No source JavaScript, browser storage keys, layout replacements,
 project data or runtime dependency on the sibling checkout were adopted.
+
+## OpenCascade bindings as an owned tool (2026-11-20)
+
+Not taken from another project. The STEP readers (`fab/step_worker.py`,
+`emit/fab_outlines.py`, `review/step3d.py`, `review/assembly_models.py`,
+`verify/model_fit.py`) import `OCP`; until this date the only way to supply it was a
+bindings directory named through `KFR_OCP_BINDINGS`, and a docstring described that
+directory as another checkout's. That wording is removed and the dependency is now
+recorded in `toolchain.json` as `ocp_bindings`:
+
+| asset | upstream | sha256 | here |
+| --- | --- | --- | --- |
+| `cadquery_ocp_novtk-7.9.3.1-cp311-cp311-win_amd64.whl` (OpenCascade 7.9.3 Python bindings, built without VTK; 46 109 252 bytes) | PyPI project `cadquery-ocp-novtk`, release 7.9.3.1, the file URL recorded in `toolchain.json` | `cbd88d73f779fc3c6c0c151c63d0ffee3c73d740c6af9f41299606c14c20854b`, equal to the digest PyPI publishes for that file (re-read from `https://pypi.org/pypi/cadquery-ocp-novtk/7.9.3.1/json` on 2026-11-20) | unpacked by `python -m kicad_fusion.toolchain fetch ocp_bindings` into `.tools/toolchain/`; the wheel's own `RECORD` is pinned by `install_sha256`, and `kicad_fusion.ocp` re-hashes every file `RECORD` names (and refuses a file it does not name) before `OCP` is imported |
+
+One wheel is the whole dependency. The `novtk` build was chosen over `cadquery-ocp`
+because the latter requires the `vtk` wheel and nothing here uses VTK; the declared
+requirement `cadquery-ocp-proxy` is a version-tracking package whose code importing
+`OCP` does not use. `KFR_OCP_BINDINGS` remains as an explicit override only: it is
+used as given, is not hash-checked, and `kicad_fusion.ocp.describe()` reports it as
+such. The interpreter that runs the STEP code is the system CPython 3.11 on Windows
+x64 (KiCad's bundled interpreter is also 3.11); for any other interpreter the record
+says which tags it was built for and the STEP clause is `not_verified` (exit 6).
