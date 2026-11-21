@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en" data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Product workbench</title>
+<title>EPDP</title>
 <style>
 /*__WB_BASE_CSS_LINE__*/
 /*__WB_BOARD_CSS_LINE__*/
@@ -9,7 +9,7 @@
 <body class="wb-body">
 <div class="wb-app" id="wb-app">
 <header class="wb-top" id="wb-top">
-  <div class="wb-brand"><strong>Product workbench</strong><span id="wb-title"></span></div>
+  <div class="wb-brand"><strong title="Electronic Product Development Process">EPDP</strong><span id="wb-title"></span></div>
   <span class="wb-chip">issues no release</span>
   <span class="wb-chip wb-chip-snap" title="This page is a frozen build. It changes when the review is rebuilt.">frozen build</span>
   <span class="wb-selected" id="wb-selected-chip" hidden></span>
@@ -50,6 +50,7 @@
   <button type="button" data-wb-go="board">Board</button>
   <button type="button" data-wb-go="3d">3D</button>
   <button type="button" data-wb-go="spec">Spec</button>
+  <button type="button" data-wb-go="decisions" title="Decisions, what is not decided, and your statements">Decis.</button>
   <button type="button" data-wb-go="plan">Plan</button>
   <button type="button" data-wb-go="findings">Findings</button>
   <button type="button" data-wb-go="cost">Cost</button>
@@ -60,7 +61,10 @@
 </nav>
 <div class="wb-canvas" id="wb-canvas">
   <section class="wb-pane" id="wb-pane-schematic" data-wb-pane="schematic" aria-label="Schematic">
-    <div class="wb-pane-head"><h2>Schematic</h2><code id="wb-hash-schematic-pane"></code></div>
+    <div class="wb-pane-head"><h2>Schematic</h2><code id="wb-hash-schematic-pane"></code><span class="wb-head-host" id="wb-sch-checks-host"></span>
+      <span class="wb-grow"></span>
+      <details class="wb-menu wb-evidence" id="wb-sch-evidence" hidden><summary class="wb-button" title="Electrical checks, conversion evidence and the review process">Evidence</summary><div class="wb-menu-body" id="wb-sch-evidence-body"></div></details>
+      <button type="button" class="wb-button wb-max" data-wb-max="schematic" aria-pressed="false" title="Give this pane the whole work area">Max</button></div>
     <div class="wb-pane-body" id="wb-schematic-body">
 /*__WB_SCHEMATIC_LINE__*/
     </div>
@@ -68,33 +72,48 @@
   <section class="wb-pane" id="wb-pane-board" data-wb-pane="board" aria-label="Board">
     <div class="wb-pane-head"><h2>Board</h2><code id="wb-hash-board-pane"></code><span id="wb-board-facts"></span>
 /*__WB_SCOPE_LINE__*/
-      <span class="wb-grow"></span><button type="button" class="wb-button" id="wb-findings-toggle" aria-pressed="false">Findings</button></div>
+      <span class="wb-grow"></span><button type="button" class="wb-button" id="wb-findings-toggle" aria-pressed="false">Findings</button>
+      <button type="button" class="wb-button wb-max" data-wb-max="board" aria-pressed="false" title="Give this pane the whole work area">Max</button></div>
     <div class="wb-pane-body" id="wb-board-body">
 /*__WB_BOARD_LINE__*/
     </div>
   </section>
   <section class="wb-pane" id="wb-pane-spec" data-wb-pane="spec" aria-label="Specification">
-    <div class="wb-pane-head"><h2>Specification</h2><code id="wb-hash-spec-pane"></code><span id="wb-spec-facts"></span></div>
+    <div class="wb-pane-head"><h2>Specification</h2><code id="wb-hash-spec-pane"></code><span id="wb-spec-facts"></span>
+      <span class="wb-grow"></span><button type="button" class="wb-button wb-max" data-wb-max="spec" aria-pressed="false" title="Give this pane the whole work area">Max</button></div>
     <div class="wb-pane-body wb-spec" id="wb-spec-body">
       <p class="wb-empty" id="wb-spec-empty" hidden>No project specification</p>
       <div id="wb-spec-content" hidden>
         <div class="wb-headline" id="wb-headline">
           <span class="wb-headline-figure"><b id="wb-headline-count"></b><span id="wb-headline-total"></span></span>
           <span class="wb-headline-text">NOT VERIFIED. Nothing here can be called good yet.</span>
+          <span class="wb-headline-note" id="wb-headline-superseded" hidden></span>
         </div>
         <div class="wb-counts" id="wb-counts"></div>
         <div class="wb-filters">
           <label>Origin <select id="wb-filter-origin" aria-label="Filter by origin"><option value="">All origins</option></select></label>
           <label>Status <select id="wb-filter-status" aria-label="Filter by status"><option value="">All statuses</option></select></label>
           <label><input type="checkbox" id="wb-filter-named"> names a part</label>
+          <label id="wb-filter-superseded-label" hidden><input type="checkbox" id="wb-filter-superseded" checked> superseded rows</label>
+          <span class="wb-filter-link" id="wb-filter-link" hidden><span id="wb-filter-link-text"></span><button type="button" id="wb-filter-link-clear" aria-label="Remove this filter">&times;</button></span>
           <span id="wb-filter-shown"></span>
         </div>
         <div class="wb-legend"><span class="wb-origin" data-wb-origin="owner">O</span> stated by the owner
           <span class="wb-origin" data-wb-origin="agent">A</span> proposed by the agent
-          <span class="wb-origin" data-wb-origin="other">D</span> derived or recovered from the design</div>
+          <span class="wb-origin" data-wb-origin="other">D</span> derived or recovered from the design
+          <span class="wb-mark" data-wb-mark="owner">your decision</span>
+          <span class="wb-mark" data-wb-mark="owner-on-recommendation">your decision on recommendation</span></div>
         <div class="wb-rows" id="wb-rows" role="listbox" aria-label="Requirements" tabindex="0"></div>
         <p class="wb-notes" id="wb-spec-notes" hidden></p>
       </div>
+    </div>
+  </section>
+  <section class="wb-pane" id="wb-pane-decisions" data-wb-pane="decisions" aria-label="Decisions">
+    <div class="wb-pane-head"><h2>Decisions</h2><code id="wb-hash-decisions-pane"></code><span id="wb-decisions-facts"></span>
+      <span class="wb-grow"></span><span class="wb-muted">read-only: decisions are recorded in the next step</span>
+      <button type="button" class="wb-button wb-max" data-wb-max="decisions" aria-pressed="false" title="Give this pane the whole work area">Max</button></div>
+    <div class="wb-pane-body wb-decisions" id="wb-decisions-body">
+      <div class="wb-decisions-scroll" id="wb-decisions-content"></div>
     </div>
   </section>
 </div>
@@ -124,6 +143,7 @@
   <section class="wb-strip" id="wb-strip-findings" data-wb-strip="findings" aria-label="Findings">
     <div class="wb-pane-head"><h2>Findings</h2><code id="wb-hash-findings"></code><span class="wb-grow"></span>
       <button type="button" class="wb-button" id="wb-findings-close">Close</button></div>
+    <div class="wb-model-findings" id="wb-model-findings" hidden></div>
     <div class="wb-strip-body" id="wb-findings-host"><p class="wb-empty" id="wb-findings-empty">No board is bound, so there is no findings list. <a href="review.html">Open the review page.</a></p></div>
   </section>
   <section class="wb-strip" id="wb-strip-cost" data-wb-strip="cost" aria-label="Cost">
@@ -139,6 +159,9 @@
   <span>schematic <code id="wb-hash-schematic"></code></span>
   <span>specification <code id="wb-hash-spec"></code></span>
   <span>decision sheet <code id="wb-hash-sheet"></code></span>
+  <span class="wb-status-extra">decisions <code id="wb-hash-decisions"></code></span>
+  <span class="wb-status-extra">statements <code id="wb-hash-statements"></code></span>
+  <span class="wb-status-extra">model check <code id="wb-hash-modelcheck"></code></span>
   <span class="wb-grow"></span>
   <span class="wb-layout-name" id="wb-layout-name"></span>
 </footer>
@@ -149,6 +172,7 @@
 </script>
 /*__WB_DATA_LINE__*/
 <script>/*__WB_BOARD_ASSETS_LINE__*/</script>
+<script>window.BOARD3D_OPTIONS={fit:'pane'};</script>
 /*__WB_VIEWS3D_LINE__*/
 /*__WB_SELECTION_LINE__*/
 <script>/*__WB_SCRIPT_LINE__*/</script>

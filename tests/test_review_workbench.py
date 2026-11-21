@@ -1,4 +1,4 @@
-"""The product workbench page (``review/workbench.py``), on synthetic projects.
+"""The product workbench page (``review/workbench.py``, shown as EPDP), on synthetic projects.
 
 What is asserted is the contract the page depends on, not its looks: the
 specification and the decision sheet are ordinary hash-bound inputs (a moved
@@ -129,7 +129,7 @@ class WorkbenchBuildTests(Project):
         blob = blob_of((self.build()[1] / workbench.PAGE_NAME).read_text(encoding='utf-8'))
         spec = blob['specification']
         self.assertEqual([r['id'] for r in spec['rows']], ['REQ-001', 'REQ-002'])
-        self.assertEqual(spec['headline'], {'not_verified': 2, 'total': 2})
+        self.assertEqual(spec['headline'], {'not_verified': 2, 'total': 2, 'superseded': 0})
         self.assertEqual({r['verdict'] for r in spec['rows']}, {'not_verified'})
         named = {r['id']: [(n['reference'], n['fields']) for n in r['named']] for r in spec['rows']}
         self.assertEqual(sorted(named['REQ-001']),
@@ -214,7 +214,7 @@ class WorkbenchBuildTests(Project):
         workbench.bind(self.root, 'spec/spec.yaml')
         _, bound = self.build()
         after = (bound / 'review.html').read_text(encoding='utf-8')
-        anchor = '<a href="workbench.html">Product workbench</a>'
+        anchor = '<a href="workbench.html" title="Electronic Product Development Process">EPDP</a>'
         self.assertEqual(after.count(anchor), 1)
         self.assertNotEqual(plain, bound)
         self.assertEqual(self.without_identity(after.replace(anchor, '')), self.without_identity(before))

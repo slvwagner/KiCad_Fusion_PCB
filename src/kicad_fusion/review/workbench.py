@@ -1,6 +1,8 @@
-"""Assemble the product workbench page beside the combined review page.
+"""Assemble the EPDP page (the product workbench) beside the combined review page.
 
-The workbench is a second page of the SAME preparation: one fixed-height shell
+EPDP, Electronic Product Development Process, is the name the page shows; the
+module, the file ``workbench.html`` and the command keep the name they were
+built under.  It is a second page of the SAME preparation: one fixed-height shell
 (gates, what waits on the owner, specification, inspector, plan/findings/cost)
 around the live viewers the review page already owns.  It forks no viewer code:
 the board DOM is sliced out of the owned review template, the board, findings,
@@ -10,31 +12,53 @@ as the review page: an owned template, whole-line markers each replaced by one
 complete statement, loud failure on a lost or surviving marker, no iframe,
 nothing computed in the browser.
 
-What the shell adds is read at build time from two ordinary declared inputs,
-named by the policy (``page.specification_role``, ``page.decision_sheet_role``)
-and therefore hash-bound like every other input: a changed file fails the next
-refresh until it is bound again.  The link between a requirement and the design
-is the literal one of ``requirement_links`` and is labelled as such.  Not built
-here: recording a decision, a plan, a cost record, chat, gate records -- the
-page states each as empty rather than drawing it.
+What the shell adds is read at build time from ordinary declared inputs, each
+named by a policy key (``ROLES`` below) and therefore hash-bound like every
+other input: a changed file fails the next refresh until it is bound again.
+The specification, the owner decision sheet, the engineering decision record,
+the later owner statements, the model map and the model check result.  The
+links between them are the literal ones of ``requirement_links`` and
+``spec_links`` and are labelled as such; the model status is the check tool's
+own report (``model_status``), never computed here or in the browser.  Not
+built here: recording a decision, a plan, a cost record, chat, gate records --
+the page states each as empty rather than drawing it.
 
 python -m kicad_fusion.review.workbench bind --root <project>
-    --specification <file> [--decision-sheet <file>] [--source review-source.json]
+    [--specification <file>] [--decision-sheet <file>] [--decisions <file>]
+    [--statements <file>] [--model-map <file>] [--model-check <file>]
+    [--source review-source.json]
 
-``bind`` declares the files as inputs with their sha256, opts the policy in
-(``page.workbench``) and re-pins the policy record.  Exit 0, or 2 when a file
-is missing, outside the root or unreadable.
+``bind`` declares the named files as inputs with their sha256, opts the policy
+in (``page.workbench``) and re-pins the policy record.  Binding a role again --
+the same file after an edit, or another file, such as the next revision of the
+specification -- replaces it, and the report says what was bound before
+(``previous``) and whether the binding moved (``changed``).  Roles that are not
+named keep their binding.  Exit 0, or 2 when a file is missing, outside the
+root or unreadable, or when no specification is bound and none is given.
 """
 import argparse
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
-from . import decision_sheet, page, project_spec, requirement_links
+from . import (decision_record, decision_sheet, model_status, owner_statements, page,
+               project_spec, requirement_links, spec_links)
 
 SPECIFICATION_ROLE = 'project_specification'
 DECISION_SHEET_ROLE = 'decision_sheet'
+DECISION_RECORD_ROLE = 'decision_record'
+OWNER_STATEMENTS_ROLE = 'owner_statements'
+MODEL_MAP_ROLE = 'model_map'
+MODEL_CHECK_ROLE = 'model_check'
+# argument name -> (policy key under ``page``, input role)
+ROLES = {'specification': ('specification_role', SPECIFICATION_ROLE),
+         'decision_sheet': ('decision_sheet_role', DECISION_SHEET_ROLE),
+         'decisions': ('decision_record_role', DECISION_RECORD_ROLE),
+         'statements': ('owner_statements_role', OWNER_STATEMENTS_ROLE),
+         'model_map': ('model_map_role', MODEL_MAP_ROLE),
+         'model_check': ('model_check_role', MODEL_CHECK_ROLE)}
 PAGE_NAME = 'workbench.html'
 
 BASE_CSS_MARKER = '/*__WB_BASE_CSS_LINE__*/'
@@ -76,6 +100,85 @@ def _role(context_inputs, policy, key):
     return dict(rec, role=role, name=Path(rec['path']).name)
 
 
+def _bound_name(rec):
+    """The bound file's own name: the delivered copy is ``<role>-<name>``."""
+    prefix = rec['role'] + '-'
+    return rec['name'][len(prefix):] if rec['name'].startswith(prefix) else rec['name']
+
+
+def _packages(data):
+    return {str(c.get('reference') or ''): str(c.get('package') or '')
+            for c in (data.get('board') or {}).get('components') or []}
+
+
+def _decisions(rec, spec):
+    """The decision record with, per decision, the requirement rows that cite it."""
+    record = decision_record.parse(_bound_text(rec), source=rec['name'])
+    rows = spec['rows'] if spec else []
+    links = spec_links.decision_links(rows, [item['id'] for item in record['decisions']])
+    cited = spec_links.reverse(links)
+    for row in rows:
+        row['decisions'] = links[row['id']]
+    for item in record['decisions']:
+        item['rows'] = cited.get(item['id'], [])
+    references = spec_links.document_refs(spec['references'], _bound_name(rec)) if spec else []
+    return dict(record, name=rec['name'], sha256=rec['sha256'], reference_ids=references,
+                record_rows=spec_links.record_links(rows, references),
+                link_basis='cited in source.ref of the requirement')
+
+
+def _statements(rec, spec):
+    """The owner statements with, per statement, the requirement rows that name it."""
+    record = owner_statements.parse(_bound_text(rec), source=rec['name'])
+    rows = spec['rows'] if spec else []
+    links = spec_links.statement_links(rows, [item['number'] for item in record['rows']])
+    cited = spec_links.reverse(links)
+    for row in rows:
+        row['statements'] = links[row['id']]
+    for item in record['rows']:
+        item['rows'] = cited.get(item['number'], [])
+    references = spec_links.document_refs(spec['references'], _bound_name(rec)) if spec else []
+    return dict(record, name=rec['name'], sha256=rec['sha256'], reference_ids=references,
+                record_rows=spec_links.record_links(rows, references),
+                link_basis=spec_links.STATEMENT_BASIS)
+
+
+def _models(map_rec, check_rec, data, hashes):
+    """Model source and check status per reference of the bound board; see ``model_status``."""
+    out = {'map': None, 'check': None, 'parts': {}, 'no_check': model_status.NO_CHECK}
+    model_map = None
+    if map_rec is not None:
+        model_map = model_status.read_map(_bound_text(map_rec), source=map_rec['name'])
+        out['map'] = {'name': map_rec['name'], 'sha256': map_rec['sha256'],
+                      'note': model_map['note'], 'missing': model_map['missing'],
+                      'entries': len(model_map['entries'])}
+        hashes['model_map'] = map_rec['sha256']
+    check = None
+    if check_rec is not None:
+        check = model_status.read_check(
+            _bound_text(check_rec), source=check_rec['name'],
+            board_sha256=hashes['board'] or None,
+            map_sha256=map_rec['sha256'] if map_rec is not None else None)
+        out['check'] = dict({key: check[key] for key in ('tool', 'scope', 'frame', 'exit_code',
+                                                         'counts', 'board_checks', 'mismatches')},
+                            name=check_rec['name'], sha256=check_rec['sha256'])
+        hashes['model_check'] = check_rec['sha256']
+    packages = _packages(data)
+    references = list(packages)
+    if check is not None:
+        references += [name for name in list(check['parts']) + list(check['unmodelled'])
+                       if name not in packages]
+    for reference in references:
+        part = {'source': None, 'check': None, 'unmodelled': None}
+        if model_map is not None:
+            part['source'] = model_status.map_source(model_map, reference, packages.get(reference, ''))
+        if check is not None:
+            part['check'] = check['parts'].get(reference)
+            part['unmodelled'] = check['unmodelled'].get(reference)
+        out['parts'][reference] = part
+    return out
+
+
 def _references(data):
     """Designators that exist in the bound design: board first, then schematic."""
     names = []
@@ -89,22 +192,27 @@ def _references(data):
 def model(context_inputs, policy, data):
     """The workbench blob, built only from delivered, hash-checked copies.
 
-    ``specification`` and ``questions`` are ``None`` when the policy names no
-    role for them; the page then says so.  A declared file that cannot be read
-    raises ``ValueError`` like every other declared input -- no partial page.
+    ``specification``, ``questions``, ``decisions`` and ``statements`` are
+    ``None`` when the policy names no role for them, and so are ``models.map``
+    and ``models.check``; the page then says so.  A declared file that cannot
+    be read raises ``ValueError`` like every other declared input -- no partial
+    page.
     """
     inputs = (data.get('checklist_context') or {}).get('inputs') or {}
     source = data.get('source') or {}
-    blob = {'schema_version': 1, 'title': data.get('title') or '',
+    blob = {'schema_version': 2, 'title': data.get('title') or '',
             'review': {'review_id': source.get('review_id', ''),
                        'fingerprint': source.get('fingerprint', '')},
             'hashes': {'board': (inputs.get('board') or {}).get('sha256', ''),
                        'schematic': (inputs.get('schematic') or {}).get('sha256', ''),
-                       'specification': '', 'decision_sheet': '', 'findings_review': ''},
+                       'specification': '', 'decision_sheet': '', 'findings_review': '',
+                       'decision_record': '', 'owner_statements': '', 'model_map': '',
+                       'model_check': ''},
             'has_board': data.get('board') is not None,
             'has_schematic': bool(data.get('schematic_review')),
             'has_kicad': bool(data.get('kicad_review')),
-            'specification': None, 'questions': None}
+            'specification': None, 'questions': None, 'decisions': None, 'statements': None,
+            'models': None}
     if data.get('findings_review'):
         blob['hashes']['findings_review'] = data['findings_review'].get('review_id', '')
     references = _references(data)
@@ -114,21 +222,39 @@ def model(context_inputs, policy, data):
         named = requirement_links.named_elements(spec['rows'], references)
         for row in spec['rows']:
             row['named'] = named[row['id']]
-        total = len(spec['rows'])
-        not_verified = sum(1 for row in spec['rows'] if row['verdict'] == project_spec.VERDICT)
+            row['decisions'] = []
+            row['statements'] = []
+        # A superseded row is kept and shown, but it is no longer an open
+        # requirement: the headline counts the rows that still stand.
+        standing = [row for row in spec['rows'] if row['superseded'] is None]
+        not_verified = sum(1 for row in standing if row['verdict'] == project_spec.VERDICT)
         blob['specification'] = dict(
             spec, name=rec['name'], sha256=rec['sha256'],
             reverse=requirement_links.reverse_index(named),
-            headline={'not_verified': not_verified, 'total': total},
+            headline={'not_verified': not_verified, 'total': len(standing),
+                      'superseded': len(spec['rows']) - len(standing)},
             named_rows=sum(1 for row in spec['rows'] if row['named']),
             link_basis='named in the requirement text (not an approved allocation)')
         blob['hashes']['specification'] = rec['sha256']
+    spec = blob['specification']
     rec = _role(context_inputs, policy, 'decision_sheet_role')
     if rec is not None:
+        sheet = _bound_text(rec)
         blob['questions'] = {'name': rec['name'], 'sha256': rec['sha256'],
-                             'rows': decision_sheet.first_questions(_bound_text(rec),
-                                                                    source=rec['name'])}
+                             'rows': decision_sheet.first_questions(sheet, source=rec['name']),
+                             'answered': decision_sheet.answered(sheet, source=rec['name'])}
         blob['hashes']['decision_sheet'] = rec['sha256']
+    rec = _role(context_inputs, policy, 'decision_record_role')
+    if rec is not None:
+        blob['decisions'] = _decisions(rec, spec)
+        blob['hashes']['decision_record'] = rec['sha256']
+    rec = _role(context_inputs, policy, 'owner_statements_role')
+    if rec is not None:
+        blob['statements'] = _statements(rec, spec)
+        blob['hashes']['owner_statements'] = rec['sha256']
+    blob['models'] = _models(_role(context_inputs, policy, 'model_map_role'),
+                             _role(context_inputs, policy, 'model_check_role'), data,
+                             blob['hashes'])
     return blob
 
 
@@ -218,61 +344,173 @@ def write(root, prep, data, blob):
     return out
 
 
-def bind(root, specification, sheet=None, source='review-source.json'):
-    """Declare the specification (and decision sheet) as hash-pinned inputs.
+def _check_file(name, path, contract):
+    """Read one file the way the page will, before anything is written.
 
-    Both files are read once before anything is written, so a file the page
-    could not show is refused here rather than at the next refresh.
+    Returns what the bind report says about it.  A file the page could not
+    show is refused here rather than at the next refresh.
+    """
+    text = path.read_bytes().decode('utf-8')
+    if name == 'specification':
+        spec = project_spec.read(text, source=path.name)
+        return {'requirements': len(spec['rows']), 'revision': spec['revision'],
+                'open_rows': spec['open_rows'], 'superseded_rows': spec['superseded_rows'],
+                'reader_notes': len(spec['notes'])}
+    if name == 'decision_sheet':
+        return {'first_questions': len(decision_sheet.first_questions(text, source=path.name)),
+                'answered': len(decision_sheet.answered(text, source=path.name)['rows'])}
+    if name == 'decisions':
+        record = decision_record.parse(text, source=path.name)
+        return {'decisions': [item['id'] for item in record['decisions']],
+                'not_decided': len((record['not_decided'] or {}).get('rows', []))}
+    if name == 'statements':
+        return {'statements': len(owner_statements.parse(text, source=path.name)['rows'])}
+    if name == 'model_map':
+        model_map = model_status.read_map(text, source=path.name)
+        return {'entries': len(model_map['entries']), 'missing': model_map['missing']}
+    board = contract['inputs'].get('board') or {}
+    check = model_status.read_check(text, source=path.name, board_sha256=board.get('sha256'))
+    return {'parts': check['counts']['parts'], 'mismatch': check['counts']['mismatch'],
+            'not_checked': check['counts']['not_checked'], 'pass': check['counts']['pass'],
+            'mismatches': len(check['mismatches'])}
+
+
+def _replace_both(files):
+    """Write every ``(path, bytes)`` or none of them.
+
+    Each file is written in full beside its target first; only when all are on
+    disk is each moved over its target.  A full disk therefore fails while the
+    targets still hold their previous bytes -- writing in place truncates the
+    policy before it finds out there is no room for the new one (measured: a
+    bind on a volume with no free space left a pinned policy of zero bytes).
+    """
+    staged = []
+    try:
+        for path, data in files:
+            temporary = path.with_name(path.name + '.binding')
+            staged.append((temporary, path))
+            temporary.write_bytes(data)
+            if temporary.read_bytes() != data:
+                raise OSError('could not write ' + temporary.name + ' in full')
+    except OSError:
+        for temporary, _ in staged:
+            try:
+                temporary.unlink()
+            except OSError:
+                pass
+        raise
+    for temporary, path in staged:
+        os.replace(temporary, path)
+
+
+def _previous_revision(root, record):
+    """The revision of the specification bound before, when that file still reads."""
+    from .build import local
+    try:
+        path = local(root, record['path'])
+        return project_spec.load(path)['revision']
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def bind(root, specification=None, sheet=None, source='review-source.json', decisions=None,
+         statements=None, model_map=None, model_check=None):
+    """Declare the workbench's files as hash-pinned inputs; see the module docstring.
+
+    Every named file is read once, the way the page will read it, before
+    anything is written.  The result has one entry per role that was named:
+    its record now, ``previous`` (the record it replaced, or ``None``) and
+    ``changed``.  For the specification a switch of file or revision is said
+    in so many words (``revision``, ``previous_revision``).
     """
     from .build import local, record, sha
     root = Path(root).resolve()
     contract_path = local(root, source)
     contract = json.loads(contract_path.read_bytes())
-    spec_path = local(root, specification)
-    spec = project_spec.load(spec_path)
-    sheet_path = None
-    questions = None
-    if sheet:
-        sheet_path = local(root, sheet)
-        questions = decision_sheet.first_questions(
-            sheet_path.read_bytes().decode('utf-8'), source=sheet_path.name)
+    given = {'specification': specification, 'decision_sheet': sheet, 'decisions': decisions,
+             'statements': statements, 'model_map': model_map, 'model_check': model_check}
+    given = {name: value for name, value in given.items() if value}
+    if not given:
+        raise ValueError('Nothing to bind: name at least one file')
+    if 'specification' not in given and SPECIFICATION_ROLE not in contract.get('inputs', {}):
+        raise ValueError('No project specification is bound yet: name one with --specification')
+    paths = {name: local(root, value) for name, value in given.items()}
+    report = {}
+    # the model check is read against the map it will be shown with
+    for name in ROLES:
+        if name not in paths:
+            continue
+        report[name] = _check_file(name, paths[name], contract)
+    if 'model_check' in paths:
+        map_path = paths.get('model_map')
+        if map_path is None and MODEL_MAP_ROLE in contract['inputs']:
+            map_path = local(root, contract['inputs'][MODEL_MAP_ROLE]['path'])
+        if map_path is not None:
+            board = contract['inputs'].get('board') or {}
+            model_status.read_check(paths['model_check'].read_bytes().decode('utf-8'),
+                                    source=paths['model_check'].name,
+                                    board_sha256=board.get('sha256'), map_sha256=sha(map_path))
     policy_record = contract['policy']
     policy_path = local(root, policy_record['path'])
     if sha(policy_path) != policy_record['sha256']:
         raise ValueError('Source hash mismatch: ' + policy_record['path'])
     policy = json.loads(policy_path.read_bytes())
-    contract['inputs'][SPECIFICATION_ROLE] = record(root, spec_path)
     page_policy = policy.setdefault('page', {})
     page_policy['workbench'] = True
-    page_policy['specification_role'] = SPECIFICATION_ROLE
-    if sheet_path is not None:
-        contract['inputs'][DECISION_SHEET_ROLE] = record(root, sheet_path)
-        page_policy['decision_sheet_role'] = DECISION_SHEET_ROLE
+    for name, path in paths.items():
+        key, role = ROLES[name]
+        previous = contract['inputs'].get(role)
+        current = record(root, path)
+        entry = dict(report[name], role=role, path=current['path'], sha256=current['sha256'],
+                     previous=previous, changed=previous != current)
+        if name == 'specification' and previous is not None and previous != current:
+            entry['previous_revision'] = _previous_revision(root, previous)
+            entry['switched_file'] = previous['path'] != current['path']
+        contract['inputs'][role] = current
+        page_policy[key] = role
+        report[name] = entry
     encode = lambda value: (json.dumps(value, indent=2, ensure_ascii=False) + '\n').encode('utf-8')
-    policy_path.write_bytes(encode(policy))
-    contract['policy'] = record(root, policy_path)
-    contract_path.write_bytes(encode(contract))
-    return {'specification': contract['inputs'][SPECIFICATION_ROLE],
-            'requirements': len(spec['rows']),
-            'decision_sheet': contract['inputs'].get(DECISION_SHEET_ROLE) if sheet_path else None,
-            'first_questions': len(questions) if questions is not None else None,
-            'policy': contract['policy']}
+    policy_bytes = encode(policy)
+    contract['policy'] = {'path': policy_record['path'],
+                          'sha256': hashlib.sha256(policy_bytes).hexdigest()}
+    _replace_both(((policy_path, policy_bytes), (contract_path, encode(contract))))
+    result = {'bound': report, 'policy': contract['policy']}
+    # the keys the first version of this command reported, kept for its callers
+    if 'specification' in report:
+        result['specification'] = contract['inputs'][SPECIFICATION_ROLE]
+        result['requirements'] = report['specification']['requirements']
+    result['decision_sheet'] = (contract['inputs'][DECISION_SHEET_ROLE]
+                                if 'decision_sheet' in report else None)
+    result['first_questions'] = (report['decision_sheet']['first_questions']
+                                 if 'decision_sheet' in report else None)
+    return result
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description='Bind a project specification to a review so the workbench page shows it.')
+        description='Bind the files the EPDP page (product workbench) shows to a review.')
     commands = parser.add_subparsers(dest='command', required=True)
-    binding = commands.add_parser('bind', help='declare the specification as a hash-pinned input')
+    binding = commands.add_parser(
+        'bind', help='declare the named files as hash-pinned inputs; naming a role again '
+                     'replaces its binding and reports the previous one')
     binding.add_argument('--root', required=True, help='the review project root')
-    binding.add_argument('--specification', required=True,
+    binding.add_argument('--specification',
                          help='the project specification YAML, relative to the root')
     binding.add_argument('--decision-sheet', help='the owner decision sheet, relative to the root')
+    binding.add_argument('--decisions',
+                         help='the engineering decision record (Markdown), relative to the root')
+    binding.add_argument('--statements',
+                         help='the later owner statements (Markdown), relative to the root')
+    binding.add_argument('--model-map', help='the 3D model map JSON, relative to the root')
+    binding.add_argument('--model-check',
+                         help='the model check result JSON, relative to the root')
     binding.add_argument('--source', default='review-source.json',
                          help='the review source contract (default: review-source.json)')
     args = parser.parse_args(argv)
     try:
-        result = bind(args.root, args.specification, args.decision_sheet, args.source)
+        result = bind(args.root, args.specification, args.decision_sheet, args.source,
+                      decisions=args.decisions, statements=args.statements,
+                      model_map=args.model_map, model_check=args.model_check)
     except (OSError, ValueError, KeyError) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         return 2

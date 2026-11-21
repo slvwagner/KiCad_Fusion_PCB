@@ -426,9 +426,19 @@ class WorkbenchRouteTests(unittest.TestCase):
                           for name in ('review.html', 'workbench.html')})
         self.assertEqual(sorted(health['page_hashes']), health['review_pages'])
 
+    def test_the_short_name_epdp_answers_like_workbench(self):
+        base = self.serve(linked=True)
+        bodies = []
+        for name in ('/epdp', '/workbench'):
+            with urllib.request.urlopen(base + name) as r:
+                self.assertEqual(r.status, 200)
+                self.assertTrue(r.url.endswith('/preparations/p1/workbench.html'), name)
+                bodies.append(r.read())
+        self.assertEqual(bodies[0], bodies[1])
+
     def test_unlinked_workbench_is_not_served(self):
         base = self.serve(linked=False)
-        for path in ('/workbench', '/preparations/p1/workbench.html'):
+        for path in ('/workbench', '/epdp', '/preparations/p1/workbench.html'):
             with self.assertRaises(urllib.error.HTTPError) as e:
                 urllib.request.urlopen(base + path)
             self.assertEqual(e.exception.code, 404, path)

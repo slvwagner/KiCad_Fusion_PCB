@@ -204,9 +204,26 @@ window.startBoard3D = function () {
 
   let center = new THREE.Vector3();
   let radius = 1;
+  // Opt-in for a page that sizes this view to its pane
+  // (window.BOARD3D_OPTIONS={fit:'pane'}): a preset is framed so the model's
+  // bounding box fills the canvas in its limiting direction, and a canvas
+  // resize frames it again while the camera is still where the preset left
+  // it. Without the option the preset distance below is unchanged.
+  const fitPane=window.BOARD3D_OPTIONS?.fit==='pane';
+  let modelBox=null,lastPreset=null,presetPosition=null;
+  const paneDistance=(pivot,direction)=>{
+    const z=direction.clone().normalize(),x=new THREE.Vector3(0,1,0).cross(z).normalize(),y=z.clone().cross(x);
+    const t=Math.tan(camera.fov*Math.PI/360),aspect=camera.aspect||1;let distance=0;
+    for(const cx of [modelBox.min.x,modelBox.max.x])for(const cy of [modelBox.min.y,modelBox.max.y])for(const cz of [modelBox.min.z,modelBox.max.z]){
+      const corner=new THREE.Vector3(cx,cy,cz).sub(pivot),depth=corner.dot(z);
+      distance=Math.max(distance,depth+Math.abs(corner.dot(y))/t,depth+Math.abs(corner.dot(x))/(t*aspect));
+    }
+    return distance*1.08;
+  };
   const place = (elev, azim) => {
     const pivot=navigationAnchor||center;
-    const distance=hasSelectionBounds?camera.position.distanceTo(pivot):radius*2.2;
+    const framed=fitPane&&modelBox&&!hasSelectionBounds;
+    const distance=hasSelectionBounds?camera.position.distanceTo(pivot):framed?paneDistance(pivot,new THREE.Vector3(Math.cos(elev)*Math.cos(azim),Math.sin(elev),Math.cos(elev)*Math.sin(azim))):radius*2.2;
     framingOffset.identity();
     camera.position.set(
       pivot.x + distance * Math.cos(elev) * Math.cos(azim),
@@ -215,6 +232,7 @@ window.startBoard3D = function () {
     camera.up.set(0,1,0);
     controls.target.copy(pivot);
     controls.update();
+    lastPreset=framed?[elev,azim]:null;presetPosition=framed?camera.position.clone():null;
   };
   const presets = {
     /* A near-vertical place() resolves its roll from the residual tilt, and
@@ -534,6 +552,7 @@ window.startBoard3D = function () {
     const size = box.getSize(new THREE.Vector3());
     center = box.getCenter(new THREE.Vector3());
     radius = Math.max(size.x, size.y, size.z, 0.001);
+    modelBox = box.clone();
     key.position.set(center.x + radius * 0.2, center.y + radius * 2.4, center.z);
     key.target.position.copy(center);
     lamp.position.set(center.x - radius * 0.2, center.y - radius * 2.4, center.z);
@@ -624,6 +643,7 @@ window.startBoard3D = function () {
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();controls.handleResize();
+    if(lastPreset&&presetPosition&&camera.position.distanceTo(presetPosition)<radius*1e-6)place(lastPreset[0],lastPreset[1]);
   };
   if (window.ResizeObserver) new ResizeObserver(resize).observe(canvasHost);
   window.addEventListener('resize', resize);

@@ -577,7 +577,7 @@ def write(root, prep, data, alias_names=(), workbench_href=None):
             raise ValueError('Review template lost its navigation anchor')
         template = template.replace(
             WORKBENCH_NAV_ANCHOR,
-            WORKBENCH_NAV_ANCHOR + '<a href="' + _esc(workbench_href) + '">Product workbench</a>')
+            WORKBENCH_NAV_ANCHOR + '<a href="' + _esc(workbench_href) + '" title="Electronic Product Development Process">EPDP</a>')
     for marker in (MODEL_MARKER, GUARD_MARKER, DOWNLOADS_MARKER, VIEWS3D_MARKER,
                    KICAD_MARKER, BOARD_CSS_MARKER, BOARD_BLOBS_MARKER,
                    BOARD_ASSETS_MARKER, PREP_MARKER, RELEASE_CSS_MARKER,

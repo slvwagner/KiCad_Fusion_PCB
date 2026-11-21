@@ -322,9 +322,10 @@ def make_server(files, port=8770, task_store=None):
                 return self.reply(302, b'', Location='/' + quote(files.page_key, safe='/'))
             if key == 'health':
                 return self.reply(200, json.dumps(files.health).encode(), 'application/json')
-            if key == 'workbench':
-                # The workbench page lives beside the entry page and is served
-                # only when that page links it (the closed world of the crawl).
+            if key in ('workbench', 'epdp'):
+                # The workbench page (shown as EPDP) lives beside the entry page
+                # and is served only when that page links it (the closed world
+                # of the crawl).  Both short names answer alike.
                 target = '/'.join(files.page_key.split('/')[:-1] + ['workbench.html'])
                 if target not in files.files:
                     return self.reply(404, b'No workbench page is built for the current review')

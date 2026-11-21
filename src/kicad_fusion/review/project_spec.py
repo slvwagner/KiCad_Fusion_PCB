@@ -8,9 +8,17 @@ this reader, so **every row is reported ``not_verified``** and the headline says
 so.  A row count that reads as progress would be the defect this module exists
 to prevent; counts are kept per status and per origin and never merged.
 
+A row whose status is ``superseded`` is no longer an open requirement: it is
+kept, marked, linked to the row named in ``superseded_by`` and left out of the
+headline, whose total is the rows that still stand.  ``source.decided`` (who
+took the decision behind a row) and ``source.wording`` (who wrote the sentence)
+are passed through with a plain reading of the two values the grammar defines;
+any other value is shown as written.
+
 Anything the reader does not understand is a ``ValueError`` naming the file --
 a specification shown half-read is worse than one not shown.
 """
+import re
 from pathlib import Path
 
 from ..ir.spec import SpecError, parse_document
@@ -19,6 +27,10 @@ KIND = 'project_specification'
 OWNER_ORIGIN = 'stated-by-owner'
 AGENT_ORIGIN = 'proposed-by-agent'
 VERDICT = 'not_verified'
+SUPERSEDED = 'superseded'
+DECIDED_TEXT = {'owner': 'your decision',
+                'owner-on-recommendation': 'your decision on recommendation'}
+_PREVIOUS_STATUS = re.compile(r'(r\d+)_status$')
 
 
 def _text(value):
@@ -101,13 +113,48 @@ def _row(item, source, seen):
     if not isinstance(verification, list) or any(not isinstance(v, dict) for v in verification):
         raise ValueError(source + ': requirement ' + ident
                          + ' has a malformed verification list')
+    refs = origin_record.get('ref')
+    if refs is None:
+        refs = []
+    elif not isinstance(refs, list):
+        refs = [refs]
+    if any(isinstance(ref, (dict, list)) for ref in refs):
+        raise ValueError(source + ': requirement ' + ident + ' has a malformed source.ref')
+    decided = _text(origin_record.get('decided'))
+    superseded = None
+    if status == SUPERSEDED:
+        previous = [(key, value) for key, value in item.items() if _PREVIOUS_STATUS.match(key)]
+        superseded = {'by': _text(item.get('superseded_by')),
+                      'reason': _text(item.get('superseded_reason')),
+                      'previous_status': _text(previous[0][1]) if len(previous) == 1 else '',
+                      'previous_revision': (_PREVIOUS_STATUS.match(previous[0][0]).group(1)
+                                            if len(previous) == 1 else ''),
+                      'known': False}
+    elif item.get('superseded_by') is not None:
+        raise ValueError(source + ': requirement ' + ident
+                         + ' names a successor but its status is not ' + SUPERSEDED)
     return {'id': ident, 'kind': _text(item.get('kind')), 'statement': statement,
             'value': value_text(item.get('value')), 'status': status,
             'origin': origin, 'origin_class': origin_class(origin),
+            'refs': [_text(ref) for ref in refs],
+            'decided': decided, 'decided_text': DECIDED_TEXT.get(decided, decided),
+            'wording': _text(origin_record.get('wording')),
+            'superseded': superseded,
             'priority': _text(item.get('priority')), 'rationale': _text(item.get('rationale')),
             'criteria': [{'method': _text(v.get('method')), 'stage': _text(v.get('stage')),
                           'criterion': _text(v.get('criterion'))} for v in verification],
             'verdict': VERDICT}
+
+
+def _references(document, source):
+    """``[{'id', 'path', 'what'}]`` of the document's ``references`` list, as written."""
+    references = document.get('references')
+    if references is None:
+        return []
+    if not isinstance(references, list) or any(not isinstance(item, dict) for item in references):
+        raise ValueError(source + ': references is not a list of mappings')
+    return [{'id': _text(item.get('id')), 'path': _text(item.get('path')),
+             'what': _text(item.get('what'))} for item in references if item.get('id')]
 
 
 def _profiles(document, source):
@@ -143,8 +190,11 @@ def read(text, source='<memory>'):
     """The display model of one specification text.
 
     ``{'title', 'project', 'revision', 'draft', 'rows', 'counts': {'status',
-    'origin', 'verdict'}, 'profiles', 'notes'}``.  ``notes`` carries what the
-    grammar read faithfully but the author probably did not mean.
+    'origin', 'verdict', 'decided'}, 'open_rows', 'superseded_rows',
+    'references', 'profiles', 'notes'}``.  ``counts['verdict']`` covers the rows
+    that still stand; a superseded row has no verdict to give.  ``notes`` names
+    each flow-mapping entry that was written without a value: valid YAML, read
+    as YAML defines it, and listed so the reader of the page can see it.
     """
     notes = []
     try:
@@ -160,11 +210,19 @@ def read(text, source='<memory>'):
         raise ValueError(source + ': the specification has no requirements list')
     seen = set()
     rows = [_row(item, source, seen) for item in requirements]
+    for row in rows:
+        if row['superseded'] is not None:
+            row['superseded']['known'] = (row['superseded']['by'] in seen
+                                          and row['superseded']['by'] != row['id'])
+    standing = [row for row in rows if row['superseded'] is None]
     return {'title': _text(document.get('title')), 'project': _text(document.get('project')),
             'revision': _text(document.get('revision')), 'draft': bool(document.get('draft')),
             'rows': rows,
             'counts': {'status': _count(rows, 'status'), 'origin': _count(rows, 'origin'),
-                       'verdict': _count(rows, 'verdict')},
+                       'verdict': _count(standing, 'verdict'),
+                       'decided': _count([row for row in rows if row['decided']], 'decided')},
+            'open_rows': len(standing), 'superseded_rows': len(rows) - len(standing),
+            'references': _references(document, source),
             'profiles': _profiles(document, source), 'notes': notes}
 
 
