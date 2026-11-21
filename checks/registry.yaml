@@ -192,6 +192,12 @@ failure_modes:
     match: fabnotes_missing
     clause: F9_fabnotes
 
+  - id: board_thickness_mismatch
+    description: The board carries another thickness than the spec states, or its stack sums to another total than its own general thickness.
+    detector: board_thickness_mismatch
+    match: board_thickness_mismatch
+    clause: F11_board_thickness
+
   # ---- Doctrine (clause R0_rule_set) -----------------------------------------
   - id: rule_relaxed
     description: A clearance, hole size, netclass or severity was relaxed between runs.

@@ -402,6 +402,9 @@ def build_board(spec, resolution, footprints=None):
 
     return {
         'project': spec['project'],
+        # Carried as the spec states it, absence included: the writer decides
+        # what a missing thickness means, and says so (board_thickness.declaration).
+        'board_thickness_mm': spec.get('board_thickness_mm'),
         'clearance': CLEARANCE,
         'track_width': TRACK_WIDTH,
         'via_diameter': VIA_DIAMETER,

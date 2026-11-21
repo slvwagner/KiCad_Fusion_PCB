@@ -15,6 +15,7 @@ that flag on its own.
 
 from pathlib import Path
 
+from .. import board_thickness
 from ..ir.sexpr import SExprError, atoms, child, parse
 
 __all__ = ['StackupError', 'read_stackup', 'copper_layers', 'board_thickness_mm']
@@ -69,9 +70,12 @@ def copper_layers(source):
 def board_thickness_mm(source):
     """The board thickness a board declares, in millimetres, or ``None``.
 
-    Read from ``(general (thickness 1.6))`` -- the one place KiCad writes it.  The
-    value is what the designer asked for, not what a fabricator measured, which is
-    exactly why the stackup report labels it an estimate.
+    Read from ``(general (thickness ...))``.  The value is what the board file
+    says, which is not always what anyone decided: an importer or a writer that
+    was told nothing puts the engine's default there, and it reads the same as a
+    decision.  Where it came from is ``kicad_fusion.board_thickness``'s subject;
+    a board with a detailed ``(stackup ...)`` also states a total there, and
+    :func:`read_stackup` reports whether the two agree.
     """
     root = _board(source)
     general = child(root, 'general')
@@ -98,10 +102,22 @@ def read_stackup(source):
     the reader to infer it.
     """
     copper = copper_layers(source)
+    try:
+        declared = board_thickness.read(source)
+    except board_thickness.BoardThicknessError as error:
+        raise StackupError(str(error)) from None
     return {
         'copper_layers': copper,
         'layer_count': len(copper),
         'board_thickness_mm': board_thickness_mm(source),
+        # The detailed stack's own total, when the board carries one: the engine
+        # works from that, so a general thickness that disagrees with it is a
+        # board saying two things (``thickness_consistent`` false).
+        'stack_sum_mm': declared['stackup']['sum_mm'] if declared['stackup'] else None,
+        'thickness_consistent': declared['consistent'],
+        'equals_engine_default': declared['general_mm'] is not None and abs(
+            declared['general_mm'] - board_thickness.ENGINE_DEFAULT_MM)
+            <= board_thickness.TOLERANCE_MM,
         'verified': False,
         'note': 'dielectric material and thickness, prepreg, and finished copper '
                 'weight are not confirmed by a fabricator; this is the designer\'s '

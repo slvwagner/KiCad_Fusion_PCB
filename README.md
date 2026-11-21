@@ -36,7 +36,8 @@ has 132 rows (35 done, 2 not verified, 27 partial, 68 missing). Last changed 202
 |---|---|---|
 | Spec to a schematic: parts resolved to stock KiCad symbols; KiCad's own netlist and ERC judge it | `kfr synth sch boards/blink.yaml --outdir <dir>` | One sheet |
 | Spec to a routed two-layer board that KiCad DRC judges | `kfr route boards/blink.yaml --outdir <dir>` | One row of footprints; anything beyond is refused |
-| Fabrication gate: named clauses; rule-set diff against the previous run | `kfr gate fab boards/blink.yaml --outdir <dir>` | Sample exits 6 (11 pass, 5 `not_verified`). A waiver on a hard clause is refused. Synthesized boards only |
+| Fabrication gate: named clauses; rule-set diff against the previous run | `kfr gate fab boards/blink.yaml --outdir <dir>` | Sample exits 6 (12 pass, 5 `not_verified`). A waiver on a hard clause is refused. Synthesized boards only |
+| Board thickness from the spec (`board_thickness_mm`), no longer hardcoded; on a board it is set by a person into a new file with a record, checked against that decision, and measured in the 3D export | `python -m kicad_fusion.board_thickness set <board.kicad_pcb> 1.0 --out <new.kicad_pcb> --authorized-by NAME --date YYYY-MM-DD`, then `check`; `python -m kicad_fusion.review.thickness3d <board.kicad_pcb> --out <new dir>` | A spec that states none still builds with the engine default, reported `not_verified` (gate clause `F11_board_thickness`, exit 6). An imported board carries the importer's default whatever its source says. A record is not a signature |
 | Evidence re-checked by hash; netlists compared as multisets | `kfr evidence <root> <manifest.json>`; `kfr parity <expected.xml> <actual.xml>` | |
 
 | Bring a design in, take edits back | Command or guide | Limit |
@@ -72,7 +73,7 @@ has 132 rows (35 done, 2 not verified, 27 partial, 68 missing). Last changed 202
 |---|---|
 | The EPDP itself | Draft. Every MUST in the process document is a proposal until the owner accepts it. No decision is recorded yet. |
 | EPDP page, first slice (the first usable part) | On branch `workbench-first-slice`, not merged. A second page beside the review page: a specification pane, and a requirement selects the parts its text names. Still under a working title. |
-| Board thickness taken from the spec, no longer hardcoded; pour export and a pour fill test | On branches `board-thickness` and `pour-fill-test`, not merged. |
+| Pour export and a pour fill test | On branch `pour-fill-test`, not merged. |
 | Layer-setup templates (2, 4, 6 layers; model up to 32) | In progress; nothing committed on any branch yet. Today the import path refuses a copper stack deeper than it can carry. |
 | Design record ("ground truth") architecture | Assessed and planned, **not built**. Today the ground-truth folder is a captured copy of a KiCad project, and conversions still run tool to tool. |
 | Six-layer board with a ball-grid part, routed to completion | Steps 0 and 2 of [`docs/large-board-routing-plan.md`](docs/large-board-routing-plan.md) are done; the rest are open. |
@@ -122,7 +123,7 @@ kfr env                                                 # which KiCad is in use,
 kfr resolve   boards/blink.yaml --out <scratch-dir>/resolve.json   # parts to symbols; without --out it writes beside the spec
 kfr synth sch boards/blink.yaml --outdir <scratch-dir>  # one-sheet schematic, judged by KiCad's netlist and ERC; exit 0
 kfr route     boards/blink.yaml --outdir <scratch-dir>  # two-layer board, judged by KiCad DRC; exit 0
-kfr gate fab  boards/blink.yaml --outdir <scratch-dir>  # exits 6 (11 pass, 5 not verified): the correct result. Options: --waivers FILE, --registry FILE
+kfr gate fab  boards/blink.yaml --outdir <scratch-dir>  # exits 6 (12 pass, 5 not verified): the correct result. Options: --waivers FILE, --registry FILE
 kfr evidence <root> <manifest.json>                     # re-check a manifest's hashes, for example the gate's fabrication_manifest.json
 kfr parity <expected.xml> <actual.xml> [--no-components] [--limit N]   # netlists as multisets
 ```
@@ -164,6 +165,23 @@ Design rules are changed only by a person. A rule profile is applied with a name
 python -m kicad_fusion.rules list          # high_bga, low_cost
 python -m kicad_fusion.rules apply <project.kicad_pro> high_bga --authorized-by NAME --date YYYY-MM-DD
 python -m kicad_fusion.rules check <project.kicad_pro>                     # exit 6 while a value is unconfirmed
+```
+
+A board's thickness is a board constraint and is set the same way: by a person, into a new board file, with a
+record beside it. A spec states it as `board_thickness_mm`. The value is a plain decimal in millimetres inside an
+accepted range of 0.1 to 10 mm (a guard against a slipped key, not a fabrication rule; `--min-mm` / `--max-mm`, or
+`board_thickness_range_mm: [low, high]` in a spec, state another), and `--date` is a real calendar date; anything
+else is exit 2 and nothing is written. `set` scales nothing: a detailed stackup that sums to another total is
+refused (exit 5) until a `--dielectric-plan` says which dielectric layers change. `check` passes only for a
+decision: a record that names a person and a date and is bound to exactly these board bytes. Later work on the
+board moves its hash, which is exit 5 until a person binds the record again; `bind` refuses when the thickness changed.
+```bash
+python -m kicad_fusion.board_thickness show <board.kicad_pcb>              # what the file declares
+python -m kicad_fusion.board_thickness source <board.brd>                  # what a source document states
+python -m kicad_fusion.board_thickness set <board.kicad_pcb> 1.0 --out <new.kicad_pcb>     --authorized-by NAME --date YYYY-MM-DD [--dielectric-plan plan.json] [--min-mm MM] [--max-mm MM]
+python -m kicad_fusion.board_thickness check <new.kicad_pcb>               # 0 decided and bound, 5 differs or other bytes, 6 no decision
+python -m kicad_fusion.board_thickness bind <new.kicad_pcb> --authorized-by NAME --date YYYY-MM-DD
+python -m kicad_fusion.review.thickness3d <board.kicad_pcb> --out <new dir> [--compare <other.kicad_pcb>]   # 5 when a board states two thicknesses
 ```
 
 Route. Every pass is gated: opens fall or stay, no new non-silkscreen DRC object, no net's copper splits. A pass
@@ -224,7 +242,7 @@ src/kicad_fusion/
   autoroute/        routing a placed board: general-router bridge, KiCad's own router, pairs, tuning, bundles, escapes
   review/  roundtrip/  procurement/   the review page; saved-edit exchange; draft BOM and placement-file code, no command yet
 native/             C++ sources of the router adapter and the native operations
-boards/  checks/    the sample spec and its part-number map; registry.yaml, 34 failure modes with detectors
+boards/  checks/    the sample spec and its part-number map; registry.yaml, 35 failure modes with detectors
 skills/             the doctrine: board-independent procedures. Read it before planning
 tools/  tests/      script index generator and event log; unit tests, browser tests under tests/browser/
 vendor/  toolchain.json   frozen predecessor code, hash-bound by PROVENANCE.md; the owned external tools with sha256

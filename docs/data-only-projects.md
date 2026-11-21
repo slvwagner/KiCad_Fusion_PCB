@@ -52,7 +52,10 @@ checks and native DRC/ERC. Config paths resolve relative to the config file:
 
 Model transforms must come from established calibration. An optional
 `repairs.thickness_mm` restores an explicitly specified source thickness; it is
-not a fabrication estimate or a tool-selected default. Circular repairs remove
+not a fabrication estimate or a tool-selected default. It is refused when the board
+carries a detailed stackup that sums to another total; that case, and any thickness
+change that needs a record of who decided it, goes through
+`python -m kicad_fusion.board_thickness set`. Circular repairs remove
 only a top-level Edge.Cuts circle repeated exactly in a footprint, or a
 co-centred footprint circle fully contained in an existing round NPTH drill.
 Drill sizes, pad geometry, copper and project rules do not change.
