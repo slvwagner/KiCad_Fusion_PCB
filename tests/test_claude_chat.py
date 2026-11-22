@@ -193,6 +193,21 @@ class ClaudeChatTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 save_upload(self.root, *bad)
 
+    def test_edit_folders_become_scoped_rules_and_roots_are_refused(self):
+        data = self.root / 'project data'
+        data.mkdir()
+        p = from_config({'command': self.command, 'allow_edits_in': [str(data)]}, str(self.root))
+        args = p.argv(None)
+        self.assertEqual(args[args.index('--add-dir') + 1], str(data.resolve()))
+        rules = args[args.index('--allowedTools') + 1:args.index('--allowedTools') + 5]
+        self.assertEqual(rules, [f'{t}({data.resolve().as_posix()}/**)' for t in ('Write', 'Edit', 'MultiEdit', 'NotebookEdit')])
+        self.assertIn('edits allowed in project data', p.sandbox)
+        self.assertNotIn('--add-dir', ClaudeProvider(self.command, self.root).argv(None))
+        root = Path(self.root.anchor)
+        for bad in ([str(root)], [str(self.root / 'missing')], 'not-a-list', [''], [1]):
+            with self.assertRaises(ValueError):
+                from_config({'command': self.command, 'allow_edits_in': bad}, str(self.root))
+
     def test_bad_configuration_is_refused(self):
         for block in ({'command': 'claude'}, {'command': ['c'], 'shell': True},
                       {'command': ['c'], 'fork_from': 'not-a-uuid'}, {'command': ['c'], 'model': 'x; rm'}):

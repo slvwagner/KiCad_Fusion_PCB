@@ -18,6 +18,13 @@ request is denied. Text arrives as it is written (``--include-partial-messages``
 permission mode is limited to ``default``, ``acceptEdits`` and ``plan``; no bypass mode
 exists here. The control protocol is the one the Agent SDK speaks; it is not a
 documented public format and is re-checked by ``tests.test_claude_chat``.
+
+Folders where edits need no question (``allow_edits_in``, server-side configuration,
+set by the owner, typically the project folder): each is passed as ``--add-dir`` with
+``Write``/``Edit``/``MultiEdit``/``NotebookEdit`` rules in the plain absolute form
+``Write(E:/path/**)``. Measured with the CLI: that form allows the folder and its
+subfolders and nothing else; the ``//path`` and ``/path`` forms did not match at all.
+A drive or filesystem root is refused.
 """
 import json
 import os
@@ -27,6 +34,7 @@ import uuid
 from pathlib import Path
 
 MODES = ('default', 'acceptEdits', 'plan')
+EDIT_TOOLS = ('Write', 'Edit', 'MultiEdit', 'NotebookEdit')
 
 
 def _uuid(value, what):
@@ -40,7 +48,8 @@ class ClaudeProvider:
     title = 'Claude'
     interactive = True
 
-    def __init__(self, command, workspace, permission_mode='default', fork_from=None, model=None):
+    def __init__(self, command, workspace, permission_mode='default', fork_from=None, model=None,
+                 allow_edits_in=()):
         if not isinstance(command, list) or not command or not all(isinstance(s, str) and s for s in command):
             raise ValueError('Claude command must be an explicit argv list')
         if permission_mode not in MODES:
@@ -55,6 +64,9 @@ class ClaudeProvider:
         if model is not None and (not isinstance(model, str) or not model.replace('-', '').replace('.', '').isalnum()):
             raise ValueError('Invalid model name')
         self.model = model
+        self.allow_edits_in = [_edit_folder(folder) for folder in allow_edits_in or ()]
+        if self.allow_edits_in:
+            self.sandbox += ' · edits allowed in ' + ', '.join(f.name for f in self.allow_edits_in)
 
     def argv(self, session):
         args = [*self.command, '-p', '--output-format', 'stream-json', '--verbose',
@@ -64,6 +76,11 @@ class ClaudeProvider:
                 '--setting-sources', 'user,project,local']
         if self.model:
             args += ['--model', self.model]
+        if self.allow_edits_in:
+            for folder in self.allow_edits_in:
+                args += ['--add-dir', str(folder)]
+            args += ['--allowedTools', *[f'{tool}({folder.as_posix()}/**)' for folder in self.allow_edits_in
+                                         for tool in EDIT_TOOLS]]
         if session:
             args += ['--resume', _uuid(session, 'owned Claude session ID')]
         elif self.fork_from:
@@ -218,9 +235,28 @@ def describe_suggestion(suggestion):
     return {'label': 'Always allow ' + what, 'where': where}
 
 
+def _edit_folder(folder):
+    """An existing directory, not a drive or filesystem root, with no rule syntax in its name."""
+    if not isinstance(folder, str) or not folder.strip():
+        raise ValueError('An edit folder must be a path')
+    path = Path(folder).resolve()
+    if not path.is_dir():
+        raise ValueError('Edit folder does not exist: ' + folder)
+    if path.parent == path:
+        raise ValueError('A drive or filesystem root cannot be an edit folder')
+    if any(c in path.as_posix() for c in '()*?[]{}'):
+        raise ValueError('Edit folder name contains rule characters')
+    return path
+
+
 def from_config(block, default_workspace):
     """Build the provider from the ``claude`` block of review-chat.json (server-side data)."""
-    if not isinstance(block, dict) or set(block) - {'command', 'workspace', 'permission_mode', 'fork_from', 'model'}:
+    if not isinstance(block, dict) or set(block) - {'command', 'workspace', 'permission_mode', 'fork_from',
+                                                    'model', 'allow_edits_in'}:
         raise ValueError('Invalid Claude chat configuration')
+    folders = block.get('allow_edits_in', [])
+    if not isinstance(folders, list):
+        raise ValueError('allow_edits_in must be a list of folders')
     return ClaudeProvider(block['command'], block.get('workspace', default_workspace),
-                          block.get('permission_mode', 'default'), block.get('fork_from'), block.get('model'))
+                          block.get('permission_mode', 'default'), block.get('fork_from'), block.get('model'),
+                          folders)
