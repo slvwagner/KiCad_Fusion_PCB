@@ -214,6 +214,10 @@ is copied into the playground. A fresh project profile may need a separate login
 One agent selector is intended for the page, with separate conversations per
 provider within each project. Switching agents must not transfer session IDs,
 drafts or transcript contents between providers. Reloading the page keeps the
+last-selected available agent, stored in the playground chat database (shared
+across browsers and review revisions for that project). If that agent is no
+longer configured, the page selects the first available agent. Switching agents
+does not start a turn or copy history. Reloading also keeps the
 server-owned turn and stored history; restarting the server marks unfinished
 turns interrupted rather than silently repeating a potentially modifying prompt.
 New conversation starts a new provider session and retains the earlier visible

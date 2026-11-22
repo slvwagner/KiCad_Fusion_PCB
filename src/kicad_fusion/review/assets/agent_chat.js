@@ -7,10 +7,12 @@
  const select=el('wb-chat-provider'),input=el('wb-chat-message'),send=el('wb-chat-send'),stop=el('wb-chat-stop'),fresh=el('wb-chat-new'),status=el('wb-chat-status'),history=el('wb-chat-history');
  const attach=el('wb-chat-attach'),fileInput=el('wb-chat-file'),selectionButton=el('wb-chat-selection'),attachments=el('wb-chat-attachments');
  const page=decodeURIComponent(location.pathname).replace(/^\//,'');
- let token='',pageHash='',providers=[],busy=false,stale=false,lastHistory='',requestPending=false;
+ let token='',pageHash='',providers=[],busy=false,stale=false,lastHistory='',requestPending=false,initialized=false;
+ select.disabled=true;
  const drafts=new Map(),imageDrafts=new Map();let selected=select.value,uploading=0;
  const draftImages=provider=>imageDrafts.get(provider)||[];
  function controls(){const available=providers.some(p=>p.id===select.value);send.disabled=!available||busy||stale||requestPending||uploading>0;stop.disabled=!available||!busy||stale;fresh.disabled=!available||busy||stale||requestPending;input.disabled=!available||stale||requestPending;
+  select.disabled=!initialized||requestPending||stale;
   if(attach)attach.disabled=!available||stale;if(selectionButton)selectionButton.disabled=!available||stale;}
  const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
  // Safe inline formatting: never insert model-provided HTML.
@@ -87,13 +89,18 @@
  async function read(){
   const provider=select.value;
   try{
-   const response=await fetch('/api/agent-chat?'+new URLSearchParams({page,provider}));
+   const response=await fetch('/api/agent-chat?'+new URLSearchParams(initialized?{page,provider}:{page}));
    if(!response.ok)throw Error(response.status===409?'Review changed. Reload before sending.':'Chat service unavailable ('+response.status+')');
    const data=await response.json();if(select.value!==provider)return;
    if(pageHash&&pageHash!==data.page_sha256){stale=true;throw Error('Review changed. Reload before sending.');}
    token=data.csrf_token;pageHash=data.page_sha256;providers=data.providers;
    for(const p of providers){let option=[...select.options].find(o=>o.value===p.id);if(!option){option=new Option(p.title,p.id);select.add(option);}option.disabled=false;option.textContent=p.title;}
    for(const option of select.options){if(!providers.some(p=>p.id===option.value)){option.disabled=true;option.textContent=option.dataset.title+' (not connected)';}}
+   if(!initialized&&providers.length){
+    initialized=true;select.disabled=false;
+    select.value=providers.some(p=>p.id===data.selected_provider)?data.selected_provider:providers[0].id;
+    selected=select.value;return read();
+   }
    if(data.conversation)render(data.conversation);else{status.textContent=data.reason||'This provider is not connected';controls();}
   }catch(error){if(select.value===provider){status.textContent=error.message;send.disabled=true;stop.disabled=true;fresh.disabled=true;}}
  }
@@ -165,7 +172,7 @@
   input.value=(input.value.trim()?input.value.replace(/\s+$/,'')+'\n':'')+'[Selected on the page: '+text+']';input.focus();};
  el('wb-chat-form').onsubmit=event=>{event.preventDefault();if((input.value.trim()||draftImages(select.value).length)&&!send.disabled)action('send',input.value);};
  input.onkeydown=event=>{if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();el('wb-chat-form').requestSubmit();}};
- select.onchange=()=>{drafts.set(selected,input.value);selected=select.value;input.value=drafts.get(selected)||'';drawAttachments();lastHistory='';history.replaceChildren();busy=false;status.textContent='Connecting…';controls();read();};
+ select.onchange=()=>{drafts.set(selected,input.value);selected=select.value;input.value=drafts.get(selected)||'';drawAttachments();lastHistory='';history.replaceChildren();busy=false;status.textContent='Connecting…';controls();action('select');};
  const modeSelect=el('wb-chat-mode');if(modeSelect)modeSelect.onchange=()=>action('mode',{mode:modeSelect.value});
  stop.onclick=()=>action('stop');fresh.onclick=()=>action('new');
  el('wb-chat-toggle').onclick=()=>{const app=panel.closest('.wb-app'),open=app.dataset.chatOpen!=='true';app.dataset.chatOpen=String(open);el('wb-chat-toggle').textContent=open?'Close chat':'Chat';el('wb-chat-toggle').setAttribute('aria-expanded',String(open));};

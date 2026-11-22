@@ -55,6 +55,22 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(other.status('codex')['messages'],[])
         self.assertIsNone(other.status('codex')['session'])
 
+    def test_selected_provider_survives_restart_but_not_another_project(self):
+        self.service.close();second=FakeProvider();second.name='second'
+        self.service=ChatService(self.root/'chat.sqlite3',[self.provider,second]);self.addCleanup(self.service.close)
+        self.service.select_provider('second')
+        self.assertEqual(self.service.selected_provider(),'second')
+        self.assertEqual(self.provider.calls,[])
+        self.service.close()
+        reopened=ChatService(self.root/'chat.sqlite3',[self.provider,second]);self.addCleanup(reopened.close)
+        self.assertEqual(reopened.selected_provider(),'second')
+        other=ChatService(self.root/'other/chat.sqlite3',[self.provider,second]);self.addCleanup(other.close)
+        self.assertEqual(other.selected_provider(),'codex')
+        reopened.close()
+        removed=ChatService(self.root/'chat.sqlite3',[self.provider]);self.addCleanup(removed.close)
+        self.assertEqual(removed.selected_provider(),'codex')
+        with self.assertRaises(ValueError):removed.select_provider('unknown')
+
     def test_providers_do_not_share_session_or_history(self):
         self.service.close();claude=FakeProvider();claude.name='claude';claude.title='Claude'
         self.service=ChatService(self.root/'chat.sqlite3',[self.provider,claude]);self.addCleanup(self.service.close)

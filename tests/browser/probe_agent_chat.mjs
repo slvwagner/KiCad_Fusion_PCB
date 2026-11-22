@@ -14,8 +14,8 @@ const css=fs.readFileSync(assets+'agent_chat.css','utf8');
 const markdown='# Heading\n\n**Bold** and *italic* and `code` [safe](https://example.com)\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n> Quote\n\n```\n<img src=x onerror="window.pwned=true">\n```\n\n<script>window.pwned=true</script>';
 const setup=`window.sent=[];window.uploads=[];
 window.conversation=p=>({provider:p,title:p,state:'idle',sandbox:'requested: workspace-write',messages:[{role:'assistant',text:${JSON.stringify(markdown).replace(/</g, '\\u003c')}}]});
-window.fetch=async(url,options)=>{if(!options)return {ok:true,json:async()=>({csrf_token:'test',page_sha256:'hash',providers:[{id:'codex',title:'Codex'},{id:'claude',title:'Claude'}],conversation:conversation(new URL(url,location.href).searchParams.get('provider'))})};const data=JSON.parse(options.body);let value;
-if(url.endsWith('/upload')){uploads.push(data);if(window.holdUpload)await new Promise(r=>window.releaseUpload=r);value={path:'/project/inbox/chat/screen.png',sha256:'abc',size:10,mime:'image/png'};}else{sent.push(data);value=conversation(data.provider);}return {ok:true,text:async()=>JSON.stringify(value)};};`;
+window.fetch=async(url,options)=>{if(!options)return {ok:true,json:async()=>({csrf_token:'test',page_sha256:'hash',selected_provider:localStorage.getItem('fakeAgent')||'codex',providers:[{id:'codex',title:'Codex'},{id:'claude',title:'Claude'}],conversation:conversation(new URL(url,location.href).searchParams.get('provider'))})};const data=JSON.parse(options.body);let value;
+if(url.endsWith('/select')){localStorage.setItem('fakeAgent',data.provider);value=conversation(data.provider);}else if(url.endsWith('/upload')){uploads.push(data);if(window.holdUpload)await new Promise(r=>window.releaseUpload=r);value={path:'/project/inbox/chat/screen.png',sha256:'abc',size:10,mime:'image/png'};}else{sent.push(data);value=conversation(data.provider);}return {ok:true,text:async()=>JSON.stringify(value)};};`;
 const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/html');res.end('<!doctype html><style>'+css+'</style><div class="wb-app" data-wb-layout="ultra">'+panel+'</div><script>'+setup+'</script><script>'+script+'</script>');});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const profile=fs.mkdtempSync(path.join(os.tmpdir(),'chat-ui-probe-'));
@@ -44,5 +44,9 @@ try{
  await ev(`document.querySelector('#wb-chat-provider').value='codex';document.querySelector('#wb-chat-provider').dispatchEvent(new Event('change'))`);
  await until('document.querySelectorAll(".wb-chat-image").length===1');
  await ev('document.querySelector(".wb-chat-image button").click()');assert.equal(await ev('document.querySelectorAll(".wb-chat-image").length'),0);
- console.log('PASS: Markdown safety, image paste/send/remove, provider isolation during upload');
+ await ev(`document.querySelector('#wb-chat-provider').value='claude';document.querySelector('#wb-chat-provider').dispatchEvent(new Event('change'))`);
+ await until(`localStorage.getItem('fakeAgent')==='claude' && !document.querySelector('#wb-chat-send').disabled`);
+ await call('Page.reload');await sleep(150);
+ await until(`document.querySelector('#wb-chat-provider')?.value==='claude' && !document.querySelector('#wb-chat-send').disabled`);
+ console.log('PASS: Markdown, screenshots, provider isolation, selected agent restored on reload');
 }finally{socket?.close();chrome.kill();await new Promise(r=>server.close(r));}

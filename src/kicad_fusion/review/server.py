@@ -329,6 +329,7 @@ def make_server(files, port=8770, task_store=None, chat_service=None):
                 if page_key not in files.health['page_hashes']:
                     return self.reply(409,b'Review changed; reload the page')
                 response=dict(available=chat is not None,providers=chat.catalog() if chat else [],
+                              selected_provider=chat.selected_provider() if chat else None,
                               csrf_token=token,page=page_key,page_sha256=files.health['page_hashes'][page_key],
                               reason='' if chat else 'Chat is not configured on this server')
                 if chat and query.get('provider'):
@@ -667,7 +668,7 @@ def make_server(files, port=8770, task_store=None, chat_service=None):
             if operation not in ('/api/tasks/assign', '/api/tasks/disposition',
                                  '/api/tasks/instructions', '/api/kicad/open', '/api/kicad/job', '/api/review-checklist',
                                  '/api/agent-chat/send','/api/agent-chat/stop','/api/agent-chat/new','/api/agent-chat/permission',
-                                 '/api/agent-chat/upload','/api/agent-chat/mode'):
+                                 '/api/agent-chat/upload','/api/agent-chat/mode','/api/agent-chat/select'):
                 return self.reply(404, b'Unknown operation')
             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                 return self.reply(415, b'JSON required')
@@ -692,6 +693,7 @@ def make_server(files, port=8770, task_store=None, chat_service=None):
                         return self.reply(409,b'Review changed; reload the page')
                     try:
                         if operation.endswith('/send'):result=chat.send(data['provider'],data['message'],data.get('images'))
+                        elif operation.endswith('/select'):result=chat.select_provider(data['provider'])
                         elif operation.endswith('/stop'):result=chat.stop(data['provider'])
                         elif operation.endswith('/mode'):result=chat.set_mode(data['provider'],data['mode'])
                         elif operation.endswith('/upload'):

@@ -128,6 +128,7 @@ class ChatService:
             self._owner.close();raise ValueError('Chat storage is already owned by another server')
         with self.db() as db:
             db.execute('CREATE TABLE IF NOT EXISTS conversations(provider TEXT PRIMARY KEY, session TEXT, state TEXT NOT NULL, error TEXT)')
+            db.execute('CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY, value TEXT NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, provider TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, created REAL NOT NULL)')
             if 'images' not in {r[1] for r in db.execute('PRAGMA table_info(messages)')}:
                 db.execute("ALTER TABLE messages ADD COLUMN images TEXT NOT NULL DEFAULT '[]'")
@@ -158,6 +159,17 @@ class ChatService:
                     mode=getattr(provider,'permission_mode',None),modes=dict(getattr(provider,'modes',{}) or {}))
 
     def catalog(self):return [dict(id=p.name,title=p.title) for p in self.providers.values()]
+
+    def selected_provider(self):
+        with self.lock,self.db() as db:
+            row=db.execute("SELECT value FROM preferences WHERE key='selected_provider'").fetchone()
+        return row[0] if row and row[0] in self.providers else next(iter(self.providers),None)
+
+    def select_provider(self,name):
+        self._provider(name)
+        with self.lock,self.db() as db:
+            db.execute("INSERT OR REPLACE INTO preferences VALUES('selected_provider',?)",(name,))
+        return self.status(name)
 
     def send(self,name,text,images=None):
         provider=self._provider(name)
