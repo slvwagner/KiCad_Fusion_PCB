@@ -254,8 +254,13 @@ stream-json`), resumed by the owned session id. With `fork_from` the first turn 
 that session (`--resume <id> --fork-session`) and continues under its own id, so an
 editor holding the original is never written to. Permissions are asked **on the
 page**: each request the CLI raises (`--permission-prompt-tool stdio`) holds the turn and
-shows a card with *Allow once*, *Deny* and each of the CLI's own *Always allow ...*
-suggestions labelled with where it is saved; Stop withdraws open requests. Text is
+shows a card with *Allow once*, *Deny* and an
+*Always allow in this project* button, which keeps a narrow rule (the CLI's own rule
+suggestion, else the file's folder, the exact command or the domain) in
+`review/chat/claude-allowed.json` and passes it on every later turn; Stop withdraws open
+requests. The **Permissions** selector (Ask, Accept edits, Auto, Plan only) sets the
+CLI's permission mode from the next message on and is kept in
+`review/chat/claude-mode.json`; bypass modes are not offered. Text is
 shown while it is written. Replies are drawn as a small markdown subset (headings,
 lists, `code`, **bold**, emphasis, blockquotes, tables and fenced blocks) with text
 nodes only, never model-supplied HTML. HTTP(S) Markdown links are clickable.

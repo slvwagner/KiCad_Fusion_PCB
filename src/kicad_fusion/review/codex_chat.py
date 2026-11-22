@@ -154,7 +154,8 @@ class ChatService:
             pending=[dict(item['public']) for item in self.pending.get(name,{}).values()]
             partial=self.partial.get(name,'')
         return dict(row,title=provider.title,messages=[dict(dict(r),images=json.loads(r['images'])) for r in reversed(rows)],pending=pending,partial=partial,
-                    sandbox='requested: '+getattr(provider,'sandbox','provider-managed'),separate_conversation=True)
+                    sandbox='requested: '+getattr(provider,'sandbox','provider-managed'),separate_conversation=True,
+                    mode=getattr(provider,'permission_mode',None),modes=dict(getattr(provider,'modes',{}) or {}))
 
     def catalog(self):return [dict(id=p.name,title=p.title) for p in self.providers.values()]
 
@@ -216,19 +217,30 @@ class ChatService:
 
     def answer(self,name,request_id,decision,suggestion=None):
         self._provider(name)
-        if decision not in ('allow_once','allow_always','deny'):raise ValueError('Decision is allow_once, allow_always or deny')
+        if decision not in ('allow_once','allow_project','allow_always','deny'):raise ValueError('Decision is allow_once, allow_project or deny')
         with self.lock:
             item=self.pending.get(name,{}).pop(request_id,None)
             if item is None:raise ChatBusy('This request was already answered or withdrawn')
+            if decision=='allow_project' and not item['public'].get('always'):
+                self.pending[name][request_id]=item;raise ValueError('This request offers no project rule')
             if decision=='allow_always':
                 count=len(item['public'].get('suggestions') or [])
                 if not isinstance(suggestion,int) or isinstance(suggestion,bool) or not 0<=suggestion<count:
                     self.pending[name][request_id]=item;raise ValueError('Choose one of the offered suggestions')
             item['answer']={'decision':decision,'suggestion':suggestion};item['event'].set()
         with self.lock,self.db() as db:
-            label={'allow_once':'Allowed once','allow_always':'Allowed always','deny':'Denied'}[decision]
+            label={'allow_once':'Allowed once','allow_project':'Always allowed in this project ('+', '.join(item['public'].get('always') or [])+')','allow_always':'Allowed always','deny':'Denied'}[decision]
             db.execute('INSERT INTO messages(provider,role,text,created) VALUES(?,?,?,?)',
                        (name,'activity',label+': '+str(item['public'].get('summary') or item['public'].get('tool_name')),time.time()))
+        return self.status(name)
+
+    def set_mode(self,name,mode):
+        provider=self._provider(name)
+        if not hasattr(provider,'set_mode'):raise ValueError('This agent has no permission modes')
+        provider.set_mode(mode)
+        with self.lock,self.db() as db:
+            db.execute('INSERT INTO messages(provider,role,text,created) VALUES(?,?,?,?)',
+                       (name,'activity','Permission mode set to '+provider.modes.get(mode,mode)+'; applies from the next message',time.time()))
         return self.status(name)
 
     def stop(self,name):
@@ -293,6 +305,6 @@ def configured(root):
         providers.append(CodexProvider(data['command'],data['workspace'],data.get('sandbox','read-only'),state,root,data.get('windows_sandbox')))
     if 'claude' in data:
         from .claude_chat import from_config
-        providers.append(from_config(data['claude'],data.get('workspace')))
+        providers.append(from_config(data['claude'],data.get('workspace'),root))
     if not providers:raise ValueError('Review chat configuration names no provider')
     return ChatService(store,providers,root)

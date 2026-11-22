@@ -667,7 +667,7 @@ def make_server(files, port=8770, task_store=None, chat_service=None):
             if operation not in ('/api/tasks/assign', '/api/tasks/disposition',
                                  '/api/tasks/instructions', '/api/kicad/open', '/api/kicad/job', '/api/review-checklist',
                                  '/api/agent-chat/send','/api/agent-chat/stop','/api/agent-chat/new','/api/agent-chat/permission',
-                                 '/api/agent-chat/upload'):
+                                 '/api/agent-chat/upload','/api/agent-chat/mode'):
                 return self.reply(404, b'Unknown operation')
             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                 return self.reply(415, b'JSON required')
@@ -683,6 +683,7 @@ def make_server(files, port=8770, task_store=None, chat_service=None):
                     fields={'provider','page','page_sha256'}|({'message'} if operation.endswith('/send') else set())
                     if operation.endswith('/send') and isinstance(data,dict) and 'images' in data:fields|={'images'}
                     if operation.endswith('/upload'):fields|={'name','data'}
+                    if operation.endswith('/mode'):fields|={'mode'}
                     if operation.endswith('/permission'):
                         fields|={'request_id','decision'}
                         if isinstance(data,dict) and 'suggestion' in data:fields|={'suggestion'}
@@ -692,6 +693,7 @@ def make_server(files, port=8770, task_store=None, chat_service=None):
                     try:
                         if operation.endswith('/send'):result=chat.send(data['provider'],data['message'],data.get('images'))
                         elif operation.endswith('/stop'):result=chat.stop(data['provider'])
+                        elif operation.endswith('/mode'):result=chat.set_mode(data['provider'],data['mode'])
                         elif operation.endswith('/upload'):
                             from .codex_chat import save_upload
                             chat._provider(data['provider'])

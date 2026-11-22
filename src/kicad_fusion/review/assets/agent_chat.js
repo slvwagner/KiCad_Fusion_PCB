@@ -54,14 +54,21 @@
   const answer=(decision,suggestion)=>action('permission',{request_id:request.request_id,decision,...(suggestion==null?{}:{suggestion})});
   const allow=node('button','Allow once');allow.type='button';allow.onclick=()=>answer('allow_once');
   const deny=node('button','Deny');deny.type='button';deny.onclick=()=>answer('deny');
-  row.append(allow,deny);
-  (request.suggestions||[]).forEach((s,index)=>{const b=node('button',s.label+(s.where?' · '+s.where:''));b.type='button';b.onclick=()=>answer('allow_always',index);row.append(b);});
+  row.append(allow);
+  if((request.always||[]).length){const b=node('button','Always allow in this project');b.type='button';b.title='Keeps '+request.always.join(', ')+' in the project; not asked again';b.onclick=()=>answer('allow_project');row.append(b);
+   card.append(node('div','Always allow keeps: '+request.always.join(', '),'wb-chat-perm-why'));}
+  row.append(deny);
   card.append(row);return card;
  }
  function render(conversation){
   busy=conversation.state==='working';controls();
   const waiting=(conversation.pending||[]).length;
   status.textContent=conversation.error||`${conversation.title}: ${waiting?'waiting for your permission':conversation.state} · ${conversation.sandbox}`;
+  const modeLabel=el('wb-chat-mode-label'),modeSelect=el('wb-chat-mode'),modes=conversation.modes||{};
+  if(modeLabel&&modeSelect){modeLabel.hidden=!Object.keys(modes).length;
+   const want=Object.entries(modes).map(([k,v])=>k+'='+v).join('|');
+   if(modeSelect.dataset.options!==want){modeSelect.replaceChildren(...Object.entries(modes).map(([k,v])=>new Option(v,k)));modeSelect.dataset.options=want;}
+   if(document.activeElement!==modeSelect&&conversation.mode)modeSelect.value=conversation.mode;}
   const signature=JSON.stringify([conversation.messages,conversation.partial,conversation.pending]);
   if(signature===lastHistory)return;lastHistory=signature;
   const pinned=history.scrollHeight-history.scrollTop-history.clientHeight<60;
@@ -159,6 +166,7 @@
  el('wb-chat-form').onsubmit=event=>{event.preventDefault();if((input.value.trim()||draftImages(select.value).length)&&!send.disabled)action('send',input.value);};
  input.onkeydown=event=>{if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();el('wb-chat-form').requestSubmit();}};
  select.onchange=()=>{drafts.set(selected,input.value);selected=select.value;input.value=drafts.get(selected)||'';drawAttachments();lastHistory='';history.replaceChildren();busy=false;status.textContent='Connecting…';controls();read();};
+ const modeSelect=el('wb-chat-mode');if(modeSelect)modeSelect.onchange=()=>action('mode',{mode:modeSelect.value});
  stop.onclick=()=>action('stop');fresh.onclick=()=>action('new');
  el('wb-chat-toggle').onclick=()=>{const app=panel.closest('.wb-app'),open=app.dataset.chatOpen!=='true';app.dataset.chatOpen=String(open);el('wb-chat-toggle').textContent=open?'Close chat':'Chat';el('wb-chat-toggle').setAttribute('aria-expanded',String(open));};
  // faster while a turn runs, so text and permission requests appear promptly

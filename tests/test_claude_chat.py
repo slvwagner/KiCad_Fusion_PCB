@@ -114,7 +114,7 @@ class ClaudeChatTests(unittest.TestCase):
         self.assertNotIn('--fork-session', second)
 
     def test_no_bypass_and_refusals_are_reported(self):
-        for bad in ('bypassPermissions', 'dontAsk', 'auto', ''):
+        for bad in ('bypassPermissions', 'dontAsk', 'manual-bypass', ''):
             with self.assertRaises(ValueError):
                 ClaudeProvider(self.command, self.root, permission_mode=bad)
         p = ClaudeProvider(self.command, self.root)
@@ -131,38 +131,85 @@ class ClaudeChatTests(unittest.TestCase):
         s.send('claude', 'slow'); time.sleep(1.5); s.stop('claude'); finished(s)
         self.assertEqual(s.status('claude')['state'], 'stopped')
 
-    def test_permission_is_asked_on_the_page_and_the_answer_reaches_the_cli(self):
-        for decision, suggestion, expected in (('allow_once', None, 'allow'), ('deny', None, 'deny'),
-                                               ('allow_always', 0, 'allow always')):
-            s = ChatService(self.root / f'chat-{decision}.sqlite3', [ClaudeProvider(self.command, self.root)])
-            self.addCleanup(s.close)
-            s.send('claude', 'perm')
-            deadline = time.monotonic() + 15
-            while not s.status('claude')['pending'] and time.monotonic() < deadline:
-                time.sleep(.05)
-            request = s.status('claude')['pending'][0]
-            self.assertEqual(request['summary'], 'Write: x.txt')
-            self.assertEqual(request['suggestions'][0]['where'], 'this conversation only')
-            self.assertEqual(s.status('claude')['state'], 'working')
-            s.answer('claude', request['request_id'], decision, suggestion)
-            finished(s)
-            texts = [m['text'] for m in s.status('claude')['messages']]
-            self.assertIn('Reply: perm ' + expected, texts)
-            with self.assertRaises(ValueError):  # answered once only
-                s.answer('claude', request['request_id'], 'allow_once')
-
-    def test_allow_always_needs_one_of_the_offered_suggestions(self):
-        s = self.service(ClaudeProvider(self.command, self.root))
-        s.send('claude', 'perm')
+    def pending(self, s):
         deadline = time.monotonic() + 15
         while not s.status('claude')['pending'] and time.monotonic() < deadline:
             time.sleep(.05)
-        rid = s.status('claude')['pending'][0]['request_id']
-        for bad in (None, 5, True, '0'):
+        return s.status('claude')['pending'][0]
+
+    def test_permission_is_asked_on_the_page_and_the_answer_reaches_the_cli(self):
+        grants = self.root / 'review' / 'chat' / 'claude-allowed.json'
+        for decision, expected in (('allow_once', 'allow'), ('deny', 'deny'), ('allow_project', 'allow')):
+            s = ChatService(self.root / f'chat-{decision}.sqlite3',
+                            [ClaudeProvider(self.command, self.root, grants_file=grants)])
+            self.addCleanup(s.close)
+            s.send('claude', 'perm')
+            request = self.pending(s)
+            self.assertEqual(request['summary'], 'Write: x.txt')
+            self.assertEqual(request['always'], ['Write'])          # the CLI's own rule suggestion
+            self.assertEqual(s.status('claude')['state'], 'working')
+            s.answer('claude', request['request_id'], decision)
+            finished(s)
+            self.assertIn('Reply: perm ' + expected, [m['text'] for m in s.status('claude')['messages']])
+            with self.assertRaises(ValueError):  # answered once only
+                s.answer('claude', request['request_id'], 'allow_once')
+
+    def test_always_allow_is_kept_in_the_project_and_passed_on_later_turns(self):
+        grants = self.root / 'review' / 'chat' / 'claude-allowed.json'
+        p = ClaudeProvider(self.command, self.root, grants_file=grants)
+        self.assertNotIn('--allowedTools', p.argv(None))
+        s = self.service(p)
+        s.send('claude', 'perm')
+        s.answer('claude', self.pending(s)['request_id'], 'allow_project')
+        finished(s)
+        kept = json.loads(grants.read_text(encoding='utf-8'))['rules']
+        self.assertEqual([r['rule'] for r in kept], ['Write'])
+        self.assertTrue(kept[0]['granted'])
+        s.send('claude', 'again'); finished(s)
+        last = self.calls()[-1]
+        self.assertEqual(last[last.index('--allowedTools') + 1], 'Write')
+        self.assertTrue(any(m['text'].startswith('Always allowed in this project (Write)') for m in s.status('claude')['messages']))
+        p.grant(['Write'])                                       # no duplicate
+        self.assertEqual(len(json.loads(grants.read_text(encoding='utf-8'))['rules']), 1)
+
+    def test_project_rules_are_narrow_when_the_cli_offers_none(self):
+        from kicad_fusion.review.claude_chat import project_rules
+        self.assertEqual(project_rules('Write', {'file_path': 'D:/data/sub/a.txt'}, []), ['Write(D:/data/sub/**)'])
+        self.assertEqual(project_rules('Bash', {'command': 'git   status'}, []), ['Bash(git status)'])
+        self.assertEqual(project_rules('WebFetch', {'url': 'https://example.com/a?b'}, []), ['WebFetch(domain:example.com)'])
+        self.assertEqual(project_rules('Grep', {'pattern': 'x'}, []), ['Grep'])
+        offered = [{'type': 'addRules', 'behavior': 'allow', 'destination': 'session',
+                    'rules': [{'toolName': 'Bash', 'ruleContent': 'npm test:*'}]}]
+        self.assertEqual(project_rules('Bash', {'command': 'npm test'}, offered), ['Bash(npm test:*)'])
+        self.assertEqual(project_rules('Bash', {'command': 'a\nb'}, []), ['Bash(a b)'])
+
+    def test_permission_mode_is_chosen_on_the_page_kept_in_the_project_and_never_bypass(self):
+        grants = self.root / 'review' / 'chat' / 'claude-allowed.json'
+        p = ClaudeProvider(self.command, self.root, grants_file=grants)
+        s = self.service(p)
+        self.assertEqual(s.status('claude')['modes'],
+                         {'default': 'Ask', 'acceptEdits': 'Accept edits', 'auto': 'Auto', 'plan': 'Plan only'})
+        for bad in ('bypassPermissions', 'dontAsk', '', 'auto; rm'):
             with self.assertRaises(ValueError):
-                s.answer('claude', rid, 'allow_always', bad)
-        with self.assertRaises(ValueError):
-            s.answer('claude', rid, 'bypass')
+                s.set_mode('claude', bad)
+        st = s.set_mode('claude', 'auto')
+        self.assertEqual(st['mode'], 'auto')
+        self.assertIn('permission mode Auto', st['sandbox'])
+        s.send('claude', 'hello'); finished(s)
+        last = self.calls()[-1]
+        self.assertEqual(last[last.index('--permission-mode') + 1], 'auto')
+        again = ClaudeProvider(self.command, self.root, grants_file=grants)   # after a server restart
+        self.assertEqual(again.permission_mode, 'auto')
+        self.assertEqual(ClaudeProvider(self.command, self.root).permission_mode, 'default')
+
+    def test_bad_decisions_are_refused_and_stop_withdraws_the_request(self):
+        s = self.service(ClaudeProvider(self.command, self.root))   # no project folder: no rule offered
+        s.send('claude', 'perm')
+        request = self.pending(s)
+        self.assertEqual(request['always'], [])
+        for bad in ('allow_project', 'bypass', 'allow_always'):
+            with self.assertRaises(ValueError):
+                s.answer('claude', request['request_id'], bad)
         s.stop('claude'); finished(s)
         self.assertEqual(s.status('claude')['pending'], [])
 
