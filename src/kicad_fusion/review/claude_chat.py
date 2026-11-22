@@ -22,7 +22,7 @@ documented public format and is re-checked by ``tests.test_claude_chat``.
 Folders where edits need no question (``allow_edits_in``, server-side configuration,
 set by the owner, typically the project folder): each is passed as ``--add-dir`` with
 ``Write``/``Edit``/``MultiEdit``/``NotebookEdit`` rules in the plain absolute form
-``Write(E:/path/**)``. Measured with the CLI: that form allows the folder and its
+``Write(<absolute folder>/**)``. Measured with the CLI: that form allows the folder and its
 subfolders and nothing else; the ``//path`` and ``/path`` forms did not match at all.
 A drive or filesystem root is refused.
 """
