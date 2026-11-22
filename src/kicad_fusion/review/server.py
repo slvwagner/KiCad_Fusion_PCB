@@ -242,7 +242,7 @@ class FollowPointerFiles:
         return self.snapshot().page
 
 
-def make_server(files, port=8770, task_store=None):
+def make_server(files, port=8770, task_store=None, chat_service=None):
     if task_store is None:
         raise ValueError('An explicit TaskStore path is required; a shared queue is never implicit')
     store = task_store
@@ -264,6 +264,8 @@ def make_server(files, port=8770, task_store=None):
     token = secrets.token_urlsafe(32)
     from .readback_service import ReadbackService
     readback_service = ReadbackService(initial.root)
+    from .codex_chat import configured, ChatBusy
+    chat = chat_service if chat_service is not None else configured(initial.root)
 
     def kicad_available():
         from . import kicad_review
@@ -322,6 +324,17 @@ def make_server(files, port=8770, task_store=None):
                 return self.reply(302, b'', Location='/' + quote(files.page_key, safe='/'))
             if key == 'health':
                 return self.reply(200, json.dumps(files.health).encode(), 'application/json')
+            if key == 'api/agent-chat':
+                query=parse_qs(request.query);page_key=query.get('page',[files.page_key])[0]
+                if page_key not in files.health['page_hashes']:
+                    return self.reply(409,b'Review changed; reload the page')
+                response=dict(available=chat is not None,providers=chat.catalog() if chat else [],
+                              csrf_token=token,page=page_key,page_sha256=files.health['page_hashes'][page_key],
+                              reason='' if chat else 'Chat is not configured on this server')
+                if chat and query.get('provider'):
+                    try:response['conversation']=chat.status(query['provider'][0])
+                    except ValueError as error:return self.reply(400,json.dumps({'error':str(error)}).encode(),'application/json')
+                return self.reply(200,json.dumps(response).encode(),'application/json')
             if key in ('workbench', 'epdp'):
                 # The workbench page (shown as EPDP) lives beside the entry page
                 # and is served only when that page links it (the closed world
@@ -652,7 +665,8 @@ def make_server(files, port=8770, task_store=None):
             if operation == '/api/model-rotations':
                 return self.post_model_rotations()
             if operation not in ('/api/tasks/assign', '/api/tasks/disposition',
-                                 '/api/tasks/instructions', '/api/kicad/open', '/api/kicad/job', '/api/review-checklist'):
+                                 '/api/tasks/instructions', '/api/kicad/open', '/api/kicad/job', '/api/review-checklist',
+                                 '/api/agent-chat/send','/api/agent-chat/stop','/api/agent-chat/new'):
                 return self.reply(404, b'Unknown operation')
             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                 return self.reply(415, b'JSON required')
@@ -662,6 +676,18 @@ def make_server(files, port=8770, task_store=None):
                 if not 0 < size <= 65536:
                     raise ValueError('Invalid request size')
                 data = json.loads(self.rfile.read(size))
+                if operation.startswith('/api/agent-chat/'):
+                    if chat is None:return self.reply(503,b'Chat is not configured')
+                    fields={'provider','page','page_sha256'}|({'message'} if operation.endswith('/send') else set())
+                    if not isinstance(data,dict) or set(data)!=fields:raise ValueError('Invalid chat request')
+                    if data['page'] not in files.health['page_hashes'] or data['page_sha256']!=files.health['page_hashes'][data['page']]:
+                        return self.reply(409,b'Review changed; reload the page')
+                    try:
+                        if operation.endswith('/send'):result=chat.send(data['provider'],data['message'])
+                        elif operation.endswith('/stop'):result=chat.stop(data['provider'])
+                        else:result=chat.reset(data['provider'])
+                    except ChatBusy as error:return self.reply(409,json.dumps({'error':str(error)}).encode(),'application/json')
+                    return self.reply(200,json.dumps(result).encode(),'application/json')
                 if operation == '/api/review-checklist':
                     if not files.checklist:
                         raise ValueError('No bound checklist')
@@ -712,4 +738,12 @@ def make_server(files, port=8770, task_store=None):
             except (ValueError, TypeError, KeyError) as error:
                 return self.reply(400, json.dumps({'error': str(error)}).encode(), 'application/json')
 
-    return ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    class ReviewServer(ThreadingHTTPServer):
+        def server_close(self):
+            try:super().server_close()
+            finally:
+                if chat is not None:chat.close()
+    try:return ReviewServer(('127.0.0.1', port), Handler)
+    except Exception:
+        if chat is not None:chat.close()
+        raise

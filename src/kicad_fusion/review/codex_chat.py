@@ -1,0 +1,204 @@
+"""Persistent local review chat using Codex exec, with explicit owned session IDs.
+
+The server owns command, workspace and sandbox configuration. Browser messages
+are stdin, never shell commands. One turn runs at a time per provider; reloading
+the page does not interrupt it. This creates a separate conversation, never
+implicitly resumes an editor thread or uses --last. Providers share a small run
+interface so another agent can join the same selector without sharing history.
+"""
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import threading
+import time
+import uuid
+from contextlib import contextmanager
+
+
+class ChatBusy(ValueError):
+    pass
+
+
+class CodexProvider:
+    name='codex'
+    title='Codex'
+
+    def __init__(self,command,workspace,sandbox='read-only',state_home=None):
+        if not isinstance(command,list) or not command or not all(isinstance(s,str) and s for s in command):
+            raise ValueError('Codex command must be an explicit argv list')
+        if sandbox not in ('read-only','workspace-write'):raise ValueError('Unsupported chat sandbox')
+        self.command=list(command);self.workspace=Path(workspace).resolve();self.sandbox=sandbox
+        if not self.workspace.is_dir():raise ValueError('Chat workspace does not exist')
+        if state_home is None:raise ValueError('An explicit project-local Codex state directory is required')
+        self.state_home=Path(state_home).resolve();self.state_home.mkdir(parents=True,exist_ok=True)
+
+    def argv(self,session):
+        args=[*self.command,'-a','never','-s',self.sandbox,'-C',str(self.workspace),
+              '-c','cli_auth_credentials_store="keyring"',
+              '-c','sqlite_home='+json.dumps(str(self.state_home/'sqlite')),
+              '-c','log_dir='+json.dumps(str(self.state_home/'logs')),'exec']
+        if session:
+            if str(uuid.UUID(session))!=session:raise ValueError('Invalid owned Codex session ID')
+            args+=['resume',session]
+        return args+['--json','--color','never','-'] if not session else args+['--json','-']
+
+    def run(self,message,session,emit,cancel):
+        options=dict(cwd=self.workspace,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                     stderr=subprocess.PIPE,text=True,encoding='utf-8',errors='replace',shell=False,
+                     env=dict(os.environ,CODEX_HOME=str(self.state_home),CODEX_SQLITE_HOME=str(self.state_home/'sqlite')))
+        if os.name=='nt':options['creationflags']=subprocess.CREATE_NO_WINDOW
+        proc=subprocess.Popen(self.argv(session),**options)
+        errors=[];completed=False;found=session;failure=None
+        def stderr():
+            for line in proc.stderr:
+                errors.append(line)
+                if len(errors)>30:errors.pop(0)
+        threading.Thread(target=stderr,daemon=True).start()
+        def stop():
+            while proc.poll() is None:
+                if cancel.wait(.1):
+                    if os.name=='nt':
+                        subprocess.run(['taskkill','/PID',str(proc.pid),'/T','/F'],stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
+                    else:proc.terminate()
+                    return
+        watcher=threading.Thread(target=stop,daemon=True);watcher.start()
+        try:
+            proc.stdin.write(message);proc.stdin.close()
+            for line in proc.stdout:
+                try:event=json.loads(line)
+                except ValueError:continue
+                kind=event.get('type')
+                if kind=='thread.started':
+                    value=event.get('thread_id');uuid.UUID(value)
+                    if session and value!=session:raise ValueError('Codex resumed a different thread')
+                    found=value;emit('session',value)
+                elif kind=='item.completed':
+                    item=event.get('item',{});typ=item.get('type')
+                    if typ=='agent_message':emit('assistant',item.get('text',''))
+                    elif typ=='command_execution':emit('activity','Command completed (exit '+str(item.get('exit_code'))+')')
+                    elif typ in ('file_change','mcp_tool_call','web_search'):emit('activity',typ.replace('_',' '))
+                elif kind=='item.started':emit('activity',event.get('item',{}).get('type','Working').replace('_',' '))
+                elif kind=='turn.completed':completed=True
+                elif kind in ('turn.failed','error'):
+                    error=event.get('error',{});failure=error.get('message') if isinstance(error,dict) else str(error)
+                    failure=failure or event.get('message') or 'Codex turn failed'
+            code=proc.wait()
+            if cancel.is_set():raise InterruptedError('Stopped by the reviewer')
+            if failure or code or not completed or not found:
+                raise RuntimeError(failure or ('Codex exited '+str(code)+': '+''.join(errors)[-2000:]) or 'Incomplete Codex turn')
+            return found
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5)
+            proc.stdout.close();proc.stderr.close()
+
+
+class ChatService:
+    """Durable transcript and per-provider ownership; API clients choose no paths."""
+    def __init__(self,path,providers):
+        self.path=Path(path).resolve();self.path.parent.mkdir(parents=True,exist_ok=True)
+        self.providers={p.name:p for p in providers};self.lock=threading.RLock();self.running={}
+        if len(self.providers)!=len(providers):raise ValueError('Duplicate chat provider')
+        self._owner=open(str(self.path)+'.lock','a+b');self._owner.seek(0)
+        try:
+            if os.name=='nt':
+                import msvcrt
+                if self._owner.read(1)==b'':self._owner.write(b'0');self._owner.flush()
+                self._owner.seek(0);msvcrt.locking(self._owner.fileno(),msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(self._owner,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError:
+            self._owner.close();raise ValueError('Chat storage is already owned by another server')
+        with self.db() as db:
+            db.execute('CREATE TABLE IF NOT EXISTS conversations(provider TEXT PRIMARY KEY, session TEXT, state TEXT NOT NULL, error TEXT)')
+            db.execute('CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, provider TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, created REAL NOT NULL)')
+            db.execute("UPDATE conversations SET state='interrupted',error='Previous server stopped during this turn; inspect the transcript before sending again' WHERE state='working'")
+            for name in self.providers:db.execute("INSERT OR IGNORE INTO conversations VALUES(?,NULL,'idle',NULL)",(name,))
+
+    @contextmanager
+    def db(self):
+        db=sqlite3.connect(self.path,timeout=10);db.row_factory=sqlite3.Row
+        try:
+            with db:yield db
+        finally:db.close()
+
+    def _provider(self,name):
+        if name not in self.providers:raise ValueError('Chat provider is not configured')
+        return self.providers[name]
+
+    def status(self,name):
+        provider=self._provider(name)
+        with self.lock,self.db() as db:
+            row=dict(db.execute('SELECT * FROM conversations WHERE provider=?',(name,)).fetchone())
+            rows=db.execute('SELECT * FROM messages WHERE provider=? ORDER BY id DESC LIMIT 500',(name,)).fetchall()
+        return dict(row,title=provider.title,messages=[dict(r) for r in reversed(rows)],
+                    sandbox=getattr(provider,'sandbox','provider-managed'),separate_conversation=True)
+
+    def catalog(self):return [dict(id=p.name,title=p.title) for p in self.providers.values()]
+
+    def send(self,name,text):
+        provider=self._provider(name)
+        if not isinstance(text,str) or not text.strip() or len(text)>32000:raise ValueError('Message must contain 1 to 32000 characters')
+        with self.lock,self.db() as db:
+            if name in self.running:raise ChatBusy('This agent is still working; wait or stop the turn')
+            session=db.execute('SELECT session FROM conversations WHERE provider=?',(name,)).fetchone()[0]
+            db.execute("UPDATE conversations SET state='working',error=NULL WHERE provider=?",(name,))
+            db.execute('INSERT INTO messages(provider,role,text,created) VALUES(?,?,?,?)',(name,'user',text,time.time()))
+            cancel=threading.Event();self.running[name]=cancel
+        thread=threading.Thread(target=self._turn,args=(provider,text,session,cancel),daemon=True)
+        thread.start();return self.status(name)
+
+    def _turn(self,provider,text,session,cancel):
+        name=provider.name
+        def emit(role,body):
+            with self.lock,self.db() as db:
+                if role=='session':db.execute('UPDATE conversations SET session=? WHERE provider=?',(body,name))
+                elif body:db.execute('INSERT INTO messages(provider,role,text,created) VALUES(?,?,?,?)',(name,role,str(body)[:32000],time.time()))
+        try:
+            session=provider.run(text,session,emit,cancel)
+            with self.lock,self.db() as db:db.execute("UPDATE conversations SET session=?,state='idle',error=NULL WHERE provider=?",(session,name))
+        except Exception as error:
+            with self.lock,self.db() as db:
+                db.execute('UPDATE conversations SET state=?,error=? WHERE provider=?',('stopped' if cancel.is_set() else 'failed',str(error)[:4000],name))
+        finally:
+            with self.lock:self.running.pop(name,None)
+
+    def stop(self,name):
+        self._provider(name)
+        with self.lock:
+            if name in self.running:self.running[name].set()
+        return self.status(name)
+
+    def reset(self,name):
+        self._provider(name)
+        with self.lock,self.db() as db:
+            if name in self.running:raise ChatBusy('Stop the active turn before starting a new conversation')
+            db.execute("UPDATE conversations SET session=NULL,state='idle',error=NULL WHERE provider=?",(name,))
+            db.execute('INSERT INTO messages(provider,role,text,created) VALUES(?,?,?,?)',
+                       (name,'activity','New conversation started; earlier messages are retained as history only.',time.time()))
+        return self.status(name)
+
+    def close(self):
+        with self.lock:
+            for cancel in self.running.values():cancel.set()
+        deadline=time.monotonic()+8
+        while self.running and time.monotonic()<deadline:time.sleep(.05)
+        self._owner.close()
+
+
+def configured(root):
+    """Server-side opt-in data; browser requests cannot configure executables."""
+    root=Path(root).resolve();config=root/'review-chat.json'
+    if not config.exists():return None
+    data=json.loads(config.read_bytes())
+    if set(data)-{'schema_version','workspace','command','sandbox','storage','codex_state'} or data.get('schema_version')!=1:
+        raise ValueError('Invalid review chat configuration')
+    store=(root/data.get('storage','review/chat.sqlite3')).resolve();store.relative_to(root)
+    state=(root/data.get('codex_state','review/chat/codex')).resolve();state.relative_to(root)
+    return ChatService(store,[CodexProvider(data['command'],data['workspace'],data.get('sandbox','read-only'),state)])

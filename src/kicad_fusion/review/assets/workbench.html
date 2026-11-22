@@ -129,8 +129,17 @@
   </div>
 </aside>
 <aside class="wb-chat" id="wb-chat" aria-label="Chat">
+  <button id="wb-chat-toggle" type="button" aria-expanded="false">Chat</button>
   <div class="wb-pane-head"><h2>Chat</h2></div>
-  <p class="wb-empty">Chat: not connected in this version. The project-lead agent's chat will appear here; assignments can then be dropped into it.</p>
+  <div class="wb-chat-content">
+    <label>Agent <select id="wb-chat-provider"><option value="codex" data-title="Codex">Codex</option><option value="claude" data-title="Claude" disabled>Claude (not connected)</option></select></label>
+    <p class="wb-chat-help">Each agent has its own saved conversation. This is separate from the editor chat. Ctrl/⌘+Enter sends.</p>
+    <div id="wb-chat-status" role="status">Connecting…</div>
+    <div id="wb-chat-history" role="log" aria-label="Agent conversation" aria-live="polite"></div>
+    <form id="wb-chat-form"><label for="wb-chat-message">Message</label><textarea id="wb-chat-message" maxlength="32000" disabled></textarea>
+      <div class="wb-chat-actions"><button id="wb-chat-send" type="submit" disabled>Send</button><button id="wb-chat-stop" type="button" disabled>Stop</button><button id="wb-chat-new" type="button" disabled>New conversation</button></div>
+    </form>
+  </div>
 </aside>
 <div class="wb-bottom" id="wb-bottom">
   <div class="wb-tabs" role="tablist">

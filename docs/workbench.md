@@ -178,17 +178,62 @@ it the pane says so and the board still takes selections.
 
 ## What is empty, and says so
 
-Plan (*No dates yet. You set them.*), Cost (*No cost workbook yet.*), Chat
-(*Chat: not connected in this version. The project-lead agent's chat will
-appear here; assignments can then be dropped into it.*; in the narrow rail of
-the two smaller layouts the sentence wraps and is never cut). The gate rail is fixed text (PG1 in
+Plan (*No dates yet. You set them.*), Cost (*No cost workbook yet.*). Chat starts
+disabled and connects only when its local server backend is configured; an
+unavailable provider is explicitly marked *not connected*. The gate rail is fixed text (PG1 in
 work, the rest not started) and is marked as not read from gate records.
 Decisions are not recorded: *read-only: decisions are recorded in the next
 step*. Without the file: *No decision record is bound.*, *No owner statements
 are bound.*, *not checked: no model map and no model check result are bound to
 this review*.
 
-## Measured limits
+## Chat storage and shared implementation
+
+Chat belongs to the **project**, not to the repository checkout, a browser tab,
+or a particular frozen review preparation. The storage boundary applies to both
+the user-visible transcript and provider-native resumable state:
+
+| Location | Contents |
+|---|---|
+| Repository `src/kicad_fusion/review/` | Shared server code, provider adapters and UI assets. |
+| Repository `tests/` and `docs/` | Reusable verification and setup/behavior documentation. |
+| Playground `review-chat.json` | Project-specific launch settings: working repository, installed executable argv, permission mode and relative data locations. |
+| Playground `review/chat.sqlite3` | Durable chat messages, current provider session IDs, turn state and failures. |
+| Playground `review/chat/codex/` | Codex-native sessions, SQLite state, logs and runtime data for this project. |
+| Machine credential store | Authentication credentials, separate from transferable project data. |
+
+The default paths are data-relative and configurable. `codex_chat.configured`
+resolves both transcript and native-state paths beneath the supplied playground
+root and refuses paths that escape it, including resolved links. The provider's
+working directory is independently configured as the code repository. It passes
+a project-local `CODEX_HOME`, `CODEX_SQLITE_HOME`, `sqlite_home` and `log_dir` to
+the child process; it never changes the editor's global environment or implicitly
+resumes its current conversation. Credentials use the OS keyring; no login cache
+is copied into the playground. A fresh project profile may need a separate login.
+
+One agent selector is intended for the page, with separate conversations per
+provider within each project. Switching agents must not transfer session IDs,
+drafts or transcript contents between providers. Reloading the page keeps the
+server-owned turn and stored history; restarting the server marks unfinished
+turns interrupted rather than silently repeating a potentially modifying prompt.
+New conversation starts a new provider session and retains the earlier visible
+messages as history. Chat does not approve requirements or change gate results.
+
+The current Codex prototype uses explicit owned UUIDs with `codex exec --json`
+and `exec resume`, never `--last`. Sandbox modes are restricted to `read-only`
+and `workspace-write`; approval requests are denied in this headless adapter,
+not bypassed. An integration requiring interactive approvals needs to expose
+those requests explicitly. Browser POSTs require the existing loopback origin,
+review token and current page hash; executable paths and permission mode cannot
+be supplied in a browser message. No chat files are public downloads merely
+because they exist under the playground.
+
+Recheck project/provider isolation, persistence, cancellation and HTTP request
+boundaries with `PYTHONPATH=src python -m unittest tests.test_codex_chat`.
+Real-provider authentication/resume and integration with the concurrently developed
+Claude chat host are **not_verified** until exercised against that interface.
+
+## Measured viewer limits
 
 - **Whole-sheet schematic text stays small.** A schematic sheet is drawn at one
   scale; on a sheet about 440 x 330 drawing units with 1.27-unit labels, labels

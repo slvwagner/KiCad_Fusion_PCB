@@ -1,0 +1,12 @@
+/* Shared agent panel; provider implementations never own or duplicate the UI. */
+.wb-chat-content{display:flex;flex:1;flex-direction:column;min-height:0;min-width:0;padding:8px;gap:8px;overflow:hidden}
+.wb-chat-content label{font-size:12px}.wb-chat-content select,.wb-chat-content textarea{width:100%;box-sizing:border-box;background:var(--control);color:var(--text);border:1px solid var(--line);border-radius:4px;padding:7px}
+#wb-chat-history{flex:1;min-height:100px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);padding:8px}
+.wb-chat-message{margin:0 0 12px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.5}.wb-chat-message strong{display:block;margin-bottom:3px}.wb-chat-message[data-role="activity"]{color:var(--muted);font-size:11px}
+.wb-chat-message[data-role="user"]{border-left:2px solid var(--accent);padding-left:7px}#wb-chat-status{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:100px;overflow:auto}
+#wb-chat-message{resize:vertical;min-height:70px;max-height:200px;font:inherit}#wb-chat-form .wb-chat-actions{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}.wb-chat-help{font-size:11px;color:var(--muted);margin:0}#wb-chat-toggle{display:none}
+.wb-app:is([data-wb-layout="desktop"],[data-wb-layout="laptop"]) #wb-chat .wb-chat-content{display:none}
+.wb-app:is([data-wb-layout="desktop"],[data-wb-layout="laptop"]) #wb-chat-toggle{display:block;margin:5px;writing-mode:vertical-rl;padding:10px 3px}
+.wb-app:is([data-wb-layout="desktop"],[data-wb-layout="laptop"])[data-chat-open="true"] #wb-chat{position:fixed;right:8px;top:65px;bottom:30px;width:min(440px,calc(100vw - 16px));z-index:100;border:1px solid var(--line);box-shadow:0 5px 24px #0006}
+.wb-app:is([data-wb-layout="desktop"],[data-wb-layout="laptop"])[data-chat-open="true"] #wb-chat .wb-chat-content{display:flex}
+.wb-app[data-chat-open="true"] #wb-chat-toggle{writing-mode:horizontal-tb;align-self:flex-end}

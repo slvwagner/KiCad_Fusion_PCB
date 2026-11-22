@@ -22,8 +22,10 @@ links between them are the literal ones of ``requirement_links`` and
 ``spec_links`` and are labelled as such; the model status is the check tool's
 own report (``model_status``) and a board check is its tool's own report
 (``board_checks``), never computed here or in the browser.  Not
-built here: recording a decision, a plan, a cost record, chat, gate records --
+built here: recording a decision, a plan, a cost record, gate records --
 the page states each as empty rather than drawing it.
+The optional chat UI calls a separately configured local server service; chat
+history and native provider state are project data, not frozen review artifacts.
 
 python -m kicad_fusion.review.workbench bind --root <project>
     [--specification <file>] [--decision-sheet <file>] [--decisions <file>]
@@ -343,7 +345,7 @@ def write(root, prep, data, blob):
     replacements = {
         BASE_CSS_MARKER: base_css,
         BOARD_CSS_MARKER: board_css,
-        SHELL_CSS_MARKER: page._load('workbench.css'),
+        SHELL_CSS_MARKER: page._load('workbench.css')+'\n'+page._load('agent_chat.css'),
         SCHEMATIC_MARKER: (schematic.render(data['schematic_review'])
                            if data.get('schematic_review') else NO_SCHEMATIC),
         SCOPE_MARKER: scope_html() if has_board else '',
@@ -356,7 +358,7 @@ def write(root, prep, data, blob):
         VIEWS3D_MARKER: (page._views3d_html(data.get('views3d') or {}, data.get('board'))
                          if has_board else ''),
         SELECTION_MARKER: selection_html(payload) if payload else '',
-        SCRIPT_MARKER: page._load('workbench.js'),
+        SCRIPT_MARKER: page._load('workbench.js')+'\n'+page._load('agent_chat.js'),
     }
     # One pass over the template's own lines: a marker is a whole line of the
     # template, so text inside a substituted fragment is never read as one.

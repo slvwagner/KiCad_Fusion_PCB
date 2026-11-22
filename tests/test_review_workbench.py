@@ -47,7 +47,7 @@ SHEET = '''# Sheet
 '''
 
 EMPTY_STATES = ('No project specification', 'No dates yet. You set them.',
-                'No cost workbook yet.', 'Chat: not connected in this version.',
+                'No cost workbook yet.', 'Claude (not connected)',
                 'read-only: decisions are recorded in the next step')
 
 
@@ -181,6 +181,8 @@ class WorkbenchBuildTests(Project):
         self.assertIn('No schematic evidence is bound', html)
         for sentence in EMPTY_STATES:
             self.assertIn(sentence, html)
+        self.assertIn('id="wb-chat-send" type="submit" disabled',html)
+        self.assertIn('id="wb-chat-provider"',html)
 
     def test_page_uses_no_absolute_or_external_resource(self):
         self.prepare()
