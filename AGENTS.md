@@ -118,6 +118,19 @@ Python, shell or JavaScript automation there. Generalize a missing capability in
 hash-checked archive outside the test project before retiring them. Generated
 review HTML is an output artifact, not an alternative source of tooling.
 
+Keep the opposite boundary just as explicit: the repository owns reusable
+operations, schemas, validators, UI, tests and generic documentation. The playground
+owns actual component values, schematic notes, revision recipes, engineering
+decisions, CAD files, project configuration, chat history, attachments and generated
+reports. A reusable operation must receive these values as inputs, never embed them
+as defaults or special cases for a particular project.
+
+Tests may contain small synthetic fixtures, but use neutral example names and
+values rather than copying a live project's decisions. In change summaries,
+distinguish the reusable capability from the project data that invokes it. Adding
+an operation such as "rewrite a hash-pinned note" belongs here; the recipe naming
+the actual note and its replacement belongs in the playground.
+
 ## Before changing code
 
 - Run the default suite: `PYTHONPATH=src python -m unittest discover -s tests`

@@ -85,6 +85,19 @@ class SchematicRevisionTests(unittest.TestCase):
         self.assertEqual(children(tree, 'wire'), [])
         self.assertEqual(children(tree, 'label')[0][1], 'EXC')
 
+    def test_note_text_is_rewritten_only_on_a_pinned_note(self):
+        tree = parse('(kicad_sch (text "Old note" (at 0 0 0) (uuid "t")) (label "EXC" (at 0 0 0) (uuid "l")))')
+        note, label = children(tree, 'text')[0], children(tree, 'label')[0]
+        pin = lambda n: hashlib.sha256(dumps(n).encode()).hexdigest()
+        before = pin(note)
+        edit_objects(tree, {'objects': [dict(uuid='t', sha256=before, action='text', value='Updated note')]})
+        self.assertEqual(children(tree, 'text')[0][1], 'Updated note')
+        with self.assertRaisesRegex(ValueError, 'notes'):
+            edit_objects(tree, {'objects': [dict(uuid='l', sha256=pin(label), action='text', value='x')]})
+        # a stale pin (made against the old text) must not apply a second time
+        with self.assertRaisesRegex(ValueError, 'preimage'):
+            edit_objects(tree, {'objects': [dict(uuid='t', sha256=before, action='text', value='again')]})
+
     def test_rotated_pin_landings_and_label_stubs(self):
         tree = parse('''(kicad_sch (lib_symbols (symbol "Parts:R" (symbol "R_1_1"
         (pin passive line (at 0 3.81 270) (length 2.54) (name "A") (number "1"))

@@ -220,6 +220,9 @@ def edit_objects(tree, recipe):
         elif action == 'label':
             if node[0] != 'label': raise ValueError('Only plain labels can be renamed')
             node[1] = Q(operation['value'])
+        elif action == 'text':
+            if node[0] != 'text': raise ValueError('Only sheet notes can be rewritten')
+            node[1] = Q(operation['value'])
         elif action == 'property':
             if node[0] != 'symbol': raise ValueError('Property owner is not a symbol')
             field = next((p for p in children(node, 'property') if p[1] == operation['name']), None)
