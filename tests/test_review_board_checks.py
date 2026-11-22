@@ -307,11 +307,15 @@ class PageAssetTests(unittest.TestCase):
 
     ASSETS = Path(__file__).resolve().parents[1] / 'src' / 'kicad_fusion' / 'review' / 'assets'
 
-    def test_the_chat_pane_is_an_honest_empty_state_that_says_what_it_will_be(self):
+    def test_the_chat_pane_says_when_an_agent_is_not_connected(self):
+        # The placeholder was replaced by the live chat (agent_chat.js); an agent the
+        # server does not offer must still be labelled as not connected, never hidden.
         html = (self.ASSETS / 'workbench.html').read_text(encoding='utf-8')
-        self.assertIn('<p class="wb-empty">Chat: not connected in this version. The project-lead '
-                      'agent\'s chat will appear here; assignments can then be dropped into it.</p>',
-                      html)
+        script = (self.ASSETS / 'agent_chat.js').read_text(encoding='utf-8')
+        self.assertIn('Claude (not connected)', html)
+        self.assertIn('<div id="wb-chat-status" role="status">Connecting…</div>', html)
+        self.assertIn("' (not connected)'", script)
+        self.assertIn("'This provider is not connected'", script)
 
     def test_the_page_asks_the_schematic_viewer_for_a_readable_first_view(self):
         html = (self.ASSETS / 'workbench.html').read_text(encoding='utf-8')

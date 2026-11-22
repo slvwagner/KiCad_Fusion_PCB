@@ -230,6 +230,26 @@ because they exist under the playground.
 
 Recheck project/provider isolation, persistence, cancellation and HTTP request
 boundaries with `PYTHONPATH=src python -m unittest tests.test_codex_chat`.
+
+**Claude provider** (`review/claude_chat.py`). An optional `claude` block in
+`review-chat.json` (`command` argv, `workspace`, `permission_mode` one of
+`default` / `acceptEdits` / `plan`, optional `fork_from`, optional `model`) adds Claude
+to the same selector. One headless turn per message (`claude -p --output-format
+stream-json`), resumed by the owned session id. With `fork_from` the first turn copies
+that session (`--resume <id> --fork-session`) and continues under its own id, so an
+editor holding the original is never written to. Permissions are asked **on the
+page**: each request the CLI raises (`--permission-prompt-tool stdio`) holds the turn and
+shows a card with *Allow once*, *Deny* and each of the CLI's own *Always allow ...*
+suggestions labelled with where it is saved; Stop withdraws open requests. Text is
+shown while it is written. Replies are drawn as a small markdown subset (headings,
+lists, `code`, **bold**, fenced blocks) with text nodes only, never as HTML.
+
+For both agents: **Attach file** (or dropping files on the conversation) saves each file,
+up to 8 MB, into `<project>/inbox/chat/` under a server-chosen name (date, counter,
+sanitized name; never overwritten) and adds its path and sha256 to the message. **Send
+selection** adds what is selected on the page (the selection chip, selected components)
+as a compact reference. Recheck with `PYTHONPATH=src python -m unittest
+tests.test_claude_chat`.
 Real-provider authentication/resume and integration with the concurrently developed
 Claude chat host are **not_verified** until exercised against that interface.
 

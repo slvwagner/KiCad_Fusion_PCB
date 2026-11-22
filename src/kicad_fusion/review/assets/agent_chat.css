@@ -10,3 +10,9 @@
 .wb-app:is([data-wb-layout="desktop"],[data-wb-layout="laptop"])[data-chat-open="true"] #wb-chat{position:fixed;right:8px;top:65px;bottom:30px;width:min(440px,calc(100vw - 16px));z-index:100;border:1px solid var(--line);box-shadow:0 5px 24px #0006}
 .wb-app:is([data-wb-layout="desktop"],[data-wb-layout="laptop"])[data-chat-open="true"] #wb-chat .wb-chat-content{display:flex}
 .wb-app[data-chat-open="true"] #wb-chat-toggle{writing-mode:horizontal-tb;align-self:flex-end}
+.wb-chat-permission{border:1px solid var(--accent);border-radius:5px;padding:8px;margin:0 0 12px;background:color-mix(in srgb,var(--accent) 12%,transparent);font-size:13px}
+.wb-chat-perm-what{font-family:ui-monospace,monospace;font-size:12px;overflow-wrap:anywhere;margin:4px 0}.wb-chat-perm-why{color:var(--muted);font-size:12px}
+.wb-chat-permission .wb-chat-actions{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.wb-chat-md{white-space:normal}.wb-chat-md p{margin:0 0 6px}.wb-chat-md ul,.wb-chat-md ol{margin:0 0 6px;padding-left:18px}.wb-chat-md pre{white-space:pre-wrap;background:var(--control);border:1px solid var(--line);border-radius:4px;padding:6px;font-size:12px;overflow:auto}
+.wb-chat-md code{font-family:ui-monospace,monospace;font-size:12px;background:var(--control);padding:0 3px;border-radius:3px}.wb-chat-h{font-weight:600;margin:6px 0 4px}
+.wb-chat-streaming{opacity:.85}#wb-chat.wb-chat-drop #wb-chat-history{outline:2px dashed var(--accent)}.wb-chat-attached{font-size:11px;color:var(--muted)}

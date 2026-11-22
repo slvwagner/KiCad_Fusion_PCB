@@ -278,7 +278,7 @@ class BoundInputsTests(Inputs):
         for sentence in ('No decision record is bound.', 'No owner statements are bound.',
                          'not checked: no model map and no model check result are bound to this review',
                          'No dates yet. You set them.', 'No cost workbook yet.',
-                         'Chat: not connected in this version.',
+                         'Claude (not connected)',
                          'read-only: decisions are recorded in the next step'):
             self.assertIn(sentence, html)
         self.assertIn('not checked', blob['models']['no_check'])

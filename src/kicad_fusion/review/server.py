@@ -666,25 +666,37 @@ def make_server(files, port=8770, task_store=None, chat_service=None):
                 return self.post_model_rotations()
             if operation not in ('/api/tasks/assign', '/api/tasks/disposition',
                                  '/api/tasks/instructions', '/api/kicad/open', '/api/kicad/job', '/api/review-checklist',
-                                 '/api/agent-chat/send','/api/agent-chat/stop','/api/agent-chat/new'):
+                                 '/api/agent-chat/send','/api/agent-chat/stop','/api/agent-chat/new','/api/agent-chat/permission',
+                                 '/api/agent-chat/upload'):
                 return self.reply(404, b'Unknown operation')
             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                 return self.reply(415, b'JSON required')
             try:
                 files = self.current()
                 size = int(self.headers.get('Content-Length', '0'))
-                if not 0 < size <= 65536:
+                limit = 12 * 1024 * 1024 if operation == '/api/agent-chat/upload' else 65536
+                if not 0 < size <= limit:
                     raise ValueError('Invalid request size')
                 data = json.loads(self.rfile.read(size))
                 if operation.startswith('/api/agent-chat/'):
                     if chat is None:return self.reply(503,b'Chat is not configured')
                     fields={'provider','page','page_sha256'}|({'message'} if operation.endswith('/send') else set())
+                    if operation.endswith('/upload'):fields|={'name','data'}
+                    if operation.endswith('/permission'):
+                        fields|={'request_id','decision'}
+                        if isinstance(data,dict) and 'suggestion' in data:fields|={'suggestion'}
                     if not isinstance(data,dict) or set(data)!=fields:raise ValueError('Invalid chat request')
                     if data['page'] not in files.health['page_hashes'] or data['page_sha256']!=files.health['page_hashes'][data['page']]:
                         return self.reply(409,b'Review changed; reload the page')
                     try:
                         if operation.endswith('/send'):result=chat.send(data['provider'],data['message'])
                         elif operation.endswith('/stop'):result=chat.stop(data['provider'])
+                        elif operation.endswith('/upload'):
+                            from .codex_chat import save_upload
+                            chat._provider(data['provider'])
+                            result=save_upload(initial.root,data['name'],data['data'])
+                        elif operation.endswith('/permission'):
+                            result=chat.answer(data['provider'],str(data['request_id']),data['decision'],data.get('suggestion'))
                         else:result=chat.reset(data['provider'])
                     except ChatBusy as error:return self.reply(409,json.dumps({'error':str(error)}).encode(),'application/json')
                     return self.reply(200,json.dumps(result).encode(),'application/json')

@@ -102,7 +102,7 @@ class ChatService:
     """Durable transcript and per-provider ownership; API clients choose no paths."""
     def __init__(self,path,providers):
         self.path=Path(path).resolve();self.path.parent.mkdir(parents=True,exist_ok=True)
-        self.providers={p.name:p for p in providers};self.lock=threading.RLock();self.running={}
+        self.providers={p.name:p for p in providers};self.lock=threading.RLock();self.running={};self.pending={};self.partial={}
         if len(self.providers)!=len(providers):raise ValueError('Duplicate chat provider')
         self._owner=open(str(self.path)+'.lock','a+b');self._owner.seek(0)
         try:
@@ -137,7 +137,10 @@ class ChatService:
         with self.lock,self.db() as db:
             row=dict(db.execute('SELECT * FROM conversations WHERE provider=?',(name,)).fetchone())
             rows=db.execute('SELECT * FROM messages WHERE provider=? ORDER BY id DESC LIMIT 500',(name,)).fetchall()
-        return dict(row,title=provider.title,messages=[dict(r) for r in reversed(rows)],
+        with self.lock:
+            pending=[dict(item['public']) for item in self.pending.get(name,{}).values()]
+            partial=self.partial.get(name,'')
+        return dict(row,title=provider.title,messages=[dict(r) for r in reversed(rows)],pending=pending,partial=partial,
                     sandbox=getattr(provider,'sandbox','provider-managed'),separate_conversation=True)
 
     def catalog(self):return [dict(id=p.name,title=p.title) for p in self.providers.values()]
@@ -157,17 +160,53 @@ class ChatService:
     def _turn(self,provider,text,session,cancel):
         name=provider.name
         def emit(role,body):
+            if role=='partial':
+                with self.lock:self.partial[name]=str(body)[-32000:]
+                return
+            if role=='assistant':
+                with self.lock:self.partial.pop(name,None)
             with self.lock,self.db() as db:
                 if role=='session':db.execute('UPDATE conversations SET session=? WHERE provider=?',(body,name))
                 elif body:db.execute('INSERT INTO messages(provider,role,text,created) VALUES(?,?,?,?)',(name,role,str(body)[:32000],time.time()))
         try:
-            session=provider.run(text,session,emit,cancel)
+            if getattr(provider,'interactive',False):
+                session=provider.run(text,session,emit,cancel,ask=lambda request:self._ask(name,request,cancel))
+            else:session=provider.run(text,session,emit,cancel)
             with self.lock,self.db() as db:db.execute("UPDATE conversations SET session=?,state='idle',error=NULL WHERE provider=?",(session,name))
         except Exception as error:
             with self.lock,self.db() as db:
                 db.execute('UPDATE conversations SET state=?,error=? WHERE provider=?',('stopped' if cancel.is_set() else 'failed',str(error)[:4000],name))
         finally:
-            with self.lock:self.running.pop(name,None)
+            with self.lock:
+                self.running.pop(name,None);self.partial.pop(name,None)
+                for item in self.pending.pop(name,{}).values():item['answer']={'decision':'deny'};item['event'].set()
+
+    def _ask(self,name,public,cancel):
+        """Block the provider's turn until the reviewer answers a permission request on the page."""
+        event=threading.Event();item={'public':public,'event':event,'answer':None}
+        with self.lock:self.pending.setdefault(name,{})[public['request_id']]=item
+        while not event.wait(.2):
+            if cancel.is_set():
+                with self.lock:self.pending.get(name,{}).pop(public['request_id'],None)
+                return {'decision':'deny','message':'Stopped by the reviewer'}
+        return item['answer']
+
+    def answer(self,name,request_id,decision,suggestion=None):
+        self._provider(name)
+        if decision not in ('allow_once','allow_always','deny'):raise ValueError('Decision is allow_once, allow_always or deny')
+        with self.lock:
+            item=self.pending.get(name,{}).pop(request_id,None)
+            if item is None:raise ChatBusy('This request was already answered or withdrawn')
+            if decision=='allow_always':
+                count=len(item['public'].get('suggestions') or [])
+                if not isinstance(suggestion,int) or isinstance(suggestion,bool) or not 0<=suggestion<count:
+                    self.pending[name][request_id]=item;raise ValueError('Choose one of the offered suggestions')
+            item['answer']={'decision':decision,'suggestion':suggestion};item['event'].set()
+        with self.lock,self.db() as db:
+            label={'allow_once':'Allowed once','allow_always':'Allowed always','deny':'Denied'}[decision]
+            db.execute('INSERT INTO messages(provider,role,text,created) VALUES(?,?,?,?)',
+                       (name,'activity',label+': '+str(item['public'].get('summary') or item['public'].get('tool_name')),time.time()))
+        return self.status(name)
 
     def stop(self,name):
         self._provider(name)
@@ -192,13 +231,44 @@ class ChatService:
         self._owner.close()
 
 
+def save_upload(root,name,data):
+    """Save a file dropped into the chat under <project>/inbox/chat/; return its path and sha256.
+
+    The stored name is the date, a counter and a sanitized form of the given name, so a
+    browser cannot choose a path, overwrite a file or use a reserved device name."""
+    import base64,hashlib,re
+    if not isinstance(name,str) or not isinstance(data,str):raise ValueError('Upload needs a name and base64 data')
+    try:blob=base64.b64decode(data,validate=True)
+    except ValueError:raise ValueError('Upload data is not base64')
+    if not 0<len(blob)<=8*1024*1024:raise ValueError('Upload must be 1 byte to 8 MB')
+    stem=re.sub(r'[^A-Za-z0-9._-]+','_',Path(name.replace(chr(92),'/')).name).strip('._')[:80] or 'file'
+    if stem.split('.')[0].upper() in {'CON','PRN','AUX','NUL',*('COM%d'%i for i in range(10)),*('LPT%d'%i for i in range(10))}:stem='_'+stem
+    folder=(Path(root).resolve()/'inbox'/'chat');folder.mkdir(parents=True,exist_ok=True)
+    day=time.strftime('%Y%m%d-%H%M%S')
+    for counter in range(1000):
+        target=folder/('%s-%03d-%s'%(day,counter,stem))
+        try:
+            with open(target,'xb') as handle:handle.write(blob)
+            break
+        except FileExistsError:continue
+    else:raise ValueError('Too many uploads in one second')
+    return dict(path=str(target),sha256=hashlib.sha256(blob).hexdigest(),size=len(blob))
+
+
 def configured(root):
     """Server-side opt-in data; browser requests cannot configure executables."""
     root=Path(root).resolve();config=root/'review-chat.json'
     if not config.exists():return None
     data=json.loads(config.read_bytes())
-    if set(data)-{'schema_version','workspace','command','sandbox','storage','codex_state'} or data.get('schema_version')!=1:
+    if set(data)-{'schema_version','workspace','command','sandbox','storage','codex_state','claude'} or data.get('schema_version')!=1:
         raise ValueError('Invalid review chat configuration')
     store=(root/data.get('storage','review/chat.sqlite3')).resolve();store.relative_to(root)
-    state=(root/data.get('codex_state','review/chat/codex')).resolve();state.relative_to(root)
-    return ChatService(store,[CodexProvider(data['command'],data['workspace'],data.get('sandbox','read-only'),state)])
+    providers=[]
+    if 'command' in data:
+        state=(root/data.get('codex_state','review/chat/codex')).resolve();state.relative_to(root)
+        providers.append(CodexProvider(data['command'],data['workspace'],data.get('sandbox','read-only'),state))
+    if 'claude' in data:
+        from .claude_chat import from_config
+        providers.append(from_config(data['claude'],data.get('workspace')))
+    if not providers:raise ValueError('Review chat configuration names no provider')
+    return ChatService(store,providers)
