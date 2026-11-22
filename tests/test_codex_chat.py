@@ -96,7 +96,7 @@ class ChatTests(unittest.TestCase):
     def test_native_command_has_explicit_storage_and_no_shell_or_bypass(self):
         provider=CodexProvider(['codex'],self.root,state_home=self.root/'project-state')
         args=provider.argv(None)
-        self.assertIn('read-only',args);self.assertIn('never',args)
+        self.assertIn('read-only',args);self.assertIn('approval_policy="never"',args)
         self.assertIn('cli_auth_credentials_store="keyring"',args)
         self.assertIn('sqlite_home='+json.dumps(str(self.root/'project-state/sqlite')),args)
         self.assertEqual(args[-1],'-')
@@ -104,6 +104,35 @@ class ChatTests(unittest.TestCase):
         with self.assertRaises(ValueError):provider.argv('--last')
         with self.assertRaises(ValueError):CodexProvider(['codex'],self.root,sandbox='danger-full-access',state_home=self.root/'state')
         with self.assertRaisesRegex(ValueError,'explicit project-local'):CodexProvider(['codex'],self.root)
+
+    def test_native_resume_keeps_sandbox_and_project_and_receives_images(self):
+        provider=CodexProvider(['codex'],self.root,sandbox='workspace-write',state_home=self.root/'state',project_root=self.root,windows_sandbox='mxc')
+        session=str(uuid.uuid4());path=self.root/'screen shot.png'
+        for own_session in (None,session):
+            args=provider.argv(own_session,[path])
+            self.assertLess(args.index('exec'),args.index('--sandbox'))
+            self.assertEqual(args[args.index('--add-dir')+1],str(self.root))
+            self.assertIn('windows.sandbox="mxc"',args)
+            self.assertEqual(args[args.index('--image')+1],str(path))
+        self.assertLess(args.index('--sandbox'),args.index('resume'))
+
+    def test_screenshot_is_delivered_and_persisted_separately_from_text(self):
+        import base64
+        from kicad_fusion.review.codex_chat import save_upload
+        class ImageProvider(FakeProvider):
+            supports_images=True
+            def run(self,text,session,emit,cancel,images=()):
+                self.images=list(images)
+                return super().run(text,session,emit,cancel)
+        provider=ImageProvider();self.service.close()
+        self.service=ChatService(self.root/'chat.sqlite3',[provider]);self.addCleanup(self.service.close)
+        record=save_upload(self.root,'screen.png',base64.b64encode(b'\x89PNG\r\n\x1a\nimage').decode())
+        reference={k:record[k] for k in ('path','sha256')}
+        self.service.send('codex','',[reference]);finished(self.service)
+        self.assertEqual(provider.images,[Path(record['path'])])
+        self.assertEqual(self.service.status('codex')['messages'][0]['images'],[reference])
+        Path(record['path']).write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError,'changed'):self.service.send('codex','again',[reference])
 
     def test_child_uses_project_home_without_changing_host_environment(self):
         session=str(uuid.uuid4());home=self.root/'native-state'
@@ -161,6 +190,8 @@ class ChatHttpTests(unittest.TestCase):
         self.assertEqual(self.post({'command':['malicious']})[0],400)
         self.assertEqual(self.post({'page':'missing','page_sha256':None})[0],409)
         self.assertEqual(self.post({'page_sha256':'stale'})[0],409)
+        self.assertEqual(self.post({'images':[{'path':str(self.page),'sha256':'wrong'}]})[0],400)
+        self.assertEqual(self.post({'images':'not-a-list'})[0],400)
         self.assertEqual(self.provider.calls,[])
 
 

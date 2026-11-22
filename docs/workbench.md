@@ -228,6 +228,21 @@ review token and current page hash; executable paths and permission mode cannot
 be supplied in a browser message. No chat files are public downloads merely
 because they exist under the playground.
 
+On Windows, the isolated Codex profile needs a working Windows sandbox. Set
+`windows_sandbox` in the project's `review-chat.json` to the implementation
+provisioned for that machine (`mxc`, `elevated` or `unelevated`). No sandbox bypass
+is available. A missing selection can downgrade the effective session to read-only
+and reject shell commands, even if workspace-write was requested. The panel labels
+the permission mode **requested**; it is not proof that commands have access.
+The adapter puts sandbox/workspace options on `exec`, including when resuming, and
+adds the project root alongside the repository for workspace-write sessions.
+Verify a real read in both folders after setup; a text-only reply proves neither.
+The Windows modes and setup requirements are described in the
+[official Windows sandbox guide](https://learn.chatgpt.com/docs/windows/windows-sandbox).
+In a native CLI check, selecting the available MXC implementation restored local
+reads without bypassing the sandbox; initial and resumed image turns both worked.
+This machine's result is not a guarantee that MXC is available on another machine.
+
 Recheck project/provider isolation, persistence, cancellation and HTTP request
 boundaries with `PYTHONPATH=src python -m unittest tests.test_codex_chat`.
 
@@ -242,14 +257,27 @@ page**: each request the CLI raises (`--permission-prompt-tool stdio`) holds the
 shows a card with *Allow once*, *Deny* and each of the CLI's own *Always allow ...*
 suggestions labelled with where it is saved; Stop withdraws open requests. Text is
 shown while it is written. Replies are drawn as a small markdown subset (headings,
-lists, `code`, **bold**, fenced blocks) with text nodes only, never as HTML.
+lists, `code`, **bold**, emphasis, blockquotes, tables and fenced blocks) with text
+nodes only, never model-supplied HTML. HTTP(S) Markdown links are clickable.
 
 For both agents: **Attach file** (or dropping files on the conversation) saves each file,
 up to 8 MB, into `<project>/inbox/chat/` under a server-chosen name (date, counter,
-sanitized name; never overwritten) and adds its path and sha256 to the message. **Send
+sanitized name; never overwritten). Screenshots can also be pasted from the clipboard.
+PNG, JPEG, GIF and WebP images have removable draft previews and are sent as native
+image inputs (Codex `--image`, Claude image content blocks), not merely paths in a
+prompt. At most four images accompany a message; their references and hashes remain
+in the project transcript. The server checks inbox containment and uploaded hashes
+before invoking the provider. Image-only messages are supported. Switching providers
+keeps drafts separate, including an upload that finishes after switching. Draft
+previews are temporary browser state; only sent attachments persist in chat history.
+Other files add their path and sha256 to the message. **Send
 selection** adds what is selected on the page (the selection chip, selected components)
 as a compact reference. Recheck with `PYTHONPATH=src python -m unittest
 tests.test_claude_chat`.
+Screenshot reference checks: `python -m unittest tests.test_chat_images tests.test_codex_chat`.
+Browser interaction and Markdown safety: `node tests/browser/probe_agent_chat.mjs`.
+The browser fixture uses the real UI with a fake backend; native provider image
+delivery must also be checked against the installed CLI when changing its protocol.
 Real-provider authentication/resume and integration with the concurrently developed
 Claude chat host are **not_verified** until exercised against that interface.
 

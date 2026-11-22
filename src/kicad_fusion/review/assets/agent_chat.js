@@ -8,17 +8,20 @@
  const attach=el('wb-chat-attach'),fileInput=el('wb-chat-file'),selectionButton=el('wb-chat-selection'),attachments=el('wb-chat-attachments');
  const page=decodeURIComponent(location.pathname).replace(/^\//,'');
  let token='',pageHash='',providers=[],busy=false,stale=false,lastHistory='',requestPending=false;
- const drafts=new Map();let selected=select.value;
- function controls(){const available=providers.some(p=>p.id===select.value);send.disabled=!available||busy||stale||requestPending;stop.disabled=!available||!busy||stale;fresh.disabled=!available||busy||stale||requestPending;input.disabled=!available||stale;
+ const drafts=new Map(),imageDrafts=new Map();let selected=select.value,uploading=0;
+ const draftImages=provider=>imageDrafts.get(provider)||[];
+ function controls(){const available=providers.some(p=>p.id===select.value);send.disabled=!available||busy||stale||requestPending||uploading>0;stop.disabled=!available||!busy||stale;fresh.disabled=!available||busy||stale||requestPending;input.disabled=!available||stale||requestPending;
   if(attach)attach.disabled=!available||stale;if(selectionButton)selectionButton.disabled=!available||stale;}
  const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
- // inline: `code` and **bold**; everything else is text
+ // Safe inline formatting: never insert model-provided HTML.
  function inline(target,text){
-  const parts=String(text).split(/(`[^`]+`|\*\*[^*]+\*\*)/);
+  const parts=String(text).split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/);
   for(const part of parts){
    if(!part)continue;
    if(part.length>2&&part.startsWith('`')&&part.endsWith('`'))target.append(node('code',part.slice(1,-1)));
    else if(part.length>4&&part.startsWith('**')&&part.endsWith('**'))target.append(node('b',part.slice(2,-2)));
+   else if(part.startsWith('*')&&part.endsWith('*'))target.append(node('em',part.slice(1,-1)));
+   else if(/^\[.*\]\(https?:\/\//.test(part)){const match=/^\[(.*)\]\((.*)\)$/.exec(part);const link=node('a',match[1]);link.href=match[2];link.target='_blank';link.rel='noopener noreferrer';target.append(link);}
    else target.append(document.createTextNode(part));
   }
  }
@@ -30,8 +33,14 @@
    if(fence){close();const code=[];i++;while(i<lines.length&&!lines[i].trim().startsWith(fence[1])){code.push(lines[i]);i++;}box.append(node('pre',code.join('\n')));continue;}
    const head=/^\s{0,3}(#{1,6})\s+(.*)$/.exec(line);
    if(head){close();const h=node('div',null,'wb-chat-h');inline(h,head[2]);box.append(h);continue;}
+   const cells=s=>s.trim().replace(/^\||\|$/g,'').split('|').map(x=>x.trim());
+   if(line.includes('|')&&i+1<lines.length&&/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[i+1])){
+    close();const wrap=node('div',null,'wb-chat-table'),table=node('table'),header=node('tr');for(const value of cells(line)){const cell=node('th');inline(cell,value);header.append(cell);}table.append(header);i++;
+    while(i+1<lines.length&&lines[i+1].includes('|')&&lines[i+1].trim()){const row=node('tr');for(const value of cells(lines[++i])){const cell=node('td');inline(cell,value);row.append(cell);}table.append(row);}wrap.append(table);box.append(wrap);continue;
+   }
+   if(/^>\s?/.test(line)){close();const quote=node('blockquote');inline(quote,line.replace(/^>\s?/,''));box.append(quote);continue;}
    const item=/^\s*(?:[-*]|\d+[.)])\s+(.*)$/.exec(line);
-   if(item){para=null;if(!list){list=node(/^\s*\d/.test(line)?'ol':'ul');box.append(list);}const li=node('li');inline(li,item[1]);list.append(li);continue;}
+   if(item){para=null;const tag=/^\s*\d/.test(line)?'ol':'ul';if(!list||list.tagName.toLowerCase()!==tag){list=node(tag);box.append(list);}const li=node('li');inline(li,item[1]);list.append(li);continue;}
    if(!line.trim()){close();continue;}
    list=null;if(!para){para=node('p');box.append(para);}else para.append(document.createElement('br'));inline(para,line);
   }
@@ -60,7 +69,9 @@
   for(const message of conversation.messages){
    const row=node('div',null,'wb-chat-message');row.dataset.role=message.role;
    row.append(node('strong',message.role==='user'?'You':message.role==='assistant'?conversation.title:'Activity'));
-   row.append(message.role==='assistant'?markdown(message.text):node('div',message.text));fragment.append(row);
+   row.append(message.role==='assistant'?markdown(message.text):node('div',message.text));
+   for(const image of message.images||[])row.append(node('div','Screenshot: '+image.path.split(/[\\/]/).pop(),'wb-chat-attached'));
+   fragment.append(row);
   }
   if(conversation.partial){const row=node('div',null,'wb-chat-message wb-chat-streaming');row.dataset.role='assistant';row.append(node('strong',conversation.title+' (writing…)'),markdown(conversation.partial));fragment.append(row);}
   for(const request of conversation.pending||[])fragment.append(permissionCard(request));
@@ -89,31 +100,46 @@
   const provider=select.value;requestPending=true;controls();
   try{
    const data={provider,page,page_sha256:pageHash};
-   if(kind==='send')data.message=extra;else if(extra&&typeof extra==='object')Object.assign(data,extra);
+   if(kind==='send'){data.message=extra;data.images=draftImages(provider).map(({path,sha256})=>({path,sha256}));}else if(extra&&typeof extra==='object')Object.assign(data,extra);
    const result=await post(kind,data);
-   if(kind==='send'){drafts.set(provider,'');if(select.value===provider){input.value='';attachments&&attachments.replaceChildren();}}
+   if(kind==='send'){drafts.set(provider,'');for(const image of draftImages(provider))URL.revokeObjectURL(image.preview);imageDrafts.delete(provider);if(select.value===provider){input.value='';drawAttachments();}}
    if(select.value===provider)render(result);
   }catch(error){status.textContent=error.message;}
   finally{requestPending=false;controls();}
  }
- // Files: dropped or chosen files are saved by the server into the project's chat inbox;
- // the message then names each saved path and its sha256.
+ function drawAttachments(){
+  if(!attachments)return;attachments.replaceChildren();
+  for(const image of draftImages(select.value)){const card=node('div',null,'wb-chat-image');const preview=node('img');preview.src=image.preview;preview.alt=image.name;const remove=node('button','Remove '+image.name);remove.type='button';remove.onclick=()=>{imageDrafts.set(select.value,draftImages(select.value).filter(x=>x!==image));URL.revokeObjectURL(image.preview);drawAttachments();};card.append(preview,remove);attachments.append(card);}
+ }
+ // Keep drafts scoped to the provider captured before asynchronous upload starts.
  async function upload(files){
+  const provider=select.value;if(input.disabled||stale||!token)return;
+  uploading++;controls();
+  try{
   for(const file of files){
+   if(file.type.startsWith('image/')&&draftImages(provider).length>=4){status.textContent='Attach at most four screenshots per message';continue;}
    if(file.size>8*1024*1024){status.textContent=file.name+': larger than 8 MB, not sent';continue;}
    status.textContent='Saving '+file.name+'…';
    try{
     const bytes=new Uint8Array(await file.arrayBuffer());let binary='';
     for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode.apply(null,bytes.subarray(i,i+0x8000));
-    const result=await post('upload',{provider:select.value,page,page_sha256:pageHash,name:file.name,data:btoa(binary)});
-    const line=`Attached: ${result.path} (sha256 ${result.sha256}, ${result.size} bytes)`;
-    input.value=(input.value.trim()?input.value.replace(/\s+$/,'')+'\n':'')+line;
-    attachments&&attachments.append(node('div',file.name+' saved','wb-chat-attached'));
+    const result=await post('upload',{provider,page,page_sha256:pageHash,name:file.name,data:btoa(binary)});
+    if(result.mime){
+     if(draftImages(provider).length>=4){status.textContent='Attach at most four screenshots per message';continue;}
+     imageDrafts.set(provider,[...draftImages(provider),{...result,name:file.name,preview:URL.createObjectURL(file)}]);
+     if(select.value===provider)drawAttachments();
+    }else{
+     const line=`Attached: ${result.path} (sha256 ${result.sha256}, ${result.size} bytes)`;
+     const text=select.value===provider?input.value:(drafts.get(provider)||'');drafts.set(provider,(text.trim()?text.replace(/\s+$/,'')+'\n':'')+line);
+     if(select.value===provider)input.value=drafts.get(provider);
+    }
     status.textContent=file.name+' saved in the project inbox';
    }catch(error){status.textContent=file.name+': '+error.message;}
   }
+  }finally{uploading--;controls();}
  }
  if(attach&&fileInput){attach.onclick=()=>fileInput.click();fileInput.onchange=()=>{upload([...fileInput.files]);fileInput.value='';};}
+ panel.addEventListener('paste',event=>{const files=[...(event.clipboardData?.items||[])].filter(item=>item.kind==='file'&&item.type.startsWith('image/')).map(item=>item.getAsFile()).filter(Boolean);if(files.length){event.preventDefault();upload(files);}});
  for(const target of [history,input]){
   target.addEventListener('dragover',e=>{if(e.dataTransfer?.types?.includes('Files')){e.preventDefault();panel.classList.add('wb-chat-drop');}});
   target.addEventListener('dragleave',()=>panel.classList.remove('wb-chat-drop'));
@@ -130,9 +156,9 @@
  }
  if(selectionButton)selectionButton.onclick=()=>{const text=selectionText();if(!text){status.textContent='Nothing is selected on the page';return;}
   input.value=(input.value.trim()?input.value.replace(/\s+$/,'')+'\n':'')+'[Selected on the page: '+text+']';input.focus();};
- el('wb-chat-form').onsubmit=event=>{event.preventDefault();if(input.value.trim()&&!send.disabled)action('send',input.value);};
+ el('wb-chat-form').onsubmit=event=>{event.preventDefault();if((input.value.trim()||draftImages(select.value).length)&&!send.disabled)action('send',input.value);};
  input.onkeydown=event=>{if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();el('wb-chat-form').requestSubmit();}};
- select.onchange=()=>{drafts.set(selected,input.value);selected=select.value;input.value=drafts.get(selected)||'';lastHistory='';history.replaceChildren();busy=false;status.textContent='Connecting…';controls();read();};
+ select.onchange=()=>{drafts.set(selected,input.value);selected=select.value;input.value=drafts.get(selected)||'';drawAttachments();lastHistory='';history.replaceChildren();busy=false;status.textContent='Connecting…';controls();read();};
  stop.onclick=()=>action('stop');fresh.onclick=()=>action('new');
  el('wb-chat-toggle').onclick=()=>{const app=panel.closest('.wb-app'),open=app.dataset.chatOpen!=='true';app.dataset.chatOpen=String(open);el('wb-chat-toggle').textContent=open?'Close chat':'Chat';el('wb-chat-toggle').setAttribute('aria-expanded',String(open));};
  // faster while a turn runs, so text and permission requests appear promptly

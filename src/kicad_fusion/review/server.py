@@ -681,6 +681,7 @@ def make_server(files, port=8770, task_store=None, chat_service=None):
                 if operation.startswith('/api/agent-chat/'):
                     if chat is None:return self.reply(503,b'Chat is not configured')
                     fields={'provider','page','page_sha256'}|({'message'} if operation.endswith('/send') else set())
+                    if operation.endswith('/send') and isinstance(data,dict) and 'images' in data:fields|={'images'}
                     if operation.endswith('/upload'):fields|={'name','data'}
                     if operation.endswith('/permission'):
                         fields|={'request_id','decision'}
@@ -689,7 +690,7 @@ def make_server(files, port=8770, task_store=None, chat_service=None):
                     if data['page'] not in files.health['page_hashes'] or data['page_sha256']!=files.health['page_hashes'][data['page']]:
                         return self.reply(409,b'Review changed; reload the page')
                     try:
-                        if operation.endswith('/send'):result=chat.send(data['provider'],data['message'])
+                        if operation.endswith('/send'):result=chat.send(data['provider'],data['message'],data.get('images'))
                         elif operation.endswith('/stop'):result=chat.stop(data['provider'])
                         elif operation.endswith('/upload'):
                             from .codex_chat import save_upload

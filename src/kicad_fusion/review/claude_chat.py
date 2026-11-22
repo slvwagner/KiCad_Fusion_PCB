@@ -39,6 +39,7 @@ class ClaudeProvider:
     name = 'claude'
     title = 'Claude'
     interactive = True
+    supports_images = True
 
     def __init__(self, command, workspace, permission_mode='default', fork_from=None, model=None):
         if not isinstance(command, list) or not command or not all(isinstance(s, str) and s for s in command):
@@ -72,7 +73,13 @@ class ClaudeProvider:
             args += ['--session-id', str(uuid.uuid4())]
         return args
 
-    def run(self, message, session, emit, cancel, ask=None):
+    def run(self, message, session, emit, cancel, ask=None, images=()):
+        if images:
+            import base64
+            from .chat_images import image_type
+            message = [{'type': 'text', 'text': message}] + [
+                {'type': 'image', 'source': {'type': 'base64', 'media_type': image_type(path.read_bytes()),
+                 'data': base64.b64encode(path.read_bytes()).decode('ascii')}} for path in images]
         options = dict(cwd=self.workspace, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                        stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', shell=False)
         if os.name == 'nt':

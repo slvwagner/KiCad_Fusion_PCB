@@ -16,3 +16,5 @@
 .wb-chat-md{white-space:normal}.wb-chat-md p{margin:0 0 6px}.wb-chat-md ul,.wb-chat-md ol{margin:0 0 6px;padding-left:18px}.wb-chat-md pre{white-space:pre-wrap;background:var(--control);border:1px solid var(--line);border-radius:4px;padding:6px;font-size:12px;overflow:auto}
 .wb-chat-md code{font-family:ui-monospace,monospace;font-size:12px;background:var(--control);padding:0 3px;border-radius:3px}.wb-chat-h{font-weight:600;margin:6px 0 4px}
 .wb-chat-streaming{opacity:.85}#wb-chat.wb-chat-drop #wb-chat-history{outline:2px dashed var(--accent)}.wb-chat-attached{font-size:11px;color:var(--muted)}
+.wb-chat-image{display:flex;align-items:center;gap:6px;margin:5px 0}.wb-chat-image img{max-width:100px;max-height:70px;object-fit:contain}.wb-chat-image button{white-space:normal;overflow-wrap:anywhere;font-size:11px}
+.wb-chat-table{max-width:100%;overflow:auto;margin:6px 0}.wb-chat-md table{border-collapse:collapse}.wb-chat-md th,.wb-chat-md td{border:1px solid var(--line);padding:4px 7px;text-align:left}.wb-chat-md blockquote{border-left:3px solid var(--line);margin:6px 0;padding-left:8px;color:var(--muted)}.wb-chat-md a{color:var(--accent)}

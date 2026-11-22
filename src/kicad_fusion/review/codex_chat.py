@@ -25,7 +25,9 @@ class CodexProvider:
     name='codex'
     title='Codex'
 
-    def __init__(self,command,workspace,sandbox='read-only',state_home=None):
+    supports_images=True
+
+    def __init__(self,command,workspace,sandbox='read-only',state_home=None,project_root=None,windows_sandbox=None):
         if not isinstance(command,list) or not command or not all(isinstance(s,str) and s for s in command):
             raise ValueError('Codex command must be an explicit argv list')
         if sandbox not in ('read-only','workspace-write'):raise ValueError('Unsupported chat sandbox')
@@ -33,23 +35,31 @@ class CodexProvider:
         if not self.workspace.is_dir():raise ValueError('Chat workspace does not exist')
         if state_home is None:raise ValueError('An explicit project-local Codex state directory is required')
         self.state_home=Path(state_home).resolve();self.state_home.mkdir(parents=True,exist_ok=True)
+        self.project_root=Path(project_root).resolve() if project_root else None
+        if windows_sandbox not in (None,'mxc','elevated','unelevated'):raise ValueError('Unsupported Windows sandbox')
+        self.windows_sandbox=windows_sandbox
 
-    def argv(self,session):
-        args=[*self.command,'-a','never','-s',self.sandbox,'-C',str(self.workspace),
+    def argv(self,session,images=()):
+        args=[*self.command,
+              '-c','approval_policy="never"',
               '-c','cli_auth_credentials_store="keyring"',
               '-c','sqlite_home='+json.dumps(str(self.state_home/'sqlite')),
-              '-c','log_dir='+json.dumps(str(self.state_home/'logs')),'exec']
+              '-c','log_dir='+json.dumps(str(self.state_home/'logs'))]
+        if self.windows_sandbox:args+=['-c','windows.sandbox='+json.dumps(self.windows_sandbox)]
+        args+=['exec','--sandbox',self.sandbox,'--cd',str(self.workspace)]
+        if self.project_root and self.sandbox=='workspace-write':args+=['--add-dir',str(self.project_root)]
         if session:
             if str(uuid.UUID(session))!=session:raise ValueError('Invalid owned Codex session ID')
             args+=['resume',session]
+        for path in images:args+=['--image',str(path)]
         return args+['--json','--color','never','-'] if not session else args+['--json','-']
 
-    def run(self,message,session,emit,cancel):
+    def run(self,message,session,emit,cancel,images=()):
         options=dict(cwd=self.workspace,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                      stderr=subprocess.PIPE,text=True,encoding='utf-8',errors='replace',shell=False,
                      env=dict(os.environ,CODEX_HOME=str(self.state_home),CODEX_SQLITE_HOME=str(self.state_home/'sqlite')))
         if os.name=='nt':options['creationflags']=subprocess.CREATE_NO_WINDOW
-        proc=subprocess.Popen(self.argv(session),**options)
+        proc=subprocess.Popen(self.argv(session,images),**options)
         errors=[];completed=False;found=session;failure=None
         def stderr():
             for line in proc.stderr:
@@ -100,8 +110,9 @@ class CodexProvider:
 
 class ChatService:
     """Durable transcript and per-provider ownership; API clients choose no paths."""
-    def __init__(self,path,providers):
+    def __init__(self,path,providers,project_root=None):
         self.path=Path(path).resolve();self.path.parent.mkdir(parents=True,exist_ok=True)
+        self.project_root=Path(project_root).resolve() if project_root else self.path.parent
         self.providers={p.name:p for p in providers};self.lock=threading.RLock();self.running={};self.pending={};self.partial={}
         if len(self.providers)!=len(providers):raise ValueError('Duplicate chat provider')
         self._owner=open(str(self.path)+'.lock','a+b');self._owner.seek(0)
@@ -118,6 +129,8 @@ class ChatService:
         with self.db() as db:
             db.execute('CREATE TABLE IF NOT EXISTS conversations(provider TEXT PRIMARY KEY, session TEXT, state TEXT NOT NULL, error TEXT)')
             db.execute('CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, provider TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, created REAL NOT NULL)')
+            if 'images' not in {r[1] for r in db.execute('PRAGMA table_info(messages)')}:
+                db.execute("ALTER TABLE messages ADD COLUMN images TEXT NOT NULL DEFAULT '[]'")
             db.execute("UPDATE conversations SET state='interrupted',error='Previous server stopped during this turn; inspect the transcript before sending again' WHERE state='working'")
             for name in self.providers:db.execute("INSERT OR IGNORE INTO conversations VALUES(?,NULL,'idle',NULL)",(name,))
 
@@ -140,24 +153,29 @@ class ChatService:
         with self.lock:
             pending=[dict(item['public']) for item in self.pending.get(name,{}).values()]
             partial=self.partial.get(name,'')
-        return dict(row,title=provider.title,messages=[dict(r) for r in reversed(rows)],pending=pending,partial=partial,
-                    sandbox=getattr(provider,'sandbox','provider-managed'),separate_conversation=True)
+        return dict(row,title=provider.title,messages=[dict(dict(r),images=json.loads(r['images'])) for r in reversed(rows)],pending=pending,partial=partial,
+                    sandbox='requested: '+getattr(provider,'sandbox','provider-managed'),separate_conversation=True)
 
     def catalog(self):return [dict(id=p.name,title=p.title) for p in self.providers.values()]
 
-    def send(self,name,text):
+    def send(self,name,text,images=None):
         provider=self._provider(name)
+        from .chat_images import resolve_images
+        images=[] if images is None else images
+        paths=resolve_images(self.project_root,images)
+        if paths and not getattr(provider,'supports_images',False):raise ValueError('This provider does not support screenshot input')
+        if paths and isinstance(text,str) and not text.strip():text='Please review the attached screenshot(s).'
         if not isinstance(text,str) or not text.strip() or len(text)>32000:raise ValueError('Message must contain 1 to 32000 characters')
         with self.lock,self.db() as db:
             if name in self.running:raise ChatBusy('This agent is still working; wait or stop the turn')
             session=db.execute('SELECT session FROM conversations WHERE provider=?',(name,)).fetchone()[0]
             db.execute("UPDATE conversations SET state='working',error=NULL WHERE provider=?",(name,))
-            db.execute('INSERT INTO messages(provider,role,text,created) VALUES(?,?,?,?)',(name,'user',text,time.time()))
+            db.execute('INSERT INTO messages(provider,role,text,created,images) VALUES(?,?,?,?,?)',(name,'user',text,time.time(),json.dumps(images)))
             cancel=threading.Event();self.running[name]=cancel
-        thread=threading.Thread(target=self._turn,args=(provider,text,session,cancel),daemon=True)
+        thread=threading.Thread(target=self._turn,args=(provider,text,session,cancel,images),daemon=True)
         thread.start();return self.status(name)
 
-    def _turn(self,provider,text,session,cancel):
+    def _turn(self,provider,text,session,cancel,images=()):
         name=provider.name
         def emit(role,body):
             if role=='partial':
@@ -169,9 +187,14 @@ class ChatService:
                 if role=='session':db.execute('UPDATE conversations SET session=? WHERE provider=?',(body,name))
                 elif body:db.execute('INSERT INTO messages(provider,role,text,created) VALUES(?,?,?,?)',(name,role,str(body)[:32000],time.time()))
         try:
+            from .chat_images import resolve_images
+            paths=resolve_images(self.project_root,list(images))
+            options={'images':paths} if paths else {}
+            if session is None and getattr(provider,'project_root',None):
+                text='Project data: '+str(provider.project_root)+'\nReusable code belongs in: '+str(provider.workspace)+'\nRead current project files before advising changes.\n\n'+text
             if getattr(provider,'interactive',False):
-                session=provider.run(text,session,emit,cancel,ask=lambda request:self._ask(name,request,cancel))
-            else:session=provider.run(text,session,emit,cancel)
+                session=provider.run(text,session,emit,cancel,ask=lambda request:self._ask(name,request,cancel),**options)
+            else:session=provider.run(text,session,emit,cancel,**options)
             with self.lock,self.db() as db:db.execute("UPDATE conversations SET session=?,state='idle',error=NULL WHERE provider=?",(session,name))
         except Exception as error:
             with self.lock,self.db() as db:
@@ -243,7 +266,7 @@ def save_upload(root,name,data):
     if not 0<len(blob)<=8*1024*1024:raise ValueError('Upload must be 1 byte to 8 MB')
     stem=re.sub(r'[^A-Za-z0-9._-]+','_',Path(name.replace(chr(92),'/')).name).strip('._')[:80] or 'file'
     if stem.split('.')[0].upper() in {'CON','PRN','AUX','NUL',*('COM%d'%i for i in range(10)),*('LPT%d'%i for i in range(10))}:stem='_'+stem
-    folder=(Path(root).resolve()/'inbox'/'chat');folder.mkdir(parents=True,exist_ok=True)
+    folder=(Path(root).resolve()/'inbox'/'chat').resolve();folder.relative_to(Path(root).resolve());folder.mkdir(parents=True,exist_ok=True)
     day=time.strftime('%Y%m%d-%H%M%S')
     for counter in range(1000):
         target=folder/('%s-%03d-%s'%(day,counter,stem))
@@ -252,7 +275,8 @@ def save_upload(root,name,data):
             break
         except FileExistsError:continue
     else:raise ValueError('Too many uploads in one second')
-    return dict(path=str(target),sha256=hashlib.sha256(blob).hexdigest(),size=len(blob))
+    from .chat_images import image_type
+    return dict(path=str(target),sha256=hashlib.sha256(blob).hexdigest(),size=len(blob),mime=image_type(blob))
 
 
 def configured(root):
@@ -260,15 +284,15 @@ def configured(root):
     root=Path(root).resolve();config=root/'review-chat.json'
     if not config.exists():return None
     data=json.loads(config.read_bytes())
-    if set(data)-{'schema_version','workspace','command','sandbox','storage','codex_state','claude'} or data.get('schema_version')!=1:
+    if set(data)-{'schema_version','workspace','command','sandbox','storage','codex_state','claude','windows_sandbox'} or data.get('schema_version')!=1:
         raise ValueError('Invalid review chat configuration')
     store=(root/data.get('storage','review/chat.sqlite3')).resolve();store.relative_to(root)
     providers=[]
     if 'command' in data:
         state=(root/data.get('codex_state','review/chat/codex')).resolve();state.relative_to(root)
-        providers.append(CodexProvider(data['command'],data['workspace'],data.get('sandbox','read-only'),state))
+        providers.append(CodexProvider(data['command'],data['workspace'],data.get('sandbox','read-only'),state,root,data.get('windows_sandbox')))
     if 'claude' in data:
         from .claude_chat import from_config
         providers.append(from_config(data['claude'],data.get('workspace')))
     if not providers:raise ValueError('Review chat configuration names no provider')
-    return ChatService(store,providers)
+    return ChatService(store,providers,root)
