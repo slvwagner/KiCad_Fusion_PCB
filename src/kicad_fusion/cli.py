@@ -640,6 +640,8 @@ def build_parser():
         if name == 'refresh':
             sub.add_argument('--prepare-only', action='store_true',
                              help='build and verify without publishing the pointer')
+            sub.add_argument('--allow-older-tools', action='store_true',
+                             help='publish even if this checkout lacks the tool commit of the current publication')
         if name == 'serve':
             sub.add_argument('--port', type=int, default=8770)
             sub.add_argument('--mode', choices=('board', 'review'), default='review')
@@ -1064,6 +1066,12 @@ def _review(args):
 
     if args.review_kind == 'refresh':
         from .review import checks as review_checks
+        from .review import publish_guard
+        if not args.prepare_only:
+            allowed, why = publish_guard.check(root)
+            if not allowed and not args.allow_older_tools:
+                print(json.dumps({'error': 'refused to publish: ' + why}), file=sys.stderr)
+                return 2
         try:
             result = review_build.build(root, args.source, publish=not args.prepare_only,
                                         prepare=lambda r, c, p, pl, publish=False: review_prepare.build_preparation(
@@ -1072,6 +1080,8 @@ def _review(args):
         except (OSError, ValueError) as error:
             print(json.dumps({'error': str(error)}), file=sys.stderr)
             return 2
+        if not args.prepare_only:
+            publish_guard.record(root)
         print(json.dumps(result, indent=2))
         return 0
 
