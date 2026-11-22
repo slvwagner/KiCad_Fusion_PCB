@@ -51,11 +51,34 @@
  }
  function readAt(at){
   viewMode='read';const r=canvas.getBoundingClientRect(),scale=16/readSize;
-  const width=r.width/scale,height=r.height/scale;
   const center=at||{x:box[0]+box[2]/2,y:box[1]+box[3]/2};
+  // A hidden pane has no size yet: keep the centre, and the resize observer
+  // sets the reading scale when the pane is shown.
+  const width=r.width?r.width/scale:initial[2],height=r.height?r.height/scale:initial[3];
   box=[center.x-width/2,center.y-height/2,width,height];update();
  }
  function fit(){viewMode='overview';box=[...initial];update();}
+ // A page may ask for a sheet's first view at reading size instead of the whole
+ // sheet (window.SCHEMATIC_REVIEW_OPTIONS={firstView:'read'}); Whole sheet stays
+ // one click away and a remembered view of the sheet always wins.
+ const firstRead=window.SCHEMATIC_REVIEW_OPTIONS?.firstView==='read';
+ let autoCentre=null;
+ function contentCentre(){
+  const rows=components().filter(c=>c.sheet===selected).map(c=>c.bounds||[c.x,c.y,c.x,c.y]);
+  if(!rows.length)return {x:initial[0]+initial[2]/2,y:initial[1]+initial[3]/2};
+  return {x:(Math.min(...rows.map(b=>b[0]))+Math.max(...rows.map(b=>b[2])))/2,y:(Math.min(...rows.map(b=>b[1]))+Math.max(...rows.map(b=>b[3])))/2};
+ }
+ function firstView(){
+  if(!firstRead){fit();return;}
+  autoCentre=contentCentre();readAt(autoCentre);
+ }
+ // The component positions arrive after this script: centre the first sheet on
+ // its parts once they are there, unless the reader has already moved the view.
+ if(firstRead)document.addEventListener('DOMContentLoaded',()=>{
+  if(!box||!autoCentre||viewMode!=='read')return;
+  if(Math.abs(box[0]+box[2]/2-autoCentre.x)>1e-6||Math.abs(box[1]+box[3]/2-autoCentre.y)>1e-6)return;
+  firstView();
+ },{once:true});
  function zoom(factor,p){viewMode='custom';const at=p||{x:box[0]+box[2]/2,y:box[1]+box[3]/2};box=[at.x+(box[0]-at.x)*factor,at.y+(box[1]-at.y)*factor,box[2]*factor,box[3]*factor];update();}
  function selectLabel(row){
   focusLabel=row;el('sch-selected-text').textContent=row.text;
@@ -135,7 +158,7 @@
   const viewport=document.createElementNS(ns,'rect');viewport.dataset.viewport='true';overview.replaceChildren(miniature,viewport);overview.setAttribute('viewBox',initial.join(' '));
   indexText();search();focusLabel=null;el('sch-selected-text').textContent='Click a label to read its full text here.';
   if(savedView){box=[...savedView.box];viewMode=savedView.viewMode;update();}
-  else fit();
+  else firstView();
   markers();componentMarkers();
   location=null;el('sch-location').textContent='Enable “Mark a note location”, then click the sheet.';
   window.dispatchEvent(new CustomEvent('schematic-sheet-changed',{detail:{sheet:selected}}));
@@ -192,7 +215,7 @@
   const url=URL.createObjectURL(new Blob([JSON.stringify(content,null,2)],{type:'application/json'}));
   const a=document.createElement('a');a.href=url;a.download='schematic-notes-'+doc.revision.slice(0,12)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  };
- for(const [label,check] of [['Source connectivity',doc.parity],['KiCad ERC',doc.erc]]){
+ for(const [label,check] of [['Source connectivity',doc.parity],['KiCad ERC',doc.erc],['Wires drawn',doc.wire_drawing]].filter(([,check])=>check)){
   const badge=document.createElement('span');badge.textContent=label+': '+check.status;badge.className=check.status;el('sch-checks').append(badge);
   const p=document.createElement('p');p.textContent=label+': '+check.finding;el('sch-details').append(p);
  }

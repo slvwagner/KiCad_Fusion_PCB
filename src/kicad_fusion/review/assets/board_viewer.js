@@ -7,8 +7,13 @@ const svgNS = 'http://www.w3.org/2000/svg';
 const board = $('board'), projection = $('projection'), tooltip = $('tooltip');
 let side = 'top', view = [...DATA.fit_view], drag = null, selected = null, hovered = null;
 $('overview').setAttribute('viewBox',DATA.fit_view.join(' '));
-const visible = new Map([['outline', true], ['mask', true], ['mask-openings', false], ['bodies', true], ['silk', true], ['holes', true], ['references', false], ...DATA.routes.map(r => [r.id, false])]);
-const names = {outline:'Board outline',mask: 'Copper pads / vias', 'mask-openings': 'Solder-mask edges', bodies: 'Component bodies', silk: 'Silkscreen', holes: 'Drilled holes', references: 'Reference labels', ...Object.fromEntries(DATA.routes.map(r => [r.id, r.label + ' traces']))};
+// A circle on the outline layer is a hole in the board that no drill file lists:
+// it gets its own entry beside the drilled holes, only when the board has one.
+const hasCutouts = (DATA.cutouts || []).length > 0;
+const visible = new Map([['outline', true], ['mask', true], ['mask-openings', false], ['bodies', true], ['silk', true], ['holes', true], ...(hasCutouts ? [['cutouts', true]] : []), ['references', false], ...DATA.routes.map(r => [r.id, false])]);
+const names = {outline:'Board outline',mask: 'Copper pads / vias', 'mask-openings': 'Solder-mask edges', bodies: 'Component bodies', silk: 'Silkscreen', holes: 'Drilled holes', cutouts: 'Outline cut-outs (not drills)', references: 'Reference labels', ...Object.fromEntries(DATA.routes.map(r => [r.id, r.label + ' traces']))};
+// What the two hole entries mean, as a tooltip on the entry itself: the legend below the list can be out of sight.
+const layerHints = {holes: 'Drilled holes: pad drills, slots and vias, as a drill file lists them', cutouts: 'Cut-out in the outline, not a drill: it is in no drill file'};
 const selectedPours = new Set();
 const pourOrder = ['GND', '+3V3_DIG', '+5V_SYS', '+48V_MOTOR', 'VCORE'];
 const pourNets = [...new Set(DATA.pours.map(p=>p.net))].sort((a,b)=>{
@@ -31,12 +36,13 @@ for (const [id, enabled] of visible) {
     const label = document.createElement('label'), box = document.createElement('input');
     box.type = 'checkbox'; box.checked = enabled; box.dataset.layer = id;
     box.onchange = () => {visible.set(id, box.checked); updateLayers();};
-    label.append(box, ' ' + names[id]); $('layers').append(label);
+    label.append(box, ' ' + names[id]); if (layerHints[id]) label.title = layerHints[id]; $('layers').append(label);
 }
 function info(c) {
     return `${c.reference} · ${c.side}\nType: ${c.type || 'Not specified'}\nValue: ${c.value || 'Not specified'}\nPackage: ${c.package}\nMPN: ${c.mpn || 'Not specified'}\nPopulation: ${c.population || 'Not specified'}` +
         (c.kind ? `\nOrientation: ${c.kind}, pad ${c.pad} · ${c.net || 'NC'}` : '') +
-        (c.selection_source==='pad_bounds'?'\nBody outline unavailable; selection uses the pad extent.':'');
+        (c.selection_source==='pad_bounds'?'\nBody outline unavailable; selection uses the pad extent.':'') +
+        (c.selection_source==='graphic_bounds'?'\nNo pad and no body outline; selection follows what the footprint draws on the board (copper, mask opening or cut-out).':'');
 }
 function updateView() {
     board.setAttribute('viewBox', view.join(' '));

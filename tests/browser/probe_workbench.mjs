@@ -147,7 +147,17 @@ try {
           evidence:!document.getElementById('wb-sch-evidence').hidden&&!!document.querySelector('#wb-sch-evidence-body #sch-details'),checks:!!document.querySelector('#wb-sch-checks-host #sch-checks')};})()`);
       assert.ok(sch.drawn > 10 && sch.w >= sch.paneW - 16, size.name + ': the schematic is drawn across its pane: ' + JSON.stringify(sch));
       assert.ok(sch.h >= sch.paneH - 190, size.name + ': the schematic stage uses the height of its pane: ' + JSON.stringify(sch));
-      assert.match(sch.scale, /^Overview/, size.name + ': the schematic opens fitted to the whole sheet');
+      // A first visit opens at the viewer's own reading size (16 px labels),
+      // centred on the sheet's parts; Whole sheet is one click away.
+      const reading = /^Small labels . (\d+) px/.exec(sch.scale);
+      assert.ok(reading && Math.abs(Number(reading[1]) - 16) <= 1, size.name + ': the schematic opens at reading size: ' + sch.scale);
+      assert.equal(await ev(`document.getElementById('sch-read').getAttribute('aria-pressed')`), 'true', size.name + ': the viewer is in its Read labels mode');
+      const opened = await ev(`(()=>{const b=document.getElementById('sch-canvas').viewBox.baseVal,parts=(window.COMPONENT_SELECTION_DATA?.components||[]).filter(c=>c.sheet===schematicView.sheet()).map(c=>c.bounds||[c.x,c.y,c.x,c.y]);
+        if(!parts.length)return null;
+        return {x:b.x+b.width/2,y:b.y+b.height/2,cx:(Math.min(...parts.map(p=>p[0]))+Math.max(...parts.map(p=>p[2])))/2,cy:(Math.min(...parts.map(p=>p[1]))+Math.max(...parts.map(p=>p[3])))/2};})()`);
+      if (opened) assert.ok(Math.abs(opened.x - opened.cx) < 0.01 && Math.abs(opened.y - opened.cy) < 0.01, size.name + ': the first view is centred on the parts of the sheet: ' + JSON.stringify(opened));
+      await ev(`document.getElementById('sch-fit').click()`);
+      assert.match(await ev(`document.getElementById('sch-scale').textContent`), /^Overview/, size.name + ': Whole sheet is one click away');
       assert.deepEqual(sch.controls, [], size.name + ': every schematic control is reachable');
       assert.ok(sch.evidence && sch.checks, size.name + ': the schematic checks and evidence are in the pane header');
       checks.push(size.name + ': schematic stage ' + Math.round(sch.w) + ' x ' + Math.round(sch.h) + ' px of a ' + Math.round(sch.paneW) + ' x ' + Math.round(sch.paneH) + ' px pane; ' + sch.scale);
@@ -336,6 +346,44 @@ try {
         }
         checks.push(size.name + ': findings area lists ' + findings.length + ' model check mismatches' + (first ? '; ' + first.reference + ' is selectable from it' : ''));
       } else assert.ok((await ev(`document.getElementById('wb-model-findings').textContent`)).includes('not checked'), 'without a check result the findings area says not checked');
+      // Board checks (fiducials for assembly, holes): the bound report of each
+      // tool, repeated; expected values are the page's own data blob.
+      for (const check of blob.board_checks || []) {
+        const shownCheck = await ev(`(()=>{const n=document.querySelector('#wb-model-findings [data-wb-board-check=${JSON.stringify(check.kind)}]');if(!n)return null;
+          return {text:n.textContent,verdict:n.dataset.wbVerdict||null,findings:[...n.querySelectorAll('.wb-check-finding')].map(f=>[f.dataset.wbCheckFinding,f.dataset.wbCheckReference||null]),
+            sides:[...n.querySelectorAll('[data-wb-check-side]')].map(s=>[s.dataset.wbCheckSide,s.dataset.wbCheckState,s.textContent]),open:n.querySelectorAll('[data-wb-check-open]').length,
+            exception:n.querySelector('[data-wb-check-exception]')?.textContent||null,holes:[...n.querySelectorAll('[data-wb-hole-kind]')].map(h=>h.dataset.wbHoleKind)};})()`);
+        assert.ok(shownCheck, size.name + ': the findings area has an entry for ' + check.kind);
+        if (!check.bound) { assert.ok(shownCheck.text.includes('not checked'), size.name + ': an unbound board check says not checked'); checks.push(size.name + ': ' + check.title + ' is not checked'); continue; }
+        assert.equal(shownCheck.verdict, check.verdict, size.name + ': ' + check.title + ' shows the verdict of its report');
+        assert.ok(shownCheck.text.includes(check.summary), size.name + ': ' + check.title + ' shows the summary of its report');
+        assert.deepEqual(shownCheck.findings, check.findings.map(f => [f.id, f.reference]), size.name + ': ' + check.title + ' lists the findings of its report');
+        assert.equal(shownCheck.open, check.not_verified.length, size.name + ': ' + check.title + ' lists what its report could not verify');
+        assert.deepEqual(shownCheck.sides.map(s => s.slice(0, 2)), check.status.map(s => [s.label, s.state]), size.name + ': ' + check.title + ' shows the state of each side');
+        for (const side of check.status.filter(s => s.state === 'waived')) {
+          assert.ok(check.exception && check.exception.counts, 'a waived side has a counting exception');
+          const line = shownCheck.sides.find(s => s[0] === side.label)[2];
+          assert.ok(line.includes('waived by owner') && shownCheck.exception.includes(check.exception.authorized_by) && shownCheck.exception.includes(check.exception.date), size.name + ': a waived side says who waived it and when');
+        }
+        if (check.features) assert.deepEqual(shownCheck.holes, check.features.map(f => f.kind), size.name + ': the holes check lists every hole-like feature with its kind');
+        const selectable = check.findings.find(f => f.reference && boardRefs.includes(f.reference));
+        if (selectable) {
+          await ev('window.reviewComponentSelection.clear()');
+          if (size.name === 'laptop') { await view('board'); await click(await centre('#wb-findings-toggle')); }
+          else if (!await shown('wb-strip-findings')) await click(await centre('[data-wb-tab="findings"]'));
+          // a board check is one line until it is opened, through its own summary
+          if (!await ev(`document.querySelector('#wb-model-findings [data-wb-board-check=${JSON.stringify(check.kind)}]').open`))
+            await click(await centre(`#wb-model-findings [data-wb-board-check="${check.kind}"] > summary`));
+          assert.ok(await ev(`document.querySelector('#wb-model-findings [data-wb-board-check=${JSON.stringify(check.kind)}]').open`), size.name + ': a click opens ' + check.title);
+          await click(await centre(`#wb-model-findings [data-wb-check-finding="${selectable.id}"]`));
+          assert.deepEqual(await ev('reviewComponentSelection.references()'), [selectable.reference], size.name + ': a board check finding selects the part it names');
+          await ev('window.reviewComponentSelection.clear()');
+          if (size.name === 'laptop') await ev(`document.getElementById('wb-findings-close').click()`);
+          else if (size.name === 'desktop') await click(await centre('[data-wb-tab="plan"]'));
+          await closeInspector();
+        }
+        checks.push(size.name + ': ' + check.title + ' — ' + check.verdict + ', ' + check.findings.length + ' findings, ' + check.not_verified.length + ' not verified' + (selectable ? '; ' + selectable.reference + ' is selectable from it' : ''));
+      }
     }
 
     // A row that names nothing says so and clears the viewers.
@@ -453,6 +501,31 @@ try {
     }
     for (const sentence of ['No dates yet. You set them.', 'No cost workbook yet.', 'Chat: not connected in this version.', 'read-only: decisions are recorded in the next step'])
       assert.ok(await ev(`document.body.textContent.includes(${JSON.stringify(sentence)})`), 'empty state: ' + sentence);
+    // The chat's empty state says what it will be, and is whole at every size:
+    // in the narrow rail the sentence wraps instead of running off the window.
+    const chat = await ev(`(()=>{const n=document.querySelector('#wb-chat .wb-empty'),r=n.getBoundingClientRect(),c=document.getElementById('wb-chat').getBoundingClientRect();
+      return {text:n.textContent,box:[r.left,r.top,r.right,r.bottom].map(Math.round),region:[c.left,c.top,c.right,c.bottom].map(Math.round),
+        inside:r.left>=c.left-1&&r.top>=c.top-1&&r.right<=c.right+1&&r.bottom<=c.bottom+1&&r.bottom<=innerHeight+1&&n.scrollHeight<=n.clientHeight+1&&n.scrollWidth<=n.clientWidth+1};})()`);
+    assert.equal(chat.text, "Chat: not connected in this version. The project-lead agent's chat will appear here; assignments can then be dropped into it.", size.name + ': the chat pane says it is not connected and what it will be');
+    assert.ok(chat.inside, size.name + ': the chat sentence is not cut: ' + JSON.stringify(chat));
+    // A board with a cut-out in its outline: the viewer's own legend sentence is
+    // repeated in the board pane's head, where it is read without scrolling.
+    const holeKey = await ev(`(()=>{const n=document.getElementById('wb-hole-key'),l=document.getElementById('hole-legend');
+      const cutouts=(typeof DATA!=='undefined'&&DATA&&DATA.hole_counts&&DATA.hole_counts.outline_cutouts)||0;
+      if(!n)return {cutouts,missing:true};
+      const phrase='cut-out in the outline, not a drill',t=n.firstChild,i=n.textContent.indexOf(phrase);let seen=false,box=null;
+      if(t&&i>=0){const g=document.createRange();g.setStart(t,i);g.setEnd(t,i+phrase.length);const q=g.getBoundingClientRect(),r=n.getBoundingClientRect();
+        box=[q.left,q.right,r.left,r.right,r.top,r.bottom].map(Math.round);
+        seen=q.width>0&&q.left>=r.left-1&&q.right<=r.right+1&&r.top>=0&&r.bottom<=innerHeight&&r.right<=innerWidth;}
+      return {cutouts,hidden:n.hidden,text:n.textContent,legend:l?l.textContent:null,seen,box};})()`);
+    if (holeKey.cutouts) {
+      assert.ok(!holeKey.missing && !holeKey.hidden, size.name + ': the hole legend is repeated in the board pane head');
+      assert.equal(holeKey.text, holeKey.legend, size.name + ': it is the legend sentence of the viewer itself');
+      assert.ok(holeKey.seen, size.name + ': "cut-out in the outline, not a drill" is read without scrolling: ' + JSON.stringify(holeKey));
+      checks.push(size.name + ': the board pane head says a cut-out in the outline is not a drill (' + holeKey.cutouts + ')');
+    } else {
+      assert.ok(holeKey.missing || holeKey.hidden, size.name + ': no hole legend in the pane head for a board without a cut-out');
+    }
     await until(`/^[0-9a-f]{12}$/.test(document.getElementById('wb-hash-page').textContent)`, 'the page hash from the server');
     for (const id of ['wb-hash-board', 'wb-hash-schematic', 'wb-hash-spec', 'wb-hash-review'])
       assert.match(await ev(`document.getElementById(${JSON.stringify(id)}).title`), /^[0-9a-f]{64}$/, 'status bar hash: ' + id);

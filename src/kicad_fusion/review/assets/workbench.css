@@ -102,6 +102,10 @@ body.wb-body>aside#review-download-status{position:fixed;left:0;right:0;top:0;z-
 .wb-pane-head{display:flex;align-items:center;gap:8px;padding:4px 8px;border-bottom:1px solid var(--line);min-height:30px;flex:none;background:var(--wb-bar)}
 .wb-pane-head code{color:var(--muted);border:1px solid var(--line);border-radius:3px;padding:0 5px;background:none}
 .wb-pane-head>span{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* The hole legend of the 2D view, repeated where it is seen without scrolling; it gives way first. */
+.wb-pane-head>.wb-hole-key{flex:0 1 auto;min-width:0;color:var(--text)}
+.wb-pane-head>#wb-board-facts{flex:none}
+.wb-pane-head>.wb-hole-key[hidden],.wb-app:is([data-wb-mode="3d"],[data-wb-mode="kicad"]) .wb-hole-key{display:none}
 .wb-pane-body{flex:1 1 0;min-height:0;min-width:0;overflow:clip;position:relative}
 
 /* hosted board viewer */
@@ -225,7 +229,7 @@ body.wb-body>aside#review-download-status{position:fixed;left:0;right:0;top:0;z-
 .wb-app:is([data-wb-layout="wide"],[data-wb-layout="desktop"],[data-wb-layout="laptop"]) #wb-inspector-close{display:inline-block}
 /* folded chat rail */
 .wb-app:is([data-wb-layout="desktop"],[data-wb-layout="laptop"]) .wb-chat .wb-pane-head{display:none}
-.wb-app:is([data-wb-layout="desktop"],[data-wb-layout="laptop"]) .wb-chat .wb-empty{writing-mode:vertical-rl;padding:10px 12px;white-space:nowrap}
+.wb-app:is([data-wb-layout="desktop"],[data-wb-layout="laptop"]) .wb-chat .wb-empty{writing-mode:vertical-rl;flex:1 1 auto;min-height:0;margin:0;padding:8px 4px;font-size:11px;line-height:1.35;white-space:normal}
 /* laptop: one view; plan and cost are full views; findings are a drawer beside the board */
 .wb-app[data-wb-layout="laptop"] .wb-bottom{grid-area:canvas;display:none;border-top:0;z-index:5}
 .wb-app[data-wb-layout="laptop"]:is([data-wb-view="plan"],[data-wb-view="cost"]) .wb-bottom{display:flex}
@@ -351,6 +355,11 @@ body.wb-body>aside#review-download-status{position:fixed;left:0;right:0;top:0;z-
 .wb-model-findings[hidden]{display:none}
 .wb-model-findings-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0;padding:2px 0;cursor:default}
 details>.wb-model-findings-head{cursor:pointer}
-.wb-model-finding{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:8px;align-items:center;width:100%;text-align:left;margin:3px 0;padding:3px 6px;background:var(--control);color:var(--text);border:1px solid var(--line);border-left:3px solid var(--wb-bad);border-radius:4px;cursor:pointer;font-size:12px}
-.wb-model-finding span:last-child{overflow-wrap:anywhere}
+.wb-model-finding,.wb-check-finding{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:8px;align-items:center;width:100%;text-align:left;margin:3px 0;padding:3px 6px;background:var(--control);color:var(--text);border:1px solid var(--line);border-left:3px solid var(--wb-bad);border-radius:4px;cursor:pointer;font-size:12px}
+.wb-model-finding span:last-child,.wb-check-finding span:last-child{overflow-wrap:anywhere}
+.wb-check-finding:disabled{cursor:default;opacity:1}
+.wb-check-status{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:3px 0;padding:2px 6px}
+.wb-check-status span:last-of-type{overflow-wrap:anywhere;min-width:0;flex:1 1 240px}
+.wb-check-features{margin:4px 0}
+.wb-check-features summary{cursor:pointer;color:var(--muted)}
 @media print{.wb-app{position:static;display:block}}

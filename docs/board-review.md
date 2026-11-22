@@ -35,6 +35,17 @@ above the drawing. The Layers & pours panel controls pads, bodies, silkscreen,
 drills and copper overlays. X-ray makes bodies translucent on both faces;
 otherwise a body outline can obscure covered pads. These are display preferences.
 
+What a footprint or the board draws on an outer copper layer is drawn as copper
+on that side, with its own stroke and fill: a fiducial without a pad is a gold
+dot in *Copper pads / vias*, and selecting it rings that dot. Its mask circle,
+like every pad's mask opening, is an outline in *Solder-mask edges*. A circle on
+the outline layer, inside a footprint or inside the board, is a hole that no
+drill file lists: it has its own entry, *Outline cut-outs (not drills)*, shown
+only for a board that has one, drawn as a dashed ring, and the legend under the
+layer list says *cut-out in the outline, not a drill* with the board data's own
+counts of pad drills, slots, vias and cut-outs; the two hole entries carry what
+they mean as a tooltip as well. Text drawn on copper is not drawn.
+
 Pad centres use the footprint transform; pad shapes use KiCad's stored absolute
 board angle. This applies to every footprint, including rotated back-side parts.
 Assembly graphics and click targets appear on their mounted face, while copper

@@ -4028,3 +4028,95 @@ python -m kicad_fusion.verify.pour_fill_fixture package boards/pour-fill-test.js
     --evidence <files Fusion saved> ...
 #   exit 6: built and self-checked, Fusion's side not verified
 ```
+
+## A net class without its schematic fields draws no wires (2026-11-21)
+
+A converted schematic showed its symbols and labels and not one connection. The wires
+were in the file: one sheet held 146 `(wire ...)` entries, 4.8 m of them, none of zero
+length, and 22 junctions, written the normal way (`(stroke (width 0) (type default))`,
+`(diameter 0)`), which means "use the default". The engine's own export of that sheet
+(`kicad-cli sch export svg`) put all 146 wire paths into one group styled
+`fill:none; stroke:none;` and drew each junction with `r="0.0001"`. Nothing was hidden
+by the page: the picture the engine made was empty.
+
+**The cause is in the project file, not in the sheet.** Its `Default` net class listed
+the board fields only (clearance, track width, via size, differential pair).
+`wire_width`, `bus_width` and `line_style` were absent. The engine writes all three into
+every class of every project it saves, and it does not fill them in when it reads a
+class that lacks them: such a class has no wire width, and "use the default" then means
+no stroke. Measured on the 56 project files the installation ships: 54 of the 55
+`Default` classes and all 40 other classes carry `wire_width 6`, `bus_width 12`,
+`line_style 0`; one carries `bus_width 6`; none lacks a field. The bare new-project
+template lists no class at all, and a project without any class is drawn correctly --
+the engine then builds its own `Default`. So the defect is specific: a writer that adds a
+net class for the board rules and stops there. The conversion did exactly that
+(`emit/kicad_pcb.apply_design_rules`), so every project it converted was affected.
+
+Measured through the engine on a converted fixture, the same sheet three times:
+
+| project file | wires drawn | junctions drawn |
+|---|---|---|
+| as the conversion writes it now | all | all |
+| the three fields taken out of its class | none (`stroke:none`) | none (`r=0.0001`) |
+| that file after `schematic_defaults repair` | all | all |
+
+**What changed.** Every writer of a net class adds the schematic fields
+(`schematic_defaults.fill`; the values are data read from the shipped files, in
+`schematic_defaults.json`, not numbers in code). An existing file is repaired by a
+command that adds only what is absent: it first re-serialises the file unchanged and
+writes nothing unless that reproduces it byte for byte, so the new file differs from the
+old by the added members and nothing else -- no board rule moves. Exit 0 nothing to add,
+5 fields added (a finding was repaired), 2 bad input. A step that copies a project file
+(a playground, a linked import) still carries what its source carries; for those the
+schematic evidence build now compares every wire and junction of each sheet with the
+export, by end points and not by count, and a sheet whose wires are drawn with no stroke
+is a failed check (`schematic_wire-drawing`), not an empty picture. A wire it cannot find
+in the export at all is `not_verified`.
+
+An earlier remedy stays as it is and is no longer needed for this cause: `--plot-template`
+fills the drawing defaults on a plot-only copy and leaves the project itself deficient.
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_schematic_defaults tests.test_schematic_wire_drawing
+KFR_KICAD_ROOT=<installation> PYTHONPATH=src python -m unittest tests.test_schematic_defaults_engine
+python -m kicad_fusion.schematic_defaults check <project.kicad_pro>    # 5: fields missing; writes nothing
+python -m kicad_fusion.schematic_defaults repair <project.kicad_pro> --report <report.json>
+```
+
+## A reader that walks pads misses fiducials and holes that have none (2026-11-21)
+
+Two things on one board were selectable in the 2D view and not drawn in it, and both for
+the same reason: the view, like most readers of a board file, walked pads and drills.
+
+**A fiducial can be a drawing.** Six fiducial footprints, three on each side, had no pad.
+Each was a filled circle on the copper layer of its side (centre-line radius 0.375 mm
+with a 0.75 mm stroke, so a 1.5 mm dot), a filled circle on the mask layer (a 4 mm
+opening) and a courtyard circle. The 3D export showed them, because it renders copper;
+the 2D view did not, because it rendered pads. It now draws graphics on the outer copper
+layers with their own stroke and fill, in the copper group of their side, and their mask
+circles in the mask-edge layer.
+
+**A hole can be a drawing too, and then it is not a drill.** The same board had four
+mounting holes and "two drilled holes". The two were the 0.35 mm pad drills of two
+thermal pads. Each mounting hole was a circle on the outline layer inside a footprint
+without a pad: a cut-out, 1.6 mm across, in a footprint whose name and value both say
+1.8 mm. It is cut with the outline, so it is in no drill file, no drill table and no
+"drilled holes" layer. The 2D view lists such circles as a layer of their own, drawn as a
+dashed ring and labelled *cut-out in the outline, not a drill*; `verify/holes.py` lists
+every hole-like feature with its kind and reports a hole that is only a cut-out and a
+diameter that contradicts the footprint's own name, with both numbers and without
+choosing between them.
+
+The circle law both rest on: a circle is stored as its centre and a point on its centre
+line; with stroke width `w` and centre-line radius `r` the drawn disc reaches `r + w/2`.
+On the outline layer the stroke does not count -- the board edge is the centre line.
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_review_board_graphics tests.test_verify_holes tests.test_verify_fiducials
+python -m kicad_fusion.verify.holes <board.kicad_pcb>            # 5: findings; the board is never written
+python -m kicad_fusion.verify.fiducials check <board.kicad_pcb>  # 6 without the required numbers and their source
+```

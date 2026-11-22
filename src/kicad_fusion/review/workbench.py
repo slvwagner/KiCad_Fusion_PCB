@@ -16,16 +16,19 @@ What the shell adds is read at build time from ordinary declared inputs, each
 named by a policy key (``ROLES`` below) and therefore hash-bound like every
 other input: a changed file fails the next refresh until it is bound again.
 The specification, the owner decision sheet, the engineering decision record,
-the later owner statements, the model map and the model check result.  The
+the later owner statements, the model map and the model check result, and the
+reports of the board checks (fiducials for assembly, holes).  The
 links between them are the literal ones of ``requirement_links`` and
 ``spec_links`` and are labelled as such; the model status is the check tool's
-own report (``model_status``), never computed here or in the browser.  Not
+own report (``model_status``) and a board check is its tool's own report
+(``board_checks``), never computed here or in the browser.  Not
 built here: recording a decision, a plan, a cost record, chat, gate records --
 the page states each as empty rather than drawing it.
 
 python -m kicad_fusion.review.workbench bind --root <project>
     [--specification <file>] [--decision-sheet <file>] [--decisions <file>]
     [--statements <file>] [--model-map <file>] [--model-check <file>]
+    [--fiducial-check <file>] [--holes-check <file>] [--gate-checks]
     [--source review-source.json]
 
 ``bind`` declares the named files as inputs with their sha256, opts the policy
@@ -35,6 +38,18 @@ specification -- replaces it, and the report says what was bound before
 (``previous``) and whether the binding moved (``changed``).  Roles that are not
 named keep their binding.  Exit 0, or 2 when a file is missing, outside the
 root or unreadable, or when no specification is bound and none is given.
+
+A bound board check report is *shown*.  ``--gate-checks`` also *registers*
+each board check report named in the same command as a review check that
+reuses the report as evidence (gate ``board_checks.GATE``, added when the
+policy has none): from the next refresh its result is a row of
+``kfr review status`` -- findings exit 5, an unverified clause exit 6 -- and
+no longer only a panel on the page.  It is a separate, explicit option because
+it changes what the review's status counts: that is a decision about the
+project's policy, so the command never does it unasked, says what it added
+(``checks_registered``), and never removes a check.  A report that does not
+state its result in the review's vocabulary (``status``, ``finding``) is
+refused: run the check again, then bind it.
 """
 import argparse
 import hashlib
@@ -43,8 +58,8 @@ import os
 import sys
 from pathlib import Path
 
-from . import (decision_record, decision_sheet, model_status, owner_statements, page,
-               project_spec, requirement_links, spec_links)
+from . import (board_checks, decision_record, decision_sheet, model_status, owner_statements,
+               page, project_spec, requirement_links, spec_links)
 
 SPECIFICATION_ROLE = 'project_specification'
 DECISION_SHEET_ROLE = 'decision_sheet'
@@ -52,13 +67,19 @@ DECISION_RECORD_ROLE = 'decision_record'
 OWNER_STATEMENTS_ROLE = 'owner_statements'
 MODEL_MAP_ROLE = 'model_map'
 MODEL_CHECK_ROLE = 'model_check'
+FIDUCIAL_CHECK_ROLE = 'fiducial_check'
+HOLES_CHECK_ROLE = 'holes_check'
+# board check role -> the report kind that belongs there
+BOARD_CHECKS = {FIDUCIAL_CHECK_ROLE: board_checks.FIDUCIALS, HOLES_CHECK_ROLE: board_checks.HOLES}
 # argument name -> (policy key under ``page``, input role)
 ROLES = {'specification': ('specification_role', SPECIFICATION_ROLE),
          'decision_sheet': ('decision_sheet_role', DECISION_SHEET_ROLE),
          'decisions': ('decision_record_role', DECISION_RECORD_ROLE),
          'statements': ('owner_statements_role', OWNER_STATEMENTS_ROLE),
          'model_map': ('model_map_role', MODEL_MAP_ROLE),
-         'model_check': ('model_check_role', MODEL_CHECK_ROLE)}
+         'model_check': ('model_check_role', MODEL_CHECK_ROLE),
+         'fiducial_check': ('fiducial_check_role', FIDUCIAL_CHECK_ROLE),
+         'holes_check': ('holes_check_role', HOLES_CHECK_ROLE)}
 PAGE_NAME = 'workbench.html'
 
 BASE_CSS_MARKER = '/*__WB_BASE_CSS_LINE__*/'
@@ -179,6 +200,22 @@ def _models(map_rec, check_rec, data, hashes):
     return out
 
 
+def _board_checks(context_inputs, policy, hashes):
+    """One entry per board check, bound or not: the tool's report, or that there is none."""
+    out = []
+    for role, kind in BOARD_CHECKS.items():
+        rec = _role(context_inputs, policy, role + '_role')
+        if rec is None:
+            out.append({'kind': kind, 'title': board_checks.KINDS[kind], 'bound': False,
+                        'no_check': board_checks.NO_CHECK})
+            continue
+        report = board_checks.read(_bound_text(rec), source=rec['name'],
+                                   board_sha256=hashes['board'] or None, kind=kind)
+        out.append(dict(report, bound=True, name=rec['name'], sha256=rec['sha256']))
+        hashes[role] = rec['sha256']
+    return out
+
+
 def _references(data):
     """Designators that exist in the bound design: board first, then schematic."""
     names = []
@@ -207,12 +244,12 @@ def model(context_inputs, policy, data):
                        'schematic': (inputs.get('schematic') or {}).get('sha256', ''),
                        'specification': '', 'decision_sheet': '', 'findings_review': '',
                        'decision_record': '', 'owner_statements': '', 'model_map': '',
-                       'model_check': ''},
+                       'model_check': '', 'fiducial_check': '', 'holes_check': ''},
             'has_board': data.get('board') is not None,
             'has_schematic': bool(data.get('schematic_review')),
             'has_kicad': bool(data.get('kicad_review')),
             'specification': None, 'questions': None, 'decisions': None, 'statements': None,
-            'models': None}
+            'models': None, 'board_checks': []}
     if data.get('findings_review'):
         blob['hashes']['findings_review'] = data['findings_review'].get('review_id', '')
     references = _references(data)
@@ -255,6 +292,7 @@ def model(context_inputs, policy, data):
     blob['models'] = _models(_role(context_inputs, policy, 'model_map_role'),
                              _role(context_inputs, policy, 'model_check_role'), data,
                              blob['hashes'])
+    blob['board_checks'] = _board_checks(context_inputs, policy, blob['hashes'])
     return blob
 
 
@@ -369,6 +407,12 @@ def _check_file(name, path, contract):
         model_map = model_status.read_map(text, source=path.name)
         return {'entries': len(model_map['entries']), 'missing': model_map['missing']}
     board = contract['inputs'].get('board') or {}
+    if name in ('fiducial_check', 'holes_check'):
+        report = board_checks.read(text, source=path.name, board_sha256=board.get('sha256'),
+                                   kind=BOARD_CHECKS[ROLES[name][1]])
+        return {'verdict': report['verdict'], 'exit_code': report['exit_code'],
+                'findings': len(report['findings']), 'not_verified': len(report['not_verified']),
+                'summary': report['summary'], 'review_status': report['review_status']}
     check = model_status.read_check(text, source=path.name, board_sha256=board.get('sha256'))
     return {'parts': check['counts']['parts'], 'mismatch': check['counts']['mismatch'],
             'not_checked': check['counts']['not_checked'], 'pass': check['counts']['pass'],
@@ -413,34 +457,79 @@ def _previous_revision(root, record):
         return None
 
 
+def _register_checks(policy, names, report):
+    """Add one reuse-evidence check per named board check report; see the module docstring.
+
+    Returns what the bind report says: one row per named report with ``added``
+    (``False`` when the policy already had a check for that role), and whether
+    the gate had to be added.  Nothing is ever removed or rewritten.
+    """
+    gate = board_checks.GATE
+    gate_added = not any(item.get('id') == gate['id'] for item in policy.get('gates', []))
+    if gate_added:
+        policy.setdefault('gates', []).append(dict(gate))
+    checks = policy.setdefault('checks', [])
+    rows = []
+    for name in names:
+        role = ROLES[name][1]
+        existing = next((item for item in checks if item.get('mode') == 'reuse_evidence'
+                         and item.get('role') == role), None)
+        if existing is None:
+            existing = {'id': board_checks.check_id(role), 'gate': gate['id'],
+                        'mode': 'reuse_evidence', 'role': role,
+                        'description': board_checks.KINDS[BOARD_CHECKS[role]]}
+            if any(item.get('id') == existing['id'] for item in checks):
+                raise ValueError('The policy already has another check called ' + existing['id'])
+            checks.append(existing)
+            added = True
+        else:
+            added = False
+        rows.append({'id': existing['id'], 'gate': existing['gate'], 'role': role, 'added': added,
+                     'status': report[name]['review_status']})
+    return rows, gate_added
+
+
 def bind(root, specification=None, sheet=None, source='review-source.json', decisions=None,
-         statements=None, model_map=None, model_check=None):
+         statements=None, model_map=None, model_check=None, fiducial_check=None,
+         holes_check=None, gate_checks=False):
     """Declare the workbench's files as hash-pinned inputs; see the module docstring.
 
     Every named file is read once, the way the page will read it, before
     anything is written.  The result has one entry per role that was named:
     its record now, ``previous`` (the record it replaced, or ``None``) and
     ``changed``.  For the specification a switch of file or revision is said
-    in so many words (``revision``, ``previous_revision``).
+    in so many words (``revision``, ``previous_revision``).  ``gate_checks``
+    also registers the named board check reports as review checks
+    (``checks_registered`` in the result).
     """
     from .build import local, record, sha
     root = Path(root).resolve()
     contract_path = local(root, source)
     contract = json.loads(contract_path.read_bytes())
     given = {'specification': specification, 'decision_sheet': sheet, 'decisions': decisions,
-             'statements': statements, 'model_map': model_map, 'model_check': model_check}
+             'statements': statements, 'model_map': model_map, 'model_check': model_check,
+             'fiducial_check': fiducial_check, 'holes_check': holes_check}
     given = {name: value for name, value in given.items() if value}
     if not given:
         raise ValueError('Nothing to bind: name at least one file')
     if 'specification' not in given and SPECIFICATION_ROLE not in contract.get('inputs', {}):
         raise ValueError('No project specification is bound yet: name one with --specification')
     paths = {name: local(root, value) for name, value in given.items()}
+    gated = [name for name in ROLES if name in paths and ROLES[name][1] in BOARD_CHECKS]
+    if gate_checks and not gated:
+        raise ValueError('--gate-checks registers the board check reports named in the same '
+                         'command: name one with --fiducial-check or --holes-check')
     report = {}
     # the model check is read against the map it will be shown with
     for name in ROLES:
         if name not in paths:
             continue
         report[name] = _check_file(name, paths[name], contract)
+    if gate_checks:
+        for name in gated:
+            if report[name]['review_status'] is None:
+                raise ValueError(paths[name].name + ' does not state its result as a review '
+                                 'status: run the check again, then bind it with --gate-checks')
     if 'model_check' in paths:
         map_path = paths.get('model_map')
         if map_path is None and MODEL_MAP_ROLE in contract['inputs']:
@@ -469,12 +558,15 @@ def bind(root, specification=None, sheet=None, source='review-source.json', deci
         contract['inputs'][role] = current
         page_policy[key] = role
         report[name] = entry
+    registered = _register_checks(policy, gated, report) if gate_checks else None
     encode = lambda value: (json.dumps(value, indent=2, ensure_ascii=False) + '\n').encode('utf-8')
     policy_bytes = encode(policy)
     contract['policy'] = {'path': policy_record['path'],
                           'sha256': hashlib.sha256(policy_bytes).hexdigest()}
     _replace_both(((policy_path, policy_bytes), (contract_path, encode(contract))))
     result = {'bound': report, 'policy': contract['policy']}
+    if registered is not None:
+        result['checks_registered'], result['gate_added'] = registered
     # the keys the first version of this command reported, kept for its callers
     if 'specification' in report:
         result['specification'] = contract['inputs'][SPECIFICATION_ROLE]
@@ -504,13 +596,24 @@ def main(argv=None):
     binding.add_argument('--model-map', help='the 3D model map JSON, relative to the root')
     binding.add_argument('--model-check',
                          help='the model check result JSON, relative to the root')
+    binding.add_argument('--fiducial-check',
+                         help='the fiducial check report JSON (verify.fiducials), relative to '
+                              'the root')
+    binding.add_argument('--holes-check',
+                         help='the holes check report JSON (verify.holes), relative to the root')
+    binding.add_argument('--gate-checks', action='store_true',
+                         help='also register the board check reports named here as review '
+                              'checks, so their result counts in kfr review status (changes '
+                              'the check list of the policy; never done unasked)')
     binding.add_argument('--source', default='review-source.json',
                          help='the review source contract (default: review-source.json)')
     args = parser.parse_args(argv)
     try:
         result = bind(args.root, args.specification, args.decision_sheet, args.source,
                       decisions=args.decisions, statements=args.statements,
-                      model_map=args.model_map, model_check=args.model_check)
+                      model_map=args.model_map, model_check=args.model_check,
+                      fiducial_check=args.fiducial_check, holes_check=args.holes_check,
+                      gate_checks=args.gate_checks)
     except (OSError, ValueError, KeyError) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         return 2

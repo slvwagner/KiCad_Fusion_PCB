@@ -82,7 +82,16 @@
   button.onclick=()=>{for(const input of layers.querySelectorAll('[data-layer]')){input.checked=enabled;visible.set(input.dataset.layer,enabled);}updateLayers();};actions.append(button);
  }
  layers.insertBefore(actions,$('layer-search'));
- const padLegend=document.createElement('p');padLegend.className='display-selection-help';padLegend.textContent='Gold: copper pads and via rings. Optional pink outlines: solder-mask openings.';layers.append(padLegend);
+ const padLegend=document.createElement('p');padLegend.className='display-selection-help';padLegend.textContent='Gold: copper pads, via rings and copper drawn in footprints (a fiducial without a pad). Optional pink outlines: solder-mask openings.';layers.append(padLegend);
+ // The counts are the board data's own (DATA.hole_counts); nothing is counted here.
+ const holeCounts=DATA.hole_counts;
+ if(holeCounts){
+  const holeLegend=document.createElement('p');holeLegend.className='display-selection-help';holeLegend.id='hole-legend';
+  const drilled=holeCounts.pad_drills+holeCounts.slots+holeCounts.vias;
+  holeLegend.textContent='Black: drilled holes ('+drilled+': '+holeCounts.pad_drills+' pad drills, '+holeCounts.slots+' slots, '+holeCounts.vias+' vias).'+
+   (holeCounts.outline_cutouts?' Dashed ring: cut-out in the outline, not a drill ('+holeCounts.outline_cutouts+'); it is in no drill file.':' This board has no circular cut-out in its outline.');
+  layers.append(holeLegend);
+ }
  const pours=$('pour-panel');sidebar.append(pours);searchList($('pour-nets'),'pour-list','pour-search','Find a pour net');
  // Visual styles use the exact saved paths, including clearance holes.
  const styleLabel=document.createElement('label');styleLabel.textContent='Pour display';

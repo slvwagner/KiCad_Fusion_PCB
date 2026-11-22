@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "note": "The schematic fields of a net class as the engine itself writes them into a project file. A net class that lacks them is read by the engine as a class with no wire width at all, and its schematic export then draws every wire with no stroke. These are display defaults of the schematic; they are not board rules and change no clearance, track width or via size.",
+  "source": {
+    "engine": "KiCad 10.0.6",
+    "read_from": "the net classes of every project file the installation ships under share/kicad/demos and share/kicad/template",
+    "measured": "56 shipped project files: 54 of the 55 Default classes and all 40 other classes carry exactly these values; one Default class carries bus_width 6; the bare new-project template lists no class at all and the engine then builds its Default class in memory",
+    "read": "2026-11-21",
+    "recheck": "KFR_KICAD_ROOT=<installation> python -m unittest tests.test_schematic_defaults_engine"
+  },
+  "unit": "wire_width and bus_width are mils, as the project file stores them; line_style 0 is a solid line",
+  "net_class": {
+    "bus_width": 12,
+    "line_style": 0,
+    "wire_width": 6
+  }
+}

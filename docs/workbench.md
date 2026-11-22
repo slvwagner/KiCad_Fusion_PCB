@@ -20,7 +20,8 @@ loopback server as `review.html` ([board-review.md](board-review.md),
 python -m kicad_fusion.review.workbench bind --root <project> \
     --specification <specification.yaml> [--decision-sheet <sheet.md>] \
     [--decisions <decision-record.md>] [--statements <later-statements.md>] \
-    [--model-map <model-map.json>] [--model-check <model-fit.json>]
+    [--model-map <model-map.json>] [--model-check <model-fit.json>] \
+    [--fiducial-check <fiducials.json>] [--holes-check <holes.json>] [--gate-checks]
 python -m kicad_fusion.cli review refresh --root <project>
 python -m kicad_fusion.cli review serve   --root <project> --port <port>
 # then open  http://127.0.0.1:<port>/epdp      (or /workbench)
@@ -74,7 +75,42 @@ it the pane says so and the board still takes selections.
   preset left it. Without the option the viewer's preset distance is unchanged.
 - **Schematic pane.** The check badges are in the pane header and the evidence
   sections in an *Evidence* popover there, so the drawing has the height of the
-  pane. It opens at the viewer's own *Whole sheet* fit.
+  pane. A sheet opens, the first time it is visited, at the viewer's own *Read
+  labels* size (16 px labels), centred on the parts of that sheet; *Whole sheet*
+  is one click away, and a sheet that was visited before reopens where it was
+  left (the viewer's own per-sheet memory, for the page session). The page only
+  sets the viewer's option (`window.SCHEMATIC_REVIEW_OPTIONS={firstView:'read'}`);
+  the review page does not set it and still opens at the whole sheet. The badge
+  *Wires drawn* is the schematic evidence's own check that every wire and
+  junction of each sheet is drawn in the export
+  ([schematic-review.md](schematic-review.md)).
+- **Board checks** first in the findings area, above the model check:
+  *Fiducials for assembly* (`verify/fiducials.py`) and *Holes*
+  (`verify/holes.py`), each the bound report of its tool, one line with the
+  verdict and the report's summary until it is opened. Per side the fiducial check says `pass`, `finding`,
+  `not verified`, `not required` or `waived by owner`, the last always with who
+  confirmed the exception and when; a finding selects the part it names in both
+  viewers; the holes check lists every hole-like feature with its kind. Without
+  a bound report the line says *not checked*. A report made for another board,
+  a report whose verdict, exit code or review status contradicts its own
+  content, and a report bound in the other check's role are refused with exit
+  `2`.
+
+  **Shown is not counted.** A bound report is a panel on this page and nothing
+  more: `kfr review status` does not read it. `bind --gate-checks` also
+  registers each board check report named in the same command as a review
+  check that reuses the report as evidence (`board_fiducial-check`,
+  `board_holes-check`, gate `B0` *Board checks*, added when the policy has
+  none). From the next refresh the report's own result is a row of the status:
+  holes findings and fiducial findings make it exit `5`, an unverified fiducial
+  clause exit `6`. An owner's fiducial exception reads `passed` there, because
+  the review's check vocabulary has no word for an exception, and its sentence
+  starts with the waiver, who and when. The option is separate and explicit
+  because it changes what the project's review counts, which is the owner's or
+  the lead's decision: the command never does it unasked, reports what it
+  added (`checks_registered`, `gate_added`), adds nothing twice and never
+  removes a check. A report written before the tools stated a review status
+  (`status`, `finding`) is refused with exit `2`: run the check again.
 - **Max** on a pane header gives that pane the whole work area; the same button
   restores the layout. Not on the one-view layout.
 - **Specification pane**: every requirement of the bound file (id, statement,
@@ -143,7 +179,9 @@ it the pane says so and the board still takes selections.
 ## What is empty, and says so
 
 Plan (*No dates yet. You set them.*), Cost (*No cost workbook yet.*), Chat
-(*Chat: not connected in this version.*). The gate rail is fixed text (PG1 in
+(*Chat: not connected in this version. The project-lead agent's chat will
+appear here; assignments can then be dropped into it.*; in the narrow rail of
+the two smaller layouts the sentence wraps and is never cut). The gate rail is fixed text (PG1 in
 work, the rest not started) and is marked as not read from gate records.
 Decisions are not recorded: *read-only: decisions are recorded in the next
 step*. Without the file: *No decision record is bound.*, *No owner statements
@@ -155,12 +193,21 @@ this review*.
 - **Whole-sheet schematic text stays small.** A schematic sheet is drawn at one
   scale; on a sheet about 440 x 330 drawing units with 1.27-unit labels, labels
   are about 3 px at 3440 x 1440 and 2 px at 1920 x 1080 and 1366 x 768 however
-  the pane is arranged (the probe prints the viewer's own figure). Reading is
-  the viewer's *Read labels* mode (16 px labels), the wheel, a double-click, or
-  selecting a requirement or part, which moves the schematic to that part at
-  reading size.
-- **Fiducials without a pad are not drawn in 2D** on either side; they are
-  selectable there and drawn in 3D.
+  the pane is arranged (the probe prints the viewer's own figure). That is why
+  the page opens a sheet at reading size and not at *Whole sheet*: at reading
+  size only a part of a large sheet is in the pane, and the overview in the
+  corner, the wheel, a drag and *Whole sheet* reach the rest.
+- **A fiducial or a hole that is a drawing is drawn as one.** Copper graphics of
+  a footprint are in the *Copper pads / vias* layer of their side, their mask
+  circles in *Solder-mask edges*, and a circle on the outline layer in *Outline
+  cut-outs (not drills)*, which the layer list shows only for a board that has
+  one ([board-review.md](board-review.md)). Text drawn on copper is not drawn.
+  The viewer's legend sentence (*Dashed ring: cut-out in the outline, not a
+  drill (n); it is in no drill file.*) stands at the end of the layer list,
+  which is out of sight in this shell, so for a board that has a cut-out the
+  board pane's head repeats that sentence in the 2D view (it describes the 2D
+  drawing, so not in 3D); it gives way to the pane's buttons on a narrow pane,
+  and the layer entry carries it as a tooltip too.
 - **3D isometric views** are framed by the model's bounding box, so a long
   board seen diagonally is limited by its near corner and does not span the
   pane; the *Top* and *Bottom* views do.
@@ -202,7 +249,8 @@ this review*.
 PYTHONPATH=src python -m unittest tests.test_review_workbench tests.test_review_workbench_inputs \
     tests.test_spec_flow tests.test_spec_flow_reference tests.test_review_project_spec \
     tests.test_review_spec_revision tests.test_review_decision_sheet tests.test_review_decision_record \
-    tests.test_review_model_status tests.test_review_requirement_links tests.test_review_server
+    tests.test_review_model_status tests.test_review_requirement_links tests.test_review_server \
+    tests.test_review_board_checks tests.test_review_board_graphics
 node tests/browser/probe_workbench.mjs http://127.0.0.1:<port>/epdp <screenshot folder>
 ```
 

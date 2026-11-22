@@ -82,6 +82,7 @@ from pathlib import Path
 
 from shapely.geometry import Polygon, box
 
+from .. import schematic_defaults
 from . import pour_fill
 
 NAMESPACE = uuid.UUID('6f1d4c0e-5b7a-4d52-9c33-0a4e2f8b7d10')
@@ -420,6 +421,7 @@ def render(description):
             'diff_pair_width': 0.2, 'diff_pair_gap': 0.25}]},
         'meta': {'filename': description['name'] + '.kicad_pro', 'version': 3},
     }
+    schematic_defaults.fill(project)
     features = {'schema_version': 1, 'name': description['name'],
                 'frame': 'KiCad board millimetres, y down',
                 'parameters': {k: v for k, v in p.items() if k != 'why_these_values'},

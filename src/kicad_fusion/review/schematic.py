@@ -12,6 +12,7 @@ Then use the ordinary ``kfr review refresh`` and ``review serve`` commands.
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import sys
 import xml.etree.ElementTree as ET
@@ -76,6 +77,140 @@ def load(root, path, schematic_sha):
     if not sheets:
         raise ValueError('Schematic review contains no sheets')
     return dict(doc, sheets=sheets, revision=sha(path))
+
+
+# A junction dot the engine draws when it has no size to draw it with: a radius
+# of a tenth of a micrometre.  Anything under a hundredth of a millimetre is
+# no dot at any zoom a person reads a sheet at.
+DEGENERATE_RADIUS_MM = 0.01
+_NUMBERS = re.compile(r'[-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?')
+
+
+def _style(inherited, element):
+    """The presentation properties in force on ``element``: inherited, then its own."""
+    style = dict(inherited)
+    for key in ('stroke', 'stroke-width', 'stroke-opacity', 'fill', 'fill-opacity'):
+        if element.get(key) is not None:
+            style[key] = element.get(key).strip()
+    for part in (element.get('style') or '').split(';'):
+        if ':' in part:
+            key, value = part.split(':', 1)
+            style[key.strip()] = value.strip()
+    return style
+
+
+def _number(text, default):
+    found = _NUMBERS.match(str(text).strip()) if text is not None else None
+    return float(found.group(0)) if found else default
+
+
+def _stroked(style):
+    return (style.get('stroke', 'none') != 'none'
+            and _number(style.get('stroke-width'), 1.0) > 0
+            and _number(style.get('stroke-opacity'), 1.0) > 0)
+
+
+def _filled(style):
+    return style.get('fill', 'black') != 'none' and _number(style.get('fill-opacity'), 1.0) > 0
+
+
+def _artwork_marks(svg_text):
+    """Two-point strokes and circles of an exported sheet, each with whether it shows."""
+    lines, circles = {}, {}
+
+    def visit(element, inherited):
+        style = _style(inherited, element)
+        tag = element.tag.split('}')[-1]
+        if tag == 'path':
+            d = element.get('d') or ''
+            numbers = [round(float(n), 4) for n in _NUMBERS.findall(d)]
+            if len(numbers) == 4 and [c.upper() for c in d if c.isalpha()] == ['M', 'L']:
+                ends = frozenset(((numbers[0], numbers[1]), (numbers[2], numbers[3])))
+                lines.setdefault(ends, []).append(_stroked(style))
+        elif tag == 'circle':
+            key = (round(_number(element.get('cx'), 0.0), 4),
+                   round(_number(element.get('cy'), 0.0), 4))
+            radius = _number(element.get('r'), 0.0)
+            circles.setdefault(key, []).append(
+                radius >= DEGENERATE_RADIUS_MM and (_filled(style) or _stroked(style)))
+        for sub in element:
+            visit(sub, style)
+
+    visit(ET.fromstring(svg_text), {})
+    return lines, circles
+
+
+def wire_drawing(sheet_text, svg_text):
+    """One sheet's wires and junctions against the engine's own export of it.
+
+    Every wire of the sheet file is looked up in the export by its two end
+    points and every junction by its position: a multiset comparison, not a
+    count.  The status is failed when a wire or junction that exists is drawn
+    with no visible stroke or as a degenerate dot -- the circuit is there and
+    the picture is empty.  It is not_verified when one could not be found in
+    the export at all, so nothing is known about how it is drawn.
+    """
+    from ..ir.sexpr import parse, children, child
+    tree = parse(sheet_text)
+    wires = []
+    for wire in children(tree, 'wire'):
+        points = [(round(float(xy[1]), 4), round(float(xy[2]), 4))
+                  for xy in children(child(wire, 'pts') or [], 'xy')]
+        if len(points) == 2 and points[0] != points[1]:
+            wires.append(frozenset(points))
+    junctions = [(round(float(at[1]), 4), round(float(at[2]), 4))
+                 for at in (child(j, 'at') for j in children(tree, 'junction')) if at is not None]
+    lines, circles = _artwork_marks(svg_text)
+    counts = {'wires': len(wires), 'wires_drawn': 0, 'wires_without_stroke': 0,
+              'wires_not_in_export': 0, 'junctions': len(junctions), 'junctions_drawn': 0,
+              'junctions_degenerate': 0, 'junctions_not_in_export': 0}
+    for found, items, drawn, hidden, absent in (
+            (lines, wires, 'wires_drawn', 'wires_without_stroke', 'wires_not_in_export'),
+            (circles, junctions, 'junctions_drawn', 'junctions_degenerate',
+             'junctions_not_in_export')):
+        pending = {key: list(value) for key, value in found.items()}
+        for item in items:
+            marks = pending.get(item)
+            if not marks:
+                counts[absent] += 1
+            elif True in marks:
+                marks.remove(True)
+                counts[drawn] += 1
+            else:
+                marks.pop()
+                counts[hidden] += 1
+    hidden = counts['wires_without_stroke'] + counts['junctions_degenerate']
+    unknown = counts['wires_not_in_export'] + counts['junctions_not_in_export']
+    return dict(counts, status='failed' if hidden else 'not_verified' if unknown else 'passed')
+
+
+WIRE_COUNTS = ('wires', 'wires_drawn', 'wires_without_stroke', 'wires_not_in_export',
+               'junctions', 'junctions_drawn', 'junctions_degenerate', 'junctions_not_in_export')
+
+
+def wire_drawing_summary(sheets):
+    """The check over every exported sheet: failed, not_verified or passed."""
+    total = {key: sum(sheet[key] for sheet in sheets) for key in WIRE_COUNTS}
+    statuses = {sheet['status'] for sheet in sheets}
+    status = 'failed' if 'failed' in statuses else \
+        'not_verified' if 'not_verified' in statuses or not sheets else 'passed'
+    if status == 'failed':
+        finding = ('%d of %d wires are drawn with no visible stroke and %d of %d junctions as '
+                   'a degenerate dot: the sheet has its connections and the picture does not '
+                   'show them. A net class without its schematic fields causes this; '
+                   'python -m kicad_fusion.schematic_defaults check <project.kicad_pro> says '
+                   'whether it is the cause here'
+                   % (total['wires_without_stroke'], total['wires'],
+                      total['junctions_degenerate'], total['junctions']))
+    elif status == 'not_verified':
+        finding = ('%d of %d wires and %d of %d junctions could not be found in the export; '
+                   'how they are drawn is not known'
+                   % (total['wires_not_in_export'], total['wires'],
+                      total['junctions_not_in_export'], total['junctions']))
+    else:
+        finding = ('Every wire (%d) is drawn with a visible stroke and every junction (%d) '
+                   'with a real radius' % (total['wires'], total['junctions']))
+    return dict(total, status=status, finding=finding, sheets=sheets)
 
 
 def plot_project(project, target, template):
@@ -190,8 +325,19 @@ def build(root, out, source=None, library=None, plot_template=None, project=None
         parity = {'status': 'failed' if errors else 'passed',
                   'finding': '; '.join(errors) if errors else 'Every source sheet terminal multiset matches KiCad XML',
                   'sheets': report}
+    # The export is judged before it is shown: wires that exist and are drawn
+    # with no stroke are a finding, not an empty picture.
+    from .schematic_workspace import sheet_index
+    index = sheet_index(schematic, root)
+    plotted = {p.stem: p for p in plot_dir.glob('*.svg')}
+    wires = wire_drawing_summary([
+        dict(wire_drawing((root / row['source']).read_text(encoding='utf-8'),
+                          plotted[row['plot_name']].read_text(encoding='utf-8')),
+             sheet=row['title'], source=row['source'], plot=row['plot_name'])
+        for row in index if row['plot_name'] in plotted])
     reports = [record(root, erc_path)]
-    for name, summary in (('erc-summary', erc_summary), ('source-parity', parity)):
+    for name, summary in (('erc-summary', erc_summary), ('source-parity', parity),
+                          ('wire-drawing', wires)):
         summary['inputs'] = inputs
         path = out / (name + '.json')
         write_json(path, summary)
@@ -200,12 +346,11 @@ def build(root, out, source=None, library=None, plot_template=None, project=None
     plots = sorted(plot_dir.glob('*.svg'))
     # The converted hierarchy has a root index page: prefer a circuit sheet initially.
     plots.sort(key=lambda p: (p.stem == schematic.stem, p.name))
-    from .schematic_workspace import sheet_index
-    titles={row['plot_name']:row['title'] for row in sheet_index(schematic,root)}
+    titles={row['plot_name']:row['title'] for row in index}
     sheets = [dict(record(root, p), name=p.stem,title=titles.get(p.stem,p.stem)) for p in plots]
     doc = {'schema_version': 1, 'schematic_sha256': sha(schematic),
            'engine': env.kicad_version(), 'inputs': inputs, 'reports': reports,
-           'sheets': sheets, 'erc': erc_summary, 'parity': parity,
+           'sheets': sheets, 'erc': erc_summary, 'parity': parity, 'wire_drawing': wires,
            'violations': violations, 'display_changes': display_changes,
            'capabilities': [
                {'feature': 'Engine schematic artwork, sheet selection, zoom and pan', 'status': 'implemented'},
@@ -222,7 +367,7 @@ def build(root, out, source=None, library=None, plot_template=None, project=None
     policy['page']['schematic_role'] = 'schematic_review'
     if not any(g['id'] == 'S0' for g in policy['gates']):
         policy['gates'].append({'id': 'S0', 'title': 'Schematic baseline'})
-    for name in ('erc-summary', 'source-parity'):
+    for name in ('erc-summary', 'source-parity', 'wire-drawing'):
         if not any(c['id'] == 'schematic_' + name for c in policy['checks']):
             policy['checks'].append({'id': 'schematic_' + name, 'gate': 'S0',
                                  'mode': 'reuse_evidence', 'role': 'schematic_' + name,
@@ -267,8 +412,10 @@ def main():
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         return 2
     print(json.dumps({'engine': doc['engine'], 'erc': doc['erc']['finding'],
-                      'parity': doc['parity']['finding']}, indent=2))
-    return 5 if 'failed' in (doc['erc']['status'], doc['parity']['status']) else 6
+                      'parity': doc['parity']['finding'],
+                      'wire_drawing': doc['wire_drawing']['finding']}, indent=2))
+    return 5 if 'failed' in (doc['erc']['status'], doc['parity']['status'],
+                             doc['wire_drawing']['status']) else 6
 
 
 if __name__ == '__main__':

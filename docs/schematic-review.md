@@ -31,6 +31,18 @@ findings; exit 6 means no failing check but the overall review remains unqualifi
 It copies the original library without merging it into the design. The project
 inputs, plots and check reports are hashed and checked before the page is built.
 
+The command also judges its own picture. Every wire and junction of each sheet
+file is looked up in the engine's export of that sheet, by end points and
+position and not by count: a wire that exists and is drawn with no visible
+stroke, or a junction drawn as a degenerate dot, fails the check
+`schematic_wire-drawing` (badge *Wires drawn*, exit 5), and one that cannot be
+found in the export at all leaves it `not_verified`. The usual cause is a net
+class in the project file without its schematic fields
+(`python -m kicad_fusion.schematic_defaults check <project.kicad_pro>`; `repair`
+adds only the missing fields and reports the file's sha256 before and after;
+[findings.md](findings.md), "A net class without its schematic fields draws no
+wires").
+
 When a converted project lacks schematic pen defaults, the engine may plot wires
 and junctions almost invisibly. `--plot-template <installed-template.kicad_pro>`
 fills only missing drawing thicknesses and junction size on a separate plot copy.

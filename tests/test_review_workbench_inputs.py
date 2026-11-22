@@ -13,6 +13,7 @@ from unittest import mock
 from kicad_fusion.review import build as build_mod
 from kicad_fusion.review import page as page_mod
 from kicad_fusion.review import workbench
+from kicad_fusion.verify import fiducials, holes
 from tests.test_review_workbench import Project, blob_of
 
 SPEC = '''schema_version: 1
@@ -123,6 +124,17 @@ class Inputs(Project):
             (self.root / 'spec' / name).write_text(text, encoding='utf-8')
         (self.root / 'spec/map.json').write_text(json.dumps(MAP), encoding='utf-8')
         self.write_check()
+        self.write_board_checks()
+
+    def board_path(self):
+        contract = json.loads((self.root / 'review-source.json').read_bytes())
+        return self.root / contract['inputs']['board']['path']
+
+    def write_board_checks(self):
+        """The two board checks, run by their own tools on the fixture board."""
+        for name, report in (('fiducials.json', fiducials.check(self.board_path())[1]),
+                             ('holes.json', holes.check(self.board_path())[1])):
+            (self.root / 'spec' / name).write_text(json.dumps(report), encoding='utf-8')
 
     def board_sha(self):
         return json.loads((self.root / 'review-source.json').read_bytes())['inputs']['board']['sha256']
@@ -134,7 +146,9 @@ class Inputs(Project):
     def bind_all(self):
         return workbench.bind(self.root, 'spec/spec.yaml', 'spec/sheet.md', decisions='spec/record.md',
                               statements='spec/later.md', model_map='spec/map.json',
-                              model_check='spec/check.json')
+                              model_check='spec/check.json',
+                              fiducial_check='spec/fiducials.json',
+                              holes_check='spec/holes.json')
 
     def build(self):
         result = build_mod.build(self.root, 'review-source.json')

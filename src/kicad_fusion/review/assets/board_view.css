@@ -14,6 +14,9 @@
 #board .mask rect{fill:#b9a56a;stroke:none}
 #board .mask circle{fill:#b9a56a;stroke:none}
 #board .holes circle{fill:#000;stroke:none}
+/* A cut-out in the outline is a real hole, but not a drill: the stage shows through it and a dashed ring marks it. */
+#board .cutouts circle{fill:#060b09;stroke:#9fd8ff;stroke-width:.09;stroke-dasharray:.28 .2}
+#board .mask-openings .mo{fill:none;stroke:#ff8ad8;stroke-width:.06}
 #board .silk path{fill:none;stroke:#e8eef2}
 #board .silk polygon{fill:#e8eef2;stroke:#e8eef2;stroke-width:.1}
 #board .silk circle{fill:none;stroke:#e8eef2}

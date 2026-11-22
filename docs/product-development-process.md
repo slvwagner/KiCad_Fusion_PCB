@@ -934,6 +934,8 @@ unconfirmed: [ipc_class, electrical_test_terms, impedance_report_or_coupon, micr
 | Gate deliverables | PG2: `unconfirmed` list read, questions drafted. PG3: order package, draft option sheet. ORDER: quote capture, order record. PG4: first article against the `unconfirmed` and `conflicts` lists |
 | Owner decisions | Assembly tier; confirmation level (D10); import handling (D17) |
 
+**Fiducials on the board: decided by the owner, 2026-11-21.** This paragraph is not a proposal. The owner stated it on 2026-11-21, and it sharpens `JLC-004`: a board is ready for production only when every side that carries surface-mounted parts to be placed has its fiducials on the board itself. The only alternative is a deviation the owner confirms: that the fiducials are provided on the production panel instead, recorded with its reason, the owner's name, the date and the sha256 of the board it applies to. A record without a name or a date, or one made for other board bytes, does not count; the agent never writes it. How many fiducials, their copper diameter, their mask opening and the copper-free distance around them are values of this profile, each with its source; a value that is not stated leaves the row `not_verified`, and under a confirmed deviation the row reads `waived`, with who confirmed it and when.
+
 **Mistakes this profile exists to prevent:** designing to absolute minima; choosing a stackup that is not a named one and expecting impedance to hold; assuming design-tool rotation equals machine rotation; leaving a line unmatched and assuming it will be placed; choosing the economic tier for a board that needs two sides or fine pitch; using the withdrawn order-number placeholder; ordering a leaded finish for a product under RoHS; treating manufacturer-level substance certificates as product evidence; costing an EU order without duty and handling fees.
 
 ### 6.5 Build-stage profile: prototype (in full)
@@ -950,7 +952,7 @@ unconfirmed: [ipc_class, electrical_test_terms, impedance_report_or_coupon, micr
 | Owner decisions | Quantity (PG0); who may rework units |
 | Excluded | Yield, process capability, production test fixture, production programming: recorded as "outside this process" |
 
-Build-stage vocabulary from industry is convention with no standards body behind it `[S]`. Only the prototype stage is defined here.
+Build-stage vocabulary from industry is convention with no standards body behind it `[S]`. Only the prototype stage is defined here. One rule of production readiness is already decided by the owner (2026-11-21) and stated in 6.4: fiducials on the board, or an owner-confirmed deviation that they are on the production panel.
 
 ### 6.6 Product-type profile: finished product (in full)
 
@@ -1570,7 +1572,7 @@ Snapshot 2026-11-20; the tree is being edited. The repository adapts to the proc
 | Gates | Release gates G0–G6 in doctrine; review stages in the first draft | A mapping table G↔PG (D20); PG0–PG2 entirely; ORDER, PG4–PG6 as mechanism |
 | Electronics review sections | Schematic review command; fresh rule check with zone refill and schematic parity; route-quality filter. Existing practice: a capped rule report is a lower bound, not a count; placement is paired with a scoped routing trial | E1, E3, E4 keep-outs, E6 with declared values; one review record per candidate |
 | Fabrication outputs (E7) | Fabrication gate for synthesised boards | Imported boards; manufacturer-format bill of materials and placement export |
-| Manufacturer profile | Rule profiles as data | 6.4 schema, statuses, snapshots, `unconfirmed` list, order record |
+| Manufacturer profile | Rule profiles as data. The fiducial rule of 6.4 as a read-only check per board side, with the owner's deviation as a record bound to the board's sha256 (added 2026-11-21); its required values are inputs with their source | 6.4 schema, statuses, snapshots, `unconfirmed` list, order record; the fiducial values as profile data |
 | Compliance, firmware, mechanics | Nothing (the repository is a board tool) | Profiles 6.2, 6.8, 6.9; interface checks |
 | Findings | Queue with owners, triage and successor transfer. Triage is not a disposition | Basis and requirement fields; the 10.4 dispositions |
 | Coverage matrix | Product ledger row format, for the tool's own features | Per-project matrix, kept apart from tool-capability rows |

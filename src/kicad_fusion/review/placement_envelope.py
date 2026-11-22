@@ -76,7 +76,7 @@ def build(board, project, recipe, output):
                   recipe_sha256=hashlib.sha256(json.dumps(recipe,sort_keys=True).encode()).hexdigest(),
                   components=measured, collisions=collisions, outside_rectangular_extent=outside,
                   unplaced=sorted(set(by_ref)-{r['reference'] for r in measured}),
-                  existing_missing_body_outlines=[c['reference'] for c in data['components'] if c.get('selection_source')=='pad_bounds' and c['reference'] not in recipe.get('existing_body_bounds', {})],
+                  existing_missing_body_outlines=[c['reference'] for c in data['components'] if c.get('selection_source') in ('pad_bounds','graphic_bounds') and c['reference'] not in recipe.get('existing_body_bounds', {})],
                   copper_clearance='not_verified', plane_returns='not_verified', enclosure='not_verified',
                   board_width_mm=data['width'], board_height_mm=data['height'])
     (output/'placement-envelope.json').write_text(json.dumps(report,indent=2)+'\n')

@@ -90,6 +90,13 @@
  }
  const displayHelp=by('display-selection-help'),displayHeading=document.querySelector('#display-sidebar > h2');
  if(displayHelp&&displayHeading)displayHeading.title=displayHelp.textContent;
+ // The viewer's own hole legend sits at the end of the layer list, which is out
+ // of sight in this shell: its sentence is repeated in the board pane's head.
+ // Only when the board has a cut-out in its outline -- the case the legend is for.
+ const holeLegend=by('hole-legend'),holeKey=by('wb-hole-key');
+ if(holeLegend&&holeKey&&typeof DATA!=='undefined'&&DATA&&DATA.hole_counts&&DATA.hole_counts.outline_cutouts){
+  holeKey.textContent=holeLegend.textContent;holeKey.title=holeLegend.textContent;holeKey.hidden=false;
+ }
 
  // Layout classes follow the window; the collapse order is in workbench.css.
  function layoutName(){
@@ -607,6 +614,49 @@
   host.append(box);
  }
 
+ // Board checks (fiducials for assembly, holes): each is its tool's bound
+ // report. A finding selects the part it names; a waived side always says who
+ // waived it and when; without a report the check is said to be not checked.
+ // They stand first in the findings area, one line each with the verdict and
+ // the report's summary, and open on a click: the area is short.
+ const CHECK_MARK={pass:['pass','pass'],findings:['mismatch','findings'],finding:['mismatch','finding'],not_verified:['not_checked','not verified'],waived:['owner','waived by owner'],not_required:['pass','not required']};
+ function buildBoardChecks(){
+  const host=by('wb-model-findings'),checks=data.board_checks||[];if(!data.has_board||!checks.length)return;
+  host.hidden=false;
+  const first=host.firstChild;
+  for(const check of checks){
+   if(!check.bound){const line=make('p','wb-model-findings-head',check.title+': '+check.no_check.replace(/^not checked: /,'not checked — '));line.dataset.wbBoardCheck=check.kind;host.insertBefore(line,first);continue;}
+   const box=make('details','wb-model-findings-box');box.dataset.wbBoardCheck=check.kind;box.dataset.wbVerdict=check.verdict;
+   const head=make('summary','wb-model-findings-head'),[kind,label]=CHECK_MARK[check.verdict];
+   head.append(make('b','',check.title),mark(kind,label),make('span','wb-muted',check.summary));box.append(head);
+   for(const row of check.status){
+    const [rowKind,rowLabel]=CHECK_MARK[row.state],line=make('p','wb-check-status');line.dataset.wbCheckSide=row.label;line.dataset.wbCheckState=row.state;
+    line.append(make('b','',row.label+' side'),mark(rowKind,rowLabel),make('span','',row.text));
+    if(row.references.length){const show=button('wb-button','Show '+count(row.references.length,'fiducial','fiducials'),()=>window.reviewComponentSelection?.set(row.references,{source:'workbench-findings',focus:true}));line.append(show);}
+    box.append(line);
+   }
+   if(check.exception){const e=check.exception,line=make('p','wb-check-status');line.dataset.wbCheckException=String(!!e.counts);
+    line.append(make('b','','Exception'),mark(e.counts?'owner':'not_checked',e.counts?'confirmed by '+e.authorized_by+', '+e.date:'does not count'),
+     make('span','',e.counts?'fiducials on the panel ('+e.sides.join(', ')+'): '+e.reason:(e.gaps||[]).join('; ')||'made for another board'));box.append(line);}
+   for(const item of check.findings){
+    const line=button('wb-check-finding');line.dataset.wbCheckFinding=item.id;if(item.reference)line.dataset.wbCheckReference=item.reference;
+    line.append(mark('mismatch','finding'),make('b','',item.id),make('span','',item.detail||item.title));
+    if(item.reference)line.onclick=()=>{window.reviewComponentSelection?.set([item.reference],{source:'workbench-findings',focus:true});};
+    else line.disabled=true;
+    box.append(line);
+   }
+   for(const text of check.not_verified){const line=make('p','wb-check-status');line.dataset.wbCheckOpen='true';line.append(mark('not_checked','not verified'),make('span','',text));box.append(line);}
+   if(check.features){
+    const table=make('details','wb-check-features');table.append(make('summary','',count(check.features.length,'hole-like feature','hole-like features')+' listed by the check'));
+    for(const f of check.features){const line=make('p','wb-check-status');line.dataset.wbHoleKind=f.kind;
+     line.append(make('b','',f.id),make('span','',(check.kinds[f.kind]||f.kind)+' · '+f.diameter_mm+' mm · '+(f.reference?f.reference+' ('+f.footprint+')':'on the board')+' · '+f.layers.join(', ')));table.append(line);}
+    box.append(table);
+   }
+   if(check.rules_source)box.append(make('p','wb-muted','Required: '+Object.entries(check.rules).map(([k,v])=>k+' '+(v===null?'not given':v)).join(' · ')+'. Source: '+check.rules_source));
+   host.insertBefore(box,first);
+  }
+ }
+
  // Status bar: hashes come from the build; the page's own hash from the server.
  function buildStatus(){
   by('wb-title').textContent=data.title;document.title='EPDP · '+data.title;
@@ -642,7 +692,7 @@
   markRows();
  });
 
- buildStatus();buildSpecification();buildDecisions();buildQuestions();buildModelFindings();apply();
+ buildStatus();buildSpecification();buildDecisions();buildQuestions();buildModelFindings();buildBoardChecks();apply();
  const initial=window.reviewComponentSelection?window.reviewComponentSelection.references():[];
  if(initial.length){inspectParts(initial);markRows();}
  window.productWorkbench={state:()=>({...state}),go,selectRequirement,openDecision,openStatement};

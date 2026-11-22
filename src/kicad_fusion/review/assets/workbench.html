@@ -66,12 +66,14 @@
       <details class="wb-menu wb-evidence" id="wb-sch-evidence" hidden><summary class="wb-button" title="Electrical checks, conversion evidence and the review process">Evidence</summary><div class="wb-menu-body" id="wb-sch-evidence-body"></div></details>
       <button type="button" class="wb-button wb-max" data-wb-max="schematic" aria-pressed="false" title="Give this pane the whole work area">Max</button></div>
     <div class="wb-pane-body" id="wb-schematic-body">
+<script>window.SCHEMATIC_REVIEW_OPTIONS={firstView:'read'};</script>
 /*__WB_SCHEMATIC_LINE__*/
     </div>
   </section>
   <section class="wb-pane" id="wb-pane-board" data-wb-pane="board" aria-label="Board">
     <div class="wb-pane-head"><h2>Board</h2><code id="wb-hash-board-pane"></code><span id="wb-board-facts"></span>
 /*__WB_SCOPE_LINE__*/
+      <span class="wb-hole-key" id="wb-hole-key" hidden></span>
       <span class="wb-grow"></span><button type="button" class="wb-button" id="wb-findings-toggle" aria-pressed="false">Findings</button>
       <button type="button" class="wb-button wb-max" data-wb-max="board" aria-pressed="false" title="Give this pane the whole work area">Max</button></div>
     <div class="wb-pane-body" id="wb-board-body">
@@ -128,7 +130,7 @@
 </aside>
 <aside class="wb-chat" id="wb-chat" aria-label="Chat">
   <div class="wb-pane-head"><h2>Chat</h2></div>
-  <p class="wb-empty">Chat: not connected in this version.</p>
+  <p class="wb-empty">Chat: not connected in this version. The project-lead agent's chat will appear here; assignments can then be dropped into it.</p>
 </aside>
 <div class="wb-bottom" id="wb-bottom">
   <div class="wb-tabs" role="tablist">

@@ -32,6 +32,8 @@ import re
 import sys
 from pathlib import Path
 
+from . import schematic_defaults
+
 PROFILES = Path(__file__).with_name('rule_profiles.json')
 RULE_KEYS = ('min_through_hole_diameter', 'min_via_annular_width', 'min_via_diameter',
              'min_track_width', 'min_clearance', 'min_hole_clearance', 'min_hole_to_hole',
@@ -90,7 +92,9 @@ def apply(project, name, authorized_by, date, profiles=None):
     classes = doc.setdefault('net_settings', {}).setdefault('classes', [])
     default = next((c for c in classes if c.get('name') == 'Default'), None)
     if default is None:
-        default = {'name': 'Default'}
+        # A class this command creates is created whole: with the schematic
+        # fields the engine writes, or its wires are plotted with no stroke.
+        default = dict({'name': 'Default'}, **schematic_defaults.load()['values'])
         classes.insert(0, default)
     previous_via = {'diameter': default.get('via_diameter'), 'drill': default.get('via_drill')}
     default['via_diameter'] = profile['default_via']['diameter']

@@ -26,7 +26,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from .. import board_thickness, env, evidence, io
+from .. import board_thickness, env, evidence, io, schematic_defaults
 from ..ir.eagle_compat import EagleCompatError, normalize_for_kicad
 from . import pours
 from ..ir.sexpr import Node, Q, atoms, child, children, dumps, parse
@@ -244,6 +244,9 @@ def apply_design_rules(project_path, eagle_board):
             'diff_pair_gap': 0.25,
         })
     project.setdefault('net_settings', {})['classes'] = classes
+    # A class that states only its board fields is a class with no wire width:
+    # the engine then plots every schematic wire with no stroke.
+    schematic_defaults.fill(project)
 
     io.write_json(project_path, project)
     return {'rules': settings['rules'], 'classes': [c['name'] for c in classes]}
@@ -468,6 +471,9 @@ def _write_design_rules(model, outdir):
         'diff_pair_width': 0.2,
         'diff_pair_gap': 0.25,
     }]
+    # The schematic fields of the class belong to it as much as its board
+    # fields: without them the engine plots every schematic wire with no stroke.
+    schematic_defaults.fill(payload)
     io.write_json(project_path, payload)
 
 

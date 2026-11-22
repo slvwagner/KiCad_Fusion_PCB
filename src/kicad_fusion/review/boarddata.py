@@ -32,6 +32,7 @@ saved zone fills, never refilled.
 import math
 from pathlib import Path
 
+from ..ir import board_features
 from ..ir.sexpr import parse as sexpr_parse
 from ..ir.sexpr import children
 
@@ -490,6 +491,60 @@ def _shape_svg(form, cls='', style=''):
     return '<polygon%s points="%s"/>' % (a, ' '.join('%.3f,%.3f' % p for p in form[1]))
 
 
+# Graphics drawn on a copper or mask layer are part of the board as much as a
+# pad is: a fiducial is often nothing but a copper circle inside a mask circle,
+# with no pad at all (measured: six such footprints were selectable in this
+# view and invisible in it, on both sides, while the 3D view showed them).
+FACE_LAYERS = {'top': ('F.Cu', 'F.Mask'), 'bottom': ('B.Cu', 'B.Mask')}
+
+
+def _graphic_faces(graphic, index):
+    """The faces a graphic is on for copper (index 0) or mask (index 1)."""
+    wild = ('*.Cu', '*.Mask')[index]
+    return tuple(face for face in ('top', 'bottom')
+                 if FACE_LAYERS[face][index] in graphic['layers'] or wild in graphic['layers'])
+
+
+def _shift_graphic(graphic, x0, y0):
+    out = dict(graphic)
+    if 'center' in graphic:
+        out['center'] = (graphic['center'][0] - x0, graphic['center'][1] - y0)
+    if 'points' in graphic:
+        out['points'] = [(p[0] - x0, p[1] - y0) for p in graphic['points']]
+    return out
+
+
+def _graphic_svg(graphic, color):
+    """A placed graphic as the engine draws it: its own stroke width and fill."""
+    kind, width = graphic['kind'], graphic['width']
+    if kind == 'circle':
+        cx, cy = graphic['center']
+        if graphic['fill']:
+            return '<circle cx="%.3f" cy="%.3f" r="%.3f" style="fill:%s;stroke:none"/>' \
+                % (cx, cy, graphic['radius'] + width / 2, color)
+        return '<circle cx="%.3f" cy="%.3f" r="%.3f" style="fill:none;stroke:%s;stroke-width:%.3f"/>' \
+            % (cx, cy, graphic['radius'], color, width)
+    points = graphic['points']
+    if kind in ('line', 'arc'):
+        chain = [points[0]] + _arc_chords(*points) if kind == 'arc' and len(points) == 3 else points
+        return ('<path d="M%s" style="fill:none;stroke:%s;stroke-width:%.3f;stroke-linecap:round;'
+                'stroke-linejoin:round"/>' % ('L'.join('%.3f %.3f' % p for p in chain), color, width))
+    return ('<polygon points="%s" style="fill:%s;stroke:%s;stroke-width:%.3f;stroke-linejoin:round"/>'
+            % (' '.join('%.3f,%.3f' % p for p in points), color if graphic['fill'] else 'none',
+               color, width))
+
+
+def _graphic_ring_svg(graphic, attrs=''):
+    """The outer edge of a graphic as a plain outline element (selection, mask edge)."""
+    if graphic['kind'] == 'circle':
+        cx, cy = graphic['center']
+        return '<circle%s cx="%.3f" cy="%.3f" r="%.3f"/>' \
+            % (attrs, cx, cy, graphic['radius'] + graphic['width'] / 2)
+    x0, y0, x1, y1 = board_features.extent(graphic)
+    return '<rect%s x="%.3f" y="%.3f" width="%.3f" height="%.3f"/>' \
+        % (attrs, x0, y0, max(x1 - x0, .05), max(y1 - y0, .05))
+
+
 FACE_NAMES = {'F.Cu': 'Top', 'B.Cu': 'Bottom'}
 
 
@@ -599,6 +654,11 @@ def board_view_blob(board, *, body_projections=None):
 
         corners, holes, slots, land, masks, body = [], [], [], [], [], []
         silk = _fp_silk(fp, fx, fy, frot, face)
+        drawn = board_features.graphics({'node': fp, 'x': fx, 'y': fy, 'rotation': frot})
+        copper_graphics = [(g, f) for g in drawn for f in _graphic_faces(g, 0)]
+        mask_graphics = [(g, f) for g in drawn for f in _graphic_faces(g, 1)]
+        outline_circles = [g for g in drawn if g['kind'] == 'circle'
+                           and board_features.OUTLINE_LAYER in g['layers']]
         for pad in children(fp, 'pad'):
             pat = _child(pad, 'at', [None, 0, 0, 0])
             size = _child(pad, 'size', [None, .6, .6])
@@ -645,12 +705,26 @@ def board_view_blob(board, *, body_projections=None):
                             holes.append((pxy[0], pxy[1], r, f))
         body, body_open = _fp_body(fp, fx, fy, frot, face, pkg)
         body_open_count += body_open
+        # A footprint without a pad is as large as what it draws on the board:
+        # its copper, else its mask opening, else its cut-out.  Only when it
+        # draws none of these is the one-millimetre square around its anchor
+        # left as the click target.
+        extent_graphics = []
+        if not corners:
+            extent_graphics = ([g for g, f in copper_graphics if f == face]
+                               or [g for g, _f in copper_graphics]
+                               or [g for g, f in mask_graphics if f == face]
+                               or [g for g, _f in mask_graphics]
+                               or outline_circles)
+            for g in extent_graphics:
+                gx0, gy0, gx1, gy1 = board_features.extent(g)
+                corners += [(gx0, gy0), (gx1, gy0), (gx1, gy1), (gx0, gy1)]
         if not corners:
             corners = [(fx - .5, fy - .5), (fx + .5, fy - .5), (fx + .5, fy + .5), (fx - .5, fy + .5)]
         xs, ys = [c[0] for c in corners], [c[1] for c in corners]
         selection_outline=body or body_projections.get(ref,[])
         if any(len(ring)<3 for ring in selection_outline):raise ValueError('Component selection ring needs at least three points: '+ref)
-        selection_source='footprint_body' if body else 'step_body_projection' if selection_outline else 'pad_bounds'
+        selection_source='footprint_body' if body else 'step_body_projection' if selection_outline else 'graphic_bounds' if extent_graphics else 'pad_bounds'
         selection_points=[p for polygon in selection_outline for p in polygon] or corners
         if any(len(p)!=2 or not all(math.isfinite(v) for v in p) for p in selection_points):
             raise ValueError('Invalid component selection outline: '+ref)
@@ -661,7 +735,9 @@ def board_view_blob(board, *, body_projections=None):
                       'selection_outline': selection_outline, 'selection_source':selection_source,
                       'selection_bounds':[min(p[0] for p in selection_points),min(p[1] for p in selection_points),max(p[0] for p in selection_points),max(p[1] for p in selection_points)],
                       'markers': [], 'corners': corners, 'holes': holes, 'slots': slots,
-                      'lands': land, 'masks': masks, 'body': body, 'silk': silk})
+                      'lands': land, 'masks': masks, 'body': body, 'silk': silk,
+                      'copper_graphics': copper_graphics, 'mask_graphics': mask_graphics,
+                      'extent_graphics': extent_graphics})
 
     if not loops and not parts:
         raise ValueError('Board has neither an outline nor components to display')
@@ -688,8 +764,14 @@ def board_view_blob(board, *, body_projections=None):
         c['body'] = [[sh(p) for p in poly] for poly in c['body']]
         c['selection_outline']=[[sh(p) for p in poly] for poly in c['selection_outline']]
         b=c['selection_bounds'];c['selection_bounds']=[b[0]-x0,b[1]-y0,b[2]-x0,b[3]-y0]
+        c['copper_graphics'] = [(_shift_graphic(g, x0, y0), f) for g, f in c['copper_graphics']]
+        c['mask_graphics'] = [(_shift_graphic(g, x0, y0), f) for g, f in c['mask_graphics']]
+        extent_graphics = [_shift_graphic(g, x0, y0) for g in c.pop('extent_graphics')]
         if c['selection_outline']:
             c['selection_svg']=''.join('<polygon points="%s"/>'% ' '.join('%.3f,%.3f'%p for p in poly) for poly in c['selection_outline'])
+        elif extent_graphics:
+            # The selection ring of a pad-less footprint follows what it draws.
+            c['selection_svg']=''.join(_graphic_ring_svg(g) for g in extent_graphics)
         else:
             b=c['selection_bounds'];c['selection_svg']='<rect x="%.3f" y="%.3f" width="%.3f" height="%.3f"/>'%(b[0],b[1],max(b[2]-b[0],.4),max(b[3]-b[1],.4))
         c['silk'] = [dict(it, pts=[sh(p) for p in it['pts']], pos=sh(it['pos']))
@@ -762,15 +844,43 @@ def board_view_blob(board, *, body_projections=None):
                       'svg': '<path d="%s" fill="%s" fill-rule="evenodd"/>' % (d, color),
                       'shapes': n_polys})
 
+    # Hole-like features that are not drills: circles on the outline layer,
+    # inside a footprint or on the board.  They are routed with the outline and
+    # appear in no drill file, so they get a layer entry and a look of their own.
+    cutouts = [{'x': f['at_mm'][0] - x0, 'y': f['at_mm'][1] - y0, 'diameter_mm': f['diameter_mm'],
+                'reference': f['owner']['reference'] if f['owner'] else None}
+               for f in board_features.holes(root) if f['kind'] == 'outline_cutout']
+    pad_drills = sum(len(c['holes']) for c in parts) // 2
+    loose = [_shift_graphic(g, x0, y0) for g in board_features.board_graphics(root)]
+    board_copper = [(g, f) for g in loose for f in _graphic_faces(g, 0)]
+    board_mask = [(g, f) for g in loose for f in _graphic_faces(g, 1)]
+    copper_graphic_count = len(board_copper) + sum(len(c['copper_graphics']) for c in parts)
+    mask_graphic_count = len(board_mask) + sum(len(c['mask_graphics']) for c in parts)
+
     def face_svg(face):
         """The face's display groups: gold mask apertures (pads + via annuli)
-        on the green substrate -- the pad/mask-openings look -- black drills
+        and gold copper graphics on the green substrate -- the pad/mask-openings
+        look -- the mask-opening edges, ringed outline cut-outs, black drills
         (round holes and stadium slots), body graphics, silk, references."""
         bodies, refs, hits, hole_bits, mask_bits, silk_bits = [], [], [], [], [], []
+        opening_bits = []
+        for g, f in board_copper:
+            if f == face:
+                mask_bits.append(_graphic_svg(g, APERTURE_GOLD))
+        for g, f in board_mask:
+            if f == face:
+                opening_bits.append(_graphic_ring_svg(g, ' class="mo"'))
         for c in parts:
             for form, f in c['masks']:
                 if f == face:
                     mask_bits.append(_shape_svg(form, cls='ap'))
+                    opening_bits.append(_shape_svg(form, cls='mo'))
+            for g, f in c['copper_graphics']:
+                if f == face:
+                    mask_bits.append(_graphic_svg(g, APERTURE_GOLD))
+            for g, f in c['mask_graphics']:
+                if f == face:
+                    opening_bits.append(_graphic_ring_svg(g, ' class="mo"'))
             for x, y, r, f in c['holes']:
                 if f == face:
                     hole_bits.append('<circle cx="%.3f" cy="%.3f" r="%.3f"/>' % (x, y, r))
@@ -820,8 +930,16 @@ def board_view_blob(board, *, body_projections=None):
             if face in faces:
                 mask_bits.append('<circle cx="%.3f" cy="%.3f" r="%.3f"/>' % (x, y, annulus_r))
                 hole_bits.append('<circle cx="%.3f" cy="%.3f" r="%.3f"/>' % (x, y, _drill_r))
+        cutout_bits = ['<circle cx="%.3f" cy="%.3f" r="%.3f"><title>%s</title></circle>'
+                       % (cut['x'], cut['y'], cut['diameter_mm'] / 2,
+                          _esc('Cut-out in the outline, not a drill: %.3f mm%s'
+                               % (cut['diameter_mm'],
+                                  ' (' + cut['reference'] + ')' if cut['reference'] else '')))
+                       for cut in cutouts]
         return ('<g data-face="%s">' % face
                 + '<g data-layer="mask" class="mask">%s</g>' % ''.join(mask_bits)
+                + '<g data-layer="mask-openings" class="mask-openings">%s</g>' % ''.join(opening_bits)
+                + '<g data-layer="cutouts" class="cutouts">%s</g>' % ''.join(cutout_bits)
                 + '<g data-layer="holes" class="holes">%s</g>' % ''.join(hole_bits)
                 + '<g data-layer="bodies" class="bodies">%s</g>' % ''.join(bodies)
                 + '<g data-layer="silk" class="silk">%s</g>' % ''.join(silk_bits)
@@ -844,6 +962,9 @@ def board_view_blob(board, *, body_projections=None):
         'substrate': substrate,
         'outline': outline,
         'origin': [x0, y0],
+        'cutouts': cutouts,
+        'hole_counts': {'pad_drills': pad_drills, 'slots': slot_count, 'vias': via_holes,
+                        'outline_cutouts': len(cutouts)},
         'verification': {
             'schema_version': 1,
             'substrate': {'source': 'Edge.Cuts closed loops; the build refuses an open outline '
@@ -856,6 +977,16 @@ def board_view_blob(board, *, body_projections=None):
                                     'annuli are shown for every via per the artwork convention '
                                     '(sibling parity), tented vias not discriminated'},
             'pours': {'source': 'saved zone fills (filled_polygon) exactly as stored'},
+            'graphics': {'source': 'graphics drawn on the outer copper layers and their mask '
+                                   'layers, in footprints and on the board, with their own '
+                                   'stroke width and fill; text on copper is not drawn',
+                         'copper_graphics': copper_graphic_count,
+                         'mask_graphics': mask_graphic_count},
+            'holes': {'source': 'drilled holes are pad drills, slots and vias; a circle on the '
+                                'outline layer, inside a footprint or inside the board, is a '
+                                'cut-out in the outline and not a drill: it is in no drill file',
+                      'pad_drills': pad_drills, 'slots': slot_count, 'vias': via_holes,
+                      'outline_cutouts': len(cutouts)},
             'disclosed_approximations': [
                 'custom/trapezoid pads render their declared primitives; unsupported '
                 'shapes fall back to rect; such pads: %d' % approximation_notes,
@@ -867,7 +998,7 @@ def board_view_blob(board, *, body_projections=None):
                        'body_graphics': sum(1 for c in parts if c['body']),
                        'open_body_loops': body_open_count},
             'selection_sources':{name:sum(c['selection_source']==name for c in parts)
-                                 for name in ('footprint_body','step_body_projection','pad_bounds')},
+                                 for name in ('footprint_body','step_body_projection','graphic_bounds','pad_bounds')},
             'body_coverage': 'bodies are the closed Fab outlines (the import\'s mapping of '
                              'the original Fusion tDocu documentation drawings), or the '
                              'reviewed silk/document proxies for named packages; pin-marker '

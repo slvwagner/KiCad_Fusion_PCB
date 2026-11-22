@@ -25,7 +25,7 @@ from pathlib import Path
 from . import io
 
 __all__ = ['OK', 'FINDINGS', 'NOT_VERIFIED', 'TOOLING', 'ReadOnlyError',
-           'refuse_input_as_output', 'emit']
+           'check_status', 'refuse_input_as_output', 'emit']
 
 # The exit codes of the working agreement.
 OK = 0
@@ -36,6 +36,18 @@ TOOLING = 2
 
 class ReadOnlyError(ValueError):
     """Raised when an output path would overwrite something that was read."""
+
+
+def check_status(code):
+    """The review's word for an exit code: ``passed``, ``failed`` or ``not_verified``.
+
+    A report that carries this word as ``status`` (with a ``finding`` sentence)
+    can be registered as a review check that reuses it as evidence, so what the
+    check concluded counts in the review's status and is not only shown.  The
+    mapping is the working agreement's and nothing else: a finding is never
+    ``passed`` and an unverified clause is never ``passed``.
+    """
+    return {OK: 'passed', FINDINGS: 'failed', NOT_VERIFIED: 'not_verified'}[code]
 
 
 def refuse_input_as_output(out, inputs):
