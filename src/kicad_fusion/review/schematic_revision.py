@@ -55,7 +55,10 @@ def terminal_multiset(path):
 
 
 def expected_terminals(before, recipe):
-    result = before.copy()
+    removed = set(recipe.get('removed_parts', []))
+    result = Counter({k: v for k, v in before.items() if k[1] not in removed})
+    if removed - {k[1] for k in before}:
+        raise ValueError('Removed part absent from baseline: '+', '.join(sorted(removed - {k[1] for k in before})))
     for move in recipe['terminal_moves']:
         old = (move.get('from'), move['reference'], str(move['pin']))
         if move.get('new'):
@@ -208,6 +211,78 @@ def audit_power_symbols(tree, recipe):
                 ': variants='+str(len(signatures))+', duplicate anchors='+str([a for a in anchors if anchors.count(a)>1])+', labels='+str(len(labels)))
         report[net]=dict(references=refs,graphical_variants=len(signatures),duplicate_anchors=0,plain_labels=0)
     return report
+
+
+def remove_parts(tree, recipe):
+    """Remove whole parts, each guarded by its symbol's preimage, then the drawing left dangling.
+
+    ``removed_parts`` names the references; ``removed_symbols`` pins every symbol instance
+    (uuid + sha256). Afterwards wires that end in nothing, labels that touch nothing and
+    junctions with fewer than three connections are pruned until nothing changes; a wire
+    that still reaches a remaining pin, label or wire stays. Returns what was pruned."""
+    refs = set(recipe.get('removed_parts', []))
+    if not refs: return {}
+    pins = pin_map(tree, refs)
+    gone = []
+    for operation in recipe.get('removed_symbols', []):
+        found = [n for n in children(tree, 'symbol') if value(n, 'uuid') == operation['uuid']]
+        if len(found) != 1: raise ValueError('Symbol absent or duplicated')
+        if hashlib.sha256(dumps(found[0]).encode()).hexdigest() != operation['sha256']:
+            raise ValueError('Symbol preimage changed')
+        gone.append(props(found[0]).get('Reference')); tree.remove(found[0])
+    if set(gone) != refs:
+        raise ValueError('removed_symbols must cover exactly removed_parts')
+    if any(props(s).get('Reference') in refs for s in children(tree, 'symbol')):
+        raise ValueError('A removed part still has an unpinned unit on the sheet')
+    removed_points = {v['at'] for v in pins.values()}
+    for n in list(children(tree, 'no_connect')):
+        if point(child(n, 'at')[1:]) in removed_points: tree.remove(n)
+    def on_segment(p, a, b):
+        return abs((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0])) < 1e-7 and             all(min(a[k], b[k])-1e-7 <= p[k] <= max(a[k], b[k])+1e-7 for k in (0, 1))
+    # Pin landings of remaining parts. A mirrored part has no verified transform, so every
+    # point within its pin reach (whichever way it is flipped) counts as anchored: that can
+    # only keep a wire, never remove one; the netlist comparison is the final arbiter.
+    plain, reach = set(), []
+    definitions = {str(n[1]): n for n in children(child(tree, 'lib_symbols'), 'symbol')}
+    for s in children(tree, 'symbol'):
+        ref = props(s).get('Reference')
+        if child(s, 'mirror') is None and len(child(s, 'at')) <= 4:
+            plain.add(ref); continue
+        lib = definitions[str(value(s, 'lib_id'))]
+        r = max([max(abs(float(child(q, 'at')[1])), abs(float(child(q, 'at')[2])))
+                 for b in children(lib, 'symbol') for q in children(b, 'pin')] or [0])
+        reach.append((float(child(s, 'at')[1]), float(child(s, 'at')[2]), r + 1e-6))
+    pinned = {v['at'] for v in pin_map(tree, plain).values()}
+    class Anchors:
+        def __contains__(self, p):
+            return p in pinned or any(abs(p[0]-x) <= r and abs(p[1]-y) <= r for x, y, r in reach)
+    anchors = Anchors()
+    pruned = Counter()
+    while True:
+        wires = [(w, tuple(point(x[1:]) for x in children(child(w, 'pts'), 'xy'))) for w in children(tree, 'wire')]
+        labels = {point(child(n, 'at')[1:]) for tag in ('label', 'global_label', 'hierarchical_label') for n in children(tree, tag)}
+        changed = False
+        for w, (a, b) in wires:
+            for end in (a, b):
+                touches = end in anchors or end in labels or any(
+                    other is not w and on_segment(end, *seg) for other, seg in wires)
+                if not touches:
+                    tree.remove(w); pruned['wire'] += 1; changed = True; break
+            if changed: break
+        if changed: continue
+        segments = [seg for _, seg in wires]
+        for tag in ('label', 'global_label'):
+            for n in list(children(tree, tag)):
+                at = point(child(n, 'at')[1:])
+                if at not in anchors and not any(on_segment(at, *seg) for seg in segments):
+                    tree.remove(n); pruned[tag] += 1; changed = True
+        for j in list(children(tree, 'junction')):
+            at = point(child(j, 'at')[1:])
+            hits = sum(1 if at in seg else 2 for seg in segments if on_segment(at, *seg)) + (at in anchors)
+            if hits < 3:
+                tree.remove(j); pruned['junction'] += 1; changed = True
+        if not changed: break
+    return dict(pruned)
 
 
 def add_symbol_pin(tree, operation):
@@ -460,9 +535,35 @@ def build(root, recipe_path, output):
         path = delivery.require_record(root, rec); pins[str(path)] = sha(path)
     save(output/'baseline-review-source.json', cfg); save(output/'revision-plan.json', recipe)
     new_board, new_sch, _ = project_entrypoints(project)
+    layer_record = None
+    if recipe.get('copper_layers'):
+        # A declared, person-authorized board constraint change; everything else on the
+        # board stays byte-identical to the baseline apart from the edited layer lists.
+        from ..copper_layers import set_layers
+        spec = recipe['copper_layers']; staged = output/'copper-layers'/new_board.name
+        staged.parent.mkdir()
+        layer_record = set_layers(new_board, staged, spec['layers'], spec['authorized_by'], spec['date'], spec.get('reason', ''))
+        new_board.write_bytes(staged.read_bytes())
+    board_source = None
+    if recipe.get('board_from_revision'):
+        # A board revision (review.board_revision) made from exactly this baseline: its
+        # board replaces the retained one, bound by the hash its own report states.
+        if layer_record: raise ValueError('Declare a layer change or a board revision, not both')
+        source_dir = delivery.local(root, recipe['board_from_revision'])
+        source_report = json.loads((source_dir/'board-revision-report.json').read_bytes())
+        if Path(source_report['input_revision']).resolve() != board.parent.parent.resolve():
+            raise ValueError('Board revision was made from another baseline')
+        source_board = source_dir/'project'/new_board.name
+        if sha(source_board) != source_report['board_sha256']:
+            raise ValueError('Board revision output changed after its report')
+        new_board.write_bytes(source_board.read_bytes())
+        board_source = dict(path=source_dir.relative_to(root).as_posix(), board_sha256=source_report['board_sha256'],
+                            removed=source_report.get('removed', []), added=source_report.get('added', []))
+        pins[str(source_dir/'board-revision-report.json')] = sha(source_dir/'board-revision-report.json')
     _run([env.kicad_cli(), 'sch', 'export', 'netlist', '--format', 'kicadxml', '-o', output/'before.xml', schematic], output/'before-netlist.log')
     target = delivery.local(project, recipe['sheet']); tree = parse(target.read_text(encoding='utf-8-sig'))
     if sha(target) != recipe['sheet_sha256']: raise ValueError('Baseline sheet changed')
+    remove_parts(tree, recipe)
     edit_objects(tree, recipe)
     pins.update(add_parts(tree, recipe, project, SymbolIndex()))
     draw(tree, recipe)
@@ -483,7 +584,8 @@ def build(root, recipe_path, output):
             if after[(recipe.get('net_renames', {}).get(net, net), ref, pin)] != 1:
                 raise ValueError('Connector contract changed: '+ref+'.'+pin)
     for name in copied:
-        if Path(name).suffix in ('.kicad_pcb', '.kicad_pro', '.kicad_dru', '.step', '.stp', '.wrl') and sha(project/name) != pins[str(board.parent/name)]:
+        expected = sha(new_board) if (layer_record or board_source) and Path(name).name == new_board.name else pins[str(board.parent/name)]
+        if Path(name).suffix in ('.kicad_pcb', '.kicad_pro', '.kicad_dru', '.step', '.stp', '.wrl') and sha(project/name) != expected:
             raise ValueError('Retained board/rules/model changed: '+name)
     _run([env.kicad_cli(), 'sch', 'erc', '--format', 'json', '--severity-all', '--exit-code-violations', '-o', output/'erc.json', new_sch], output/'erc.log')
     _run([env.kicad_cli(), 'pcb', 'drc', '--schematic-parity', '--format', 'json', '--severity-all', '--exit-code-violations', '-o', output/'drc.json', new_board], output/'drc.log')
@@ -497,7 +599,8 @@ def build(root, recipe_path, output):
     report = dict(schema_version=1, inputs=pins, source_provenance=origin_inputs,
                   publication_source_sha256=publication_source_sha, engine=recipe['expected_version'], findings=findings,
                   board_sha256=sha(new_board), schematic_sha256=sha(new_sch),
-                  declared_terminal_revision_verified=True, retained_board_and_rules_unchanged=True,
+                  declared_terminal_revision_verified=True, retained_board_and_rules_unchanged=layer_record is None and board_source is None, copper_layers=layer_record,
+                  board_revision=board_source, board_changed=bool(layer_record or board_source),
                   connector_contract=recipe['connector_contract'], engineering=recipe['engineering'],power_symbol_audit=power_symbol_audit,
                   pcb_implementation='not_verified', fusion_return='not_verified', bench_noise='not_verified',
                   outputs={p.relative_to(output).as_posix(): sha(p) for p in project.rglob('*') if p.is_file() and p.suffix in ('.kicad_sch', '.kicad_pcb', '.kicad_pro', '.kicad_sym', '.kicad_mod')})
@@ -569,6 +672,25 @@ def publish(root, output):
     policy['downloads'] = list(dict.fromkeys(policy['downloads']))
     cfg['title'] = recipe.get('review_title', 'Schematic revision - PCB implementation pending')
     cfg['evidence_binding'] = dict(board_sha256=sha(board), schematic_sha256=sha(sch))
+    if report.get('board_changed') or report.get('copper_layers'):
+        # The 3D views are bound to the old board's bytes; they are rebuilt for the new
+        # board after publication (kfr review board3d), never relabelled as if they matched.
+        # Board checks the gate reads are re-run for the new board before publication and
+        # named in the recipe; each must declare exactly the new board's bytes.
+        for role, path in recipe.get('rebind_evidence', {}).items():
+            path = delivery.local(root, path); doc = json.loads(path.read_bytes())
+            if doc.get('board_sha256') != sha(board):
+                raise ValueError('Rebound evidence was not made for the new board: '+role)
+            cfg['inputs'][role] = delivery.record(root, path)
+        stale = {'views3d': 'views3d_role', 'model_check': 'model_check_role',
+                 'fiducial_check': 'fiducial_check_role', 'holes_check': 'holes_check_role'}
+        for role, page_role in stale.items():
+            if role in recipe.get('rebind_evidence', {}):
+                continue
+            if role in cfg['inputs']:
+                cfg['inputs'].pop(role); policy.get('page', {}).pop(page_role, None)
+                cfg.setdefault('missing_inputs', []).append(role + ': made for the board before the copper layer change; rebuild it for this board')
+        policy['downloads'] = [r for r in policy['downloads'] if r not in stale]
     if 'views3d' in cfg['inputs']:
         view = json.loads(delivery.require_record(root, cfg['inputs']['views3d']).read_bytes())
         note = ' Retained PCB baseline: newly added schematic circuitry is not included in this assembly.'

@@ -325,6 +325,20 @@ def worker(config_path):
         name=item.GetNetname()
         if name in aliases: item.SetNet(net(aliases[name]))
     footprints={fp.GetReference():fp for fp in board.GetFootprints()}
+    # Declared removals: parts the schematic no longer has. Copper ending on their pads
+    # is cut and recorded; the footprint goes with every pad and graphic it owns.
+    removed_parts=[]
+    for ref in cfg.get('removals',[]):
+        if ref not in footprints: raise ValueError('Removed footprint absent from board: '+ref)
+        fp=footprints.pop(ref); pads=list(fp.Pads())
+        for item in list(board.GetTracks()):
+            if any(pad.HitTest(item.GetStart()) or pad.HitTest(item.GetEnd()) for pad in pads):
+                removed.append(dict(uuid=str(item.m_Uuid.AsString()),net=item.GetNetname(),reason='ended on removed '+ref,
+                    layer=item.GetLayerName()))
+                board.Delete(item)
+        removed_parts.append(dict(reference=ref,footprint=str(fp.GetFPID().GetUniStringLibItemName()),
+            x_mm=pcbnew.ToMM(fp.GetPosition().x),y_mm=pcbnew.ToMM(fp.GetPosition().y),side='bottom' if fp.IsFlipped() else 'top'))
+        board.Delete(fp)
     for ref,entry in cfg['additions'].items():
         if ref in footprints: raise ValueError('Added footprint already exists: '+ref)
         path=Path(entry['path']); fp=pcbnew.FootprintLoad(str(path.parent),path.stem)
@@ -345,7 +359,7 @@ def worker(config_path):
             elif pad.GetNetname() in aliases: pad.SetNet(net(aliases[pad.GetNetname()]))
     board.BuildConnectivity();pcbnew.ZONE_FILLER(board).Fill(board.Zones())
     pcbnew.SaveBoard(cfg['board'],board)
-    save(cfg['result'],dict(added=sorted(cfg['additions']),removed_copper=removed,
+    save(cfg['result'],dict(added=sorted(cfg['additions']),removed_parts=removed_parts,removed_copper=removed,
         pad_net_changes=[dict(reference=r,pin=n,old=old,new=target) for p,old,target,r,n in changed]))
 
 
@@ -382,6 +396,11 @@ def build(root, revision, plan_path, output):
                for n in xml.findall('nets/net') for p in n.findall('node') if p.get('ref') in components}
     tree=parse(board.read_text(encoding='utf-8-sig')); existing={str(p[2]) for fp in children(tree,'footprint') for p in children(fp,'property') if p[1]=='Reference'}
     if set(components)-existing != set(recipe['placements']):raise ValueError('Every added footprint needs a placement')
+    removals=list(recipe.get('removals',[]))
+    if set(removals)-existing:raise ValueError('Declared removal not on the board: '+', '.join(sorted(set(removals)-existing)))
+    if set(removals)&set(components):raise ValueError('Declared removal is still in the schematic: '+', '.join(sorted(set(removals)&set(components))))
+    leftover=existing-set(components)-set(removals)-{r for r in existing if not r or r.startswith('U$') or r.startswith('#')}
+    if leftover:raise ValueError('Board parts absent from the schematic and not declared as removals: '+', '.join(sorted(leftover)))
     additions={}
     for ref,placement in recipe['placements'].items():
         nick,bare=components[ref]['footprint'].split(':',1)
@@ -397,7 +416,7 @@ def build(root, revision, plan_path, output):
                 child(pad,'size')[1:]=[str(settings['diameter_mm'])]*2
             path.write_text(dumps(fp)+'\n',encoding='utf-8')
     cfg=dict(board=str(board),version=env.kicad_version(),components=components,terminals=terminals,
-        net_renames={old:canonical.get(new,new) for old,new in recipe['net_renames'].items()},additions=additions,
+        net_renames={old:canonical.get(new,new) for old,new in recipe['net_renames'].items()},additions=additions,removals=removals,
         cut_margin_mm=recipe.get('cut_margin_mm',0),result=str(output/'mutation.json'))
     save(output/'worker-input.json',cfg);save(output/'board-plan.json',recipe)
     _run([env.kicad_python(),'-I','-X','utf8',Path(__file__),'--worker',output/'worker-input.json'],output/'worker.log')
@@ -421,7 +440,7 @@ def build(root, revision, plan_path, output):
     board.write_text(dumps(tree)+'\n',encoding='utf-8')
     _run([env.kicad_cli(),'pcb','drc','--schematic-parity','--format','json','--severity-all','--exit-code-violations','-o',output/'drc.json',board],output/'drc.log')
     report=dict(input_revision=str(revision),board_sha256=sha(board),project_rules_unchanged=sha(pro)==sha((revision/'project')/pro.name),
-        added=sorted(additions),unconnected=boards.unconnected_count(board),routing='pending',fusion='not_verified')
+        added=sorted(additions),removed=sorted(removals),unconnected=boards.unconnected_count(board),routing='pending',fusion='not_verified')
     if not report['project_rules_unchanged']:raise ValueError('Project rules changed')
     save(output/'board-revision-report.json',report);return report
 

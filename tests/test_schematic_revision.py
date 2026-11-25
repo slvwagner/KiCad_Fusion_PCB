@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from kicad_fusion.ir.sexpr import parse, dumps, children, child, value
-from kicad_fusion.review.schematic_revision import add_symbol_pin, merge_revision_library, edit_objects, expected_terminals, pin_map, draw, terminal_multiset, replace_power_labels, audit_power_symbols
+from kicad_fusion.review.schematic_revision import remove_parts, add_symbol_pin, merge_revision_library, edit_objects, expected_terminals, pin_map, draw, terminal_multiset, replace_power_labels, audit_power_symbols
 
 
 class SchematicRevisionTests(unittest.TestCase):
@@ -133,6 +133,29 @@ class SchematicRevisionTests(unittest.TestCase):
         recipe['terminal_moves'][0]['pin'] = '7'
         with self.assertRaisesRegex(ValueError, 'exists in baseline'):
             expected_terminals(before, recipe)
+
+    def test_removed_part_takes_its_stubs_and_leaves_shared_wiring(self):
+        tree = parse('''(kicad_sch (lib_symbols (symbol "Lib:R" (symbol "R_1_1"
+          (pin passive line (at -2.54 0 0) (length 1) (name "1") (number "1"))
+          (pin passive line (at 2.54 0 180) (length 1) (name "2") (number "2")))))
+          (symbol (lib_id "Lib:R") (at 10 0 0) (unit 1) (property "Reference" "R9") (uuid "r9"))
+          (symbol (lib_id "Lib:R") (at 30 0 0) (unit 1) (property "Reference" "R5") (uuid "r5"))
+          (wire (pts (xy 12.54 0) (xy 20 0)) (uuid "a"))
+          (wire (pts (xy 20 0) (xy 27.46 0)) (uuid "b"))
+          (wire (pts (xy 20 0) (xy 20 10)) (uuid "c"))
+          (label "KEEP" (at 20 10 0) (uuid "lk"))
+          (wire (pts (xy 7.46 0) (xy 2 0)) (uuid "d"))
+          (label "GONE" (at 2 0 0) (uuid "lg"))
+          (junction (at 20 0) (uuid "j")))''')
+        r9 = [s for s in children(tree, 'symbol') if value(s, 'uuid') == 'r9'][0]
+        recipe = dict(terminal_moves=[], parts=[], net_prefix='', removed_parts=['R9'], removed_symbols=[dict(uuid='r9', sha256=hashlib.sha256(dumps(r9).encode()).hexdigest())])
+        pruned = remove_parts(tree, recipe)
+        self.assertEqual(sorted(value(w, 'uuid') for w in children(tree, 'wire')), ['b', 'c'])
+        self.assertEqual([str(l[1]) for l in children(tree, 'label')], ['KEEP'])
+        self.assertEqual(children(tree, 'junction'), [])
+        self.assertEqual(pruned, {'wire': 2, 'label': 1, 'junction': 1})
+        self.assertEqual(expected_terminals(Counter({('N', 'R9', '1'): 1, ('KEEP', 'R5', '1'): 1}), recipe),
+                         Counter({('KEEP', 'R5', '1'): 1}))
 
     def test_rotated_pin_landings_and_label_stubs(self):
         tree = parse('''(kicad_sch (lib_symbols (symbol "Parts:R" (symbol "R_1_1"
