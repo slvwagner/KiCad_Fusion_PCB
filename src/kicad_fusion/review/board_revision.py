@@ -4,6 +4,12 @@ Use the native netlist for pad assignments and reference identity. Retain existi
 placements and rules, add declared library footprints, and cut only old-net track
 ends touching electrically changed pads. Every cut is recorded. Placement is not
 routing completion; native DRC and uncapped connectivity are reported as found.
+
+Optional ``routing_from`` in the plan, ``{"design": path under root, "sha256": ..., "layers":
+{"F.Cu": "1", "B.Cu": "304"}, "replace_existing": false}``, copies the routing of a returned Fusion board onto the
+revised board (``emit.fusion_routing_return``: same parts and outline required; copper on
+unmapped layers and airwires are findings in ``routing-return.json``); zones are refilled
+by the DRC run and the refilled board is the reported one.
 """
 import argparse
 import hashlib
@@ -438,9 +444,34 @@ def build(root, revision, plan_path, output):
             if field is not None:field[2]=Q(val);continue
             at=child(fp,'at');fp.append(Node(['property',Q(key),Q(val),Node(['at',at[1],at[2],'0']),Node(['layer',Q('F.Fab')]),Node(['hide','yes']),Node(['effects',Node(['font',Node(['size','1','1']),Node(['thickness','0.15'])])])]))
     board.write_text(dumps(tree)+'\n',encoding='utf-8')
-    _run([env.kicad_cli(),'pcb','drc','--schematic-parity','--format','json','--severity-all','--exit-code-violations','-o',output/'drc.json',board],output/'drc.log')
+    routing='pending';refill=[]
+    if recipe.get('native_pads'):
+        # Declared pad changes that bring footprints in line with the owner's native library
+        # packages (emit.native_pad_sync); each pad is checked at its recorded starting position.
+        from ..emit.native_pad_sync import apply as apply_pads
+        tree=parse(board.read_text(encoding='utf-8'))
+        fps={next(str(p[2]) for p in children(fp,'property') if p[1]=='Reference'):fp for fp in children(tree,'footprint')}
+        for c in recipe['native_pads']['changes']:
+            pad=next((p for p in children(fps[c['reference']],'pad') if str(p[1])==c['pad']),None)
+            if pad is None or [round(float(v),6) for v in child(pad,'at')[1:3]]!=[round(v,6) for v in c['before']]:
+                raise ValueError('Native pad change does not start where recorded: %s.%s'%(c['reference'],c['pad']))
+        board.write_text(dumps(apply_pads(tree,recipe['native_pads']['changes']))+'\n',encoding='utf-8')
+        refill=['--refill-zones','--save-board']
+    if recipe.get('routing_from'):
+        from ..emit.fusion import FusionArchive
+        from ..emit.fusion_routing_return import transfer
+        spec=recipe['routing_from'];design=root/spec['design'];design.resolve().relative_to(root)
+        if sha(design)!=spec['sha256']:raise ValueError('Routing source changed')
+        with FusionArchive(design) as archive:native_board=ET.fromstring(archive.board_bytes())
+        text,routed=transfer(native_board,board.read_text(encoding='utf-8'),spec['layers'],bool(spec.get('replace_existing')))
+        board.write_text(text,encoding='utf-8');routed['design']=dict(path=spec['design'],sha256=spec['sha256'])
+        save(output/'routing-return.json',routed)
+        routing=dict(source='fusion_return',written=routed['written'],findings=len(routed['findings']))
+        refill=['--refill-zones','--save-board']
+    _run([env.kicad_cli(),'pcb','drc',*refill,'--schematic-parity','--format','json','--severity-all','--exit-code-violations','-o',output/'drc.json',board],output/'drc.log')
+    if refill and pro.read_bytes()!=original_project:pro.write_bytes(original_project)
     report=dict(input_revision=str(revision),board_sha256=sha(board),project_rules_unchanged=sha(pro)==sha((revision/'project')/pro.name),
-        added=sorted(additions),removed=sorted(removals),unconnected=boards.unconnected_count(board),routing='pending',fusion='not_verified')
+        added=sorted(additions),removed=sorted(removals),unconnected=boards.unconnected_count(board),routing=routing,fusion='not_verified')
     if not report['project_rules_unchanged']:raise ValueError('Project rules changed')
     save(output/'board-revision-report.json',report);return report
 

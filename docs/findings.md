@@ -4158,3 +4158,75 @@ PYTHONPATH=src python -m unittest tests.test_dxf_outline
 python -m kicad_fusion.emit.fusion_outline DESIGN.f3z DRAWING.dxf OUT.f3z   # report: board_cache.sketch_link
 python -m kicad_fusion.emit.dxf_outline BOARD.kicad_pcb DRAWING.dxf NEW.kicad_pcb  # same contours into KiCad
 ```
+
+## An owner's return carries library identity, a renamed part and schematic drawing -- read it back whole (2026-11-25)
+
+Measured over one afternoon of owner returns from Fusion on a 2-layer board:
+
+- **Library identity.** The owner bound ten fiducial/hole parts to his managed library
+  (a managed library with a cloud URN and `package3d_urn`); the export, built from an older template, put
+  them back into the generated `CurrentDesign` library and the owner lost them. The mechanism
+  existed (`library_binding_registry` in the export config, `emit.fusion_bindings.restore`)
+  but was never configured, and nothing refreshed template or registry after a return.
+  `review.fusion_readback` now makes every returned archive the export template and captures
+  the registry against the project it publishes (`refresh_native_library`); a `.flbr` beside
+  the returned file becomes `models3d_library`; `standalone_library` names `CurrentDesign`.
+- **A renamed part.** Fusion saved `U$1`..`U$10` back as `1`..`10`. KiCad's EAGLE importer
+  writes a reference with no letter prefix as `UNK1`. `fusion_bindings.native_name` binds all
+  three spellings to one part (exact, after the `$`, after `UNK`); `roundtrip.merge.frame`
+  compares under the native name.
+- **Schematic drawing.** The owner's connection lines were dropped for several revisions
+  because a hand recipe drew only pin stubs and labels; the netlist was right and the drawing
+  was not. `fusion_readback` redraws every net whose terminals or wires differ from the
+  review's own last export, from the owner's wires, labels and junctions (Fusion frame x, -y).
+- **Element attributes.** Binding a managed part restored its library, package and 3D link on the
+  board element but not the element's own `<attribute>` children (MPN, VENDOR, VPN, PACKAGE ...):
+  Fusion then reported 80 consistency errors (10 parts x 8 attributes, "Attribute VPN of part 9 not
+  found in board"). `fusion_bindings.restore` now carries them, moved with the part; a regenerated
+  export then matched the owner's file element for element and part for part (0 differences).
+- **Moved symbols** cannot be read back this way (the owner's wires no longer land on the KiCad
+  pins); the read-back refuses and names them. One return (an older base) was refused so.
+- **Stale page, refusing KiCad button.** Each publication changes the KiCad package; a page left
+  open then sent the old package's hash and `/api/kicad/open` refused it. The server now opens
+  the current package and tells the page to reload.
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_owner_readback tests.test_eagle_compat
+python -m kicad_fusion.review.fusion_readback --root <playground> --design <returned.f3z> [--library <x.flbr>]   # dry run without --publish
+python -m kicad_fusion.review.kicad_readback --root <playground>
+```
+
+## The ground truth must carry the Fusion side too -- and a check that rebuilds both from it alone (2026-11-25)
+
+A ground-truth revision held only the KiCad project and its library catalog. The Fusion export
+also needed the owner's native template (stack, rules, library identities), the library
+binding registry and his managed library, which lived beside the record (`intake/`,
+`fusion/returns/`): deleting one of them made the Fusion file with the owner's libraries
+unreproducible. `ir.design_truth` now stores them under `native/` of each revision (they count
+toward its identity), `review.fusion_sync` reads them from there, and
+`review.truth_regenerate` copies ONLY the revision folder into an empty scratch root and
+rebuilds: KiCad schematic and board byte-equal to the published ones, Fusion schematic and
+board canonically equal to the published export (measured: both equal on the first revision
+that carried `native/`).
+
+How the two directions meet the record: an owner's Fusion return goes through
+`fusion_readback` (wiring, drawing, copper, native template composed from all returns, pads that
+follow the owner's library packages); a KiCad save through `kicad_readback`. Either publishes a
+new revision; both exporters then generate from that revision. The binding registry pins only
+library artwork (footprint and symbol drawings), not placement, nets or routing, so those edit
+freely on either side; an artwork edit on one side that contradicts the owner's library on the
+other is refused for an explicit decision.
+
+Also measured: composing the template from all returns was needed because a return based on an
+earlier export carries the exporter's generated identities (`CurrentDesign`, gate `G$1`), which
+Fusion cannot swap to the owner's library ("Gate G$1 ... can't be mapped"); the earlier returns
+still held the native ones (connectors in the owner's library, supply symbols in a Fusion
+standard library).
+
+Re-check:
+
+```bash
+python -m kicad_fusion.review.truth_regenerate --root <playground>   # 0 both rebuild, 5 difference, 6 no native/
+```

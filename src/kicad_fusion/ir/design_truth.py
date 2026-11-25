@@ -1,5 +1,10 @@
 """Immutable KiCad-native ground-truth revisions with a checked library catalog.
 
+A revision also carries the Fusion-side inputs of the review's export (``native/``: the owner's
+native template with stack, rules and library identities, the library binding registry, the
+owner's managed library), so KiCad AND Fusion files can be generated from the revision alone
+(``review.truth_regenerate`` checks it).
+
 An accepted project seeds a revision. Its placed symbol/footprint definitions
 are authoritative for this revision, including intentional local overrides.
 Both CAD exporters consume that same revision. No CAD editor has an independently
@@ -86,6 +91,33 @@ def footprint_definition(definition,name):
     return definition
 
 
+#: the Fusion-side inputs a revision carries: the owner's native template (stack, rules, library
+#: identities), the library binding registry, and the owner's managed library
+NATIVE_ROLES=(('template','template.f3z'),('library_binding_registry','library-bindings.json'),('models3d_library','managed-library.flbr'))
+
+
+def native_inputs(root,cfg):
+    """The Fusion-side inputs of the review's export config, verified by hash; empty without one."""
+    if 'fusion_export_config' not in cfg.get('inputs',{}):return {}
+    config=json.loads(delivery.require_record(root,cfg['inputs']['fusion_export_config']).read_bytes())
+    found={role:dict(path=delivery.require_record(root,config[role]),sha256=config[role]['sha256']) for role,_ in NATIVE_ROLES if config.get(role)}
+    if config.get('standalone_library'):found['standalone_library']=config['standalone_library']
+    return found
+
+
+def store_native(root,folder,native):
+    """Copy the Fusion-side inputs into the revision so it alone can regenerate both CAD files."""
+    if not native:return None
+    out=folder/'native';out.mkdir();record={}
+    for role,name in NATIVE_ROLES:
+        if role in native:
+            shutil.copyfile(native[role]['path'],out/name)
+            if sha(out/name)!=native[role]['sha256']:raise ValueError('Native input changed during capture: '+role)
+            record[role]='native/'+name
+    if 'standalone_library' in native:record['standalone_library']=native['standalone_library']
+    return record
+
+
 def capture(root,cfg):
     root=Path(root).resolve();board=delivery.require_record(root,cfg['inputs']['board']);sch=delivery.require_record(root,cfg['inputs']['schematic'])
     if sch.parent!=board.parent:raise ValueError('Ground truth requires one complete paired project')
@@ -96,7 +128,9 @@ def capture(root,cfg):
         if not model.is_file():raise ValueError('Ground-truth model is missing')
         if model not in files:files.append(model)
     pins={p.relative_to(source).as_posix():sha(p) for p in sorted(files)}
-    identity=hashlib.sha256(delivery.encode(dict(files=pins,tool=sha(Path(__file__)),worker=sha(Path(footprint_library_worker.__file__)),engine=env.kicad_version()))).hexdigest()
+    native_in=native_inputs(root,cfg)
+    identity=hashlib.sha256(delivery.encode(dict(files=pins,native={k:v['sha256'] for k,v in native_in.items() if isinstance(v,dict)},
+        tool=sha(Path(__file__)),worker=sha(Path(footprint_library_worker.__file__)),engine=env.kicad_version()))).hexdigest()
     folder=root/'ground-truth'/identity;receipt=folder/'ground-truth.json'
     if not folder.exists():
         project=folder/'project';project.mkdir(parents=True)
@@ -156,12 +190,13 @@ def capture(root,cfg):
                 validation.append(dict(kind=kind,library=library.relative_to(project).as_posix(),
                                        native_load='passed',plots={p.name:sha(p) for p in plots}))
         save(folder/'library-validation.json',validation)
+        native_record=store_native(root,folder,native_in)
         for name,pin in pins.items():
             if sha(source/name)!=pin:raise ValueError('Accepted source changed during capture')
         if sha(project/board.name)!=sha(board) or sha(project/sch.name)!=sha(sch):raise ValueError('Ground-truth capture changed design geometry')
         save(receipt,dict(schema_version=1,id=identity,source_format='KiCad-native accepted design',native_engine_access='generated_working_copy_only',
              source_files=pins,board='project/'+board.name,schematic='project/'+sch.name,
-             project='project/'+board.with_suffix('.kicad_pro').name,library_catalog='library-catalog.json',
+             project='project/'+board.with_suffix('.kicad_pro').name,library_catalog='library-catalog.json',native=native_record,
              files={p.relative_to(folder).as_posix():sha(p) for p in folder.rglob('*') if p.is_file()}))
     if not receipt.exists():raise ValueError('Incomplete ground-truth revision; inspect diagnostics')
     bound=cfg['inputs'].get('ground_truth')

@@ -412,6 +412,16 @@ def _normalize_stack(drawing):
         if 1 <= number <= MAX_STANDARD_LAYER or number >= EXTENDED_COPPER_MIN:
             declared.append(number)
     if len(declared) != len(stack):
+        # The layer table can mark more copper layers active than the stack has (a
+        # 2-layer stack ``(1*64)`` whose table still lists two inner signal layers as
+        # active). The board's own ``layerstackup`` then names the physical copper, in
+        # order, as ``Signal`` layerdefs with their table numbers -- that list decides
+        # when its length matches the stack. Without it, every via (``extent="1-64"``)
+        # was dropped by the importer on such a board.
+        signal = [_as_int(d.get('layer')) for d in board.iter('layerdef') if d.get('type') == 'Signal']
+        if len(signal) == len(stack) and None not in signal and all(n in declared for n in signal):
+            declared = signal
+    if len(declared) != len(stack):
         # The two lists do not agree, so there is no positional mapping to trust.
         # Better to import a board with the wrong layer count than to guess at the
         # stack and silently move copper.

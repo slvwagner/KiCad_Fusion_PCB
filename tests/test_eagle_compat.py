@@ -233,3 +233,50 @@ class DeepStackTest(unittest.TestCase):
     def test_sixteen_layers_still_pass_the_check(self):
         setup = '(1+' + '*'.join(str(n) for n in range(2, 16)) + '+16)'     # 16 layers
         normalize_for_kicad(EXTENDED_STACK.replace(b'(1+2*3+62*63+64)', setup.encode()))
+
+
+# A 2-layer stack whose table still marks two inner signal layers active, as a Fusion
+# 2-layer document can: the stackup's Signal layerdefs name the physical copper.
+TWO_LAYER_WITH_ACTIVE_INNER = b'''<?xml version="1.0" encoding="utf-8"?>
+<eagle version="9.7.0">
+ <drawing>
+  <layers>
+   <layer number="1" name="Top" coloredcolor="0xcc111111" active="yes"/>
+   <layer number="2" name="Inner A" coloredcolor="0xcc222222" active="yes"/>
+   <layer number="16" name="Spare" coloredcolor="0xcc333333" active="no"/>
+   <layer number="303" name="Inner B" coloredcolor="0xcc444444" active="yes"/>
+   <layer number="304" name="Bottom" coloredcolor="0xcc555555" active="yes"/>
+  </layers>
+  <board>
+   <designrules>
+    <param name="layerSetup" value="(1*64)"/>
+    <layerstackup name="2 Layer Stack">
+     <layerdef type="Signal" layer="1" name="Top"/>
+     <layerdef type="Core" layer="1" name="Dielectric-1"/>
+     <layerdef type="Signal" layer="304" name="Bottom"/>
+    </layerstackup>
+   </designrules>
+   <signals>
+    <signal name="N1">
+     <wire x1="0" y1="0" x2="1" y2="1" layer="304" width="0.15"/>
+     <via x="1" y="1" extent="1-64" drill="0.35"/>
+    </signal>
+   </signals>
+  </board>
+ </drawing>
+</eagle>'''
+
+
+class StackupDecidesTest(unittest.TestCase):
+    """Without the stackup the counts disagree and nothing is remapped: every via is lost."""
+
+    def test_two_layer_stack_with_active_inner_layers_keeps_its_vias(self):
+        out, _, _, stack = normalize_for_kicad(TWO_LAYER_WITH_ACTIVE_INNER)
+        root = ET.fromstring(out)
+        self.assertEqual(stack, {304: 16, 64: 16})
+        self.assertEqual(root.find('.//via').get('extent'), '1-16')
+        self.assertEqual(root.find('.//signal/wire').get('layer'), '16')
+
+    def test_without_a_matching_stackup_nothing_is_guessed(self):
+        bare = TWO_LAYER_WITH_ACTIVE_INNER.replace(b'type="Signal" layer="304"', b'type="Core" layer="304"')
+        self.assertEqual(normalize_for_kicad(bare)[3], {})

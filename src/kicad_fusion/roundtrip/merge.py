@@ -25,7 +25,11 @@ def angle(a,b):return (float(a)-float(b)+180)%360-180
 def frame(baseline,native,policy):
     policy = validate_policy(policy)
     fps={i['summary']['reference']:i['node'] for i in baseline['items'].values() if i['summary']['kind']=='footprint'}
-    elements={e.get('name'):e for e in native.findall('drawing/board/elements/element')};refs=fps.keys()&elements.keys()
+    elements={e.get('name'):e for e in native.findall('drawing/board/elements/element')}
+    # A part the native design carries under its own name (``U$4`` saved back as ``4``,
+    # emit.fusion_bindings.native_name) is the same component, compared under that name.
+    from ..emit.fusion_bindings import native_name
+    fps={(native_name(r,elements) or r):n for r,n in fps.items()};refs=fps.keys()&elements.keys()
     footprints = [i for i in baseline['items'].values() if i['summary']['kind']=='footprint']
     if len(fps) != len(footprints) or len(elements) != len(native.findall('drawing/board/elements/element')):
         raise ValueError('Duplicate component reference in baseline')

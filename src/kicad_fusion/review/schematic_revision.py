@@ -508,6 +508,9 @@ def draw(tree, recipe):
         tree.append(Node(['wire', Node(['pts', Node(['xy', *map(kicad_sch.mm, a)]), Node(['xy', *map(kicad_sch.mm, b)])]),
                           Node(['stroke', Node(['width', '0']), Node(['type', 'default'])]),
                           Node(['uuid', Q(uid(seed, 'wire', *key))])]))
+    for number, at in enumerate(recipe.get('junctions', [])):
+        tree.append(Node(['junction', Node(['at', *map(kicad_sch.mm, point(at))]), Node(['diameter', '0']),
+                          Node(['color', '0', '0', '0', '0']), Node(['uuid', Q(uid(seed, 'junction', number))])]))
     handled = set()
     for path in recipe.get('paths', []):
         points = [xy(p) for p in path]
@@ -662,7 +665,14 @@ def build(root, recipe_path, output):
         if Path(name).suffix in ('.kicad_pcb', '.kicad_pro', '.kicad_dru', '.step', '.stp', '.wrl') and sha(project/name) != expected:
             raise ValueError('Retained board/rules/model changed: '+name)
     _run([env.kicad_cli(), 'sch', 'erc', '--format', 'json', '--severity-all', '--exit-code-violations', '-o', output/'erc.json', new_sch], output/'erc.log')
-    _run([env.kicad_cli(), 'pcb', 'drc', '--schematic-parity', '--format', 'json', '--severity-all', '--exit-code-violations', '-o', output/'drc.json', new_board], output/'drc.log')
+    # A board saved by the owner in KiCad carries the pour fill of the moment it was saved; when
+    # tracks moved without a refill, that stale fill overlaps them (measured: 9 false clearance
+    # errors after a track fix). The fill is derived from the copper, so a read-back board is
+    # refilled before it is checked and published; the owner's copper itself is unchanged.
+    refill = ['--refill-zones', '--save-board'] if (readback_record and any(f.endswith('.kicad_pcb') for f in readback_record['files'])) or recipe.get('refill_zones') else []
+    pro_bytes = new_board.with_suffix('.kicad_pro').read_bytes() if refill and new_board.with_suffix('.kicad_pro').exists() else None
+    _run([env.kicad_cli(), 'pcb', 'drc', *refill, '--schematic-parity', '--format', 'json', '--severity-all', '--exit-code-violations', '-o', output/'drc.json', new_board], output/'drc.log')
+    if pro_bytes is not None: new_board.with_suffix('.kicad_pro').write_bytes(pro_bytes)
     if any(sha(path) != pin for path, pin in pins.items()): raise ValueError('Revision input changed during build')
     if sha(root/'review-source.json') != publication_source_sha: raise ValueError('Current review advanced during build')
     origin_inputs = {str(recipe_path): pins.pop(str(recipe_path)), str(source): pins.pop(str(source))}
@@ -675,7 +685,7 @@ def build(root, recipe_path, output):
                   board_sha256=sha(new_board), schematic_sha256=sha(new_sch),
                   declared_terminal_revision_verified=True, retained_board_and_rules_unchanged=layer_record is None and board_source is None, copper_layers=layer_record,
                   board_revision=board_source, readback=readback_record, model_links=models_record,
-                  board_changed=bool(layer_record or board_source or models_record or (readback_record and any(f.endswith('.kicad_pcb') for f in readback_record['files']))),
+                  board_changed=bool(refill or layer_record or board_source or models_record or (readback_record and any(f.endswith('.kicad_pcb') for f in readback_record['files']))),
                   connector_contract=recipe['connector_contract'], engineering=recipe['engineering'],power_symbol_audit=power_symbol_audit,
                   pcb_implementation='not_verified', fusion_return='not_verified', bench_noise='not_verified',
                   outputs={p.relative_to(output).as_posix(): sha(p) for p in project.rglob('*') if p.is_file() and p.suffix in ('.kicad_sch', '.kicad_pcb', '.kicad_pro', '.kicad_sym', '.kicad_mod')})
@@ -713,11 +723,30 @@ def publish(root, output):
              'Existing ERC/DRC findings remain open. Fusion source is historical baseline evidence.')
     prior = json.loads(delivery.require_record(root, cfg['inputs']['findings']).read_bytes())
     rows = copy.deepcopy(prior.get('findings', []))
-    for key, title, description in [
+    board_changed = bool(report.get('board_changed'))
+    if board_changed or not report.get('retained_board_and_rules_unchanged', True):
+        board_changed = True
+        scope = ('Schematic and board revision: declared terminal changes verified by native netlist; the board '
+                 'is the revised one (%s). Machine supply capacity, component qualification, thermal and noise '
+                 'measurements remain not_verified.'
+                 % (report.get('board_revision') or {}).get('path', 'board changed in this revision'))
+    # Open connections are those of the board being published, from this revision's own DRC of
+    # it -- never carried over from a board measured earlier (a carried row named nets that no
+    # longer existed). The generic notes of earlier revisions are superseded by this one's.
+    from .playground import open_connection_findings
+    drc_now = json.loads((output/'drc.json').read_bytes())
+    rows = [r for r in rows if r.get('kind') not in ('native_open', 'schematic_revision')]
+    rows += open_connection_findings(drc_now, sha(board), scope, board)['findings']
+    notes = [
             ('pcb-implementation', 'Schematic revision awaits PCB implementation', 'The PCB/3D views retain the baseline. Added parts, power-net separation and routing must be implemented before use.'),
             ('supply-capacity', 'Machine supply current and flex capacity not verified', 'The revision plan states the additional supply-current budget. Upstream source, cable drop and startup current still require confirmation.'),
             ('analog-qualification', 'Analog supply qualification not verified', 'Effective capacitor values, stability, noise and temperature performance require component qualification and bench measurements.'),
-            ('sensor-calibration', 'Excitation and force calibration remain open', 'The excitation voltage used for the sensor measurement and the required bandwidth are not yet confirmed. Gain values have not been finalized.')]:
+            ('sensor-calibration', 'Excitation and force calibration remain open', 'The excitation voltage used for the sensor measurement and the required bandwidth are not yet confirmed. Gain values have not been finalized.')]
+    if board_changed or not drc_now.get('schematic_parity'):
+        # The published board implements the schematic (its own DRC finds no parity issue);
+        # what remains open is that DRC's list, above.
+        notes = [n for n in notes if n[0] != 'pcb-implementation']
+    for key, title, description in notes:
         identity = recipe['id']+'-'+key
         if not any(row['id'] == identity for row in rows):
             rows.append(dict(id=identity, kind='schematic_revision', status='open', severity='warning', references=[], title=title, description=description))
@@ -752,7 +781,12 @@ def publish(root, output):
         # board after publication (kfr review board3d), never relabelled as if they matched.
         # Board checks the gate reads are re-run for the new board before publication and
         # named in the recipe; each must declare exactly the new board's bytes.
-        for role, path in recipe.get('rebind_evidence', {}).items():
+        rebind = dict(recipe.get('rebind_evidence', {}))
+        if not rebind:
+            # No checks supplied: run the bound board checks on exactly the board published here.
+            from .fusion_readback import rerun_board_checks
+            rebind = rerun_board_checks(root, cfg, output, recipe['id'])
+        for role, path in rebind.items():
             path = delivery.local(root, path); doc = json.loads(path.read_bytes())
             if doc.get('board_sha256') != sha(board):
                 raise ValueError('Rebound evidence was not made for the new board: '+role)
@@ -760,7 +794,7 @@ def publish(root, output):
         stale = {'views3d': 'views3d_role', 'model_check': 'model_check_role',
                  'fiducial_check': 'fiducial_check_role', 'holes_check': 'holes_check_role'}
         for role, page_role in stale.items():
-            if role in recipe.get('rebind_evidence', {}):
+            if role in rebind:
                 continue
             if role in cfg['inputs']:
                 cfg['inputs'].pop(role); policy.get('page', {}).pop(page_role, None)

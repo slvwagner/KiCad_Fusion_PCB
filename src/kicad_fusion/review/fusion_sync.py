@@ -63,6 +63,15 @@ def board_net_names(board,netlist,names):
             if expected not in names:raise ValueError('PCB net has no engine terminal mapping')
             if raw in result and result[raw]!=names[expected]:raise ValueError('PCB net combines distinct engine nets')
             result[raw]=names[expected]
+    # A net that only copper carries (e.g. a pour on a net with no pad) has no terminal:
+    # it keeps its own name, unless that name already stands for an engine net.
+    tree=parse(board.read_text())
+    for kind in ('segment','arc','via','zone'):
+        for item in children(tree,kind):
+            n=child(item,'net');raw=str(n[-1]) if n else ''
+            if not raw or raw in result:continue
+            if raw in result.values():raise ValueError('Copper-only net name collides with an engine net: '+raw)
+            result[raw]=raw
     return result
 
 
@@ -114,7 +123,11 @@ def generate(root,cfg,config,output):
     working=output/'project';shutil.copytree(source_project,working)
     board=working/Path(truth['board']).name
     sch=working/(truth_folder/truth['schematic']).relative_to(source_project)
-    template=delivery.require_record(root,config['template'])
+    # The Fusion-side inputs come from the ground-truth revision (design_truth.store_native),
+    # so the revision alone regenerates this export; the config only says which ones it took.
+    native=truth.get('native') or {}
+    nat=lambda role:(truth_folder/native[role]) if role in native else None
+    template=nat('template') or delivery.require_record(root,config['template'])
     _run([env.kicad_cli(),'sch','export','netlist','--format','kicadxml','-o',output/'engine.xml',sch],output/'netlist.log')
     netlist=ET.parse(output/'engine.xml').getroot();names=net_names(netlist);original=documents(template)
     rule_changes=authorized_rules(original['brd'],config.get('native_rule_updates',[]))
@@ -127,16 +140,16 @@ def generate(root,cfg,config,output):
     sharing=fusion_catalog.consolidate(schematic,brd,catalog)
     if config.get('library_binding_registry'):
         from ..emit import fusion_bindings
-        registry=json.loads(delivery.require_record(root,config['library_binding_registry']).read_bytes())
+        registry=json.loads((nat('library_binding_registry') or delivery.require_record(root,config['library_binding_registry'])).read_bytes())
         sharing['native_bindings']=fusion_bindings.restore(schematic,brd,original,sch,registry,pcb_report)
     if config.get('models3d_library'):
         # 3D package references from the owner's managed library, only for footprints
         # whose pads match it exactly (emit.fusion_models3d).
         from ..emit import fusion_models3d
         sharing['models3d']=fusion_models3d.apply(schematic,brd,fusion_models3d.managed_library(
-            delivery.require_record(root,config['models3d_library'])))
+            nat('models3d_library') or delivery.require_record(root,config['models3d_library'])))
     save(output/'library-reuse.json',sharing)
-    library_report=fusion_library.build(schematic,brd,output/'CurrentDesign.lbr',config.get('standalone_library'))
+    library_report=fusion_library.build(schematic,brd,output/'CurrentDesign.lbr',native.get('standalone_library',config.get('standalone_library')))
     for filename,doc in [('current.brd',brd),('current.sch',schematic)]:
         (output/filename).write_bytes(ET.tostring(doc,encoding='utf-8',xml_declaration=True))
     # Verify actual native pinrefs/contactrefs, not counters supplied by writers.

@@ -264,6 +264,8 @@ def make_server(files, port=8770, task_store=None, chat_service=None):
     token = secrets.token_urlsafe(32)
     from .readback_service import ReadbackService
     readback_service = ReadbackService(initial.root)
+    from .return_jobs import ReturnJobs
+    return_jobs = ReturnJobs(initial.root)
     from .codex_chat import configured, ChatBusy
     chat = chat_service if chat_service is not None else configured(initial.root)
 
@@ -324,6 +326,8 @@ def make_server(files, port=8770, task_store=None, chat_service=None):
                 return self.reply(302, b'', Location='/' + quote(files.page_key, safe='/'))
             if key == 'health':
                 return self.reply(200, json.dumps(files.health).encode(), 'application/json')
+            if key == 'api/returns':
+                return self.reply(200, json.dumps(dict(return_jobs.status(), csrf_token=token)).encode(), 'application/json')
             if key == 'api/agent-chat':
                 query=parse_qs(request.query);page_key=query.get('page',[files.page_key])[0]
                 if page_key not in files.health['page_hashes']:
@@ -668,7 +672,8 @@ def make_server(files, port=8770, task_store=None, chat_service=None):
             if operation not in ('/api/tasks/assign', '/api/tasks/disposition',
                                  '/api/tasks/instructions', '/api/kicad/open', '/api/kicad/job', '/api/review-checklist',
                                  '/api/agent-chat/send','/api/agent-chat/stop','/api/agent-chat/new','/api/agent-chat/permission',
-                                 '/api/agent-chat/upload','/api/agent-chat/mode','/api/agent-chat/select'):
+                                 '/api/agent-chat/upload','/api/agent-chat/mode','/api/agent-chat/select',
+                                 '/api/returns/fusion','/api/returns/kicad'):
                 return self.reply(404, b'Unknown operation')
             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                 return self.reply(415, b'JSON required')
@@ -713,14 +718,25 @@ def make_server(files, port=8770, task_store=None, chat_service=None):
                 if operation == '/api/kicad/job':
                     result=checklist_store.run_action(files.checklist or {}, 'kicad_readback', data, lambda: readback_service.start(files.kicad,data))
                     return self.reply(200,json.dumps(result).encode(),'application/json')
+                if operation in ('/api/returns/fusion', '/api/returns/kicad'):
+                    if data not in ({}, None):
+                        raise ValueError('A read-back request carries no fields; the file is chosen by the server')
+                    return self.reply(200, json.dumps(return_jobs.start(operation.rsplit('/', 1)[1])).encode(), 'application/json')
                 if operation == '/api/kicad/open':
                     pkg = files.kicad
-                    if not pkg or not isinstance(data, dict) \
-                            or set(data) != {'archive_sha256'} \
-                            or data['archive_sha256'] != pkg['archive']['sha256']:
-                        raise ValueError('Stale or invalid KiCad launch request; reload the review')
+                    if not pkg or not isinstance(data, dict) or set(data) != {'archive_sha256'}:
+                        raise ValueError('Invalid KiCad launch request')
+                    # A page left open while the review was republished asks for the package it
+                    # was built with. KiCad always opens the CURRENT package -- the only one whose
+                    # saved edits can be read back -- and the page is told to reload, instead of
+                    # refusing the owner a working KiCad button.
+                    outdated = data['archive_sha256'] != pkg['archive']['sha256']
                     from . import kicad_review
-                    result = checklist_store.run_action(files.checklist or {}, 'open_project', data, lambda: kicad_review.open_project(files.root, pkg))
+                    result = checklist_store.run_action(files.checklist or {}, 'open_project',
+                                                        {'archive_sha256': pkg['archive']['sha256']},
+                                                        lambda: kicad_review.open_project(files.root, pkg))
+                    if outdated and isinstance(result, dict):
+                        result = dict(result, page_outdated=True)
                     return self.reply(200, json.dumps(result).encode(), 'application/json')
                 if not isinstance(data, dict) or not isinstance(data.get('review_id'), str) \
                         or data['review_id'] not in files.reviews:

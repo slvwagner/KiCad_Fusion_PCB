@@ -38,7 +38,9 @@ class ReadPoursTest(unittest.TestCase):
         # other geometry the same way)
         self.assertEqual(pours_found[0]['pts'][:2],
                          [['-4.0', '3.0'], ['-4.0', '-51.0']])
-        self.assertEqual(pours_found[0]['min_thickness'], '0.24')
+        # width 0.24, thermalwidth 0.1524: KiCad's minimum width is capped at the spoke width,
+        # or KiCad drops the thermal spokes Fusion draws (pours.zone_min_width)
+        self.assertEqual(pours_found[0]['min_thickness'], '0.1524')
         # the fill-details ring (2 computed vertices) is never the outline
         self.assertEqual(len(pours_found[0]['pts']), 4)
 
@@ -66,7 +68,7 @@ class RebuildTest(unittest.TestCase):
         self.assertIn('(net "M1")', out)
         self.assertIn('(layers "F.Cu")', out)
         self.assertIn('(layers "B.Cu")', out)
-        self.assertIn('(min_thickness 0.24)', out)
+        self.assertIn('(min_thickness 0.1524)', out)   # capped at thermalwidth
         self.assertIn('(xy -4.0 3.0)', out)
         # the computed fill never becomes the zone outline
         self.assertNotIn('72.86', out)

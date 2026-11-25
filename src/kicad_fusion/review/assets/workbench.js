@@ -697,3 +697,28 @@
  if(initial.length){inspectParts(initial);markRows();}
  window.productWorkbench={state:()=>({...state}),go,selectRequirement,openDecision,openStatement};
 })();
+
+// Owner read-backs (review/return_jobs.py): the server picks the file; the page only starts and watches.
+(()=>{
+ const fusion=document.getElementById('wb-return-fusion'),kicad=document.getElementById('wb-return-kicad'),out=document.getElementById('wb-return-status');
+ if(!fusion||location.protocol==='file:'){if(fusion){fusion.hidden=true;kicad.hidden=true;}return;}
+ let token=null,timer=null;
+ const show=state=>{
+  const inbox=state.inbox&&state.inbox.fusion;
+  fusion.title=inbox?'Read back '+inbox.name+' ('+inbox.saved+') and publish':'Drop a returned .f3z into the chat first';
+  const j=state.job;if(!j){out.textContent='';return false;}
+  if(j.state==='running'){out.textContent='Reading back '+(j.kind==='fusion'?'Fusion':'KiCad')+' since '+j.started+' …';return true;}
+  out.textContent=j.state==='failed'?'Read-back failed: '+(j.error||('exit '+j.exit_code))+' (log '+j.log+')'
+   :j.changed===false?'Nothing to read back: '+(j.reason||'no difference')
+   :j.published?'Read back and published at '+j.finished+'; reloading.':'Read-back finished at '+j.finished+'.';
+  if(j.published&&j.state==='complete')setTimeout(()=>location.reload(),2000);
+  return false;};
+ const poll=async()=>{try{const r=await fetch('/api/returns',{cache:'no-store'});const d=await r.json();token=d.csrf_token;
+   if(show(d)){timer=setTimeout(poll,3000);}else{timer=null;fusion.disabled=kicad.disabled=false;}}catch(e){out.textContent='Read-back status unavailable';}};
+ const start=async kind=>{fusion.disabled=kicad.disabled=true;out.textContent='Starting…';
+  try{if(!token)await poll();const r=await fetch('/api/returns/'+kind,{method:'POST',headers:{'Content-Type':'application/json','X-Review-Token':token},body:'{}'});
+   const d=await r.json();if(!r.ok)throw Error(d.error||'Could not start');if(!timer)poll();}
+  catch(e){out.textContent=e.message;fusion.disabled=kicad.disabled=false;}};
+ fusion.addEventListener('click',()=>start('fusion'));kicad.addEventListener('click',()=>start('kicad'));
+ poll();
+})();

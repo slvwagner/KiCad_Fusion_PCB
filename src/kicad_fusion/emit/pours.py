@@ -26,7 +26,8 @@ guessed:
   ``<polygonfilldetails>`` block is the *computed* fill -- its
   ``<polygonshape>`` ring carries >1600 vertices for the same pour and
   is never the deliverable);
-- ``width`` becomes ``min_thickness`` (the pour's own stroke rule) and
+- ``width`` becomes ``min_thickness`` (the pour's own stroke rule), capped at ``thermalwidth``
+  so KiCad keeps the thermal spokes Fusion draws (``zone_min_width``), and
   ``thermalwidth`` becomes ``thermal_bridge_width``;
 - the outline's **y is negated**: Eagle/Fusion is a y-down frame and the
   importer flips every other coordinate into KiCad's y-up frame -- an
@@ -68,6 +69,17 @@ def _vertices(ring):
     return pts
 
 
+def zone_min_width(pour):
+    """KiCad ``min_thickness`` for a Fusion pour: its ``width``, but never more than its
+    ``thermalwidth``. Fusion draws thermal spokes of ``thermalwidth`` even when that is narrower
+    than ``width``; KiCad drops every spoke narrower than the zone's minimum width, and the pad
+    is then unconnected. Measured (2026-11-25): width 0.3048 with thermalwidth 0.1524 left an
+    SMD GND pad open after refill; min_thickness 0.1524 connected it, nothing else changed."""
+    width = float(pour.get('width') or '0.254')
+    thermal = pour.get('thermalwidth')
+    return repr(min(width, float(thermal))) if thermal else repr(width)
+
+
 def read_pours(brd_path):
     """Every ``<polygonpour>`` in the board: net, layer, outline, widths."""
     root = ET.parse(brd_path).getroot()
@@ -95,7 +107,7 @@ def read_pours(brd_path):
                 'eagle_layer': layer,
                 'kicad_layer': COPPER_LAYER[layer],
                 'pts': pts,
-                'min_thickness': pour.get('width') or '0.254',
+                'min_thickness': zone_min_width(pour),
                 'thermal_width': pour.get('thermalwidth') or '0.5',
                 'thermal_gap': thermal if thermal is not None else .5,
                 'clearance': float(pour.get('isolate','0')),

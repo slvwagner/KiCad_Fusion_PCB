@@ -71,6 +71,10 @@
           : 'KiCad already has this project open. Switch to it from the taskbar.';
       document.getElementById('kicad-workspace').textContent = data.project;
       window.dispatchEvent(new Event('kicad-workspace-opened'));
+      if (data.page_outdated) {
+        status().textContent = 'KiCad opened the current project. This page was older; reloading it.';
+        setTimeout(() => location.reload(), 1500);
+      }
     } catch (e) {
       status().textContent = e.message;
       status().scrollIntoView({block: 'center'});

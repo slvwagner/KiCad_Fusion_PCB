@@ -54,14 +54,35 @@ def footprint_records(root):
     return result
 
 
+def native_name(ref,names):
+    """The native part a KiCad reference stands for: the same name, or -- when the owner's
+    design dropped Fusion's ``U$`` style prefix (``U$4`` saved back as ``4``) -- the name after
+    the ``$``, provided exactly that name exists and the original does not; and the name KiCad's
+    importer gave such a part (``UNK4``)."""
+    if ref in names:return ref
+    # KiCad's EAGLE importer writes a reference with no letter prefix ("4") as "UNK4".
+    for bare in ((ref.split('$',1)[1] if '$' in ref else None),(ref[3:] if ref.startswith('UNK') else None)):
+        if bare and bare in names:return bare
+    return None
+
+
 def capture(root,native):
     sch=native['sch'].find('drawing/schematic')
     physical={e.get('name') for e in native['brd'].findall('drawing/board/elements/element')}
-    virtual={f'#PWR{i:04d}':name for i,name in enumerate(sorted({p.get('name') for p in sch.findall('parts/part')}-physical),1)}
     records=symbol_records(root)
-    if set(records)!=physical|set(virtual):raise ValueError('Imported symbol/native reference coverage differs')
+    packageless={p.get('name') for p in sch.findall('parts/part')}-physical
+    aliases={r:native_name(r,physical) for r in records if not r.startswith('#')}
+    aliases={r:n for r,n in aliases.items() if n is not None}
+    # Packageless parts (supply symbols) keep their native name when KiCad carries it
+    # (SUPPLY1 stays SUPPLY1); otherwise KiCad's #PWR numbering is matched in sorted order.
+    virtual={r:r for r in records if r in packageless}
+    rest=sorted(packageless-set(virtual.values()))
+    virtual.update({f'#PWR{i:04d}':name for i,name in enumerate(rest,1) if f'#PWR{i:04d}' in records})
+    if len(set(aliases.values()))!=len(aliases):raise ValueError('Two references bind the same native part')
+    if set(aliases.values())!=physical or set(records)!=set(aliases)|set(virtual) or set(virtual.values())!=packageless:
+        raise ValueError('Imported symbol/native reference coverage differs')
     return dict(schema_version=1,footprints=footprint_records(root),
-                symbols={r:dict(v,native_reference=virtual.get(r,r)) for r,v in records.items()})
+                symbols={r:dict(v,native_reference=virtual.get(r,aliases.get(r,r))) for r,v in records.items()})
 
 
 def pad_key(p):
@@ -86,8 +107,9 @@ def restore(schematic,board,template,root,registry,pcb_report):
     source_elements={e.get('name'):e for e in sourceboard.findall('elements/element')}
     generated_elements={e.get('name'):e for e in pcb.findall('elements/element')}
     rows=[];renamed={};pad_maps={}
+    natives={k.lstrip('#'):v['native_reference'] for k,v in registry['symbols'].items()}
     for ref,e in generated_elements.items():
-        old=source_elements[ref];olib=library(sourceboard,old);glib=library(pcb,e)
+        old=source_elements[natives.get(ref,ref)];olib=library(sourceboard,old);glib=library(pcb,e)
         op=next(p for p in olib.findall('packages/package') if p.get('name')==old.get('package'))
         gp=next(p for p in glib.findall('packages/package') if p.get('name')==e.get('package'))
         remaining=list(p for p in op if p.tag in ('smd','pad'));mapping={}
@@ -102,8 +124,18 @@ def restore(schematic,board,template,root,registry,pcb_report):
         for key in ('library','library_urn','package','package3d_urn','override_package3d_urn'):
             e.attrib.pop(key,None)
             if old.get(key) is not None:e.set(key,old.get(key))
+        # The native element's own attributes (a managed part's MPN, VENDOR, VPN, PACKAGE ...)
+        # belong to the binding too: Fusion reports every one the board lacks as a consistency
+        # error ("Attribute MPN of part 4 not found in board"). Carried over, moved with the part.
+        dx=float(e.get('x'))-float(old.get('x'));dy=float(e.get('y'))-float(old.get('y'))
+        for a in list(e.findall('attribute')):e.remove(a)
+        for a in old.findall('attribute'):
+            a=copy.deepcopy(a)
+            if a.get('x') is not None:a.set('x',number(float(a.get('x'))+dx));a.set('y',number(float(a.get('y'))+dy))
+            e.append(a)
         for contact in pcb.findall('signals/signal/contactref'):
-            if contact.get('element')==ref:contact.set('pad',mapping[contact.get('pad')])
+            if contact.get('element')==ref:contact.set('pad',mapping[contact.get('pad')]);contact.set('element',old.get('name'))
+        if old.get('name')!=ref:renamed[ref]=old.get('name');e.set('name',old.get('name'))
         for alias in pcb_report['mechanical_pad_aliases']:
             if alias['reference']==ref:alias['native_pad']=mapping[alias['native_pad']]
     for kref,binding in registry['symbols'].items():
@@ -162,7 +194,7 @@ def restore(schematic,board,template,root,registry,pcb_report):
     for parent,original in ((sch,source),(pcb,sourceboard)):
         libs=parent.find('libraries');libs.clear()
         for lib in original.findall('libraries/library'):libs.append(copy.deepcopy(lib))
-    return dict(references=rows,native_library_identities_preserved=True,native_models_preserved=True,
+    return dict(references=rows,renamed_to_native=renamed,native_library_identities_preserved=True,native_models_preserved=True,
                 symbol_definitions_verified=True,physical_pad_geometry_verified=True)
 
 
