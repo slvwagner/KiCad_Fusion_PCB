@@ -102,8 +102,8 @@ body.wb-body>aside#review-download-status{position:fixed;left:0;right:0;top:0;z-
 .wb-pane-head{display:flex;align-items:center;gap:8px;padding:4px 8px;border-bottom:1px solid var(--line);min-height:30px;flex:none;background:var(--wb-bar)}
 .wb-pane-head code{color:var(--muted);border:1px solid var(--line);border-radius:3px;padding:0 5px;background:none}
 .wb-pane-head>span{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* The hole legend of the 2D view, repeated where it is seen without scrolling; it gives way first. */
-.wb-pane-head>.wb-hole-key{flex:0 1 auto;min-width:0;color:var(--text)}
+/* The hole legend of the 2D view, repeated where it is seen without scrolling; it wraps rather than being cut. */
+.wb-pane-head>.wb-hole-key{flex:1 1 18em;min-width:0;color:var(--text);white-space:normal;overflow:visible;text-overflow:clip;line-height:1.25}
 .wb-pane-head>#wb-board-facts{flex:none}
 .wb-pane-head>.wb-hole-key[hidden],.wb-app:is([data-wb-mode="3d"],[data-wb-mode="kicad"]) .wb-hole-key{display:none}
 .wb-pane-body{flex:1 1 0;min-height:0;min-width:0;overflow:clip;position:relative}

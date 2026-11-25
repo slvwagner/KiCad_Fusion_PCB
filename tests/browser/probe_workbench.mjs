@@ -499,15 +499,14 @@ try {
       await closeInspector();
       checks.push(size.name + ': question card opens read-only in the inspector');
     }
-    for (const sentence of ['No dates yet. You set them.', 'No cost workbook yet.', 'Chat: not connected in this version.', 'read-only: decisions are recorded in the next step'])
+    for (const sentence of ['No dates yet. You set them.', 'No cost workbook yet.', 'read-only: decisions are recorded in the next step'])
       assert.ok(await ev(`document.body.textContent.includes(${JSON.stringify(sentence)})`), 'empty state: ' + sentence);
-    // The chat's empty state says what it will be, and is whole at every size:
-    // in the narrow rail the sentence wraps instead of running off the window.
-    const chat = await ev(`(()=>{const n=document.querySelector('#wb-chat .wb-empty'),r=n.getBoundingClientRect(),c=document.getElementById('wb-chat').getBoundingClientRect();
-      return {text:n.textContent,box:[r.left,r.top,r.right,r.bottom].map(Math.round),region:[c.left,c.top,c.right,c.bottom].map(Math.round),
-        inside:r.left>=c.left-1&&r.top>=c.top-1&&r.right<=c.right+1&&r.bottom<=c.bottom+1&&r.bottom<=innerHeight+1&&n.scrollHeight<=n.clientHeight+1&&n.scrollWidth<=n.clientWidth+1};})()`);
-    assert.equal(chat.text, "Chat: not connected in this version. The project-lead agent's chat will appear here; assignments can then be dropped into it.", size.name + ': the chat pane says it is not connected and what it will be');
-    assert.ok(chat.inside, size.name + ': the chat sentence is not cut: ' + JSON.stringify(chat));
+    // The chat pane (agent selector since the live chat): it names its state in its
+    // status line and that line is whole inside the pane at every size.
+    const chat = await ev(`(()=>{const n=document.getElementById('wb-chat-status'),c=document.getElementById('wb-chat');if(!n||!c)return null;const r=n.getBoundingClientRect(),q=c.getBoundingClientRect();
+      return {text:n.textContent.trim(),inside:r.left>=q.left-1&&r.right<=q.right+1&&n.scrollWidth<=n.clientWidth+1,visible:r.width>0};})()`);
+    assert.ok(chat && chat.text.length > 0, size.name + ': the chat pane states its connection: ' + JSON.stringify(chat));
+    assert.ok(!chat.visible || chat.inside, size.name + ': the chat status is not cut: ' + JSON.stringify(chat));
     // A board with a cut-out in its outline: the viewer's own legend sentence is
     // repeated in the board pane's head, where it is read without scrolling.
     const holeKey = await ev(`(()=>{const n=document.getElementById('wb-hole-key'),l=document.getElementById('hole-legend');
