@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from kicad_fusion.ir.sexpr import parse, dumps, children, child, value
-from kicad_fusion.review.schematic_revision import edit_objects, expected_terminals, pin_map, draw, terminal_multiset, replace_power_labels, audit_power_symbols
+from kicad_fusion.review.schematic_revision import add_symbol_pin, merge_revision_library, edit_objects, expected_terminals, pin_map, draw, terminal_multiset, replace_power_labels, audit_power_symbols
 
 
 class SchematicRevisionTests(unittest.TestCase):
@@ -97,6 +97,42 @@ class SchematicRevisionTests(unittest.TestCase):
         # a stale pin (made against the old text) must not apply a second time
         with self.assertRaisesRegex(ValueError, 'preimage'):
             edit_objects(tree, {'objects': [dict(uuid='t', sha256=before, action='text', value='again')]})
+
+    def test_stacked_revision_extends_the_library_and_refuses_a_changed_symbol(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)/'RevisionParts.kicad_sym'
+            first = parse('(symbol "Lib_A" (pin passive line (at 0 0 0) (length 1) (name "1") (number "1")))')
+            self.assertEqual(merge_revision_library(path, {'Lib_A': first}), ['Lib_A'])
+            second = parse('(symbol "Lib_B" (pin passive line (at 0 0 0) (length 1) (name "1") (number "1")))')
+            self.assertEqual(merge_revision_library(path, {'Lib_A': parse(dumps(first)), 'Lib_B': second}), ['Lib_A', 'Lib_B'])
+            changed = parse('(symbol "Lib_A" (pin passive line (at 0 0 0) (length 2) (name "1") (number "1")))')
+            with self.assertRaisesRegex(ValueError, 'different symbol'):
+                merge_revision_library(path, {'Lib_A': changed})
+            self.assertEqual([str(n[1]) for n in children(parse(path.read_text()), 'symbol')], ['Lib_A', 'Lib_B'])
+
+    def test_symbol_pin_is_added_once_against_a_pinned_symbol(self):
+        tree = parse('''(kicad_sch (lib_symbols (symbol "Lib:Amp" (symbol "Amp_1_1"
+          (pin passive line (at 0 -5.08 90) (length 2.54) (name "VS-") (number "7")))))
+          (symbol (lib_id "Lib:Amp") (at 10 10 0) (unit 1) (property "Reference" "U9")))''')
+        lib = children(child(tree, 'lib_symbols'), 'symbol')[0]
+        op = dict(action='symbol_pin', lib_id='Lib:Amp', body='Amp_1_1',
+                  sha256=hashlib.sha256(dumps(lib).encode()).hexdigest(),
+                  pin=dict(number='17', name='EP', at=[2.54, -5.08, 90], length=2.54))
+        edit_objects(tree, {'objects': [op]})
+        self.assertEqual(pin_map(tree)['U9.17']['at'], (12.54, 15.08))
+        with self.assertRaisesRegex(ValueError, 'preimage'):
+            edit_objects(tree, {'objects': [op]})
+        op['sha256'] = hashlib.sha256(dumps(children(child(tree, 'lib_symbols'), 'symbol')[0]).encode()).hexdigest()
+        with self.assertRaisesRegex(ValueError, 'already exists'):
+            add_symbol_pin(tree, op)
+
+    def test_new_terminal_is_declared_and_may_not_exist_before(self):
+        before = Counter({('VS-', 'U9', '7'): 1})
+        recipe = dict(terminal_moves=[dict(reference='U9', pin='17', to='VS-', new=True)], parts=[], net_prefix='')
+        self.assertEqual(expected_terminals(before, recipe), Counter({('VS-', 'U9', '7'): 1, ('VS-', 'U9', '17'): 1}))
+        recipe['terminal_moves'][0]['pin'] = '7'
+        with self.assertRaisesRegex(ValueError, 'exists in baseline'):
+            expected_terminals(before, recipe)
 
     def test_rotated_pin_landings_and_label_stubs(self):
         tree = parse('''(kicad_sch (lib_symbols (symbol "Parts:R" (symbol "R_1_1"

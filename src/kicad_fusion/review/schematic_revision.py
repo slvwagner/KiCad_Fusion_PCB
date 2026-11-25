@@ -58,6 +58,12 @@ def expected_terminals(before, recipe):
     result = before.copy()
     for move in recipe['terminal_moves']:
         old = (move.get('from'), move['reference'], str(move['pin']))
+        if move.get('new'):
+            # a pin added to the symbol by this revision: it must not exist in the baseline
+            if any(r == move['reference'] and p == str(move['pin']) for _, r, p in result):
+                raise ValueError('Declared new terminal exists in baseline: '+str(old[1:]))
+            result[(move['to'], move['reference'], str(move['pin']))] += 1
+            continue
         if result[old] != 1:
             raise ValueError('Terminal move does not match baseline: '+str(old))
         result[old] -= 1
@@ -204,9 +210,40 @@ def audit_power_symbols(tree, recipe):
     return report
 
 
+def add_symbol_pin(tree, operation):
+    """Add one pin to a sheet's embedded library symbol, guarded by the symbol's full preimage.
+
+    For a footprint pad the symbol never had (an exposed pad, a thermal via): the pin number
+    must be new in that symbol, and the symbol's bytes must match the hash the recipe was
+    written against."""
+    lib = child(tree, 'lib_symbols')
+    found = [s for s in children(lib, 'symbol') if str(s[1]) == operation['lib_id']]
+    if len(found) != 1: raise ValueError('Library symbol absent or duplicated: '+operation['lib_id'])
+    symbol = found[0]
+    if hashlib.sha256(dumps(symbol).encode()).hexdigest() != operation['sha256']:
+        raise ValueError('Library symbol preimage changed')
+    pin = operation['pin']; number = str(pin['number'])
+    bodies = [b for b in children(symbol, 'symbol') if str(b[1]) == operation['body']]
+    if len(bodies) != 1: raise ValueError('Symbol body absent: '+operation['body'])
+    if any(str(value(p, 'number')) == number for b in children(symbol, 'symbol') for p in children(b, 'pin')):
+        raise ValueError('Pin number already exists in symbol: '+number)
+    if pin.get('type', 'passive') not in ('passive', 'power_in', 'input', 'output', 'bidirectional'):
+        raise ValueError('Unsupported pin type')
+    x, y, angle = pin['at']
+    def text(tag, label):
+        return Node([tag, Q(label), Node(['effects', Node(['font', Node(['size', '1.016', '1.016'])])])])
+    bodies[0].append(Node(['pin', pin.get('type', 'passive'), 'line',
+                           Node(['at', kicad_sch.mm(x), kicad_sch.mm(y), str(int(angle))]),
+                           Node(['length', kicad_sch.mm(pin.get('length', 2.54))]),
+                           text('name', pin.get('name', number)), text('number', number)]))
+
+
 def edit_objects(tree, recipe):
     """Explicit UUID/preimage guards prevent cuts from drifting onto another revision."""
     for operation in recipe.get('objects', []):
+        if operation['action'] == 'symbol_pin':
+            add_symbol_pin(tree, operation)
+            continue
         found = [n for n in tree if isinstance(n, Node) and value(n, 'uuid') == operation['uuid']]
         if len(found) != 1: raise ValueError('Drawing object absent or duplicated')
         node = found[0]
@@ -259,6 +296,22 @@ def pin_map(tree, wanted_refs=None):
     return result
 
 
+def merge_revision_library(library_path, selected):
+    """A revision built on an earlier revision extends its library: earlier symbols are kept,
+    and a symbol of the same name must be byte-identical, never silently replaced."""
+    kept = {}
+    if library_path.exists():
+        for node in children(parse(library_path.read_text(encoding='utf-8-sig')), 'symbol'):
+            kept[str(node[1])] = node
+    for name, node in selected.items():
+        if name in kept and dumps(kept[name]) != dumps(node):
+            raise ValueError('Revision library already holds a different symbol named '+name)
+        kept[name] = node
+    library = Node(['kicad_symbol_lib', Node(['version', '20241209']), Node(['generator', Q('kfr')]), *kept.values()])
+    library_path.write_text(dumps(library)+'\n', encoding='utf-8')
+    return sorted(kept)
+
+
 def add_parts(tree, recipe, project, index):
     """Copy the selected library definitions and footprints into a portable project."""
     seed = recipe['id']; lib = child(tree, 'lib_symbols')
@@ -282,7 +335,9 @@ def add_parts(tree, recipe, project, index):
             node = kicad_sch.sheet_symbol(definition); node[1] = Q(lib_id)
             for sub in children(node, 'symbol'):
                 sub[1] = Q(name+'_'+str(sub[1]).rsplit('_', 2)[1]+'_'+str(sub[1]).rsplit('_', 2)[2])
-            lib.append(node); selected[name] = copy.deepcopy(node); selected[name][1] = Q(name)
+            if not any(str(s[1]) == lib_id for s in children(lib, 'symbol')):
+                lib.append(node)
+            selected[name] = copy.deepcopy(node); selected[name][1] = Q(name)
         footprint = part.get('footprint', '')
         if footprint:
             nick, bare = footprint.split(':', 1)
@@ -315,15 +370,17 @@ def add_parts(tree, recipe, project, index):
         for key, val in part.get('metadata', {}).items():
             node.append(kicad_sch._property(key, val, *part['at'], hidden=True))
         tree.append(node)
-    library = Node(['kicad_symbol_lib', Node(['version', '20241209']), Node(['generator', Q('kfr')]), *selected.values()])
-    (project/'RevisionParts.kicad_sym').write_text(dumps(library)+'\n', encoding='utf-8')
+    merge_revision_library(project/'RevisionParts.kicad_sym', selected)
     for filename, tag, nickname, kind, location in (
             ('sym-lib-table', 'sym_lib_table', 'RevisionParts', 'KiCad', '${KIPRJMOD}/RevisionParts.kicad_sym'),
             ('fp-lib-table', 'fp_lib_table', 'RevisionFootprints', 'KiCad', '${KIPRJMOD}/RevisionFootprints.pretty')):
         path = project/filename
         table = parse(path.read_text(encoding='utf-8-sig')) if path.exists() else Node([tag, Node(['version', '7'])])
-        if any(value(n, 'name') == nickname for n in children(table, 'lib')):
-            raise ValueError('Revision library already registered; use a fresh baseline')
+        registered = [n for n in children(table, 'lib') if value(n, 'name') == nickname]
+        if registered:
+            if any(value(n, 'uri') != location for n in registered):
+                raise ValueError('Revision library name registered to another location: '+nickname)
+            continue
         table.append(Node(['lib', Node(['name', Q(nickname)]), Node(['type', Q(kind)]),
                            Node(['uri', Q(location)]), Node(['options', Q('')]), Node(['descr', Q('')])]))
         path.write_text(dumps(table)+'\n', encoding='utf-8')
