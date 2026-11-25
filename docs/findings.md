@@ -4230,3 +4230,32 @@ Re-check:
 ```bash
 python -m kicad_fusion.review.truth_regenerate --root <playground>   # 0 both rebuild, 5 difference, 6 no native/
 ```
+
+## A Fusion bundle built on a template keeps the template's 3D design unless three links are cut (2026-11-25)
+
+A KiCad project converted into a template's `.f3z` (`emit.kicad_to_fusion --f3z`) opened in
+Fusion with the template's 3D design in a tab under the template's name, although the `f3d`
+document had been dropped from `DesignDescription.json`. Three places carry the template:
+
+- `DesignDescription.json`: names, the `f3d` object, its XREF and the 2D/3D sync metadata;
+- the binary streams of the `.fprj`/`.fsch`/`.fbrd` containers: the design name as a
+  length-prefixed UTF-16 string (u32 character count), alone or opening a document name
+  ("<name> Schematic"). Offsets elsewhere in the streams point past it, so it is replaced only
+  by a name of the **same length**; cloud cache paths (`.../F/_<folder> <name>.<id>.f3d`) are
+  left alone;
+- the board container's `Manifest.dat`: after the document ids a flag byte is `0` (no links, as
+  in a schematic container) or `1` followed by link records -- here `LinkToPCB3DDocument` with
+  the template 3D design's lineage URN. Fusion follows that link to the **cloud** design, i.e.
+  the owner's original. `drop_3d_link` replaces the records by the `0` flag and refuses any
+  other layout.
+
+Also measured: the converter's pad-net check compared KiCad names (`/E+`) with the importer's
+(`E+`); the board is written under native names, so the source is compared under the same map.
+Not verified: Fusion building the new 3D board from the cut bundle (needs the application).
+
+Re-check:
+
+```bash
+python -m kicad_fusion.emit.kicad_to_fusion <project.kicad_pro> <template.f3z> <new-dir> --name <name> --f3z   # 0 checks pass
+PYTHONPATH=src python -m unittest tests.test_drop_3d_link tests.test_kicad_fusion_mapping
+```

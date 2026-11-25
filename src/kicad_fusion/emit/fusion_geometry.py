@@ -8,6 +8,10 @@ import xml.etree.ElementTree as ET
 from ..ir.sexpr import child, children, value
 
 
+#: Stroke for a KiCad outline circle drawn with width 0 (KiCad's default line, 6 mil):
+#: in Fusion a circle of width 0 is a solid disc.
+OUTLINE_CIRCLE_WIDTH_MM = 0.1524
+
 def number(v):
     v = float(v)
     if not math.isfinite(v):
@@ -67,8 +71,11 @@ def graphic(parent, node, transform, layer):
             pts=[tuple(map(float,p[1:3])) for p in children(child(node,'pts'),'xy')]
         else:
             (x,y),(u,v)=xy(node,'start'),xy(node,'end');pts=[(x,y),(u,y),(u,v),(x,v)]
+        # KiCad's symbol fill 'background' is a pale body tint, not copper-like solid: in Fusion a
+        # polygon is always solid, so only 'solid'/'outline' fills become polygons; 'background'
+        # and 'none' are drawn as the outline.
         fill=child(node,'fill')
-        filled=fill is not None and (str(fill[1])=='solid' or value(fill,'type') in ('background','outline'))
+        filled=fill is not None and (str(fill[1])=='solid' or value(fill,'type') in ('solid','outline'))
         if filled:
             poly=element(parent,'polygon',width=number(w),layer=layer)
             for p in pts:
@@ -79,8 +86,9 @@ def graphic(parent, node, transform, layer):
         center=xy(node,'center')
         r=float(value(node,'radius')) if child(node,'radius') else math.dist(center,xy(node,'end'))
         x,y=transform(center)
-        fill=child(node,'fill');filled=fill is not None and (str(fill[1])=='solid' or value(fill,'type') in ('background','outline'))
-        element(parent,'circle',x=number(x),y=number(y),radius=number(r),width=number(0 if filled else w),layer=layer)
+        fill=child(node,'fill');filled=fill is not None and (str(fill[1])=='solid' or value(fill,'type') in ('solid','outline'))
+        # a Fusion circle of width 0 is a solid disc: an outline circle keeps a visible stroke
+        element(parent,'circle',x=number(x),y=number(y),radius=number(r),width=number(0 if filled else (w or OUTLINE_CIRCLE_WIDTH_MM)),layer=layer)
     elif kind=='arc':
         from ..roundtrip.merge import sweep
         a,m,b=[transform(xy(node,key)) for key in ('start','mid','end')]

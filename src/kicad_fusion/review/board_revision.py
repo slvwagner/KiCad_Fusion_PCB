@@ -11,6 +11,7 @@ revised board (``emit.fusion_routing_return``: same parts and outline required; 
 unmapped layers and airwires are findings in ``routing-return.json``); zones are refilled
 by the DRC run and the refilled board is the reported one.
 """
+from ..ir.sexpr import footprint_reference
 import argparse
 import hashlib
 import json
@@ -445,6 +446,19 @@ def build(root, revision, plan_path, output):
             at=child(fp,'at');fp.append(Node(['property',Q(key),Q(val),Node(['at',at[1],at[2],'0']),Node(['layer',Q('F.Fab')]),Node(['hide','yes']),Node(['effects',Node(['font',Node(['size','1','1']),Node(['thickness','0.15'])])])]))
     board.write_text(dumps(tree)+'\n',encoding='utf-8')
     routing='pending';refill=[]
+    if recipe.get('locks'):
+        # Declared placement locks ({reference: true|false}): a part fixed by a mechanical
+        # constraint is written ``(locked yes)``; the Fusion export carries it as locked="yes".
+        tree=parse(board.read_text(encoding='utf-8'))
+        fps={footprint_reference(fp):fp for fp in children(tree,'footprint')}
+        unknown=set(recipe['locks'])-set(fps)
+        if unknown:raise ValueError('Lock declared for a part not on the board: '+', '.join(sorted(unknown)))
+        for ref,lock in recipe['locks'].items():
+            fp=fps[ref]
+            while 'locked' in fp[1:]:fp.remove('locked')
+            for n in list(children(fp,'locked')):fp.remove(n)
+            if lock:fp.insert(2,Node(['locked','yes']))
+        board.write_text(dumps(tree)+'\n',encoding='utf-8')
     if recipe.get('native_pads'):
         # Declared pad changes that bring footprints in line with the owner's native library
         # packages (emit.native_pad_sync); each pad is checked at its recorded starting position.

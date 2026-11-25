@@ -703,6 +703,21 @@ def build(root, recipe_path, output):
     return report
 
 
+def rebuild_model_check(root, cfg, board, name):
+    """Run the 3D model pre-check (``verify.model_fit``, both sides) on the board being published,
+    with the review's bound model map, and return the record that binds its report."""
+    from ..verify import model_fit
+    out = Path(root) / 'evidence' / ('model-check-' + name + '.json')
+    argv = ['--board', str(board), '--root', str(root), '--output', str(out)]
+    if cfg['inputs'].get('model_map'):
+        argv += ['--model-map', str(delivery.require_record(root, cfg['inputs']['model_map']))]
+    if model_fit.main(argv) == 2:
+        raise ValueError('The model pre-check failed as a tool on the new board')
+    if not out.exists():
+        raise ValueError('The model pre-check wrote no report for the new board')
+    return delivery.record(root, out)
+
+
 def publish(root, output):
     """Publish the schematic revision with the retained PCB explicitly identified as baseline."""
     from . import checks, kicad_package, prepare, schematic
@@ -791,15 +806,26 @@ def publish(root, output):
             if doc.get('board_sha256') != sha(board):
                 raise ValueError('Rebound evidence was not made for the new board: '+role)
             cfg['inputs'][role] = delivery.record(root, path)
-        stale = {'views3d': 'views3d_role', 'model_check': 'model_check_role',
-                 'fiducial_check': 'fiducial_check_role', 'holes_check': 'holes_check_role'}
-        for role, page_role in stale.items():
-            if role in rebind:
-                continue
-            if role in cfg['inputs']:
-                cfg['inputs'].pop(role); policy.get('page', {}).pop(page_role, None)
-                cfg.setdefault('missing_inputs', []).append(role + ': made for the board before the copper layer change; rebuild it for this board')
-        policy['downloads'] = [r for r in policy['downloads'] if r not in stale]
+        # Everything bound to the previous board's bytes is rebuilt for this board -- never dropped.
+        # The 3D view is rebuilt after the review source is saved (it reads the bound board);
+        # an item with no rebuilder refuses the publication by name.
+        if 'model_check' in cfg['inputs'] and 'model_check' not in rebind:
+            cfg['inputs']['model_check'] = rebuild_model_check(root, cfg, board, recipe['id'])
+        stale = {'views3d', 'model_check', 'fiducial_check', 'holes_check'}
+        unrebuilt = [r for r in ('fiducial_check', 'holes_check') if r in cfg['inputs'] and r not in rebind]
+        if unrebuilt:
+            # the recipe named only some checks: the others are re-run with their recorded inputs
+            from .fusion_readback import rerun_board_checks
+            for role, path in rerun_board_checks(root, cfg, output, recipe['id']).items():
+                if role in unrebuilt:
+                    cfg['inputs'][role] = delivery.record(root, delivery.local(root, path))
+        if 'views3d' in cfg['inputs']:
+            # marked for the rebuild below; the record of the previous board is not shown meanwhile
+            cfg['inputs'].pop('views3d')
+            cfg.setdefault('missing_inputs', []).append('views3d: rebuilt for this board at publication')
+        cfg['missing_inputs'] = [m for m in cfg.get('missing_inputs', [])
+                                 if not any(m.startswith(r + ':') for r in ('model_check', 'fiducial_check', 'holes_check'))]
+        policy['downloads'] = list(dict.fromkeys(policy['downloads'] + [r for r in sorted(stale) if r in cfg['inputs']]))
     if 'views3d' in cfg['inputs']:
         view = json.loads(delivery.require_record(root, cfg['inputs']['views3d']).read_bytes())
         note = ' Retained PCB baseline: newly added schematic circuitry is not included in this assembly.'
@@ -809,6 +835,14 @@ def publish(root, output):
     policy_path = output/'review-policy.json'; save(policy_path, policy); cfg['policy'] = delivery.record(root, policy_path)
     try:
         save(cfg_path, cfg)
+        if any(m.startswith('views3d:') for m in cfg.get('missing_inputs', [])) and 'views3d' not in cfg['inputs']:
+            # The 3D view was made for the previous board; it is rebuilt for this one now
+            # (review.board3d re-pins 'views3d' in review-source.json) instead of being dropped.
+            from . import board3d
+            board3d.build(root)
+            cfg = json.loads(cfg_path.read_bytes())
+            cfg['missing_inputs'] = [m for m in cfg.get('missing_inputs', []) if not m.startswith('views3d:')]
+            save(cfg_path, cfg)
         schematic.build(root, (output/'schematic').relative_to(root))
         return delivery.build(root, 'review-source.json', publish=True,
             prepare=lambda r,c,p,pl,publish=False: prepare.build_preparation(r,c,p,pl,publish=publish,runner=checks.kicad_runner))

@@ -282,11 +282,12 @@ class NewBoardTemplateTest(unittest.TestCase):
         self.assertEqual(sorted(pours), [('GND', '1'), ('GND', '304'), ('VCC', '1')])
 
     def test_an_outline_it_cannot_write_is_refused(self):
-        arc = self.text.replace('(gr_text "A"', '(gr_arc (start 100 80) (mid 101 81) (end 102 80) (stroke (width 0.1) '
-                                '(type solid)) (layer "Edge.Cuts")) (gr_text "A"', 1)
+        # arcs are written (as curved wires); a Bezier curve on the outline is not
+        curve = self.text.replace('(gr_text "A"', '(gr_curve (pts (xy 100 80) (xy 101 81) (xy 101 79) (xy 102 80)) '
+                                  '(stroke (width 0.1) (type solid)) (layer "Edge.Cuts")) (gr_text "A"', 1)
         with self.assertRaises(ValueError) as caught:
-            fusion_board.new_board_template(self.template, sexpr.parse(arc))
-        self.assertIn('straight lines and circular cut-outs', str(caught.exception))
+            fusion_board.new_board_template(self.template, sexpr.parse(curve))
+        self.assertIn('lines, arcs and circular cut-outs', str(caught.exception))
         open_outline = self.text.replace('(end 100 80)', '(end 100 81)', 1)
         self.assertNotEqual(open_outline, self.text)
         with self.assertRaises(ValueError) as caught:

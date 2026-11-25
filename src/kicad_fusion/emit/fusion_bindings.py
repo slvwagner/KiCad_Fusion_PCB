@@ -39,8 +39,10 @@ def footprint_records(root):
         ref=next(str(p[2]) for p in children(fp,'property') if p[1]=='Reference')
         normalized=copy.deepcopy(fp);normalized[1]='native-library-binding'
         angle=float(child(fp,'at')[3]) if len(child(fp,'at'))>3 else 0
-        normalized[:]=[n for n in normalized if not isinstance(n,list) or n[0] not in
-                       ('at','property','path','sheetname','sheetfile','units')]
+        # Placement, identity and lock state are not artwork: a part may be moved, renamed in
+        # its properties or locked without the library binding changing.
+        normalized[:]=[n for n in normalized if not (isinstance(n,list) and n[0] in
+                       ('at','property','path','sheetname','sheetfile','units','locked')) and n!='locked']
         for pad in children(normalized,'pad'):
             at=child(pad,'at');a=float(at[3]) if len(at)>3 else 0
             at[:]=[at[0],at[1],at[2],str(round((a-angle)%360,6))]

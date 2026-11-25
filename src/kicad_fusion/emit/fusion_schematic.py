@@ -32,6 +32,15 @@ def sheets(root):
     return result
 
 
+def field_align(field):
+    """Fusion text alignment for a KiCad field's ``justify`` (left/right, top/bottom)."""
+    effects=child(field,'effects');just=child(effects,'justify') if effects is not None else None
+    words=[str(w) for w in just[1:]] if just is not None else []
+    horizontal='left' if 'left' in words else 'right' if 'right' in words else 'center'
+    vertical='top' if 'top' in words else 'bottom' if 'bottom' in words else 'center'
+    return 'center' if (horizontal,vertical)==('center','center') else vertical+'-'+horizontal
+
+
 def transform(instance):
     at=child(instance,'at');x,y,a=map(float,at[1:4]);mirror=value(instance,'mirror')
     c,s=math.cos(math.radians(a)),math.sin(math.radians(a))
@@ -128,6 +137,12 @@ def build(template, root_schematic, packages, netlist, net_names, pad_aliases=()
             symbol=element(lib.find('symbols'),'symbol',name=ref)
             draw=lambda p:tuple(p)
             connects=[]
+            def shown(tag):
+                node=child(definition,tag)
+                return node is None or not ('hide' in node or value(node,'hide')=='yes')
+            show_names,show_numbers=shown('pin_names'),shown('pin_numbers')
+            names_node=child(definition,'pin_names')
+            name_offset=float(value(names_node,'offset',0.508)) if names_node is not None else 0.508
             for body in children(definition,'symbol'):
                 u,style=map(int,str(body[1]).rsplit('_',2)[1:])
                 if u not in (0,unit) or style not in (0,1):continue
@@ -149,11 +164,21 @@ def build(template, root_schematic, packages, netlist, net_names, pad_aliases=()
                     element(symbol,'pin',name=native_pin,x=number(x),y=number(y),length='point',visible='off',direction=directions[item[1]])
                     a=math.radians(float(at[3]));length=float(value(item,'length'));end=(p[0]+length*math.cos(a),p[1]+length*math.sin(a))
                     wire(symbol,p,end,.1524,'94')
-                    if 'hide' not in item:
-                        mid=((p[0]+end[0])/2,(p[1]+end[1])/2)
-                        text(symbol,pin,mid,.8,'94')
+                    if 'hide' not in item and value(item,'hide')!='yes':
+                        # Number beside the pin line, name just inside the body end, both turned
+                        # with the pin; each only when KiCad shows it (symbol-wide pin_numbers /
+                        # pin_names hide, per-pin hide).
+                        dx,dy=round(math.cos(a)),round(math.sin(a));vertical=dx==0
+                        rot=90 if vertical else 0
+                        if show_numbers:
+                            mid=((p[0]+end[0])/2,(p[1]+end[1])/2)
+                            off=(-.4,0) if vertical else (0,.4)
+                            text(symbol,pin,(mid[0]+off[0],mid[1]+off[1]),.8,'94',rot,align='bottom-center')
                         pname=str(value(item,'name'))
-                        if pname not in ('~','',pin):text(symbol,pname,end,.8,'94')
+                        if show_names and pname not in ('~','',pin):
+                            at_name=(end[0]+dx*name_offset,end[1]+dy*name_offset)
+                            forward=(dx>0) if not vertical else (dy>0)
+                            text(symbol,pname,at_name,.8,'94',rot,align='center-left' if forward else 'center-right')
                     key=(ref,'G$1',native_pin);terminals[key]=(landing,[pin]);pins.append((key,pin))
                     landings[ref+'.'+pin]=landing
             if physical:
@@ -174,17 +199,21 @@ def build(template, root_schematic, packages, netlist, net_names, pad_aliases=()
                     aliases=[a['native_pad'] for a in pad_aliases if a['reference']==ref and a['kicad_pad']==pin]
                     element(links,'connect',gate='G$1',pin=native_pin,pad=' '.join([pin,*aliases]))
                 element(element(dev,'technologies'),'technology',name='')
-                element(sch.find('parts'),'part',name=ref,library='CurrentDesign',deviceset=ref,device='',value=props(placed).get('Value',''))
+                element(sch.find('parts'),'part',name=ref,library='CurrentDesign',deviceset=ref,device='',value='' if props(placed).get('Value','') == '~' else props(placed).get('Value',''))
                 angle=float(child(placed,'at')[3]);mirror=value(placed,'mirror')
                 rotation=('MR' if mirror else 'R')+number((angle+(180 if mirror=='x' else 0))%360)
                 instance=element(instances,'instance',part=ref,gate='G$1',x=number(origin[0]),y=number(-origin[1]),rot=rotation,smashed='yes')
             for field in children(placed,'property'):
                 if str(field[1]) not in ('Reference','Value'):continue
                 at=child(field,'at');a=float(at[3]) if len(at)>3 else 0
+                # KiCad stores a field's angle in the symbol's frame and draws it readable
+                # (horizontal or vertical) after the symbol's own rotation: a 90 degree field on a
+                # 270 degree symbol is horizontal. Fusion's attribute angle is absolute.
+                shown=(a+float(child(placed,'at')[3]))%180
                 element(instance,'attribute',name='NAME' if field[1]=='Reference' else 'VALUE',
                         x=number(at[1]),y=number(-float(at[2])),size=number(font_size(field)),
-                        layer='95' if field[1]=='Reference' else '96',rot='R'+number(a%360),
-                        align='center',display='off' if hidden(field) else 'value')
+                        layer='95' if field[1]=='Reference' else '96',rot='R'+number(shown),
+                        align=field_align(field),display='off' if hidden(field) else 'value')
         for note in children(tree,'text'):graphic(plain,note,lambda p:(p[0],-p[1]),'97')
         for marker in children(tree,'no_connect'):
             x,y=map(float,child(marker,'at')[1:3])
@@ -220,8 +249,13 @@ def build(template, root_schematic, packages, netlist, net_names, pad_aliases=()
             seg=segment(a)
             if seg is None:raise ValueError('Unassigned drawn wire needs explicit mapping')
             wire(seg,(a[0],-a[1]),(b[0],-b[1]),.1524,'91')
+        # a label keeps its KiCad orientation (a vertical label stays vertical, not stacked)
+        label_angles={(tuple(map(float,child(n,'at')[1:3])),str(n[1])):float(child(n,'at')[3]) if len(child(n,'at'))>3 else 0.0
+                      for n in children(tree,'label')}
         for at,name in labels:
-            if (at,name) not in supplies:element(segment(at),'label',x=number(at[0]),y=number(-at[1]),size='1.27',layer='95')
+            if (at,name) not in supplies:
+                angle=label_angles.get((tuple(map(float,at)),name),0.0)
+                element(segment(at),'label',x=number(at[0]),y=number(-at[1]),size='1.27',layer='95',rot='R'+number(angle%360))
         for junction in children(tree,'junction'):
             at=tuple(map(float,child(junction,'at')[1:3]));seg=segment(at)
             if seg is not None:element(seg,'junction',x=number(at[0]),y=number(-at[1]))

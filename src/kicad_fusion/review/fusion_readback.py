@@ -23,6 +23,8 @@ hand-written one would be:
   registry, generated library named as the standalone one), so the owner's parts stay in his
   libraries without a manual swap; a newer ``.flbr`` beside the returned file (or ``--library``)
   becomes the managed library. The ground-truth revision stores these inputs (``ir.design_truth``).
+- **Placement locks**: a part locked or unlocked in Fusion is locked or unlocked on the KiCad
+  board (``board_revision`` ``locks``); the export writes KiCad locks back as ``locked="yes"``.
 - **Pads from the owner's library**: where a native package's pads differ from the KiCad
   footprint, the board revision rewrites those pads from the package (``emit.native_pad_sync``,
   frame measured per part); DRC then reports what the corrected footprint collides with.
@@ -54,7 +56,7 @@ import xml.etree.ElementTree as ET
 from .. import env
 from ..emit.fusion import FusionArchive
 from ..emit.linked_import import _run
-from ..ir.sexpr import children, child, dumps, parse, value
+from ..ir.sexpr import children, child, dumps, parse, value, footprint_reference
 from . import build as delivery
 from .schematic_revision import pin_map, point, sha
 
@@ -271,12 +273,30 @@ def native_pad_changes(root, cfg, native):
     names = {e.get('name') for e in native['brd'].findall('drawing/board/elements/element')}
     aliases = {}
     for fp in children(tree, 'footprint'):
-        ref = next(str(q[2]) for q in children(fp, 'property') if q[1] == 'Reference')
+        ref = footprint_reference(fp)
         n = native_name(ref, names)
         if n and n != ref:
             aliases[ref] = n
     reference = documents(delivery.require_record(root, cfg['inputs']['fusion_bundle']))
     return pad_plan(tree, native, reference, aliases)
+
+
+def lock_changes(root, cfg, native):
+    """Placement locks the owner set or removed in Fusion: {KiCad reference: locked} where they differ."""
+    from ..emit.fusion_bindings import native_name
+    tree = parse(delivery.require_record(root, cfg['inputs']['board']).read_text(encoding='utf-8'))
+    elements = {e.get('name'): e for e in native['brd'].findall('drawing/board/elements/element')}
+    changes = {}
+    for fp in children(tree, 'footprint'):
+        ref = footprint_reference(fp)
+        name = native_name(ref, elements)
+        if name is None:
+            continue
+        kicad = 'locked' in fp[1:] or str(value(fp, 'locked', 'no')) == 'yes'
+        fusion = elements[name].get('locked') == 'yes'
+        if kicad != fusion:
+            changes[ref] = fusion
+    return changes
 
 
 def refresh_native_library(root, design, template, native, taken, project_schematic, library=None):
@@ -329,10 +349,11 @@ def run(root, design, name=None, publish=False, library=None, refresh_copper=Fal
     library_stale = not native_library_current(root, design, library)
     template, native, taken = compose_template(root, design)
     pads = native_pad_changes(root, json.loads((root / 'review-source.json').read_bytes()), native)
+    locks = lock_changes(root, json.loads((root / 'review-source.json').read_bytes()), native)
     if refresh_copper:
         # The converter changed (not the owner's file): carry the returned copper over again.
         p['copper_changed'] = True
-    if not p['moves'] and not p['redraw'] and not p['copper_changed'] and not library_stale and not pads:
+    if not p['moves'] and not p['redraw'] and not p['copper_changed'] and not library_stale and not pads and not locks:
         return dict(changed=False, reason='the returned design equals the current review')
     rel = design.relative_to(root).as_posix()
     recipe = dict(id=name, review_title='Fusion read-back %s' % design.name,
@@ -352,8 +373,8 @@ def run(root, design, name=None, publish=False, library=None, refresh_copper=Fal
     built = p['work'] / 'schematic'
     schematic_revision.build(root, recipe_path, built.relative_to(root))
     report = dict(id=name, design=dict(path=rel, sha256=digest), terminal_moves=len(p['moves']),
-                  redrawn_nets=p['redraw'], copper_changed=p['copper_changed'], native_pad_changes=pads)
-    if p['moves'] or p['copper_changed'] or pads:
+                  redrawn_nets=p['redraw'], copper_changed=p['copper_changed'], native_pad_changes=pads, lock_changes=locks)
+    if p['moves'] or p['copper_changed'] or pads or locks:
         cfg = json.loads((root / 'review-source.json').read_bytes())
         layers = json.loads(delivery.require_record(root, cfg['inputs']['fusion_export_config']).read_bytes())['return_policy']['layers']
         board_plan = dict(id=name + '-board', placements={}, net_renames={}, removals=[],
@@ -362,6 +383,9 @@ def run(root, design, name=None, publish=False, library=None, refresh_copper=Fal
                                            not_verified='Fusion refill and rules'))
         if p['copper_changed']:
             board_plan['routing_from'] = dict(design=rel, sha256=digest, layers=layers, replace_existing=True)
+        if locks:
+            board_plan['locks'] = locks
+            board_plan['engineering']['change'] += '; placement locks as set in Fusion: ' + ', '.join('%s %s' % (r, 'locked' if v else 'unlocked') for r, v in sorted(locks.items()))
         if pads:
             board_plan['native_pads'] = dict(template=dict(path=template.relative_to(root).as_posix(), sha256=sha(template)), changes=pads)
             board_plan['engineering']['change'] += '; %d pad(s) follow the native library package' % len(pads)
@@ -403,10 +427,12 @@ def rerun_board_checks(root, cfg, board_dir, name):
     if 'fiducial_check' in cfg['inputs']:
         prior = json.loads(delivery.require_record(root, cfg['inputs']['fiducial_check']).read_bytes())
         rules = out / 'fiducial-rules.json'; rules.write_text(json.dumps(prior['inputs']['rules'], indent=1), encoding='utf-8')
-        fiducials.main(['check', str(board), '--rules', str(rules), '--out', str(out / 'fiducials.json')])
+        if fiducials.main(['check', str(board), '--rules', str(rules), '--out', str(out / 'fiducials.json')]) == 2:
+            raise ValueError('The fiducial check failed as a tool on the new board')
         bound['fiducial_check'] = (out / 'fiducials.json').relative_to(root).as_posix()
     if 'holes_check' in cfg['inputs']:
-        holes.main([str(board), '--out', str(out / 'holes.json')])
+        if holes.main([str(board), '--out', str(out / 'holes.json')]) == 2:
+            raise ValueError('The holes check failed as a tool on the new board')
         bound['holes_check'] = (out / 'holes.json').relative_to(root).as_posix()
     for rel in bound.values():
         if not (root / rel).exists():

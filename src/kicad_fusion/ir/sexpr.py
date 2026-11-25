@@ -213,3 +213,13 @@ def value(node, tag, default=None):
         return default
     leaves = atoms(found)
     return leaves[0] if leaves else default
+
+
+def footprint_reference(fp):
+    """The Reference property of a KiCad footprint; a clear error when it has none."""
+    for node in children(fp, 'property'):
+        if len(node) > 2 and node[1] == 'Reference':
+            return str(node[2])
+    at = child(fp, 'at')
+    raise ValueError('A footprint (%s at %s) has no Reference property'
+                     % (fp[1] if len(fp) > 1 else '?', ' '.join(map(str, at[1:3])) if at is not None else '?'))

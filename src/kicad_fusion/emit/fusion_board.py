@@ -40,6 +40,56 @@ LAYERS={'F.Cu':'1','F.SilkS':'21','B.SilkS':'22','F.Mask':'29','B.Mask':'30',
         'Edge.Cuts':'20','Dwgs.User':'97','Cmts.User':'48','Margin':'46'}
 
 
+#: KiCad's numbered user drawing layers ``User.1`` .. ``User.9`` land on Fusion user layers
+#: 100 + N (Fusion keeps 100..255 for user layers), named ``User_N``.
+USER_LAYER_BASE = 100
+USER_LAYER_MAX = 255
+
+
+def kicad_value(text):
+    """A KiCad value field as Fusion holds it: KiCad writes ``~`` for an empty value on boards."""
+    return '' if text in ('~', None) else text
+
+
+def user_layers(document, tree):
+    """Add a Fusion user layer for every KiCad ``User.N`` layer the board draws on.
+
+    Drawings on these layers (documentation artwork) have no fixed Fusion layer; writing them on
+    another layer would mix them with that layer's content, dropping them would lose them. The
+    new layer copies its colours from the template's document layer (51) and is named User_N.
+    ``User.N`` takes number 100 + N; if the template already uses that number for another layer,
+    the next free user number (up to 255) is taken instead, so the artwork never lands on a layer
+    that means something else. A layer already named ``User_N`` is reused."""
+    used = set()
+    def walk(node):
+        if isinstance(node, list):
+            if node and node[0] == 'layer' and len(node) > 1 and str(node[1]).startswith('User.') and str(node[1])[5:].isdigit():
+                used.add(str(node[1]))
+            for n in node[1:]:
+                walk(n)
+    walk(tree)
+    table = document.find('drawing/layers')
+    if not used or table is None:
+        return {}
+    style = next((l for l in table.findall('layer') if l.get('number') == '51'), None)
+    have = {l.get('number'): l.get('name') for l in table.findall('layer')}
+    mapping = {}
+    for name in sorted(used, key=lambda n: int(n[5:])):
+        label = 'User_' + name[5:]
+        number = next((n for n, l in have.items() if l == label), None)
+        if number is None:
+            preferred = USER_LAYER_BASE + int(name[5:])
+            number = next((str(n) for n in [preferred, *range(USER_LAYER_BASE, USER_LAYER_MAX + 1)]
+                           if USER_LAYER_BASE <= n <= USER_LAYER_MAX and str(n) not in have), None)
+            if number is None:
+                raise ValueError('No free Fusion user layer for KiCad layer ' + name)
+            attrs = dict(style.attrib) if style is not None else {}
+            attrs.update(number=number, name=label, visible='yes', active='yes')
+            table.append(ET_element('layer', attrs)); have[number] = label
+        mapping[name] = number
+    return mapping
+
+
 def copper_layers(template, tree):
     stack=template.findall('drawing/board/designrules/layerstackup/layerdef')
     native=[n.get('layer') for n in stack if n.get('type') in ('Signal','Plane')]
@@ -186,7 +236,7 @@ def restrict(plain,zone,copper,to_native,notes):
 
 def frame(template,tree):
     native=template.findall('drawing/board/plain/wire[@layer="20"]')
-    actual=[n for n in children(tree,'gr_line') if value(n,'layer')=='Edge.Cuts']
+    actual=[n for kind in ('gr_line','gr_arc') for n in children(tree,kind) if value(n,'layer')=='Edge.Cuts']
     if not native or len(native)!=len(actual):raise ValueError('Outline change requires a native boardshape mapping')
     dx=min(xy(n,'start')[0] for n in actual)-min(float(n.get('x1')) for n in native)
     dy=min(xy(n,'start')[1] for n in actual)+max(float(n.get('y1')) for n in native)
@@ -195,6 +245,24 @@ def frame(template,tree):
     right=Counter(key((xy(n,'start')[0]-dx,dy-xy(n,'start')[1]),(xy(n,'end')[0]-dx,dy-xy(n,'end')[1])) for n in actual)
     if left!=right:raise ValueError('Outline geometry changed; native boardshape regeneration required')
     return dx,dy
+
+
+def arc_sweep(a,m,b):
+    """Centre, radius, start angle and signed sweep (radians) of the arc start a, through m, to b."""
+    c=circle_centre(a,m,b);r=math.dist(c,a)
+    t0=math.atan2(a[1]-c[1],a[0]-c[0]);tm=math.atan2(m[1]-c[1],m[0]-c[0]);t1=math.atan2(b[1]-c[1],b[0]-c[0])
+    sweep=(t1-t0)%(2*math.pi)
+    if (tm-t0)%(2*math.pi)>sweep:sweep-=2*math.pi
+    return c,r,t0,sweep
+
+
+def circle_centre(a,m,b):
+    """Centre of the circle through three points."""
+    ax,ay=a;bx,by=m;cx,cy=b;d=2*(ax*(by-cy)+bx*(cy-ay)+cx*(ay-by))
+    if abs(d)<1e-12:raise ValueError('Arc points are collinear')
+    ux=((ax*ax+ay*ay)*(by-cy)+(bx*bx+by*by)*(cy-ay)+(cx*cx+cy*cy)*(ay-by))/d
+    uy=((ax*ax+ay*ay)*(cx-bx)+(bx*bx+by*by)*(ax-cx)+(cx*cx+cy*cy)*(bx-ax))/d
+    return ux,uy
 
 
 def new_board_template(template,tree,circle_segments=88):
@@ -212,8 +280,9 @@ def new_board_template(template,tree,circle_segments=88):
     counter-clockwise, and one closed ring per cut-out, a circle as
     ``circle_segments`` straight pieces).
 
-    Supported outline: straight ``gr_line`` rings and circular ``gr_circle``
-    cut-outs at board level. Anything else on ``Edge.Cuts`` is refused.
+    Supported outline: rings of ``gr_line`` and ``gr_arc`` (an arc becomes a wire with a
+    ``curve`` sweep, and straight pieces of at most 5 degrees in ``boardshape``) and circular
+    ``gr_circle`` cut-outs at board level. Anything else on ``Edge.Cuts`` is refused.
 
     Not verified in the native application: that it accepts a written
     ``boardshape`` or recomputes it, and what it does with the 3D document and
@@ -222,19 +291,27 @@ def new_board_template(template,tree,circle_segments=88):
     result=copy.deepcopy(template);board=result.find('drawing/board')
     if board is None:raise ValueError('Template holds no board document')
     edge=[n for n in tree[1:] if isinstance(n,list) and str(n[0]).startswith('gr_') and value(n,'layer')=='Edge.Cuts']
-    lines=[n for n in edge if n[0]=='gr_line'];circles=[n for n in edge if n[0]=='gr_circle']
-    if len(lines)+len(circles)!=len(edge):raise ValueError('New-board outline supports straight lines and circular cut-outs only')
+    lines=[n for n in edge if n[0] in ('gr_line','gr_arc')];circles=[n for n in edge if n[0]=='gr_circle']
+    if len(lines)+len(circles)!=len(edge):raise ValueError('New-board outline supports lines, arcs and circular cut-outs only')
     for fp in children(tree,'footprint'):
         if any(isinstance(n,list) and str(n[0]).startswith('fp_') and value(n,'layer')=='Edge.Cuts' for n in fp[1:]):
             raise ValueError('New-board outline supports board-level outline graphics only')
     key=lambda p:(round(p[0],6),round(p[1],6))
-    pending=[(xy(n,'start'),xy(n,'end')) for n in lines];rings=[]
+    def points(n,forward=True):
+        # the segment's points after its start, an arc as straight pieces of at most 5 degrees
+        a,b=xy(n,'start'),xy(n,'end')
+        if not forward:a,b=b,a
+        if n[0]!='gr_arc':return [b]
+        c,r,t0,sweep=arc_sweep(a,xy(n,'mid'),b)
+        steps=max(1,int(math.ceil(abs(math.degrees(sweep))/5)))
+        return [(c[0]+r*math.cos(t0+sweep*i/steps),c[1]+r*math.sin(t0+sweep*i/steps)) for i in range(1,steps)]+[b]
+    pending=list(lines);rings=[]
     while pending:
-        a,b=pending.pop(0);ring=[a,b]
-        while key(ring[-1])!=key(ring[0]):
-            step=next((i for i,(c,d) in enumerate(pending) if key(c)==key(ring[-1]) or key(d)==key(ring[-1])),None)
+        n=pending.pop(0);start=xy(n,'start');ring=[start]+points(n)
+        while key(ring[-1])!=key(start):
+            step=next((i for i,m in enumerate(pending) if key(xy(m,'start'))==key(ring[-1]) or key(xy(m,'end'))==key(ring[-1])),None)
             if step is None:raise ValueError('Board outline is not closed')
-            c,d=pending.pop(step);ring.append(d if key(c)==key(ring[-1]) else c)
+            m=pending.pop(step);ring+=points(m,key(xy(m,'start'))==key(ring[-1]))
         rings.append(ring[:-1])
     if not rings:raise ValueError('Board has no outline')
     area=lambda r:sum(x1*y2-x2*y1 for (x1,y1),(x2,y2) in zip(r,r[1:]+r[:1]))/2
@@ -248,7 +325,13 @@ def new_board_template(template,tree,circle_segments=88):
     if plain is None:raise ValueError('Template board has no plain section')
     for n in lines:
         a,b=to_native(xy(n,'start')),to_native(xy(n,'end'))
-        element(plain,'wire',x1=number(a[0]),y1=number(a[1]),x2=number(b[0]),y2=number(b[1]),width=number(float(value(child(n,'stroke'),'width',0)) if child(n,'stroke') else 0),layer='20')
+        attrs=dict(x1=number(a[0]),y1=number(a[1]),x2=number(b[0]),y2=number(b[1]),width=number(float(value(child(n,'stroke'),'width',0)) if child(n,'stroke') else 0),layer='20')
+        if n[0]=='gr_arc':
+            # Fusion's arc: a wire whose ``curve`` is the signed sweep, counter-clockwise positive
+            # in its y-up frame (the y flip of to_native reverses KiCad's sense)
+            sweep=arc_sweep(a,to_native(xy(n,'mid')),b)[3]
+            attrs['curve']=number(math.degrees(sweep))
+        element(plain,'wire',**attrs)
     removed=[]
     for node in board.findall('sketches'):board.remove(node);removed.append('sketches')
     # The cache keeps its place in the document: after the colours, before the errors.
@@ -286,6 +369,7 @@ def aperture(parent,at,size,radius,angle,layer):
 def build(template, board_path, net_names, project_settings):
     tree=parse(board_path.read_text(encoding='utf-8-sig'));result=copy.deepcopy(template)
     board=result.find('drawing/board');layers=dict(LAYERS,**copper_layers(template,tree));dx,dy=frame(template,tree)
+    layers.update(user_layers(result,tree))
     to_native=lambda p:(p[0]-dx,dy-p[1])
     stack=[str(n[1]) for n in child(tree,'layers')[1:] if isinstance(n,list) and str(n[1]).endswith('.Cu')]
     source_rules=copy.deepcopy(board.find('designrules'))
@@ -315,7 +399,10 @@ def build(template, board_path, net_names, project_settings):
             if name not in layers:raise ValueError('Unmapped footprint layer: '+name)
             return layers[name]
         package=element(pkgs,'package',name=ref);packages[ref]=package
-        e=element(board.find('elements'),'element',name=ref,library='CurrentDesign',package=ref,value=props(fp).get('Value',''),x=number(origin[0]),y=number(origin[1]),rot=rot,smashed='yes')
+        e=element(board.find('elements'),'element',name=ref,library='CurrentDesign',package=ref,value=kicad_value(props(fp).get('Value','')),x=number(origin[0]),y=number(origin[1]),rot=rot,smashed='yes')
+        # A placement fixed in KiCad (mechanical constraint) stays fixed in Fusion: KiCad writes
+        # ``(locked yes)`` (older files: a bare ``locked`` token), Fusion ``locked="yes"``.
+        if 'locked' in fp[1:] or str(value(fp,'locked','no'))=='yes':e.set('locked','yes')
         used=set()
         for ordinal,pad in enumerate(children(fp,'pad')):
             name=str(pad[1])

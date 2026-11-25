@@ -149,6 +149,10 @@ def generate(root,cfg,config,output):
         sharing['models3d']=fusion_models3d.apply(schematic,brd,fusion_models3d.managed_library(
             nat('models3d_library') or delivery.require_record(root,config['models3d_library'])))
     save(output/'library-reuse.json',sharing)
+    # Fusion's own schematic/board consistency check, on what was written (verify.fusion_consistency):
+    # a design with a consistency error never reaches the owner.
+    from ..verify.fusion_consistency import require as require_consistent
+    consistency=require_consistent(schematic,brd,'the native export',reference=original['brd'])
     library_report=fusion_library.build(schematic,brd,output/'CurrentDesign.lbr',native.get('standalone_library',config.get('standalone_library')))
     for filename,doc in [('current.brd',brd),('current.sch',schematic)]:
         (output/filename).write_bytes(ET.tostring(doc,encoding='utf-8',xml_declaration=True))
@@ -192,6 +196,7 @@ def generate(root,cfg,config,output):
         ground_truth=delivery.record(root,truth_folder/'ground-truth.json'),
         library_catalog=delivery.record(root,truth_folder/'library-catalog.json'),
         fusion_library=dict(library_report,sha256=sha(output/'CurrentDesign.lbr')),
+        fusion_consistency=consistency,
         library_reuse=sharing,
         kicad_package=package_doc['archive'],
         fusion_refill='not_verified',fusion_rules='not_verified',
