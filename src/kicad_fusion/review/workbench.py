@@ -559,6 +559,9 @@ def bind(root, specification=None, sheet=None, source='review-source.json', deci
             entry['switched_file'] = previous['path'] != current['path']
         contract['inputs'][role] = current
         page_policy[key] = role
+        # a role rebound after a board change no longer belongs among the missing inputs
+        if contract.get('missing_inputs'):
+            contract['missing_inputs'] = [m for m in contract['missing_inputs'] if not str(m).startswith(role + ': ')]
         report[name] = entry
     registered = _register_checks(policy, gated, report) if gate_checks else None
     encode = lambda value: (json.dumps(value, indent=2, ensure_ascii=False) + '\n').encode('utf-8')

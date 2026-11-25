@@ -486,6 +486,19 @@ def build(root, board_path=None, model_map_path=None, source_name='review-source
                            encoding='utf-8')
     source['inputs']['views3d'] = {
         'path': record_path.relative_to(root).as_posix(), 'sha256': sha(record_path)}
+    if source.get('missing_inputs'):
+        # rebuilt for this board: no longer missing
+        source['missing_inputs'] = [m for m in source['missing_inputs'] if not str(m).startswith('views3d: ')]
+    policy_rec = source.get('policy') or {}
+    policy_path = root / policy_rec['path'] if policy_rec.get('path') else None
+    if policy_path is not None and policy_path.is_file() and sha(policy_path) == policy_rec.get('sha256'):
+        policy = json.loads(policy_path.read_bytes())
+        if policy.get('page', {}).get('views3d_role') != 'views3d':
+            # the page shows the views only through this role; a board change may have
+            # set it aside together with the stale views
+            policy.setdefault('page', {})['views3d_role'] = 'views3d'
+            policy_path.write_text(json.dumps(policy, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+            source['policy'] = {'path': policy_rec['path'], 'sha256': sha(policy_path)}
     source_path.write_text(json.dumps(source, indent=2, ensure_ascii=False) + '\n',
                            encoding='utf-8')
     return record
