@@ -85,11 +85,14 @@ def build(template, root_schematic, packages, netlist, net_names, pad_aliases=()
                 bodies=[b for b in children(definition,'symbol') if int(str(b[1]).rsplit('_',2)[1]) in (0,unit)]
                 power_pins=[p for b in bodies for p in children(b,'pin')]
                 if len(power_pins)!=1:raise ValueError('Package-free device requires one explicit power pin: '+ref)
-                pin=power_pins[0];is_supply=signal in net_names
+                # a supply symbol's value is the short net name; the engine names the net by
+                # its sheet path ('/Sheet 1/+5V' -> '+5V'), so look among the short names too
+                pin=power_pins[0];short_names={v:v for v in net_names.values()}
+                supply_name=net_names.get(signal) or short_names.get(signal);is_supply=supply_name is not None
                 if not is_supply and pin[1] not in ('power_out','output'):raise ValueError('Unmapped package-free device: '+ref)
-                device_name=net_names[signal] if is_supply else signal
+                device_name=supply_name if is_supply else signal
                 if device_name in packages:raise ValueError('Power device name collides with physical device')
-                native_pin=net_names[signal] if is_supply else 'P'
+                native_pin=supply_name if is_supply else 'P'
                 candidate=ET.Element('symbol',{'name':device_name})
                 for body in bodies:
                     for item in body[1:]:
@@ -117,7 +120,7 @@ def build(template, root_schematic, packages, netlist, net_names, pad_aliases=()
                     at=child(field,'at')
                     element(instance,'attribute',name='NAME' if field[1]=='Reference' else 'VALUE',x=number(at[1]),y=number(-float(at[2])),size=number(font_size(field)),layer='95' if field[1]=='Reference' else '96',align='center',display='off' if hidden(field) else 'value')
                 key=(native_reference,'G$1',native_pin);terminals[key]=(landing,[]);annotation_pins.append(key)
-                if is_supply:supplies.append((landing,net_names[signal]))
+                if is_supply:supplies.append((landing,supply_name))
                 supply_instances.append(dict(reference=ref,native_reference=native_reference,device=device_name,pin=native_pin,supply=is_supply,landing=landing))
                 continue
             # Library geometry stays in its own frame. Rotation/mirroring is

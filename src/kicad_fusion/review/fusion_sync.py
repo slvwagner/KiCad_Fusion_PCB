@@ -35,6 +35,7 @@ def input_records(root,cfg,config):
     template=delivery.require_record(root,config['template'])
     files={board,schematic,template,board.with_suffix('.kicad_pro')}
     if config.get('library_binding_registry'):files.add(delivery.require_record(root,config['library_binding_registry']))
+    if config.get('models3d_library'):files.add(delivery.require_record(root,config['models3d_library']))
     files.update(p for p in schematic.parent.rglob('*') if p.is_file() and p.suffix in ('.kicad_sch','.kicad_sym','.kicad_mod','.kicad_dru','.step','.stp','.wrl'))
     return {p.relative_to(root).as_posix():sha(p) for p in sorted(files)}
 
@@ -128,6 +129,12 @@ def generate(root,cfg,config,output):
         from ..emit import fusion_bindings
         registry=json.loads(delivery.require_record(root,config['library_binding_registry']).read_bytes())
         sharing['native_bindings']=fusion_bindings.restore(schematic,brd,original,sch,registry,pcb_report)
+    if config.get('models3d_library'):
+        # 3D package references from the owner's managed library, only for footprints
+        # whose pads match it exactly (emit.fusion_models3d).
+        from ..emit import fusion_models3d
+        sharing['models3d']=fusion_models3d.apply(schematic,brd,fusion_models3d.managed_library(
+            delivery.require_record(root,config['models3d_library'])))
     save(output/'library-reuse.json',sharing)
     library_report=fusion_library.build(schematic,brd,output/'CurrentDesign.lbr',config.get('standalone_library'))
     for filename,doc in [('current.brd',brd),('current.sch',schematic)]:
@@ -174,7 +181,8 @@ def generate(root,cfg,config,output):
         fusion_library=dict(library_report,sha256=sha(output/'CurrentDesign.lbr')),
         library_reuse=sharing,
         kicad_package=package_doc['archive'],
-        fusion_refill='not_verified',fusion_rules='not_verified',fusion_3d='retained_template_cache_requires_sync',manufacturing_approved=False)
+        fusion_refill='not_verified',fusion_rules='not_verified',
+        fusion_3d=('package references linked from the managed library; resolution in Fusion not_verified' if config.get('models3d_library') else 'retained_template_cache_requires_sync'),manufacturing_approved=False)
     save(output/'fusion-sync-report.json',report)
     save(output/'export-manifest.json',dict(schema_version=1,inputs=pins,
          files={p.relative_to(output).as_posix():sha(p) for p in output.rglob('*') if p.is_file()}))

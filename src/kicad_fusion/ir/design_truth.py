@@ -21,6 +21,10 @@ from ..review.schematic_revision import save,sha,props
 from .sexpr import parse,child,children,value,dumps,Node,Q
 
 
+
+#: library nickname given to footprints that carry none (imported boards)
+UNNAMED_FOOTPRINT_LIBRARY='ProjectFootprints'
+
 def leaf(name):
     if not name or any(v in name for v in ('/','\\',':')) or name in ('.','..'):
         raise ValueError('Library identifier cannot be used as a local filename')
@@ -105,12 +109,27 @@ def capture(root,cfg):
         exported=json.loads((folder/'footprint-map.json').read_bytes())
         tree=parse(board.read_text());fp_catalog={};tables={};written={}
         for fp in children(tree,'footprint'):
-            ref=props(fp)['Reference'];identity_fp=str(fp[1]);nick,name=identity_fp.split(':',1);leaf(nick);leaf(name)
+            ref=props(fp)['Reference'];identity_fp=str(fp[1])
+            # A footprint imported without a library nickname (EAGLE/Fusion import) is
+            # captured into a project library of its own instead of being refused.
+            if ':' not in identity_fp:identity_fp=UNNAMED_FOOTPRINT_LIBRARY+':'+identity_fp
+            nick,name=identity_fp.split(':',1);leaf(nick);leaf(name)
             generated=exported[ref]['footprint'].split(':',1)[1]
             definition=parse((native/'TruthFootprints.pretty'/(generated+'.kicad_mod')).read_text())
-            definition=footprint_definition(definition,name);data=dumps(definition)
+            definition=footprint_definition(definition,name)
+            # 3D models are per placed part (two parts of one footprint may carry two
+            # extracted bodies); the catalog keeps them per instance, the shared library
+            # definition carries none, so one footprint identity stays one definition.
+            for model in list(children(definition,'model')):definition.remove(model)
+            data=dumps(definition)
             if identity_fp in written and written[identity_fp]!=data:
-                raise ValueError('One footprint identity has distinct placed overrides: '+identity_fp)
+                if nick!=UNNAMED_FOOTPRINT_LIBRARY:
+                    raise ValueError('One footprint identity has distinct placed overrides: '+identity_fp)
+                # An imported footprint without a library has no shared definition to
+                # honour: each distinct placed variant becomes its own named definition.
+                name=name+'__'+hashlib.sha256(data.encode()).hexdigest()[:6]
+                identity_fp=nick+':'+name
+                definition[1]=Q(name);data=dumps(definition)
             written[identity_fp]=data
             target=project/(nick+'.pretty')/(name+'.kicad_mod');target.parent.mkdir(exist_ok=True);target.write_text(data,encoding='utf-8')
             tables[nick]=nick+'.pretty'
