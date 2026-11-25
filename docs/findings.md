@@ -4120,3 +4120,41 @@ PYTHONPATH=src python -m unittest tests.test_review_board_graphics tests.test_ve
 python -m kicad_fusion.verify.holes <board.kicad_pcb>            # 5: findings; the board is never written
 python -m kicad_fusion.verify.fiducials check <board.kicad_pcb>  # 6 without the required numbers and their source
 ```
+
+## A Fusion board outline lives in three places, and the 3D PCB follows the sketch link (2026-11-25)
+
+Replacing only the outline wires (layer 20, "Dimension") of a Fusion board document is
+not enough. The document holds the outline three times:
+
+1. the layer-20 `wire`/`circle` elements in `drawing/board/plain` -- what the 2D editor draws;
+2. `drawing/board/boardshape` -- a cache: the outer ring counter-clockwise as
+   `polygonoutlinesegments`, each cut-out as `polygonholesegments` under
+   `polygonholelist`, arcs as straight pieces, each ring closed by repeating its first vertex;
+3. `drawing/board/sketches/sketch[@type="outline"]` -- a link from the outline to a
+   sketch in the archive's 3D PCB document (`constrained="yes"`). The archive's
+   `DesignDescription.json` gives the 3D document `BoardOutlineLinkType: "1"`.
+
+**Observed:** with (1) replaced and (2)/(3) kept, the owner opened the file, placed parts,
+saved and pushed to 3D: the 2D editor showed the new outline, Fusion had recomputed (2)
+from it on save, and the 3D PCB still extruded the old 160 x 100 mm rectangle. That was
+read from the 3D document's own preview image (the members of the `.f3d` are zstd,
+ZIP method 93). The link (3) is what remained of the old shape, so the conclusion is
+that the 3D board follows the linked sketch, not the 2D outline. `fusion_board.new_board_template` already drops (3) and rewrites (2)
+for the same reason; `emit.fusion_outline` re-derived the outline write without it.
+
+`emit.fusion_outline` now replaces all three: wires from the DXF, `boardshape` written
+from the same contours (arcs in steps of at most 5 degrees), the outline sketch link
+dropped. Its `boardshape` for the test sensor matched the one Fusion computed itself
+on save: same vertex counts (86 outline, 146 hole), areas within 0.005 mm^2.
+
+Not verified: that Fusion regenerates the 3D PCB from a file written this way. The
+tool's report says so (`not_verified`) until an owner's push-to-3D confirms it; update
+this entry with that result.
+
+Re-check:
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_dxf_outline
+python -m kicad_fusion.emit.fusion_outline DESIGN.f3z DRAWING.dxf OUT.f3z   # report: board_cache.sketch_link
+python -m kicad_fusion.emit.dxf_outline BOARD.kicad_pcb DRAWING.dxf NEW.kicad_pcb  # same contours into KiCad
+```
