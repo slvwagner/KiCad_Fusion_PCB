@@ -19,6 +19,7 @@ A Windows build of the same adapter (``autoroute.pns_windows``) replaces WSL
 when ``KFR_NATIVE_ROOT`` is set and it is recorded (:func:`backend`).
 """
 
+import contextvars
 import json
 import math
 import re
@@ -618,7 +619,8 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
             if jobs > 1 and len(batch) > 1:
                 from concurrent.futures import ThreadPoolExecutor
                 with ThreadPoolExecutor(max_workers=len(batch)) as pool:
-                    results = list(pool.map(lambda a: trial(*a), [(v, m, n) for (v, m), n in zip(batch, numbers)]))
+                    tasks = [(_in_context(trial), (v, m, n)) for (v, m), n in zip(batch, numbers)]
+                    results = list(pool.map(lambda t: t[0](*t[1]), tasks))
             else:
                 results = [trial(v, m, n) for (v, m), n in zip(batch, numbers)]
             won = None
@@ -1187,12 +1189,24 @@ def _pad_rows(drc, pads=None):
 # the board's own stack (``stack.copper_layers``) and the profile's
 # ``layer_order`` (names: top, bottom, inner N, or KiCad names).  Before this,
 # "bottom, then top" was hard-coded: right for one two-layer board, blind to
-# every inner layer of a six-layer one.
-_CONTEXT = {'layers': ['B.Cu', 'F.Cu']}
+# every inner layer of a six-layer one.  The order is held per context
+# (``contextvars``), not process-wide: two runs in one process -- the review
+# server's threads -- must not see each other's stack, and a reader that runs
+# before any run set it is refused rather than given a two-layer default.
+_LAYERS = contextvars.ContextVar('pns_layers', default=None)
 
 
 def _layers():
-    return list(_CONTEXT['layers'])
+    order = _LAYERS.get()
+    if order is None:
+        raise AutorouteError('no copper layer order set for this run (_use_layers)')
+    return list(order)
+
+
+def _in_context(fn):
+    """``fn`` wrapped to run in a copy of the caller's context (a pool thread starts empty)."""
+    ctx = contextvars.copy_context()
+    return lambda *args: ctx.run(fn, *args)
 
 
 def _use_layers(board, profile):
@@ -1202,7 +1216,7 @@ def _use_layers(board, profile):
     # inner-layer names (there is no standard for inner layers).
     wanted = [stack.resolve_layer(n, board) for n in (profile or {}).get('layer_order') or []]
     order = [n for n in wanted if n in names] + [n for n in names if n not in wanted]
-    _CONTEXT['layers'] = order
+    _LAYERS.set(order)
     return order
 
 

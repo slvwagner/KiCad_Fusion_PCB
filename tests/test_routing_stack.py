@@ -65,7 +65,7 @@ class StackTests(unittest.TestCase):
             self.assertEqual(pns._use_layers(self.board, {'layer_order': ['bottom', 'GND plane']})[:2],
                              ['B.Cu', 'In1.Cu'])
         finally:
-            pns._CONTEXT['layers'] = ['B.Cu', 'F.Cu']
+            pns._LAYERS.set(None)
 
     def test_common_layer_names_are_top_bottom_and_the_boards_own(self):
         self.assertEqual(stack.layer_names(self.board),

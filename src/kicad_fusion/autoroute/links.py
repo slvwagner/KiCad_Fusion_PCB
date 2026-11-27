@@ -193,7 +193,7 @@ def _open_rows(drc):
     return rows
 
 
-def _terminal(model, net, end, layers=('F.Cu', 'B.Cu')):
+def _terminal(model, net, end, layers):
     """The end as maze copper: its pad when one sits there, else a bare point."""
     # The end's layer is the one the engine names in its description ("on
     # In2.Cu"); a pad on one layer only is on that layer.

@@ -230,6 +230,24 @@ class RouterInputs(unittest.TestCase):  # F10, F11, F12
         self.assertEqual((min(ys), max(ys)), (2000, 12000))
 
 
+class LayerContext(unittest.TestCase):  # F7
+    def test_the_layer_order_is_per_context_and_never_defaulted(self):
+        import contextvars
+        import threading
+        from kicad_fusion.autoroute import AutorouteError, pns
+        with self.assertRaises(AutorouteError):
+            contextvars.Context().run(pns._layers)
+        def run():
+            pns._LAYERS.set(['F.Cu', 'In1.Cu', 'B.Cu'])
+            seen = []
+            wrapped = pns._in_context(pns._layers)          # built in the caller, as the pool does
+            worker = threading.Thread(target=lambda: seen.append(wrapped()))
+            other = threading.Thread(target=lambda: seen.append(pns._LAYERS.get()))
+            worker.start(); worker.join(); other.start(); other.join()
+            return seen
+        self.assertEqual(contextvars.Context().run(run), [['F.Cu', 'In1.Cu', 'B.Cu'], None])
+
+
 class CurveApproximations(unittest.TestCase):  # R12
     def test_a_curved_edge_stays_within_the_tolerance_of_its_arc(self):
         import math

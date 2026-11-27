@@ -4,6 +4,16 @@ import unittest
 
 from kicad_fusion.autoroute import links, pns
 
+
+def setUpModule():
+    # the router refuses to guess a layer order; these rows are two-layer examples
+    global _TOKEN
+    _TOKEN = pns._LAYERS.set(['B.Cu', 'F.Cu'])
+
+
+def tearDownModule():
+    pns._LAYERS.reset(_TOKEN)
+
 DRC = {'unconnected_items': [
     {'items': [{'description': 'PTH pad 4 [DT3_MOT-U] of J3', 'pos': {'x': 60.47, 'y': -10.89}},
                {'description': 'Pad 9 [DT3_MOT-U] of J2 on B.Cu', 'pos': {'x': 113.0, 'y': -41.5}}]},
