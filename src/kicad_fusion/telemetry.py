@@ -39,7 +39,7 @@ def enabled():
 
 
 def run_id():
-    explicit = os.environ.get('MOTION_EVENT_RUN_ID')
+    explicit = os.environ.get('KFR_EVENT_RUN_ID') or os.environ.get('MOTION_EVENT_RUN_ID')
     if explicit:
         return explicit
     active = home() / 'active.json'

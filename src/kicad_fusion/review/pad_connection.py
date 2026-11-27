@@ -350,7 +350,9 @@ def publish(root, output):
     old_views=json.loads(delivery.require_record(root,cfg['inputs']['views3d']).read_bytes()) if 'views3d' in cfg['inputs'] else None
     if old_views and old_views.get('source_kind')!='step_assembly':raise ValueError('This 3D source needs its own geometry rebuild')
     source_step=delivery.require_record(root,old_views['source_step']) if old_views else None
-    scope='Added the explicitly reviewed exposed-pad connections. Source and KiCad terminal multisets agree; physical supply joins are verified with fresh fills. Remaining ERC, DRC and schematic-parity findings remain open. Native F8/Fusion application acceptance and thermal performance are not_verified.'
+    scope=report['plan'].get('scope') or ('Added the declared pad connections. Source and KiCad terminal multisets agree; supply joins '
+        'are verified with fresh fills. Remaining ERC, DRC and schematic-parity findings remain open. Native application '
+        'acceptance is not_verified.')
     findings=output/'findings.json';save(findings,_findings_report(delivery.sha(board),scope))
     package,_=kicad_package.build(root,project,out_zip=(output/'KiCad-project.zip').relative_to(root),doc_path=(output/'kicad-review.json').relative_to(root),
                                   source_id=cfg['review_id'],fusion_source=output/'corrected.f3z')

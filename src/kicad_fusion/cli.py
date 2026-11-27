@@ -466,7 +466,12 @@ def _gate_fab(args):
     contract; nothing here ever folds a finding or a ``not_verified`` into 0.
     """
     registry = None
-    registry_path = Path(args.registry) if args.registry else Path('checks/registry.yaml')
+    # the repository's own registry by default, wherever the command runs from; a missing
+    # registry is a tooling failure, never a silent run without failure-mode mapping
+    registry_path = Path(args.registry) if args.registry else         Path(__file__).resolve().parents[2] / 'checks' / 'registry.yaml'
+    if not registry_path.is_file():
+        print(f'kfr gate: registry not found: {registry_path}', file=sys.stderr)
+        return EXIT_TOOLING
     if registry_path.is_file():
         try:
             registry = gate.load_registry(registry_path)
@@ -1113,8 +1118,7 @@ def _review(args):
             workflow['ledger'] = {'file': LEDGER_FILE, 'sha256': review_build.sha(ledger_path),
                                   'unmapped': ledger[2]}
         if args.review_kind == 'status':
-            states = {c['status'] for c in checks}
-            code = 5 if states & {'failed', 'blocked'} else (6 if states & {'pending', 'not_verified'} else 0)
+            code = review_status_code(checks)
             print(json.dumps(workflow, indent=2))
             return code
         report_file = prep / 'release-workflow.json'
@@ -1198,6 +1202,18 @@ def _fusion_pack(args):
     print('not_verified: no Fusion round trip has been run, so this archive is '
           'unqualified -- see docs/plan.md')
     return EXIT_NOT_VERIFIED
+
+
+def review_status_code(checks):
+    """Exit code of ``review status``: 5 when a check failed or is blocked; 0 only when there
+    are checks and every one passed (or was waived); anything else -- an unknown status, a
+    pending or not verified check, no check at all -- is 6, never a pass."""
+    states = {c['status'] for c in checks}
+    if states & {'failed', 'blocked'}:
+        return 5
+    if checks and states <= {'passed', 'waived'}:
+        return 0
+    return 6
 
 
 def main(argv=None):

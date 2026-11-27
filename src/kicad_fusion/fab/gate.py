@@ -38,7 +38,6 @@ from pathlib import Path
 from .. import audit, board_thickness, env, evidence, io
 from ..emit import kicad_pcb
 from ..ir import spec as spec_module
-from ..ir.kicad import board_components
 from ..ir.sexpr import SExprError, atoms, child, children, parse
 from ..libs import resolve
 from ..synth import board as board_module
@@ -389,6 +388,44 @@ def classify_drill(stats):
     unclassified = sum(1 for hole in holes if hole.get('plated') is None)
     return {'holes': len(holes), 'plated': plated, 'npth': non_plated,
             'unclassified': unclassified, 'ok': not unclassified}
+
+
+def pos_references(pos_file):
+    """The reference column of a pick-and-place CSV, one entry per data row (duplicates kept)."""
+    try:
+        with open(pos_file, encoding='utf-8', newline='') as stream:
+            rows = list(csv.reader(stream))
+    except OSError as error:
+        raise GateError(f'{pos_file}: {error}') from None
+    return [row[0].strip() for row in rows if row and row[0].strip() and row[0].strip() != 'Ref']
+
+
+def placeable_references(board):
+    """The references ``kicad-cli pcb export pos`` writes by default: every footprint with a
+    Reference except those marked ``exclude_from_pos_files`` (DNP parts are included, as the
+    export runs without ``--exclude-dnp``). Duplicates are kept."""
+    root = _board_node(board)
+    refs = []
+    for footprint in children(root, 'footprint'):
+        attr = child(footprint, 'attr')
+        if attr is not None and 'exclude_from_pos_files' in [str(a) for a in attr[1:]]:
+            continue
+        ref = next((str(p[2]) for p in children(footprint, 'property')
+                    if len(p) > 2 and p[1] == 'Reference'), '')
+        if ref:
+            refs.append(ref)
+    return refs
+
+
+def pnp_match(board, pos_file):
+    """Compare the pick-and-place rows with the placeable footprints as multisets of
+    references (not as counts): a swapped, missing or duplicated reference is a mismatch."""
+    expected = collections.Counter(placeable_references(board))
+    written = collections.Counter(pos_references(pos_file))
+    missing = sorted((expected - written).elements())
+    extra = sorted((written - expected).elements())
+    return {'ok': not missing and not extra, 'placed_refs': sum(expected.values()),
+            'pnp_rows': sum(written.values()), 'missing_in_pnp': missing[:50], 'unexpected_in_pnp': extra[:50]}
 
 
 def pos_row_count(pos_file):
@@ -875,10 +912,9 @@ def _board_clauses(board, outdir, project, cli, fabnotes=None, stated_thickness_
     clauses[-1]['detail'] = drill
 
     clauses.append(_clause('F8_pnp', 'PnP rows equal placed refs', 'hard'))
-    placed = len(board_components(board))
-    rows = pos_row_count(exports['pos']['output'])
-    clauses[-1]['status'] = 'pass' if rows == placed else 'fail'
-    clauses[-1]['detail'] = {'placed_refs': placed, 'pnp_rows': rows}
+    match = pnp_match(board, exports['pos']['output'])
+    clauses[-1]['status'] = 'pass' if match['ok'] else 'fail'
+    clauses[-1]['detail'] = match
 
     clauses.append(_clause('F9_fabnotes', 'fab notes present', 'hard'))
     notes = outdir / 'fab-notes.md'
@@ -898,8 +934,9 @@ def _board_clauses(board, outdir, project, cli, fabnotes=None, stated_thickness_
         clauses[-1]['detail'] = {'path': str(notes), 'present': notes.is_file(),
                                  'matches_spec': matches}
 
-    clauses.append(_clause('F10_geometry', 'geometry audits recorded', 'hard'))
-    clauses[-1]['status'] = 'pass'
+    # informational: it records counts and checks nothing, so it neither passes nor fails
+    clauses.append(_clause('F10_geometry', 'geometry audits recorded', 'info'))
+    clauses[-1]['status'] = 'recorded'
     clauses[-1]['detail'] = {
         # A sum built from capped lists is a lower bound; say so beside it.
         'drc_checked_items': drc['count'] + drc['unconnected_count'],
@@ -1252,7 +1289,11 @@ def run_gate(spec_path, outdir=None, waivers_path=None, cli=None, registry=None)
     # the original evidence must remain intact.
     _preserve_rule_baseline(outdir)
     try:
-        return _run_gate(loaded, outdir, waivers_path, cli, registry)
+        try:
+            return _run_gate(loaded, outdir, waivers_path, cli, registry)
+        except export_module.ExportError as error:
+            # an export that failed is a tooling failure (exit 2), never a traceback
+            raise GateError(f'export failed: {error}') from None
     except GateError as error:
         code = _KIND_TO_CODE.get(error.kind, EXIT_TOOLING)
         manifest = {

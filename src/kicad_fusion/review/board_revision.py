@@ -590,7 +590,10 @@ def main():
     if len(sys.argv)==3 and sys.argv[1]=='--worker':worker(sys.argv[2]);return 0
     p=argparse.ArgumentParser(description=__doc__.splitlines()[0])
     for key in ('root','revision','plan','out'):p.add_argument('--'+key,required=True)
-    a=p.parse_args();print(json.dumps(build(a.root,a.revision,a.plan,a.out)));return 5
+    a=p.parse_args()
+    try:report=build(a.root,a.revision,a.plan,a.out)
+    except (ValueError,OSError,KeyError) as error:print(json.dumps({'error':str(error)}));return 2
+    print(json.dumps(report));return 0
 
 
 if __name__=='__main__':raise SystemExit(main())

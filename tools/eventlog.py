@@ -150,7 +150,7 @@ def initialize_database(home,host='127.0.0.1',port=3306,admin_user='root',databa
     # eventlog_meta check below establishes before anything is written to it.
     if not database or not database.replace('_','').isalnum():
         raise ValueError(f'database name {database!r} must be letters, digits and underscores')
-    admin=pymysql.connect(host=host,port=port,user=admin_user,password=os.environ.get('MOTION_EVENT_ADMIN_PASSWORD',''),
+    admin=pymysql.connect(host=host,port=port,user=admin_user,password=(os.environ.get('KFR_EVENT_ADMIN_PASSWORD') or os.environ.get('MOTION_EVENT_ADMIN_PASSWORD','')),
                           charset='utf8mb4',cursorclass=pymysql.cursors.DictCursor,connect_timeout=3)
     user='eventlog_'+secrets.token_hex(3);password=secrets.token_urlsafe(32)
     try:
@@ -302,10 +302,10 @@ def summarize(rows,group_by=('name',),as_of=None,name_filter=None,where=None,all
 
 class Recorder:
     def __init__(self,home=None,run_id=None):
-        self.home=Path(home or os.environ.get('MOTION_EVENT_HOME',DEFAULT_HOME))
+        self.home=Path(home or (os.environ.get('KFR_EVENT_HOME') or os.environ.get('MOTION_EVENT_HOME',DEFAULT_HOME)))
         self.store=Store(self.home/'mysql.json')
         active=self.home/'active.json'
-        self.run_id=run_id or os.environ.get('MOTION_EVENT_RUN_ID') or (json.loads(active.read_text())['run_id'] if active.exists() else 'unassigned')
+        self.run_id=run_id or (os.environ.get('KFR_EVENT_RUN_ID') or os.environ.get('MOTION_EVENT_RUN_ID')) or (json.loads(active.read_text())['run_id'] if active.exists() else 'unassigned')
 
     def emit(self,name,kind='event',**fields):
         event=dict(id=str(uuid.uuid4()),run_id=self.run_id,kind=kind,name=name,at=now(),**fields)
@@ -318,7 +318,7 @@ class Recorder:
     def start(self,name,category='process',attributes=None,parent_id=None):
         began=time.perf_counter()
         span=str(uuid.uuid4());fields={'span_id':span,'category':category,'attributes':attributes or {}}
-        parent_id=parent_id or os.environ.get('MOTION_EVENT_PARENT_ID')
+        parent_id=parent_id or (os.environ.get('KFR_EVENT_PARENT_ID') or os.environ.get('MOTION_EVENT_PARENT_ID'))
         if parent_id:fields['parent_id']=parent_id
         self.emit(name,'span.start',**fields)
         return span,began
@@ -516,7 +516,7 @@ def main():
         command=a.command[1:] if a.command and a.command[0]=='--' else a.command
         if not command:p.error('Explicit command required')
         handle=rec.start(a.name,a.category,command_metadata(command))
-        env=os.environ.copy();env.update(MOTION_EVENT_HOME=str(home.resolve()),MOTION_EVENT_RUN_ID=rec.run_id,MOTION_EVENT_PARENT_ID=handle[0])
+        env=os.environ.copy();env.update(KFR_EVENT_HOME=str(home.resolve()),KFR_EVENT_RUN_ID=rec.run_id,KFR_EVENT_PARENT_ID=handle[0],MOTION_EVENT_HOME=str(home.resolve()),MOTION_EVENT_RUN_ID=rec.run_id,MOTION_EVENT_PARENT_ID=handle[0])
         status='ok';code=127
         try:
             code=subprocess.run(command,env=env,timeout=a.timeout).returncode
