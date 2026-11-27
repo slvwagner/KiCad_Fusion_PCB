@@ -421,6 +421,7 @@ class BoardModel:
         self._copper_table = frozenset(self._signal_layers())
         self.pads, self.tracks, self.vias = [], [], []
         self.fills, self.keepouts, self.outline = [], [], []
+        self.outline_error = 0.0
         self.packages = {}
         self._parse(root)
         # Net codes.  A converted board may carry no net table at all, naming
@@ -658,6 +659,8 @@ class BoardModel:
                 layer = child(shape, 'layer')
                 if layer and 'Edge.Cuts' in str(layer[1]):
                     self.outline.extend(_edge_segments(tag, shape))
+                    if tag in ('gr_arc', 'gr_circle'):
+                        self.outline_error = ARC_TOLERANCE_MM
 
     # -- rules ----------------------------------------------------------
 
@@ -726,7 +729,8 @@ class BoardModel:
         # the board's own copper-to-edge rule (min_copper_edge_clearance), not the signal
         # clearance; a profile without one falls back to the clearance as before
         profile = self.profiles['Default']
-        return profile.clearance if profile.edge_clearance is None else profile.edge_clearance
+        clearance = profile.clearance if profile.edge_clearance is None else profile.edge_clearance
+        return clearance + self.outline_error
 
     def point_clear(self, net, layer, x, y, width):
         """Is a track-centre point legal?  Exact, against full copper."""
@@ -992,6 +996,17 @@ def _xy(node, tag):
 ARC_TOLERANCE_MM = 0.001
 
 
+def _curve_steps(radius, sweep, max_step_deg=10.0):
+    """Chord count bounded by both angular step and maximum radial error."""
+    step = math.radians(max_step_deg)
+    if not math.isfinite(step) or step <= 0:
+        raise ValueError('curve angular step must be finite and positive')
+    if radius > ARC_TOLERANCE_MM:
+        # asin avoids cancellation in acos(1 - tolerance / radius).
+        step = min(step, 4 * math.asin(math.sqrt(ARC_TOLERANCE_MM / (2 * radius))))
+    return max(2, int(math.ceil(abs(sweep) / step)))
+
+
 def _arc_points(a, m, b, max_step_deg=10.0):
     """Points along the circle through a, m, b (from a via m to b).
 
@@ -1012,10 +1027,7 @@ def _arc_points(a, m, b, max_step_deg=10.0):
     sweep = (t1 - t0) % two_pi
     if (tm - t0) % two_pi > sweep:       # the mid point says: the other way round
         sweep -= two_pi
-    step = math.radians(max_step_deg)
-    if r > ARC_TOLERANCE_MM:
-        step = min(step, 2 * math.acos(1 - ARC_TOLERANCE_MM / r))
-    n = max(2, int(math.ceil(abs(sweep) / step)))
+    n = _curve_steps(r, sweep, max_step_deg)
     return [a] + [(ux + r * math.cos(t0 + sweep * i / n), uy + r * math.sin(t0 + sweep * i / n))
                   for i in range(1, n)] + [b]
 
@@ -1027,8 +1039,10 @@ def _edge_segments(tag, shape):
     elif tag == 'gr_circle':
         (cx, cy), (ex, ey) = _xy(shape, 'center'), _xy(shape, 'end')
         r = math.hypot(ex - cx, ey - cy)
-        pts = [(cx + r * math.cos(2 * math.pi * i / 36), cy + r * math.sin(2 * math.pi * i / 36))
-               for i in range(37)]
+        n = _curve_steps(r, 2 * math.pi)
+        pts = [(cx + r * math.cos(2 * math.pi * i / n), cy + r * math.sin(2 * math.pi * i / n))
+               for i in range(n)]
+        pts.append(pts[0])
     elif tag == 'gr_rect':
         (x0, y0), (x1, y1) = _xy(shape, 'start'), _xy(shape, 'end')
         pts = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]

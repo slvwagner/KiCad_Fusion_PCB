@@ -4433,3 +4433,24 @@ URN and package; merely supplying an unrelated reference archive leaves exit 6.
 PYTHONPATH=src python -m unittest tests.test_latest_review_edges
 # KFR_KICAD_ROOT additionally enables the native position-export comparison.
 ```
+
+## Curved routing boundaries and DSN settings (2026-11-27)
+
+A fixed 36-sided approximation of a circular cutout admitted a 0.6 mm via
+with only 0.18 mm actual edge clearance against a 0.20 mm rule on a 10 mm
+radius cutout. Circles now share the arc chord-error bound (0.001 mm), and
+both maze and escape planners add that approximation error to their edge
+guard. Refining the chords alone is insufficient: an inscribed chord can
+still overestimate clearance outside a cutout by its remaining radial error.
+Straight-only outlines retain their original margin.
+
+DSN router settings must be inserted inside `structure`, after declared
+layers and before its boundary. Searching for a preceding newline put the
+settings outside the root on compact input. Layer validation now reads the
+structure's child declarations, supports quoted names and property ordering,
+and refuses requested layers even when no layer declarations exist. Refusal
+does not write the input file.
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_router_curve_review
+```

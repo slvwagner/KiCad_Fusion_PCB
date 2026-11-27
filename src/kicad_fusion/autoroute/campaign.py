@@ -559,10 +559,29 @@ def add_autoroute_settings(dsn_path, settings, board=None):
     #   lost (0 pins, 1 net, nothing routed).
     # So: after the last layer, before the boundary (KiCad writes layers,
     # boundary, planes, keepouts in that order).
-    insert_at = text.find('(boundary', at)
-    if insert_at < 0:
+    from .text import matching_paren, read_token
+    declared = set()
+    insert_at = None
+    try:
+        end = matching_paren(text, at)
+        _, pos = read_token(text, at + 1)
+        while pos < end - 1:
+            if text[pos].isspace():
+                pos += 1
+                continue
+            tag, token_end = read_token(text, pos + 1)
+            child_end = matching_paren(text, pos)
+            if tag == 'layer':
+                layer, _ = read_token(text, token_end)
+                declared.add(layer)
+            elif tag == 'boundary':
+                insert_at = pos
+                break
+            pos = child_end
+    except ValueError as error:
+        raise AutorouteError('invalid DSN structure: ' + str(error)) from error
+    if insert_at is None:
         raise AutorouteError('the DSN structure has no (boundary ...) to insert before')
-    end_of_line = text.rfind('\n', at, insert_at) + 1
     # The phase switches must be explicit: with this block present and no
     # (autoroute on), Freerouting 2.5 completed without routing a single wire
     # (measured).  The values match the control run's own settings snapshot:
@@ -574,7 +593,6 @@ def add_autoroute_settings(dsn_path, settings, board=None):
             rows.append('      (%s %g)' % (key, float(settings[key])))
     pref, against = float(settings.get('preferred_cost', 1.0)), float(settings.get('against_cost', 2.0))
     faces = {'top': 'F.Cu', 'bottom': 'B.Cu'}    # profiles speak top/bottom
-    declared = set(re.findall(r'\(layer\s+"?([^\s")]+)"?\s*\(type', text))
     for name, direction in (settings.get('layers') or {}).items():
         if board is not None:
             from . import stack
@@ -584,16 +602,19 @@ def add_autoroute_settings(dsn_path, settings, board=None):
                 raise AutorouteError(str(error))
         else:
             layer = faces.get(str(name).lower(), name)
-        if declared and layer not in declared:
+        if layer not in declared:
             raise AutorouteError('the DSN declares no layer %r (named %r)' % (layer, name))
         if direction not in ('horizontal', 'vertical'):
             raise AutorouteError('preferred direction must be horizontal or vertical: ' + direction)
+        layer_token = str(layer)
+        if any(c.isspace() or c in '()"\\' for c in layer_token):
+            layer_token = '"' + layer_token.replace('\\', '\\\\').replace('"', '\\"') + '"'
         rows.append('      (layer_rule %s (active on) (preferred_direction %s) '
                     '(preferred_direction_trace_costs %g) '
-                    '(against_preferred_direction_trace_costs %g))' % (layer, direction, pref, against))
+                    '(against_preferred_direction_trace_costs %g))' % (layer_token, direction, pref, against))
     rows.append('    )')
     block = '\n'.join(rows) + '\n'
-    text = text[:end_of_line] + block + text[end_of_line:]
+    text = text[:insert_at] + block + text[insert_at:]
     dsn_keepouts.assert_balanced(text)
     Path(dsn_path).write_text(text, encoding='utf-8')
     return {'rows': rows[1:-1]}

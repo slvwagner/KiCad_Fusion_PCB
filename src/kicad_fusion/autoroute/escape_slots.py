@@ -189,9 +189,10 @@ class Planner:
 
     def _outline(self, tree):
         """The board's Edge.Cuts outline as segments (lines, arcs, circles, rectangles, polygons)."""
-        from .maze import _edge_segments
+        from .maze import _edge_segments, ARC_TOLERANCE_MM
         from shapely.geometry import MultiLineString
         segments = []
+        self.outline_error = 0.0
         for line in children(tree, 'gr_line'):
             layer = child(line, 'layer')
             if layer is not None and 'Edge.Cuts' in str(layer[1]):
@@ -202,6 +203,8 @@ class Planner:
                 layer = child(shape, 'layer')
                 if layer is not None and 'Edge.Cuts' in str(layer[1]):
                     edges = _edge_segments(tag, shape)
+                    if tag in ('gr_arc', 'gr_circle'):
+                        self.outline_error = ARC_TOLERANCE_MM
                     if tag == 'gr_circle' and edges:
                         edges[-1] = (edges[-1][0], edges[0][0])
                     segments.extend(edges)
@@ -275,7 +278,7 @@ class Planner:
         labels = []
         if self.bounds is not None and not self.bounds.buffer(TOL).covers(shape_top):
             labels.append('board-edge clearance')
-        if self.outline is not None and shape_top.distance(self.outline) < self.edge - TOL:
+        if self.outline is not None and shape_top.distance(self.outline) < self.edge + self.outline_error - TOL:
             labels.append('board-edge clearance (outline)')
         if self.board_material is not None and not self.board_material.covers(shape_top):
             labels.append('outside board material')
