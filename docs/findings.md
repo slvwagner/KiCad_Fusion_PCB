@@ -4282,3 +4282,23 @@ separate board regions, circular outlines, and unchanged project bytes:
 ```bash
 PYTHONPATH=src python -m unittest tests.test_escape_rule_boundaries
 ```
+
+## Stored netclass priorities resolve each property (2026-11-27)
+
+`campaign.class_profiles` honors the integer `priority` stored on each class.
+Lower values take precedence; equal priorities use alphabetical class names.
+Each routing property is selected independently, so a class that supplies only
+track width does not hide another class's clearance or via dimensions. Default
+is used only when the assigned classes leave a property unspecified. Global
+minima and explicit power widening are applied after this selection.
+
+The ordering follows KiCad's `NET_SETTINGS::makeEffectiveNetclass` in
+[net_settings.cpp](https://docs.kicad.org/doxygen/net__settings_8cpp_source.html).
+Conflicting values with incomplete or invalid integer priority metadata remain
+an explicit refusal; legacy priority migration is not implemented here.
+Synthetic tests check ordering, ties, per-property inheritance, global limits,
+and unchanged project bytes. Native routing was not used to qualify this fix.
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_netclass_priority
+```

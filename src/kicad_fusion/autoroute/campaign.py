@@ -166,8 +166,9 @@ def class_profiles(board_path, rules, power=(), power_width_mm=None):
 
     Each property is resolved as KiCad resolves it: from the net's class, with ``Default`` only
     as the fallback for a property the class does not define (a 0.1 mm class stays 0.1 mm).
-    A net in several classes that disagree on a property is refused: the project file states
-    no priority to decide it. The project's global minima are applied separately and only
+    Stored priorities resolve overlapping classes (lower first, alphabetical ties).
+    Conflicting properties without complete priority metadata are refused. Default
+    fills properties omitted by every assigned class. Global minima apply separately and only
     raise (``min_clearance``, and ``min_track_width`` / ``min_through_hole_diameter`` /
     ``min_via_diameter`` / ``min_via_annular_width`` through ``rule_dimensions``). Power nets
     keep their class and are only widened to ``power_width_mm``. Profile keys are structured
@@ -188,12 +189,17 @@ def class_profiles(board_path, rules, power=(), power_width_mm=None):
     def resolve(net, names):
         values = {}
         for field in fields:
-            given = {float(classes[n][field]) for n in names if field in classes[n]}
+            candidates = [n for n in names if classes[n].get(field) is not None]
+            given = {float(classes[n][field]) for n in candidates}
             if len(given) > 1:
-                raise AutorouteError('net %s is in netclasses %s that disagree on %s (%s); the project '
-                                     'states no priority to decide' % (net, ', '.join(names), field,
-                                                                         ', '.join('%g' % v for v in sorted(given))))
-            values[field] = given.pop() if given else float(default[field])
+                if any(type(classes[n].get('priority')) is not int for n in candidates):
+                    raise AutorouteError('net %s is in netclasses %s that disagree on %s; '
+                                         'complete integer priorities are required to decide' %
+                                         (net, ', '.join(candidates), field))
+                winner = min(candidates, key=lambda n: (classes[n]['priority'], n))
+                values[field] = float(classes[winner][field])
+            else:
+                values[field] = given.pop() if given else float(default[field])
         return values
 
     def profile(values):
