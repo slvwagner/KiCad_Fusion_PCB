@@ -297,6 +297,24 @@ class SupplyBinding(unittest.TestCase):  # L12
                 fb.capture('x', {'sch': sch, 'brd': brd})
 
 
+class TextAndLabels(unittest.TestCase):  # L6, L8
+    def test_board_text_keeps_alignment_and_stroke(self):
+        import xml.etree.ElementTree as ET
+        from kicad_fusion.ir.sexpr import parse
+        from kicad_fusion.emit.fusion_geometry import text_align, text_ratio, graphic
+        node = parse('(fp_text user "N" (at 1 2 0) (layer "F.SilkS") '
+                     '(effects (font (size 1 1) (thickness 0.15)) (justify left bottom)))')
+        self.assertEqual((text_align(node), text_ratio(node)), ('bottom-left', 15))
+        self.assertIsNone(text_ratio(parse('(fp_text user "N" (at 0 0) (effects (font (size 1 1))))')))
+        parent = ET.Element('plain')
+        graphic(parent, node, lambda p: p, '21')
+        self.assertEqual((parent[0].get('align'), parent[0].get('ratio')), ('bottom-left', '15'))
+
+    def test_a_promoted_label_adds_no_direction(self):
+        from kicad_fusion.emit import linked_import
+        self.assertEqual(linked_import.GLOBAL_LABEL_SHAPE, 'passive')
+
+
 class AssemblyExclusions(unittest.TestCase):  # L13
     def test_kicad_exclude_attributes_are_honoured(self):
         from kicad_fusion.procurement import bom, cpl

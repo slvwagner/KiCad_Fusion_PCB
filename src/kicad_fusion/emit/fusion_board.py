@@ -32,7 +32,7 @@ from xml.etree.ElementTree import Element as ET_element
 from ..ir.sexpr import parse,child,children,value
 from ..review.schematic_revision import props
 from ..roundtrip.merge import matrix
-from .fusion_geometry import element,graphic,number,xy,hidden,font_size,text
+from .fusion_geometry import element,graphic,number,xy,hidden,font_size,text,text_align,text_ratio
 
 LAYERS={'F.Cu':'1','F.SilkS':'21','B.SilkS':'22','F.Mask':'29','B.Mask':'30',
         'F.Paste':'31','B.Paste':'32','F.Adhes':'35','B.Adhes':'36',
@@ -456,13 +456,15 @@ def build(template, board_path, net_names, project_settings):
                 position=to_native(world(xy(item,'at')));field_at=child(item,'at');field_angle=float(field_at[3]) if len(field_at)>3 else 0
                 effects=child(item,'effects');just=child(effects,'justify') if effects else None
                 mirrored=just is not None and 'mirror' in just
-                element(e,'attribute',name='NAME' if item[1]=='Reference' else 'VALUE',x=number(position[0]),y=number(position[1]),size=number(font_size(item)),layer=layers[str(value(item,'layer'))],rot=('MR' if mirrored else 'R')+number(field_angle%360),align='center')
+                element(e,'attribute',name='NAME' if item[1]=='Reference' else 'VALUE',x=number(position[0]),y=number(position[1]),size=number(font_size(item)),layer=layers[str(value(item,'layer'))],rot=('MR' if mirrored else 'R')+number(field_angle%360),align=text_align(item),
+                        **({'ratio':str(text_ratio(item))} if text_ratio(item) is not None else {}))
             elif item[0]=='fp_text':
                 if hidden(item):continue
                 at_text=child(item,'at');position=to_native(world(tuple(map(float,at_text[1:3]))))
                 content=str(item[2]).replace('${REFERENCE}',ref).replace('${VALUE}',props(fp).get('Value',''))
                 effects=child(item,'effects');just=child(effects,'justify') if effects else None
-                text(board.find('plain'),content,position,font_size(item),layers[str(value(item,'layer'))],float(at_text[3]) if len(at_text)>3 else 0,mirror=just is not None and 'mirror' in just)
+                text(board.find('plain'),content,position,font_size(item),layers[str(value(item,'layer'))],float(at_text[3]) if len(at_text)>3 else 0,
+                     align=text_align(item),mirror=just is not None and 'mirror' in just,ratio=text_ratio(item))
             elif str(item[0]).startswith('fp_'):
                 graphic(package,item,local,layer(str(value(item,'layer'))))
                 if item[0]=='fp_circle' and value(item,'layer')=='Edge.Cuts':

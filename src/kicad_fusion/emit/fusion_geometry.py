@@ -40,11 +40,37 @@ def width(node, default=.1524):
     return float(value(stroke, 'width', default)) if stroke else float(value(node, 'width', default))
 
 
-def text(parent, content, at, size, layer, angle=0, align='center', mirror=False):
+def text(parent, content, at, size, layer, angle=0, align='center', mirror=False, ratio=None):
     n = element(parent, 'text', x=number(at[0]), y=number(at[1]), size=number(size),
                 layer=layer, rot=('MR' if mirror else 'R')+number(angle%360), align=align, font='vector')
+    if ratio is not None:
+        n.set('ratio', str(ratio))
     n.text = str(content)
     return n
+
+
+def text_align(node):
+    """Fusion text alignment for a KiCad text's ``justify`` (left/right, top/bottom)."""
+    effects = child(node, 'effects'); just = child(effects, 'justify') if effects is not None else None
+    words = [str(w) for w in just[1:]] if just is not None else []
+    horizontal = 'left' if 'left' in words else 'right' if 'right' in words else 'center'
+    vertical = 'top' if 'top' in words else 'bottom' if 'bottom' in words else 'center'
+    return 'center' if (horizontal, vertical) == ('center', 'center') else vertical+'-'+horizontal
+
+
+#: Fusion's vector font takes the stroke as a whole percentage of the text size, at most this.
+MAX_TEXT_RATIO = 31
+
+
+def text_ratio(node):
+    """Fusion stroke ratio (percent of size) for a KiCad text's font ``thickness``; ``None``
+    when the text states none (Fusion's own default then applies, as KiCad's does)."""
+    effects = child(node, 'effects')
+    font = child(effects, 'font') if effects is not None else None
+    thickness = child(font, 'thickness') if font is not None else None
+    if thickness is None:
+        return None
+    return max(0, min(MAX_TEXT_RATIO, round(100 * float(thickness[1]) / font_size(node))))
 
 
 def hidden(node):
@@ -131,6 +157,7 @@ def graphic(parent, node, transform, layer):
         ang=math.degrees(math.atan2(direction[1]-origin[1],direction[0]-origin[0]))
         effects=child(node,'effects');just=child(effects,'justify') if effects is not None else None
         # a mirrored (bottom side) text stays mirrored: Fusion writes it as rot="MR<angle>"
-        text(parent,content,origin,font_size(node),layer,ang,mirror=just is not None and 'mirror' in just)
+        text(parent,content,origin,font_size(node),layer,ang,align=text_align(node),
+             mirror=just is not None and 'mirror' in just,ratio=text_ratio(node))
     else:
         raise ValueError('Unsupported native drawing primitive: '+str(node[0]))

@@ -24,6 +24,9 @@ from . import legacy_sch
 from .repair_geometry import repair as repair_geometry
 
 
+#: The shape a promoted local label gets; it must not add a direction the label never had.
+GLOBAL_LABEL_SHAPE = 'passive'
+
 def write_json(path, data):
     Path(path).write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
 
@@ -108,7 +111,9 @@ def build(config_path, output):
     for path in (output/'sheets').glob('*.kicad_sch'):
         sch=parse(path.read_text(encoding='utf-8'))
         for label in children(sch,'label'):
-            label[0]='global_label';label.append(Node(['shape','input']))
+            # a local label states no direction; ``passive`` is the global shape that adds none,
+            # so ERC checks the same connections as before (``input`` made every net an input)
+            label[0]='global_label';label.append(Node(['shape',GLOBAL_LABEL_SHAPE]))
         path.write_text(dumps(sch)+'\n',encoding='utf-8')
     cli=env.kicad_cli()
     parity=[]

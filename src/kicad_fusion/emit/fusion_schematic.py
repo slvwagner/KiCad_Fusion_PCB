@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 from ..ir.sexpr import parse, child, children, value
 from ..review.schematic_revision import props
 from ..review.fusion_schematic_revision import connected_groups
-from .fusion_geometry import element, graphic, text, wire, number, hidden, font_size
+from .fusion_geometry import element, graphic, text, wire, number, hidden, font_size, text_align
 from ..roundtrip.policy import native_canonical
 
 
@@ -33,12 +33,8 @@ def sheets(root):
 
 
 def field_align(field):
-    """Fusion text alignment for a KiCad field's ``justify`` (left/right, top/bottom)."""
-    effects=child(field,'effects');just=child(effects,'justify') if effects is not None else None
-    words=[str(w) for w in just[1:]] if just is not None else []
-    horizontal='left' if 'left' in words else 'right' if 'right' in words else 'center'
-    vertical='top' if 'top' in words else 'bottom' if 'bottom' in words else 'center'
-    return 'center' if (horizontal,vertical)==('center','center') else vertical+'-'+horizontal
+    """Fusion text alignment for a KiCad field's ``justify`` (shared with the board writer)."""
+    return text_align(field)
 
 
 def transform(instance):
