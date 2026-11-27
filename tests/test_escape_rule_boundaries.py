@@ -70,7 +70,7 @@ class EscapeBoundaries(unittest.TestCase):
             propose_escape(self.path, 'X1.1', 'F.Cu', drill=.5, diameter=.6)
 
     def planner_with_outline(self, *shapes):
-        self.path.write_text(board(*shapes))
+        self.path.write_text(board(*shapes, outline=''))   # these shapes are the whole outline
         return Planner(self.path, self.config)
 
     def test_cutouts_outside_and_crossing_are_rejected_material_is_accepted(self):

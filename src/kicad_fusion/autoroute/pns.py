@@ -527,8 +527,8 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
             request = trial_dir / 'request.json'
             request.write_text(json.dumps(dict(
                 variant, width_nm=int(round(width * 1e6)), movable_nets=movable, mode=mode,
-                via_diameter_nm=int(round(rules['via_diameter'] * 1e6)),
-                via_drill_nm=int(round(rules['via_drill'] * 1e6))), indent=2),
+                via_diameter_nm=int(round(maze_profiles[class_of.get(net, 'Default')].via_diameter * 1e6)),
+                via_drill_nm=int(round(maze_profiles[class_of.get(net, 'Default')].via_drill * 1e6))), indent=2),
                 encoding='utf-8')
             code, run = route(trial_dir / board_path.name, request, cand,
                               trial_dir / 'run.json', distro)
@@ -852,8 +852,8 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
                 request = trial_dir / 'request.json'
                 request.write_text(json.dumps(dict(
                     variant, width_nm=int(round(width * 1e6)), movable_nets=movable, mode=mode,
-                    via_diameter_nm=int(round(rules['via_diameter'] * 1e6)),
-                    via_drill_nm=int(round(rules['via_drill'] * 1e6))), indent=2), encoding='utf-8')
+                    via_diameter_nm=int(round(maze_profiles[class_of.get(net, 'Default')].via_diameter * 1e6)),
+                    via_drill_nm=int(round(maze_profiles[class_of.get(net, 'Default')].via_drill * 1e6))), indent=2), encoding='utf-8')
                 code, _run = route(trial_dir / board_path.name, request, trial,
                                    trial_dir / 'run.json', distro)
                 if code == 0:

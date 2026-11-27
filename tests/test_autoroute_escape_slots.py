@@ -15,9 +15,14 @@ from kicad_fusion.autoroute.escape_slots import (
     Planner, load_config, plan, seed_board, seed_wires)
 
 
-def board(*elements, rules=''):
+#: A board outline enclosing every fixture part (a real board always has one).
+OUTLINE = ('(gr_rect (start 0 0) (end 200 200) (stroke (width 0.05) (type solid)) '
+           '(fill no) (layer "Edge.Cuts"))\n')
+
+
+def board(*elements, rules='', outline=OUTLINE):
     return ('(kicad_pcb (version 20240108) (generator test)\n' +
-            rules + '\n'.join(elements) + ')\n')
+            rules + outline + '\n'.join(elements) + ')\n')
 
 
 def smd_pad(x, y, *, net='SIG', layer='F.Cu', ref='U1', name='1', w=0.6, h=0.6):

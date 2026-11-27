@@ -162,40 +162,60 @@ def net_classes(board_path):
 
 
 def class_profiles(board_path, rules, power=(), power_width_mm=None):
-    """``(profiles, class_of)`` for the maze passes: one profile per netclass in use.
+    """``(profiles, class_of)`` for the maze passes: one profile per netclass combination in use.
 
-    Each class keeps its own width, clearance and via sizes; its clearance never goes below
-    the project's ``min_clearance`` (taken from ``rules``). A net in several classes gets the
-    strictest of each value. Power nets keep their class and are only widened to
-    ``power_width_mm``. Nets in no class use the ``Default`` profile built from ``rules``."""
+    Each property is resolved as KiCad resolves it: from the net's class, with ``Default`` only
+    as the fallback for a property the class does not define (a 0.1 mm class stays 0.1 mm).
+    A net in several classes that disagree on a property is refused: the project file states
+    no priority to decide it. The project's global minima are applied separately and only
+    raise (``min_clearance``, and ``min_track_width`` / ``min_through_hole_diameter`` /
+    ``min_via_diameter`` / ``min_via_annular_width`` through ``rule_dimensions``). Power nets
+    keep their class and are only widened to ``power_width_mm``. Profile keys are structured
+    (a JSON list of class names plus a power flag), so no two combinations can collide.
+    """
     from . import maze
+    from .rule_dimensions import effective_dimensions
     pro = Path(board_path).with_suffix('.kicad_pro')
     doc = json.loads(pro.read_text(encoding='utf-8'))
     classes = {c['name']: c for c in (doc.get('net_settings') or {}).get('classes') or []}
-    floor_clearance = float(rules['clearance'])
+    stated = (doc.get('board') or {}).get('design_settings', {}).get('rules') or {}
+    min_clearance = float(stated.get('min_clearance', KICAD_RULE_DEFAULTS['min_clearance']))
+    minima = effective_dimensions(board_path, {'track_width': 0.0, 'via_drill': 0.0, 'via_diameter': 0.0,
+                                               'via_annular_width': 0.0})
+    default = classes['Default']
+    fields = ('track_width', 'clearance', 'via_drill', 'via_diameter')
 
-    def profile(width, clearance, drill, diameter):
-        return maze.Profile(track_width=width, clearance=max(clearance, floor_clearance),
+    def resolve(net, names):
+        values = {}
+        for field in fields:
+            given = {float(classes[n][field]) for n in names if field in classes[n]}
+            if len(given) > 1:
+                raise AutorouteError('net %s is in netclasses %s that disagree on %s (%s); the project '
+                                     'states no priority to decide' % (net, ', '.join(names), field,
+                                                                         ', '.join('%g' % v for v in sorted(given))))
+            values[field] = given.pop() if given else float(default[field])
+        return values
+
+    def profile(values):
+        width = max(values['track_width'], minima['track_width'])
+        drill = max(values['via_drill'], minima['via_drill'])
+        diameter = max(values['via_diameter'], minima['via_diameter'], drill + 2 * minima['via_annular_width'])
+        return maze.Profile(track_width=width, clearance=max(values['clearance'], min_clearance),
                             hole_clearance=rules['hole_clearance'], drill_clearance=rules['hole_to_hole'],
                             via_drill=drill, via_diameter=diameter, edge_clearance=rules.get('edge_clearance'))
 
-    default = (float(rules['track_width']), floor_clearance, float(rules['via_drill']), float(rules['via_diameter']))
-    profiles = {'Default': profile(*default)}
+    profiles = {'Default': profile(resolve('Default', []))}
     class_of = {}
     assigned = net_classes(board_path)
-    for net in set(assigned) | set(power):
-        values = list(default)
-        for name in assigned.get(net, []):
-            c = classes[name]
-            values = [max(values[0], float(c.get('track_width', values[0]))),
-                      max(values[1], float(c.get('clearance', values[1]))),
-                      max(values[2], float(c.get('via_drill', values[2]))),
-                      max(values[3], float(c.get('via_diameter', values[3])))]
-        if net in power and power_width_mm is not None:
-            values[0] = max(values[0], float(power_width_mm))
-        key = '+'.join(assigned.get(net, ['Default'])) + ('+Power' if net in power else '')
+    for net in sorted(set(assigned) | set(power)):
+        names = assigned.get(net, [])
+        values = resolve(net, names)
+        is_power = net in power and power_width_mm is not None
+        if is_power:
+            values['track_width'] = max(values['track_width'], float(power_width_mm))
+        key = json.dumps({'classes': names, 'power': bool(is_power)}, sort_keys=True)
         if key not in profiles:
-            profiles[key] = profile(*values)
+            profiles[key] = profile(values)
         class_of[net] = key
     return profiles, class_of
 

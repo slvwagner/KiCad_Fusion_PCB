@@ -207,6 +207,11 @@ class Planner:
                     segments.extend(edges)
         self.board_material = None
         if not segments:
+            # without an outline only the configured bounds can say where the board is;
+            # with neither, no candidate could be checked against board material
+            if self.bounds is None:
+                raise ValueError('The board has no Edge.Cuts outline and the config states no bounds; '
+                                 'escape copper cannot be checked against board material')
             return None
         from shapely.ops import polygonize_full
         from .maze import _inside_poly_outlines

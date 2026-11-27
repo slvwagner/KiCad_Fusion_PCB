@@ -60,6 +60,12 @@ class EscapeSlots(unittest.TestCase):  # R8
             with self.assertRaisesRegex(ValueError, 'looser than the project'):
                 self.planner(**over)
 
+    def test_neither_outline_nor_bounds_is_refused(self):
+        self.fx.write_board(self.board, self.fx.board(outline=''))
+        with self.assertRaisesRegex(ValueError, 'no Edge.Cuts outline and the config states no bounds'):
+            self.planner()
+        self.planner(bounds=[0, 0, 200, 200])                  # bounds say where the board is
+
     def test_the_land_clearance_must_be_stated(self):
         from kicad_fusion.autoroute.escape_slots import Planner
         import copy
@@ -83,15 +89,15 @@ class ProposeEscape(unittest.TestCase):  # R9
 
 
 class NetClasses(unittest.TestCase):  # R3
-    def project(self, settings, nets=('/SIG', '/PWR', '/BUS1', '/BUS2')):
+    def project(self, settings, nets=('/SIG', '/PWR', '/BUS1', '/BUS2'), extra=()):
         tmp = Path(tempfile.mkdtemp(prefix='classes-'))
         board = tmp / 'b.kicad_pcb'
         board.write_text('(kicad_pcb %s)' % ' '.join('(net %d "%s")' % (i + 1, n) for i, n in enumerate(nets)),
                          encoding='utf-8')
         classes = [{'name': 'Default', 'track_width': 0.2, 'clearance': 0.2, 'via_diameter': 0.6, 'via_drill': 0.3},
                    {'name': 'Wide', 'track_width': 0.5, 'clearance': 0.25, 'via_diameter': 0.8, 'via_drill': 0.4},
-                   {'name': 'Bus', 'track_width': 0.3, 'clearance': 0.3}]
-        doc = {'board': {'design_settings': {'rules': {'min_clearance': 0.2}}},
+                   {'name': 'Bus', 'track_width': 0.3, 'clearance': 0.3}] + list(extra)
+        doc = {'board': {'design_settings': {'rules': {'min_clearance': 0.05}}},
                'net_settings': dict({'classes': classes}, **settings)}
         board.with_suffix('.kicad_pro').write_text(json.dumps(doc), encoding='utf-8')
         return board
@@ -107,18 +113,57 @@ class NetClasses(unittest.TestCase):  # R3
         self.assertEqual(profiles[class_of['/BUS1']].clearance, 0.3)
         self.assertNotIn('/SIG', class_of)                  # Default
 
-    def test_several_classes_take_the_strictest_and_power_only_widens(self):
-        board = self.project({'netclass_assignments': {'/PWR': ['Wide', 'Bus']}})
+    def test_a_class_keeps_its_own_values_and_default_only_fills_gaps(self):
+        # KiCad's resolution: a 0.1 mm class stays 0.1 mm; Default fills what the class omits
+        board = self.project({'netclass_assignments': {'/SIG': 'Fine', '/BUS1': 'Bus'}},
+                             extra=[{'name': 'Fine', 'track_width': 0.1, 'clearance': 0.1}])
         rules = campaign.project_rules(board)
-        profiles, class_of = campaign.class_profiles(board, rules, power={'/PWR', '/SIG'}, power_width_mm=0.4)
-        wide_bus = profiles[class_of['/PWR']]
-        self.assertEqual((wide_bus.track_width, wide_bus.clearance), (0.5, 0.3))   # 0.4 does not narrow 0.5
-        self.assertEqual(profiles[class_of['/SIG']].track_width, 0.4)             # Default widened
+        profiles, class_of = campaign.class_profiles(board, rules)
+        fine, bus = profiles[class_of['/SIG']], profiles[class_of['/BUS1']]
+        self.assertEqual((fine.track_width, fine.clearance, fine.via_drill), (0.1, 0.1, 0.3))
+        self.assertEqual((bus.track_width, bus.via_diameter), (0.3, 0.6))
+
+    def test_disagreeing_classes_are_refused_and_power_only_widens(self):
+        board = self.project({'netclass_assignments': {'/PWR': ['Wide', 'Bus']}})
+        with self.assertRaisesRegex(AutorouteError, 'disagree on track_width'):
+            campaign.class_profiles(board, campaign.project_rules(board))
+        board = self.project({'netclass_assignments': {'/PWR': 'Wide'}})
+        profiles, class_of = campaign.class_profiles(board, campaign.project_rules(board), power={'/PWR', '/SIG'},
+                                                     power_width_mm=0.4)
+        self.assertEqual(profiles[class_of['/PWR']].track_width, 0.5)   # 0.4 does not narrow 0.5
+        self.assertEqual(profiles[class_of['/SIG']].track_width, 0.4)   # Default widened
+
+    def test_class_names_cannot_collide(self):
+        # classes A and B together must not share a profile with a single class named "A+B"
+        board = self.project({'netclass_assignments': {'/BUS1': ['A', 'B'], '/BUS2': 'A+B'}},
+                             extra=[{'name': 'A', 'track_width': 0.25}, {'name': 'B', 'clearance': 0.3},
+                                    {'name': 'A+B', 'track_width': 0.45}])
+        profiles, class_of = campaign.class_profiles(board, campaign.project_rules(board))
+        self.assertNotEqual(class_of['/BUS1'], class_of['/BUS2'])
+        self.assertEqual(profiles[class_of['/BUS1']].track_width, 0.25)
+        self.assertEqual(profiles[class_of['/BUS2']].track_width, 0.45)
 
     def test_an_undefined_class_is_refused_and_unassigned_classes_change_nothing(self):
         with self.assertRaisesRegex(AutorouteError, 'undefined netclass'):
             campaign.net_classes(self.project({'netclass_assignments': {'/PWR': 'Missing'}}))
         self.assertEqual(campaign.net_classes(self.project({})), {})
+
+
+class GlobalMinimaBoundEveryClass(unittest.TestCase):
+    def test_a_class_below_the_global_minimum_is_raised(self):
+        tmp = Path(tempfile.mkdtemp(prefix='minima-'))
+        board = tmp / 'b.kicad_pcb'
+        board.write_text('(kicad_pcb (net 1 "/FINE"))', encoding='utf-8')
+        doc = {'board': {'design_settings': {'rules': {'min_clearance': 0.1, 'min_track_width': 0.15,
+                                                       'min_through_hole_diameter': 0.3,
+                                                       'min_via_annular_width': 0.15}}},
+               'net_settings': {'classes': [{'name': 'Default', 'track_width': 0.1, 'clearance': 0.1,
+                                             'via_diameter': 0.4, 'via_drill': 0.2}],
+                                'netclass_assignments': {}}}
+        board.with_suffix('.kicad_pro').write_text(json.dumps(doc), encoding='utf-8')
+        profiles, _ = campaign.class_profiles(board, campaign.project_rules(board))
+        d = profiles['Default']
+        self.assertEqual((d.track_width, d.via_drill, d.via_diameter), (0.15, 0.3, 0.6))
 
 
 if __name__ == '__main__':
