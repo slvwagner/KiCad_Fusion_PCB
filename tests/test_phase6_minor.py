@@ -362,6 +362,23 @@ class UndefinedLayers(unittest.TestCase):  # L11
                                                             dict(number=97, name='Info', items=2)])
 
 
+class MarginLayer(unittest.TestCase):  # F5
+    def test_margin_gets_a_named_user_layer_and_comes_back_by_name(self):
+        import xml.etree.ElementTree as ET
+        from kicad_fusion.emit.fusion_board import LAYERS, user_layers
+        from kicad_fusion.emit.fusion_drawing_return import kicad_layer
+        from kicad_fusion.ir.sexpr import parse
+        self.assertNotIn('Margin', LAYERS)                    # never EAGLE 46 (Milling)
+        doc = ET.fromstring('<eagle><drawing><layers><layer number="51" name="tDocu"/>'
+                            '<layer number="255" name="Taken"/></layers></drawing></eagle>')
+        tree = parse('(kicad_pcb (gr_line (layer "Margin")) (gr_line (layer "User.2")))')
+        mapping = user_layers(doc, tree)
+        self.assertEqual(mapping, {'User.2': '102', 'Margin': '254'})
+        names = {l.get('number'): l.get('name') for l in doc.find('drawing/layers')}
+        self.assertEqual(kicad_layer('254', names), 'Margin')
+        self.assertIsNone(kicad_layer('46', names))
+
+
 class AssemblyExclusions(unittest.TestCase):  # L13
     def test_kicad_exclude_attributes_are_honoured(self):
         from kicad_fusion.procurement import bom, cpl

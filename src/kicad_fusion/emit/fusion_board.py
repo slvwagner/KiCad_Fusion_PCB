@@ -37,7 +37,14 @@ from .fusion_geometry import element,graphic,number,xy,hidden,font_size,text,tex
 LAYERS={'F.Cu':'1','F.SilkS':'21','B.SilkS':'22','F.Mask':'29','B.Mask':'30',
         'F.Paste':'31','B.Paste':'32','F.Adhes':'35','B.Adhes':'36',
         'F.CrtYd':'39','B.CrtYd':'40','F.Fab':'51','B.Fab':'52',
-        'Edge.Cuts':'20','Dwgs.User':'97','Cmts.User':'48','Margin':'46'}
+        'Edge.Cuts':'20','Dwgs.User':'97','Cmts.User':'48'}
+
+#: KiCad layers with no Fusion counterpart that get a named Fusion user layer of their own.
+#: ``Margin`` went to EAGLE layer 46 before -- Milling, a layer CAM fabricates -- so a keep-in
+#: drawing could be milled; KiCad's own EAGLE importer leaves 46 unmapped, so it never came back
+#: as Margin either. Named layers take numbers from the top of the user range down, clear of
+#: the ``User_N`` numbers (100 + N).
+NAMED_USER_LAYERS = {'Margin': 'Margin'}
 
 
 #: KiCad's numbered user drawing layers ``User.1`` .. ``User.45`` land on Fusion user layers
@@ -52,7 +59,8 @@ def kicad_value(text):
 
 
 def user_layers(document, tree):
-    """Add a Fusion user layer for every KiCad ``User.N`` layer the board draws on.
+    """Add a Fusion user layer for every KiCad ``User.N`` layer (and every layer in
+    ``NAMED_USER_LAYERS``) the board draws on.
 
     Drawings on these layers (documentation artwork) have no fixed Fusion layer; writing them on
     another layer would mix them with that layer's content, dropping them would lose them. The
@@ -63,7 +71,8 @@ def user_layers(document, tree):
     used = set()
     def walk(node):
         if isinstance(node, list):
-            if node and node[0] == 'layer' and len(node) > 1 and str(node[1]).startswith('User.') and str(node[1])[5:].isdigit():
+            if node and node[0] == 'layer' and len(node) > 1 and (
+                    (str(node[1]).startswith('User.') and str(node[1])[5:].isdigit()) or str(node[1]) in NAMED_USER_LAYERS):
                 used.add(str(node[1]))
             for n in node[1:]:
                 walk(n)
@@ -74,12 +83,17 @@ def user_layers(document, tree):
     style = next((l for l in table.findall('layer') if l.get('number') == '51'), None)
     have = {l.get('number'): l.get('name') for l in table.findall('layer')}
     mapping = {}
-    for name in sorted(used, key=lambda n: int(n[5:])):
-        label = 'User_' + name[5:]
+    numbered = sorted((n for n in used if n.startswith('User.')), key=lambda n: int(n[5:]))
+    for name in numbered + sorted(used - set(numbered)):
+        named = name in NAMED_USER_LAYERS
+        label = NAMED_USER_LAYERS[name] if named else 'User_' + name[5:]
         number = next((n for n, l in have.items() if l == label), None)
         if number is None:
-            preferred = USER_LAYER_BASE + int(name[5:])
-            number = next((str(n) for n in [preferred, *range(USER_LAYER_BASE, USER_LAYER_MAX + 1)]
+            if named:
+                order = range(USER_LAYER_MAX, USER_LAYER_BASE - 1, -1)
+            else:
+                order = [USER_LAYER_BASE + int(name[5:]), *range(USER_LAYER_BASE, USER_LAYER_MAX + 1)]
+            number = next((str(n) for n in order
                            if USER_LAYER_BASE <= n <= USER_LAYER_MAX and str(n) not in have), None)
             if number is None:
                 raise ValueError('No free Fusion user layer for KiCad layer ' + name)

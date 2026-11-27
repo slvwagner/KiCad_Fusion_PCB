@@ -20,7 +20,8 @@ float noise) is not a change.
   ``fusion_routing_return``) or on the outline layer (``emit.fusion_outline``) is a finding too.
 
 Layers map back through ``emit.fusion_board.LAYERS``; a user layer maps back by its **name**
-(``User_N`` -> ``User.N``, as ``fusion_board.user_layers`` writes it, whatever number it got),
+(``User_N`` -> ``User.N``, ``Margin`` -> ``Margin``, as ``fusion_board.user_layers`` writes it,
+whatever number it got),
 and only a board without a layer table falls back to the number ``100 + N``. A moved text that
 matches more than one KiCad text is a finding and nothing is written for it, so a text is never
 duplicated. The frame comes from the outline (``emit.fusion_board.frame``): both boards must
@@ -44,7 +45,7 @@ import xml.etree.ElementTree as ET
 
 from ..ir.sexpr import Node, Q, child, dumps, parse
 from .fusion import FusionArchive
-from .fusion_board import LAYERS, USER_LAYER_BASE, frame
+from .fusion_board import LAYERS, NAMED_USER_LAYERS, USER_LAYER_BASE, frame
 from .fusion_routing_return import arc_mid as _arc_mid, kicad_number as _n
 
 OUTLINE = '20'
@@ -70,6 +71,9 @@ def kicad_layer(number, names=None):
     if number in back:
         return back[number]
     name = (names or {}).get(str(number))
+    named = {label: kicad for kicad, label in NAMED_USER_LAYERS.items()}
+    if name is not None and int(number) >= USER_LAYER_BASE and name in named:
+        return named[name]
     if name is not None:
         suffix = name[5:] if name.startswith('User_') else ''
         return 'User.%d' % int(suffix) if suffix.isdigit() and 1 <= int(suffix) <= MAX_USER_LAYER else None
