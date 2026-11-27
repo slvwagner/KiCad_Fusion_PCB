@@ -20,7 +20,8 @@ Packageless parts (supply symbols, frames) have no board element and are not com
 
     python -m kicad_fusion.verify.fusion_consistency DESIGN.f3z | BOARD.brd SCHEMATIC.sch [--reference OWNER.f3z]
 
-Exit codes: 0 consistent, 5 findings, 2 unreadable input.
+Exit codes: 0 consistent, 5 findings, 6 no finding but a managed-library part whose
+attributes were not checked (no ``--reference``), 2 unreadable input.
 """
 import argparse
 import json
@@ -123,8 +124,15 @@ def main(argv=None):
         findings = check_files(*a.paths, reference=a.reference)
     except (ValueError, OSError, ET.ParseError) as error:
         print(json.dumps({'error': str(error)})); return 2
-    print(json.dumps(dict(consistent=not findings, findings=findings), indent=2))
-    return 5 if findings else 0
+    unchecked = []
+    if not a.reference:
+        # the managed-library attribute clause needs the owner's design; without it that
+        # clause is not checked, and saying "consistent" with exit 0 would claim it was
+        board = ET.parse(a.paths[0]).getroot() if len(a.paths) == 2 else _documents(a.paths[0])[1]
+        if any(e.get('library_urn') for e in board.iter('element')):
+            unchecked.append('managed-library attributes: no --reference design given')
+    print(json.dumps(dict(consistent=not findings, findings=findings, not_verified=unchecked), indent=2))
+    return 5 if findings else (6 if unchecked else 0)
 
 
 if __name__ == '__main__':

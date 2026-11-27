@@ -8,8 +8,9 @@ Adopted laws, faithful (their measured conversion facts; PROVENANCE row):
 - Layer is ``Top``/``Bottom`` from the footprint's own face;
 - Rotation is the file rotation in integer degrees 0..359 — and NO vendor
   footprint-zero corrections are inferred;
-- one row per fitted reference (bare-PCB features and DNP are excluded —
-  the placement verification's law);
+- one row per fitted reference (bare-PCB features, DNP and footprints KiCad
+  marks ``exclude_from_pos_files`` or ``board_only`` are excluded — the
+  placement verification's law);
 - no price, no supplier code: the CPL is geometry.
 """
 from pathlib import Path
@@ -46,7 +47,8 @@ def cpl_rows(board_path):
         attr_tokens = [str(t).lower() for t in
                        (sexpr.atoms(attr) if attr is not None else [])]
         dnp = 'dnp' in attr_tokens
-        if dnp or not copper_pads:
+        excluded = 'exclude_from_pos_files' in attr_tokens or 'board_only' in attr_tokens
+        if dnp or excluded or not copper_pads:
             continue
         rows.append({'designator': ref,
                      'mid_x_mm': '%.4fmm' % x,

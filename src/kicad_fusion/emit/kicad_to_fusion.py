@@ -74,7 +74,11 @@ def fresh_design(archive, name):
     archive = Path(archive); tmp = archive.with_suffix('.tmp')
     with zipfile.ZipFile(archive) as z:
         desc = json.loads(z.read('DesignDescription.json'))
-        graph = desc['designDescription']['designGraphs'][0]
+        graphs = desc['designDescription']['designGraphs']
+        if len(graphs) != 1:
+            # renaming one graph would leave another graph's names and 3D objects behind
+            raise ValueError('The template archive holds %d design graphs; one is expected' % len(graphs))
+        graph = graphs[0]
         # The template's design name also sits in Fusion's binary streams (length-prefixed UTF-16,
         # next to offsets the streams keep); Fusion names a new 3D board after it. It is replaced
         # there by a name of exactly the same length, so no offset moves.

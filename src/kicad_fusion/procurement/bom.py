@@ -11,7 +11,9 @@ the Fusion attribute vocabulary; supplier selection is sourcing review,
 never inferred), MPN (empty unless the board declares it), Population
 (DNP from the footprint's own (attr dnp) token), Side, plus the bare-PCB
 class: fiducials and holes carry no copper pads and are BARE_PCB_FEATURE,
-excluded from assembly like the sibling's production export.
+excluded from assembly like the sibling's production export; so is a footprint
+KiCad itself marks ``board_only`` or ``exclude_from_bom`` (the reason is kept in
+``excluded_by``).
 
 Consolidation (`groups`): rows with the same Comment + Footprint (+ Side)
 merge, designators joined comma-first — the supplier template's fit;
@@ -70,10 +72,11 @@ def bom_rows(board_path):
                         or props.get('manufacturer') or '')
         attr = sexpr.child(fp, 'attr')
         dnp = False
+        attr_tokens = []
         if attr is not None:
-            tokens = [str(t) for t in sexpr.atoms(attr)]
-            dnp = 'dnp' in [t.lower() for t in tokens] or \
-                sexpr.child(attr, 'dnp') is not None
+            attr_tokens = [str(t).lower() for t in sexpr.atoms(attr)]
+            dnp = 'dnp' in attr_tokens or sexpr.child(attr, 'dnp') is not None
+        excluded_by = [t for t in ('board_only', 'exclude_from_bom') if t in attr_tokens]
         pads = sexpr.children(fp, 'pad')
         copper_pads = 0
         for pad in pads:
@@ -85,7 +88,8 @@ def bom_rows(board_path):
             ref=ref, value=value, package=package, side=side,
             x=x, population='DNP' if dnp else 'POPULATE',
             mpn=mpn, manufacturer=manufacturer,
-            bare_pcb_feature=not copper_pads,
+            bare_pcb_feature=not copper_pads or bool(excluded_by),
+            excluded_by=excluded_by or (['no copper pad'] if not copper_pads else []),
             doubling=_doubled(value)))
     return rows
 

@@ -1,5 +1,6 @@
 """Regression tests for phase 6 of the generalization fixes (2026-11-27): small verdict items
 (IDs V3, V7, V10, V11). Synthetic data only."""
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -165,6 +166,50 @@ class Courtyards(unittest.TestCase):  # R14, R13
         import inspect
         from kicad_fusion.autoroute import bundle
         self.assertIn("'no_net_opened'", inspect.getsource(bundle))
+
+
+class UncheckedClauses(unittest.TestCase):  # V5, F18
+    def test_managed_parts_without_a_reference_design_are_not_verified(self):
+        import contextlib
+        import io
+        from kicad_fusion.verify import fusion_consistency
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from test_fusion_consistency import SCH, BRD
+        def run(urn):
+            folder = Path(tempfile.mkdtemp())
+            (folder / 's.sch').write_text(SCH.format(urn=urn, sv='10k', tech=''), encoding='utf-8')
+            (folder / 'b.brd').write_text(BRD.format(elements='<element name="U1" library="L" library_urn="%s" '
+                                                     'package="P" value="10k"/>' % urn), encoding='utf-8')
+            with contextlib.redirect_stdout(io.StringIO()):
+                return fusion_consistency.main([str(folder / 'b.brd'), str(folder / 's.sch')])
+        self.assertEqual(run(''), 0)
+        self.assertEqual(run('urn:example'), 6)
+
+    def test_a_template_with_two_design_graphs_is_refused(self):
+        import json
+        import zipfile
+        from kicad_fusion.emit.kicad_to_fusion import fresh_design
+        archive = Path(tempfile.mkdtemp()) / 'template.f3z'
+        with zipfile.ZipFile(archive, 'w') as z:
+            z.writestr('DesignDescription.json', json.dumps(
+                {'designDescription': {'designGraphs': [{'designObjects': []}, {'designObjects': []}]}}))
+        with self.assertRaisesRegex(ValueError, '2 design graphs'):
+            fresh_design(archive, 'example')
+
+
+class AssemblyExclusions(unittest.TestCase):  # L13
+    def test_kicad_exclude_attributes_are_honoured(self):
+        from kicad_fusion.procurement import bom, cpl
+        pad = '(pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))'
+        def part(ref, attr=''):
+            return ('(footprint "x:y" (layer "F.Cu") (at 1 2 0) %s (property "Reference" "%s") '
+                    '(property "Value" "v") %s)') % (('(attr %s)' % attr) if attr else '', ref, pad)
+        b = board(part('X1', 'smd'), part('X2', 'smd exclude_from_bom'), part('X3', 'smd exclude_from_pos_files'),
+                  part('X4', 'smd board_only'))
+        fitted, bare, dnp = bom.groups(bom.bom_rows(b))
+        self.assertEqual(sorted(sum((g['designators'].split(',') for g in fitted), [])), ['X1', 'X3'])
+        self.assertEqual(sorted(bare), ['X2', 'X4'])
+        self.assertEqual(sorted(r['designator'] for r in cpl.cpl_rows(b)), ['X1', 'X2'])
 
 
 if __name__ == '__main__':
