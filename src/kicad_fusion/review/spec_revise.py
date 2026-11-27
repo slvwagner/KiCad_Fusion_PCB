@@ -26,7 +26,13 @@ import re
 import sys
 from pathlib import Path
 
-import yaml
+from ..ir.spec import SpecError, parse_document
+
+
+def _load(text):
+    """The specification as the review page reads it: the repository's own YAML dialect
+    (``ir.spec.parse_document`` with flow reading), never a second YAML parser."""
+    return parse_document(text, source='<specification>', flow=True)
 
 from .spec_supersede import supersede, _rows
 
@@ -67,7 +73,7 @@ def _span(lines, scope, sections):
 
 
 def revise(text, edits, note):
-    before = yaml.safe_load(text)
+    before = _load(text)
     sections = set(before)
     touched_rows, touched_sections = set(), set()
     report = []
@@ -96,7 +102,7 @@ def revise(text, edits, note):
                 if scope in sections:
                     raise ValueError('add_after takes a row id')
                 new_ids = re.findall(ROW_ID + r'(\S+)', add, flags=re.M)
-                clash = [i for i in new_ids if i in _rows(yaml.safe_load(text))]
+                clash = [i for i in new_ids if i in _rows(_load(text))]
                 if clash:
                     raise ValueError('ids already used: ' + ', '.join(clash))
                 touched_rows.update(new_ids)
@@ -116,7 +122,7 @@ def revise(text, edits, note):
     number = int(m.group(1)) + 1
     text = text[:m.start()] + f'revision: {number}' + text[m.end():]
     text = f'# Revision {number}: {note}\n' + text
-    after = yaml.safe_load(text)
+    after = _load(text)
     a, b = _rows(before), _rows(after)
     for rid in set(a) | set(b):
         if rid in touched_rows:
@@ -145,7 +151,7 @@ def main(argv=None):
         out.write_text(text, encoding='utf-8', newline='\n')
         print(json.dumps(report))
         return 0
-    except (ValueError, OSError, KeyError, yaml.YAMLError) as error:
+    except (ValueError, OSError, KeyError, SpecError) as error:
         print(json.dumps({'error': str(error)}))
         return 2
 

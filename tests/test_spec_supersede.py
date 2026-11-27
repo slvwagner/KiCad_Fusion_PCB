@@ -1,7 +1,7 @@
 """Superseding rows keeps every comment and every other row byte-for-byte."""
 import unittest
 
-import yaml
+from kicad_fusion.ir.spec import parse_document
 
 from kicad_fusion.review.spec_supersede import supersede
 
@@ -28,7 +28,7 @@ class SpecSupersedeTest(unittest.TestCase):
     def test_named_row_is_superseded_and_nothing_else_moves(self):
         out, report = supersede(SPEC, ['REQ-B-001'], 'example reason', note='example')
         self.assertEqual(report, {'revision': 3, 'superseded': ['REQ-B-001']})
-        doc = yaml.safe_load(out)
+        doc = parse_document(out, flow=True)
         b = [r for r in doc['requirements'] if r['id'] == 'REQ-B-001'][0]
         self.assertEqual((b['status'], b['previous_status'], b['superseded_reason'], b['superseded_by']),
                          ('superseded', 'tbd', 'example reason', None))

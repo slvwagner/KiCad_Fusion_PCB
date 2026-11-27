@@ -26,7 +26,13 @@ import re
 import sys
 from pathlib import Path
 
-import yaml
+from ..ir.spec import SpecError, parse_document
+
+
+def _load(text):
+    """The specification as the review page reads it: the repository's own YAML dialect
+    (``ir.spec.parse_document`` with flow reading), never a second YAML parser."""
+    return parse_document(text, source='<specification>', flow=True)
 
 
 #: a requirement row's first line ('  - id: REQ-...'); split so no 'letter:backslash' appears
@@ -40,7 +46,7 @@ def _rows(document):
 
 def supersede(text, rows, reason, superseded_by=None, note=None):
     lines = text.splitlines(keepends=True)
-    before = yaml.safe_load(text)
+    before = _load(text)
     existing = _rows(before)
     missing = [r for r in rows if r not in existing]
     if missing:
@@ -73,7 +79,7 @@ def supersede(text, rows, reason, superseded_by=None, note=None):
     if note:
         lines.insert(0, f'# Revision {number}: {note}\n')
     out = ''.join(lines)
-    after = yaml.safe_load(out)
+    after = _load(out)
     a, b = _rows(before), _rows(after)
     if set(a) != set(b):
         raise ValueError('row set changed')
@@ -105,7 +111,7 @@ def main(argv=None):
         out.write_text(text, encoding='utf-8', newline='\n')
         print(json.dumps(report))
         return 0
-    except (ValueError, OSError, yaml.YAMLError) as error:
+    except (ValueError, OSError, SpecError) as error:
         print(json.dumps({'error': str(error)}))
         return 2
 

@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -109,6 +110,26 @@ class AgentJobsTest(unittest.TestCase):
         for prof in mod.PROFILES.values():
             self.assertFalse(any('git push' in t for t in prof))
         self.assertFalse(any(t in mod.PROFILES['readonly'] for t in ('Edit', 'Write', 'Workflow')))
+
+
+
+class JobDataBelongsToTheProject(unittest.TestCase):
+    def setUp(self):
+        self.mod = _load()
+
+    def test_no_project_and_no_folder_is_refused(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('KFR_AGENT_JOBS_DIR', None)
+            with self.assertRaisesRegex(SystemExit, 'belongs to the project'):
+                self.mod.use_project(None)
+
+    def test_a_jobs_folder_inside_the_repository_is_refused(self):
+        with self.assertRaisesRegex(SystemExit, 'inside the repository'):
+            self.mod.use_project(ROOT)
+
+    def test_the_project_holds_its_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.mod.use_project(tmp), Path(tmp).resolve() / 'agent-jobs')
 
 
 if __name__ == '__main__':

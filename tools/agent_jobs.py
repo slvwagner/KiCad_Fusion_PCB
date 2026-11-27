@@ -6,7 +6,10 @@ conversation are cancelled whenever the owner's message interrupts a turn (measu
 second the message arrived). A job started here runs in its own detached supervisor
 process, outside the conversation, and survives that.
 
-Each job lives in ``build/jobs/<name>/`` (git-ignored; ``$KFR_AGENT_JOBS_DIR`` overrides it):
+Each job lives in the **project** it works for: ``<project>/agent-jobs/<name>/``, named with
+``--project ROOT`` (or ``$KFR_AGENT_JOBS_DIR``). Prompts, conversations and results are
+project data; there is no repository default, and a jobs folder inside this repository is
+refused, so two projects never share a job name space:
 
     prompt.md      the first instruction
     events.jsonl   every stream-json event the CLI wrote, one per line
@@ -44,7 +47,22 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-JOBS = Path(os.environ.get('KFR_AGENT_JOBS_DIR') or ROOT / 'build' / 'jobs')
+JOBS = None  # set by use_project(); there is deliberately no default
+
+
+def use_project(project=None):
+    """Set the jobs folder: ``<project>/agent-jobs``, else ``$KFR_AGENT_JOBS_DIR``; never the repository."""
+    global JOBS
+    if project:
+        folder = Path(project).resolve() / 'agent-jobs'
+    elif os.environ.get('KFR_AGENT_JOBS_DIR'):
+        folder = Path(os.environ['KFR_AGENT_JOBS_DIR']).resolve()
+    else:
+        raise SystemExit('agent_jobs: name the project with --project ROOT; job data belongs to the project')
+    if folder == ROOT or ROOT in folder.parents:
+        raise SystemExit('agent_jobs: the jobs folder %s is inside the repository; give a project folder' % folder)
+    JOBS = folder
+    return folder
 
 PROFILES = {
     'readonly': [
@@ -144,8 +162,10 @@ def _alive(pid):
 
 
 def _spawn_detached(args, cwd):
+    # the supervisor finds the same project jobs folder through the environment
     kw = dict(cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-              stderr=subprocess.DEVNULL, close_fds=True)
+              stderr=subprocess.DEVNULL, close_fds=True,
+              env=dict(os.environ, KFR_AGENT_JOBS_DIR=str(JOBS)))
     if os.name == 'nt':
         try:
             return subprocess.Popen(args, creationflags=_FLAGS | _BREAKAWAY, **kw)
@@ -366,7 +386,11 @@ def cmd_stop(a):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument('--project', help='the project folder whose agent-jobs/ holds the jobs')
     sub = p.add_subparsers(dest='cmd', required=True)
+    _add = sub.add_parser
+    sub.add_parser = lambda name, **kw: _add(name, parents=[common], **kw)
     s = sub.add_parser('start')
     s.add_argument('name')
     g = s.add_mutually_exclusive_group(required=True)
@@ -389,6 +413,7 @@ def main(argv=None):
     for hidden in ('_run', '_resume'):
         sub.add_parser(hidden).add_argument('name')
     a = p.parse_args(argv)
+    use_project(a.project)
     return {'start': cmd_start, 'send': cmd_send, 'status': cmd_status, 'tail': cmd_tail,
             'stop': cmd_stop, '_run': cmd_run, '_resume': cmd_resume}[a.cmd](a)
 

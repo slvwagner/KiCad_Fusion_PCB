@@ -1,8 +1,9 @@
 """Write a project's checked 3D model assignments into its board, so KiCad shows them too.
 
 The review page draws bodies from the project's model map (``review/model-map.json``:
-per reference ``@REF``, a STEP file with its sha256 and the saved ``(model ...)``
-offset / rotate / scale). KiCad itself only shows a body when the footprint on the
+per reference ``@REF`` or per footprint name, a STEP file with its sha256 and the saved
+``(model ...)`` offset / rotate / scale; ``model_status.model_key`` is the one lookup both
+the page and this linker use). KiCad itself only shows a body when the footprint on the
 board names a file. A board imported from EAGLE/Fusion names none, so the page shows
 models that KiCad does not.
 
@@ -26,6 +27,7 @@ import sys
 from pathlib import Path
 
 from ..ir.sexpr import Node, Q, children, dumps, parse
+from .model_status import model_key
 
 
 def _sha(path):
@@ -45,13 +47,17 @@ def link(board_path, model_map, root):
     folder = board_path.parent / 'models'
     linked, without = [], []
     present = set()
+    used = set()
     for fp in children(tree, 'footprint'):
         ref = _reference(fp)
         present.add(ref)
-        spec = models.get('@' + ref)
-        if spec is None:
+        # the same lookup the review page uses: @REF first, then the footprint-level entry
+        key = model_key(models, ref, str(fp[1]) if len(fp) > 1 else '')
+        if key is None:
             without.append(ref)
             continue
+        used.add(key)
+        spec = models[key]
         source = (root / spec['path']).resolve()
         source.relative_to(root)
         if _sha(source) != spec['sha256']:
@@ -70,10 +76,11 @@ def link(board_path, model_map, root):
                         Node(['offset', Node(['xyz', *map(str, spec.get('offset', [0, 0, 0]))])]),
                         Node(['scale', Node(['xyz', *map(str, spec.get('scale', [1, 1, 1]))])]),
                         Node(['rotate', Node(['xyz', *map(str, spec.get('rotate', [0, 0, 0]))])])]))
-        linked.append(dict(reference=ref, file='models/' + target.name, sha256=spec['sha256']))
+        linked.append(dict(reference=ref, file='models/' + target.name, sha256=spec['sha256'], map_key=key))
     board_path.write_text(dumps(tree) + '\n', encoding='utf-8')
     return dict(linked=linked, board_parts_without_model=sorted(r for r in without if r),
                 mapped_but_not_on_board=sorted(k[1:] for k in models if k.startswith('@') and k[1:] not in present),
+                footprint_entries_unused=sorted(k for k in models if not k.startswith('@') and k not in used),
                 missing_in_map=mapping.get('missing_models', []))
 
 

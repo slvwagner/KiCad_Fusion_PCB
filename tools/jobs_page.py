@@ -16,7 +16,7 @@ state derived from the files, never remembered:
 The page refreshes itself every 5 s from ``/data.json``. Loopback only; no route
 changes anything.
 
-    python tools/jobs_page.py --workflows <session dir>/subagents/workflows [--workflows ...] [--port 8803]
+    python tools/jobs_page.py --workflows <session dir>/subagents/workflows [--jobs <project>/agent-jobs ...] [--port 8803]
 
 Exit codes: 0 on a clean stop, 2 bad input.
 """
@@ -31,7 +31,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-JOBS = Path(os.environ.get('KFR_AGENT_JOBS_DIR') or ROOT / 'build' / 'jobs')
+#: Jobs folders to show (``--jobs``, repeatable; ``$KFR_AGENT_JOBS_DIR`` when none is given).
+#: Job data lives in each project (``<project>/agent-jobs``), never in the repository.
+JOBS_DIRS = []
 INTERRUPT = '"content":[{"type":"text","text":"[Request interrupted by user'
 RECENT_DAYS = 1.0
 
@@ -138,7 +140,7 @@ def workflow_jobs(root, now):
 
 def runner_jobs(now):
     jobs = []
-    for d in sorted(JOBS.glob('*')):
+    for d in sorted(p for folder in JOBS_DIRS for p in Path(folder).glob('*')):
         try:
             st = json.loads((d / 'status.json').read_text(encoding='utf-8'))
         except (OSError, ValueError):
@@ -237,7 +239,10 @@ def main(argv=None):
                    help='a session\'s subagents/workflows directory; repeatable')
     p.add_argument('--port', type=int, default=8803)
     p.add_argument('--once', action='store_true', help='print the snapshot as JSON and exit')
+    p.add_argument('--jobs', action='append', default=[],
+                   help="a project's agent-jobs folder (repeatable; default $KFR_AGENT_JOBS_DIR)")
     a = p.parse_args(argv)
+    JOBS_DIRS[:] = a.jobs or ([os.environ['KFR_AGENT_JOBS_DIR']] if os.environ.get('KFR_AGENT_JOBS_DIR') else [])
     for r in a.workflows:
         if not Path(r).is_dir():
             print(f'jobs_page: not a directory: {r}', file=sys.stderr)

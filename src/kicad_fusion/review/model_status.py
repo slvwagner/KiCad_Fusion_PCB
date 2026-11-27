@@ -151,17 +151,30 @@ def read_map(text, source='<memory>'):
     return {'note': str(document.get('note') or ''), 'entries': entries, 'missing': sorted(missing)}
 
 
+def model_key(models, reference, footprint=''):
+    """The model map key that applies to one placed part, or ``None``.
+
+    One lookup for every reader of the map (this page, ``model_links``): a per-part entry
+    ``@REFERENCE`` wins; otherwise a footprint-level entry keyed by the footprint name
+    without its library prefix (``Lib:Name`` -> ``Name``)."""
+    footprint = str(footprint or '').split(':', 1)[-1]
+    for key in ('@' + str(reference), footprint):
+        if key and key in models:
+            return key
+    return None
+
+
 def map_source(model_map, reference, package=''):
     """Where the map says ``reference``'s model comes from.
 
     ``{'state': 'modelled' | 'no_model' | 'unknown', 'text', 'file', 'sha256'}``.
     """
     entries = model_map['entries']
-    for key, label in (('@' + reference, 'model map entry @' + reference),
-                       (package, 'model map entry for footprint ' + package)):
-        if key and key in entries:
-            return {'state': 'modelled', 'text': label, 'file': entries[key]['file'],
-                    'sha256': entries[key]['sha256']}
+    key = model_key(entries, reference, package)
+    if key is not None:
+        label = ('model map entry ' + key) if key.startswith('@') else ('model map entry for footprint ' + key)
+        return {'state': 'modelled', 'text': label, 'file': entries[key]['file'],
+                'sha256': entries[key]['sha256']}
     if reference in model_map['missing']:
         return {'state': 'no_model', 'file': '', 'sha256': '',
                 'text': 'declared without a model in the model map (missing_models)'}

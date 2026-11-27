@@ -1,7 +1,7 @@
 """Declared specification edits apply exactly where named and nowhere else."""
 import unittest
 
-import yaml
+from kicad_fusion.ir.spec import parse_document
 
 from kicad_fusion.review.spec_revise import revise
 
@@ -33,7 +33,7 @@ class SpecReviseTest(unittest.TestCase):
                  dict(op='add_after', scope='REQ-A-001', text='  - id: REQ-A-002\n    statement: "Value 5.6 kOhm."\n    status: proposed\n'),
                  dict(op='append', scope='references', text='  - {id: REF-2, path: b}\n')]
         out, report = revise(SPEC, edits, 'example')
-        doc = yaml.safe_load(out)
+        doc = parse_document(out, flow=True)
         self.assertEqual(doc['revision'], 4)
         self.assertEqual(doc['interfaces'][0]['pins'][0]['signal'], 'NEW_A')
         self.assertEqual([r['id'] for r in doc['references']], ['REF-1', 'REF-2'])
