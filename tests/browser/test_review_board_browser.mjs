@@ -18,6 +18,8 @@ const url = argv[2];
 assert.ok(url && url.startsWith('http://127.0.0.1:'), 'expected a loopback review URL');
 const opt = f => { const i = argv.indexOf(f); return i > -1 ? Number(argv[i + 1]) : null; };
 const expect = {parts: opt('--parts'), findings: opt('--findings')};
+const refIndex=argv.indexOf('--references');
+const expectedReferences=refIndex<0?null:argv[refIndex+1].split(',').sort();
 
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const outIndex=argv.indexOf('--out-dir');
@@ -56,7 +58,7 @@ try {
       const p = pending.get(m.id);
       if (p) { clearTimeout(p.t); pending.delete(m.id); m.error ? p.reject(m.error) : p.resolve(m.result); }
     } else if (m.method === 'Runtime.exceptionThrown') {
-      errors.push(m.params.exceptionDetails.text);
+      errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
     }
   };
   const evalValue = async expression => (await send('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true})).result.value;
@@ -80,12 +82,14 @@ try {
     firstRow: document.querySelector('.finding-row')?.dataset.findingId || null,
     side0: side, view0: view.slice(),
     comps: DATA.components.length,
+    references: DATA.components.map(c=>c.reference).sort(),
     selectedFindings: selectedFindings.size,
     selectedRows: document.querySelectorAll('.finding-row[aria-selected="true"]').length,
     chosenFinding,
   })`);
   const d = JSON.parse(probe);
   if (expect.parts != null) assert.equal(d.comps, expect.parts, 'component count');
+  if(expectedReferences)assert.deepEqual(d.references,expectedReferences,'component identities');
   if (expect.findings != null) assert.equal(d.findingsRows, expect.findings, 'finding rows');
   assert.ok(d.rows >= 1, 'components table populated');
   assert.equal(d.routes, 2, 'two data-face groups');

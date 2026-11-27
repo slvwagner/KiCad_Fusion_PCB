@@ -487,8 +487,8 @@ class GateOnBlinkTest(unittest.TestCase):
 
     Every clause is checked for real: the schematic half passes, and so does the
     board half -- the gate builds a board, routes it and runs KiCad's DRC on it.
-    What holds ``fabrication_ready`` false is the five estimate clauses, which need
-    a human waiver.  So the gate must exit ``6`` -- not 0, not 5 -- and report no
+    What holds ``fabrication_ready`` false is the missing rule profile and five
+    estimate clauses. The gate must exit ``6`` -- not 0, not 5 -- and report no
     finding, because nothing here is actually wrong.
     """
 
@@ -507,9 +507,12 @@ class GateOnBlinkTest(unittest.TestCase):
             self.assertEqual(by_id['F1_netlist_parity']['status'], 'pass')
             self.assertEqual(by_id['F2_erc']['status'], 'pass')
             for identifier in ('F3_drc', 'F4_fills', 'F5_exports', 'F6_outline',
-                               'F7_drill', 'F8_pnp', 'F9_fabnotes', 'F10_geometry',
+                               'F7_drill', 'F8_pnp', 'F9_fabnotes',
                                'F11_board_thickness', 'R0_rule_set'):
                 self.assertEqual(by_id[identifier]['status'], 'pass', identifier)
+            self.assertEqual(by_id['F10_geometry']['status'], 'recorded')
+            self.assertEqual(by_id['F10_geometry']['kind'], 'info')
+            self.assertEqual(by_id['R1_rule_source']['status'], 'not_verified')
             self.assertEqual(by_id['N1_impedance']['status'], 'not_verified')
             self.assertEqual(manifest['findings'], [])
 
@@ -533,7 +536,7 @@ class GateOnBlinkTest(unittest.TestCase):
             # What holds the gate open is the estimates, not a missing board.
             self.assertEqual(sorted(manifest['not_verified']),
                              ['N1_impedance', 'N2_ampacity', 'N3_thermal',
-                              'N4_assembly_dfm', 'N5_mechanical_fit'])
+                              'N4_assembly_dfm', 'N5_mechanical_fit', 'R1_rule_source'])
 
             # The board the clauses were checked against is really there, and bound.
             self.assertTrue((outdir / 'blink.kicad_pcb').is_file())
@@ -542,13 +545,8 @@ class GateOnBlinkTest(unittest.TestCase):
                     evidence.digest(outdir / name), digest,
                     f'bound input {name} moved after the gate ran')
 
-    def test_waiving_every_estimate_flips_fabrication_ready_true(self):
-        """The estimates are the only thing between a checked board and a yes.
-
-        Waiving them makes the design fabrication-ready -- and the board clauses are
-        not waived to get there, they pass on merit.  A waiver on a *hard* clause is
-        refused outright; see ``test_a_waiver_on_a_hard_clause_is_refused``.
-        """
+    def test_estimate_waivers_require_a_named_profile_before_release(self):
+        """Estimate waivers cannot replace a named rule profile; both are required."""
         with tempfile.TemporaryDirectory() as folder:
             outdir = Path(folder) / 'blink'
             waivers = Path(folder) / 'waivers.yaml'
@@ -575,6 +573,19 @@ class GateOnBlinkTest(unittest.TestCase):
                 '    authorized_by: "Florian Wagner"\n'
                 '    date: "2026-10-12"\n', encoding='utf-8')
             code = cli.main(['gate', 'fab', str(BLINK), '--outdir', str(outdir),
+                             '--waivers', str(waivers), '--registry', str(REGISTRY)])
+            self.assertEqual(code, cli.EXIT_NOT_VERIFIED)
+            unqualified = json.loads((outdir / 'fabrication_manifest.json').read_text(encoding='utf-8'))
+            self.assertFalse(unqualified['fabrication_ready'])
+            self.assertEqual(unqualified['not_verified'], ['R1_rule_source'])
+            # A separate synthetic input supplies the missing decision. The
+            # original spec, project rules and hard-clause definitions stay intact.
+            chosen = Path(folder) / 'chosen.yaml'
+            chosen.write_text(BLINK.read_text(encoding='utf-8') + '\nrule_profile: high_bga\n', encoding='utf-8')
+            for name in ('mpn-map.yaml', 'blink-fab-notes.md'):
+                (Path(folder) / name).write_bytes((BLINK.parent / name).read_bytes())
+            outdir = Path(folder) / 'chosen'
+            code = cli.main(['gate', 'fab', str(chosen), '--outdir', str(outdir),
                              '--waivers', str(waivers), '--registry', str(REGISTRY)])
             self.assertEqual(code, cli.EXIT_OK)
             manifest = json.loads(
@@ -667,8 +678,8 @@ class GateWithoutThicknessTest(unittest.TestCase):
 
     The board is written with the engine default, because the engine would apply
     it to a silent file anyway; what must not happen is that default being read as
-    a decision.  So with every estimate waived, the one thing left open is F11,
-    the run is exit 6, and no waiver can move it: F11 is a hard clause.
+    a decision. With every estimate waived, F11 and the unnamed rule profile
+    remain open. The run is exit 6; neither hard clause can be waived.
     """
 
     def _spec_without_thickness(self, root):
@@ -702,7 +713,7 @@ class GateWithoutThicknessTest(unittest.TestCase):
                 (outdir / 'fabrication_manifest.json').read_text(encoding='utf-8'))
             self.assertFalse(manifest['fabrication_ready'])
             self.assertEqual(manifest['findings'], [])
-            self.assertEqual(manifest['not_verified'], ['F11_board_thickness'])
+            self.assertEqual(manifest['not_verified'], ['F11_board_thickness', 'R1_rule_source'])
             clause = {c['id']: c for c in manifest['clauses']}['F11_board_thickness']
             self.assertEqual(clause['status'], 'not_verified')
             self.assertIn('nobody decided', clause['reason'])

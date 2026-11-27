@@ -204,7 +204,7 @@ function drawFindingOverlay() {
         if(f.kind==='crowding'&&f.space_svg){const space=document.createElementNS(svgNS,'g');space.classList.add('crowding-space');if(id===chosenFinding)space.id='crowding-space';space.innerHTML=f.space_svg;detail.append(space);const sample=document.createElementNS(svgNS,'g');sample.classList.add('crowding-sample');if(id===chosenFinding)sample.id='crowding-sample';sample.innerHTML=f.sample_svg;detail.append(sample);}
         if(f.kind==='routing_detour'||f.connection||f.net_name){const route=document.createElementNS(svgNS,'g');route.classList.add('routing-current-path');route.innerHTML=f.route_svg;detail.append(route);}
         if(f.kind==='routing_detour')appendDetourHighlights(detail,f);
-        for(const item of geometry.bodies){const g=document.createElementNS(svgNS,'g');g.dataset.findingBody=item.reference;g.innerHTML=item.svg;detail.append(g);}
+        for(const item of geometry.bodies||[]){const g=document.createElementNS(svgNS,'g');g.dataset.findingBody=item.reference;g.innerHTML=item.svg;detail.append(g);}
         for(const land of geometry.lands||[]){const g=document.createElementNS(svgNS,'g');g.dataset.findingLand=land.reference+'.'+land.pad;g.innerHTML=land.svg;detail.append(g);}
         if(!old&&f.land_overlap_svg&&f.kind!=='body_land_overlap'){const area=document.createElementNS(svgNS,'g');area.classList.add('finding-land-overlap-area');area.innerHTML=f.land_overlap_svg;detail.append(area);}
         if(geometry.overlap_svg){const area=document.createElementNS(svgNS,'g');area.classList.add('finding-overlap-area');if(id===chosenFinding)area.id='finding-overlap-area';area.innerHTML=geometry.overlap_svg;detail.append(area);}

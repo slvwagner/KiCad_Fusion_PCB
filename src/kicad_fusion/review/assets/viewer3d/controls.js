@@ -5,6 +5,25 @@
    Source and deltas are recorded in vendor/PROVENANCE.md. */
 /* Current-board 3D view and source-bound model review, sharing the existing review selection. */
 (()=>{
+ const $=id=>document.getElementById(id);
+ // A bound assembly can be reviewed before a 2D board has been supplied.
+ // In that case the board viewer's globals and selection model do not exist.
+ if(typeof DATA==='undefined'){
+  const host=$('views3d-live');if(!host)return;
+  host.hidden=false;
+  window.board3DModel=createBoard3DLoader(host.dataset.model);
+  window.boardView={mode:()=> '3d'};
+  const retry=document.createElement('button');retry.type='button';retry.textContent='Retry 3D load';retry.hidden=true;
+  host.prepend(retry);retry.onclick=()=>window.retryBoard3D?.();
+  window.addEventListener('board3d-load-start',()=>{retry.hidden=true;});
+  window.addEventListener('board3d-load-error',()=>{retry.hidden=false;});
+  window.addEventListener('board3d-picked',event=>{
+   const ref=event.detail.reference;window.board3D?.select(ref?[ref]:[],!!event.detail.fit);
+  });
+  window.addEventListener('board3d-clear-selection',()=>window.board3D?.select([]));
+  requestAnimationFrame(()=>window.startBoard3D());
+  return;
+ }
  const column=$('board-column'),stage=column.querySelector('.stage');
  const mode=document.createElement('div');mode.id='board-view-mode';mode.setAttribute('role','group');mode.setAttribute('aria-label','Board view');mode.innerHTML='<button id="board-view-2d" type="button" aria-pressed="true">2D</button> <button id="board-view-3d" type="button" aria-pressed="false">3D</button>';stage.before(mode);if(window.KICAD_REVIEW){const b=document.createElement('button');b.id='board-view-kicad';b.type='button';b.textContent='KiCad';b.setAttribute('aria-pressed','false');mode.append(b);}
  const nativePanel=$('kicad-review-panel');if(nativePanel){mode.after(nativePanel);nativePanel.hidden=true;}

@@ -50,7 +50,8 @@ class ReleaseReviewBoardBrowserTests(PageBoardTests):
             self.assertIsNotNone(node, 'node is required for the browser harness')
             url = 'http://127.0.0.1:%d/%s' % (server.server_port, result['review_page'])
             script = Path(__file__).parent / 'browser' / 'test_review_board_browser.mjs'
-            proc = subprocess.run([node, str(script), url, '--parts', '2', '--findings', '2'],
+            proc = subprocess.run([node, str(script), url, '--parts', '5', '--findings', '2',
+                                   '--references', 'U9,C4,D5,C7,R7'],
                                   capture_output=True, text=True, timeout=120, cwd=str(self.root))
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         finally:

@@ -4373,3 +4373,32 @@ PYTHONPATH=src python -m unittest tests.test_drc_private_config
 # With KFR_KICAD_ROOT pointing at the installation:
 PYTHONPATH=src python -m unittest tests.test_autoroute.AutorouteOnBlinkTest
 ```
+
+## Opt-in checks exposed review-page defects and stale assertions (2026-11-27)
+
+Enabling the native and browser tests exposed six failures. Three native
+assertions predated the gate contract: F10 geometry is an informational record,
+and R1 requires a named rule profile even when all estimates are waived. The
+native tests now check both the refusal without a profile and successful
+qualification of a separate synthetic input with one. No gate definition or
+project constraint was relaxed.
+
+The browser checks used obsolete gate/check selectors and an old two-component
+count for a five-component fixture. They now inspect the current gate cards and
+check records, and compare component identities as well as counts. Viewer
+readiness requires the renderer and the model loader to report ready, not just
+an empty canvas or a status message disappearing.
+
+Two production defects were also reproduced: selecting findings without optional
+body polygons threw an exception, and a model-only review tried to call DOM
+helpers that exist only when the 2D board is loaded. Missing polygon lists now
+render as empty, while standalone 3D initializes its own loader, retry control,
+and selection events. The combined 2D/3D controls remain on their existing path.
+Browser exception reports retain their descriptions and stacks for diagnosis.
+
+Re-check with the native and browser prerequisites documented in README:
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_fab.GateOnBlinkTest tests.test_fab.GateWithoutThicknessTest
+PYTHONPATH=src python -m unittest tests.test_review_browser tests.test_review_board_browser tests.test_review_gate_pages_browser tests.test_page_tools
+```

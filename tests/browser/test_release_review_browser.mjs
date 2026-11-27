@@ -56,14 +56,15 @@ try {
       const p = pending.get(m.id);
       if (p) { clearTimeout(p.t); pending.delete(m.id); m.error ? p.reject(m.error) : p.resolve(m.result); }
     } else if (m.method === 'Runtime.exceptionThrown') {
-      errors.push(m.params.exceptionDetails.text);
+      const d = m.params.exceptionDetails;
+      errors.push(d.exception?.description || `${d.text} at ${d.url}:${d.lineNumber}:${d.columnNumber}`);
     }
   };
   await send('Runtime.enable');
   await send('Page.enable');
   await send('Page.navigate', {url});
   for (let i = 0; i < 100; i++) {
-    const r = await send('Runtime.evaluate', {expression: "document.querySelectorAll('.gate').length", returnByValue: true});
+    const r = await send('Runtime.evaluate', {expression: "document.querySelectorAll('#prep-gates > article').length", returnByValue: true});
     if (r.result.value > 0) break;
     await sleep(100);
   }
@@ -76,20 +77,21 @@ try {
       const r = await send('Runtime.evaluate', {returnByValue: true,
         expression: `JSON.stringify({
           canvas: document.querySelectorAll('#views3d-canvas canvas').length,
-          built: !!(window.views3d && window.views3d.shown && window.views3d.shown.children.length),
+          built: !!(window.board3D?.ready && window.board3DModel?.state().phase === 'ready'),
           status: document.querySelector('#views3d-canvas .muted') ? document.querySelector('#views3d-canvas .muted').textContent : null})`});
       const s = JSON.parse(r.result.value);
       lastStatus = s.status;
-      if (s.canvas && s.built && (!s.status || s.status.includes('3D model loaded'))) break;
+      if (s.canvas && s.built) break;
       await sleep(100);
     }
     var viewerStatus = {v3dStatus: lastStatus};
   }
   const probe = await send('Runtime.evaluate', {returnByValue: true, expression: `JSON.stringify({
-    gates: document.querySelectorAll('.gate').length,
-    checks: document.querySelectorAll('input[data-check]').length,
+    gates: document.querySelectorAll('#prep-gates > article').length,
+    checks: document.querySelectorAll('#prep-gates details').length,
     downloads: document.querySelectorAll('a[download]').length,
     viewer: document.querySelectorAll('#views3d-canvas canvas').length,
+    modelReady: !!(window.board3D?.ready && window.board3DModel?.state().phase === 'ready'),
     v3dStatus: document.querySelector('#views3d-canvas .muted') ? document.querySelector('#views3d-canvas .muted').textContent : null,
     health: document.querySelector('#badges') ? document.querySelector('#badges').children.length : 0,
     iframes: document.querySelectorAll('iframe').length,
@@ -102,7 +104,7 @@ try {
   }
   if (expect.viewer != null) {
     assert.ok(drawn.viewer, 'the 3D canvas never mounted');
-    assert.ok(drawn.v3dStatus === null || drawn.v3dStatus.includes('3D model loaded'),
+    assert.ok(drawn.modelReady,
       'the 3D model never reached its loaded state; last status: ' + drawn.v3dStatus);
   }
   assert.equal(drawn.iframes, 0, 'the page must never embed another page');
@@ -110,5 +112,6 @@ try {
   fs.writeFileSync(path.join(folder, 'last-check.json'), JSON.stringify(report, null, 1));
   console.log('OK', JSON.stringify(drawn));
 } finally {
+  socket?.close();
   chrome.kill('SIGKILL');
 }

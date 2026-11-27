@@ -8,6 +8,7 @@
    vendor/PROVENANCE.md. */
 /* Source-bound model review notes; this never writes native CAD or GLB files. */
 (()=>{
+ const $=id=>document.getElementById(id);
  const data=window.BOARD3D_DATA,rows=new Map(data.rows.map(r=>[r.reference,r]));
  const scope=$('board3d-rotation-scope'),pivot=$('board3d-rotation-pivot'),angle=$('board3d-rotation-angle'),status=$('board3d-rotation-status'),target=$('board3d-rotation-target');
  const storageKey='review-model-rotation-drafts:'+data.board_sha256+':'+data.model_sha256;
