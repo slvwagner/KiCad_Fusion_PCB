@@ -415,7 +415,7 @@ def route(board_path, work, out_board, profile, protected=()):
         ground_nets=tuple(ground), profiles=profiles,
         class_of=class_of)
     if profile.get('autoroute_settings'):
-        report['autoroute_settings'] = add_autoroute_settings(dsn_path, profile['autoroute_settings'])
+        report['autoroute_settings'] = add_autoroute_settings(dsn_path, profile['autoroute_settings'], board=base)
     report['dsn'] = {'path': dsn_path.name, 'sha256': sha(dsn_path)}
 
     ses = work / 'route.ses'
@@ -532,7 +532,7 @@ def route_staged(board_path, work, out_board, profile):
     return (0 if remaining == 0 else 5), final
 
 
-def add_autoroute_settings(dsn_path, settings):
+def add_autoroute_settings(dsn_path, settings, board=None):
     """Write Freerouting's own ``(autoroute_settings ...)`` into the DSN structure.
 
     Freerouting 2.5 picks layer directions from the board's aspect ratio when
@@ -541,7 +541,10 @@ def add_autoroute_settings(dsn_path, settings):
     horizontal runs onto the top layer.  ``settings`` sets them explicitly:
     ``{'layers': {'bottom': 'horizontal', 'top': 'vertical'},
     'preferred_cost': 1.0, 'against_cost': 2.0, 'via_costs': 50}``.  These are
-    router preferences, never board rules.  Returns what was written.
+    router preferences, never board rules.  Layers are named in the common language
+    (top, bottom, an inner layer's board name, or the KiCad name), resolved through
+    ``stack.resolve_layer`` when ``board`` is given; a name the DSN does not declare
+    is refused (Freerouting stops on an unread layer).  Returns what was written.
     """
     text = Path(dsn_path).read_text(encoding='utf-8')
     at = text.find('(structure')
@@ -571,8 +574,18 @@ def add_autoroute_settings(dsn_path, settings):
             rows.append('      (%s %g)' % (key, float(settings[key])))
     pref, against = float(settings.get('preferred_cost', 1.0)), float(settings.get('against_cost', 2.0))
     faces = {'top': 'F.Cu', 'bottom': 'B.Cu'}    # profiles speak top/bottom
+    declared = set(re.findall(r'\(layer\s+"?([^\s")]+)"?\s*\(type', text))
     for name, direction in (settings.get('layers') or {}).items():
-        layer = faces.get(str(name).lower(), name)
+        if board is not None:
+            from . import stack
+            try:
+                layer = stack.resolve_layer(name, board)
+            except ValueError as error:
+                raise AutorouteError(str(error))
+        else:
+            layer = faces.get(str(name).lower(), name)
+        if declared and layer not in declared:
+            raise AutorouteError('the DSN declares no layer %r (named %r)' % (layer, name))
         if direction not in ('horizontal', 'vertical'):
             raise AutorouteError('preferred direction must be horizontal or vertical: ' + direction)
         rows.append('      (layer_rule %s (active on) (preferred_direction %s) '

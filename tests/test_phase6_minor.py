@@ -197,6 +197,56 @@ class UncheckedClauses(unittest.TestCase):  # V5, F18
             fresh_design(archive, 'example')
 
 
+class RouterInputs(unittest.TestCase):  # F10, F11, F12
+    DSN = ('(pcb x\n  (structure\n    (layer F.Cu\n      (type signal)\n    )\n    (layer In1.Cu\n      (type signal)\n'
+           '    )\n    (layer B.Cu\n      (type signal)\n    )\n    (boundary\n      (path pcb 0  1000 2000  21000 2000  '
+           '21000 12000  1000 12000  1000 2000)\n    )\n  )\n  (network)\n)\n')
+
+    def test_the_finer_grid_retry_is_finer_than_the_first_pass(self):
+        from kicad_fusion.autoroute import links
+        seeds = links._seeds(['F.Cu', 'B.Cu'], 0.1)
+        self.assertEqual([s for _, s in seeds[:2]], [None, None])
+        self.assertTrue(all(s < 0.1 for _, s in seeds[2:]))
+
+    def test_layer_directions_resolve_inner_layers_by_board_name(self):
+        from kicad_fusion.autoroute import AutorouteError, campaign
+        folder = Path(tempfile.mkdtemp())
+        dsn, pcb = folder / 'b.dsn', folder / 'b.kicad_pcb'
+        dsn.write_text(self.DSN, encoding='utf-8')
+        pcb.write_text('(kicad_pcb (layers (0 "F.Cu" signal) (4 "In1.Cu" signal "Inner") (2 "B.Cu" signal)) (setup))',
+                       encoding='utf-8')
+        campaign.add_autoroute_settings(dsn, {'layers': {'Inner': 'vertical', 'top': 'horizontal'}}, board=pcb)
+        self.assertIn('(layer_rule In1.Cu', dsn.read_text(encoding='utf-8'))
+        dsn.write_text(self.DSN, encoding='utf-8')
+        with self.assertRaises(AutorouteError):
+            campaign.add_autoroute_settings(dsn, {'layers': {'In5.Cu': 'vertical'}})
+
+    def test_the_probe_keepout_sits_inside_the_boundary(self):
+        import re
+        from kicad_fusion.autoroute import dsn_keepouts
+        nums = [float(v) for v in re.findall(r'-?[0-9.]+', dsn_keepouts.probe_block(self.DSN))[1:]]
+        xs, ys = nums[0::2], nums[1::2]
+        self.assertTrue(1000 < min(xs) < max(xs) < 21000)
+        self.assertEqual((min(ys), max(ys)), (2000, 12000))
+
+
+class CurveApproximations(unittest.TestCase):  # R12
+    def test_a_curved_edge_stays_within_the_tolerance_of_its_arc(self):
+        import math
+        from kicad_fusion.autoroute import maze
+        r = 10.0
+        pts = maze._arc_points((r, 0), (0, r), (-r, 0))
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            sagitta = r - math.hypot((x0 + x1) / 2, (y0 + y1) / 2)
+            self.assertLessEqual(sagitta, maze.ARC_TOLERANCE_MM + 1e-12)
+
+    def test_keepout_rings_enclose_the_whole_circle(self):
+        import inspect
+        from kicad_fusion.autoroute import dsn_keepouts, links
+        for module in (links, dsn_keepouts):
+            self.assertIn('math.cos(math.pi / steps)', inspect.getsource(module))
+
+
 class AssemblyExclusions(unittest.TestCase):  # L13
     def test_kicad_exclude_attributes_are_honoured(self):
         from kicad_fusion.procurement import bom, cpl

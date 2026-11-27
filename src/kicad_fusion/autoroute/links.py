@@ -24,13 +24,20 @@ from pathlib import Path
 from . import AutorouteError, boards, campaign, maze
 from .. import telemetry
 
-def _seeds(layers):
-    """Every copper layer at the default grid, then every layer at a fine grid.
+#: The retry grid is the net's own grid divided by this; a fixed 0.1 mm retry equalled the
+#: default grid and retried nothing.
+FINE_GRID_DIVISOR = 2
+
+
+def _seeds(layers, grid_step):
+    """Every copper layer at the net's grid, then every layer at a finer grid.
 
     The layers are the board's own (``stack.copper_layers``); a two-layer list
     was hard-coded before, which a multi-layer board would never get past.
+    ``grid_step`` is the net's profile grid; the retry runs at a fraction of it.
     """
-    return [(layer, None) for layer in layers] + [(layer, 0.1) for layer in layers]
+    fine = grid_step / FINE_GRID_DIVISOR
+    return [(layer, None) for layer in layers] + [(layer, fine) for layer in layers]
 
 
 @telemetry.routing_pass('autoroute.maze_links')
@@ -77,7 +84,7 @@ def close(board_path, work, out_board, profile, max_seconds=300.0, protected=())
                         for p in row['ends'])
         attempt = {'net': net, 'ends': row['ends'], 'tries': []}
         route = None
-        for layer, step in _seeds(layers):
+        for layer, step in _seeds(layers, model.profile_of(net).grid_step):
             starts = [_seeded(a, layer)] + alt_a
             ends = [_seeded(b, layer)] + alt_b
             route, diag = maze.connect(model, net, starts, ends, step=step, max_seconds=max_seconds)
@@ -148,7 +155,8 @@ def spoke_rings(model, ground, margin_mm, steps=16):
     for pad in model.pads:
         if pad.net not in ground or pad.drill_r <= 0 or margin_mm <= 0:
             continue
-        r = max(pad.size_x, pad.size_y) / 2 + margin_mm
+        # circumscribed: the polygon's edges touch the circle, so the whole corridor is kept out
+        r = (max(pad.size_x, pad.size_y) / 2 + margin_mm) / math.cos(math.pi / steps)
         poly = tuple((pad.x + r * math.cos(2 * math.pi * i / steps),
                       pad.y + r * math.sin(2 * math.pi * i / steps)) for i in range(steps))
         rings.append(maze.Keepout(layers=frozenset(), polygons=(poly,),

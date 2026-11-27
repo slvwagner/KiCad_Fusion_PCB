@@ -988,8 +988,16 @@ def _xy(node, tag):
     return (float(found[1]), float(found[2])) if found is not None else None
 
 
+#: Largest gap between a curved board edge and the straight pieces that stand for it.
+ARC_TOLERANCE_MM = 0.001
+
+
 def _arc_points(a, m, b, max_step_deg=10.0):
-    """Points along the circle through a, m, b (from a via m to b)."""
+    """Points along the circle through a, m, b (from a via m to b).
+
+    The pieces are short enough that no chord lies more than ``ARC_TOLERANCE_MM`` from the
+    arc (a fixed 10 degree step left 0.04 mm on a 10 mm radius, on either side of the edge
+    depending on which way it curves)."""
     (ax, ay), (mx, my), (bx, by) = a, m, b
     d = 2 * (ax * (my - by) + mx * (by - ay) + bx * (ay - my))
     if abs(d) < 1e-12:
@@ -1004,7 +1012,10 @@ def _arc_points(a, m, b, max_step_deg=10.0):
     sweep = (t1 - t0) % two_pi
     if (tm - t0) % two_pi > sweep:       # the mid point says: the other way round
         sweep -= two_pi
-    n = max(2, int(abs(math.degrees(sweep)) / max_step_deg) + 1)
+    step = math.radians(max_step_deg)
+    if r > ARC_TOLERANCE_MM:
+        step = min(step, 2 * math.acos(1 - ARC_TOLERANCE_MM / r))
+    n = max(2, int(math.ceil(abs(sweep) / step)))
     return [a] + [(ux + r * math.cos(t0 + sweep * i / n), uy + r * math.sin(t0 + sweep * i / n))
                   for i in range(1, n)] + [b]
 

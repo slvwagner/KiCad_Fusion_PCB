@@ -101,14 +101,8 @@ def outline_band_rows(text, units):
     Returns ``rows``.
     """
     from shapely.geometry import Polygon
-    ib = text.index('(boundary')
-    end = text.index('(placement', ib)
-    m = re.search(r'\(path pcb 0\s+((?:\s|-|\.|[0-9])+)\)', text[ib:end], re.S)
-    if not m:
-        raise AutorouteError('the DSN carries no (boundary (path pcb ..))')
-    coords = [float(v) for v in m.group(1).split()]
-    poly = Polygon(zip(coords[0::2], coords[1::2]))
-    pts = list(zip(coords[0::2], coords[1::2]))
+    pts = _boundary_points(text)
+    poly = Polygon(pts)
     if pts[0] == pts[-1]:
         pts = pts[:-1]
     rows = []
@@ -149,9 +143,10 @@ def ground_pad_rings(board_path, ground_nets, margin_um, profiles,
     for pad in model.pads:
         if pad.net not in ground_nets or pad.drill_r <= 0:
             continue
-        r_um = (max(pad.size_x, pad.size_y) / 2 + margin_um / 1000.0) * 1000
-        cy_dsn = -pad.y * 1000            # the exporter mirrors y
         steps = 16
+        # circumscribed: the polygon's edges touch the circle, so the whole corridor is kept out
+        r_um = (max(pad.size_x, pad.size_y) / 2 + margin_um / 1000.0) * 1000 / math.cos(math.pi / steps)
+        cy_dsn = -pad.y * 1000            # the exporter mirrors y
         pts = []
         for i in range(steps):
             a = 2 * math.pi * i / steps
@@ -180,8 +175,30 @@ def assert_balanced(text):
         raise AutorouteError('patched DSN: %d unclosed parens' % depth)
 
 
-_PROBE_BLOCK = '(keepout "" (polygon signal 0  ' \
-    '55000 0  65000 0  65000 50000  55000 50000))'
+def _boundary_points(text):
+    """The ``(boundary (path pcb 0 ...))`` vertices of a DSN, in DSN units."""
+    ib = text.index('(boundary')
+    end = text.find('(placement', ib)
+    m = re.search(r'\(path pcb 0\s+((?:\s|-|\.|[0-9])+)\)', text[ib:end if end > 0 else len(text)], re.S)
+    if not m:
+        raise AutorouteError('the DSN carries no (boundary (path pcb ..))')
+    coords = [float(v) for v in m.group(1).split()]
+    return list(zip(coords[0::2], coords[1::2]))
+
+
+#: The probe strip covers this fraction of the boundary's width, centred, over its full height.
+PROBE_WIDTH_FRACTION = 0.1
+
+
+def probe_block(text):
+    """A strip keepout inside the DSN's own boundary box (it sat at fixed coordinates before,
+    which on another board lands off the board and constrains nothing)."""
+    pts = _boundary_points(text)
+    xs, ys = [x for x, _ in pts], [y for _, y in pts]
+    mid, half = (min(xs) + max(xs)) / 2, (max(xs) - min(xs)) * PROBE_WIDTH_FRACTION / 2
+    x0, x1, y0, y1 = mid - half, mid + half, min(ys), max(ys)
+    return ('(keepout "" (polygon signal 0  %.1f %.1f  %.1f %.1f  %.1f %.1f  %.1f %.1f))'
+            % (x0, y0, x1, y0, x1, y1, x0, y1))
 
 
 def splice_point(text):
@@ -211,7 +228,7 @@ def patch_dsn(dsn_path, board_path, *, inflate_units, ring_margin_um,
                              class_of=class_of)
     band_rows = outline_band_rows(text, inflate_units)
     if probe:
-        rings.append(_PROBE_BLOCK)
+        rings.append(probe_block(text))
     # The splice point: the exporter's first all-layer keepout; on a board
     # whose export writes only per-layer keepouts (its own rule areas -- a
     # six-layer board, measured), the first keepout of any layer; on one with
