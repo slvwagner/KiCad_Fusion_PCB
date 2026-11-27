@@ -29,15 +29,15 @@ class ReadbackServiceTests(unittest.TestCase):
         self.assertEqual(job['state'],'complete',job)
         return job['id']
     def test_saved_edits_capture_download_and_reload(self):
-        (self.workspace/'Cart.kicad_pcb').write_text('(kicad_pcb (gr_text "new" (uuid "t")))')
+        (self.workspace/'Example.kicad_pcb').write_text('(kicad_pcb (gr_text "new" (uuid "t")))')
         rows=self.service.workspaces(self.doc)
         self.assertTrue(rows['workspaces'][0]['available']);self.assertFalse(rows['prepare_available'])
         identity=self.scan();result=self.service.read(self.doc,identity)
         self.assertTrue(result['report']['findings']);self.assertFalse(result['intake']['can_apply'])
         path=self.service.download(self.doc,identity,'edited-kicad-project.zip')
-        with zipfile.ZipFile(path) as z:self.assertEqual(z.read('Cart.kicad_pcb'),(self.workspace/'Cart.kicad_pcb').read_bytes())
+        with zipfile.ZipFile(path) as z:self.assertEqual(z.read('Example.kicad_pcb'),(self.workspace/'Example.kicad_pcb').read_bytes())
         self.assertEqual(ReadbackService(self.root).read(self.doc,identity)['report'],result['report'])
-        (self.workspace/'Cart.kicad_pcb').write_text('(kicad_pcb)')
+        (self.workspace/'Example.kicad_pcb').write_text('(kicad_pcb)')
         self.assertEqual(self.service.read(self.doc,identity)['report'],result['report'])
     def test_stale_marker_source_and_unqualified_apply_refused(self):
         request=self.request();request['archive_sha256']='0'*64

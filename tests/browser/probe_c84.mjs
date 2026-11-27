@@ -1,11 +1,14 @@
-// What does the viewer actually do to C84 (the elco) across R presses?
+// What does the viewer actually do to one placed part across R presses?
+//   node probe_c84.mjs <url> <reference> <footprint family>
 // A centered pivot on a symmetric part must reproduce the same bbox at 180;
 // a shifted pivot walks the body across the board.
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 
-const url = process.argv[2] || 'http://127.0.0.1:8793/';
+const url = process.argv[2] || 'http://127.0.0.1:8770/';
+const REF = process.argv[3], FAMILY = process.argv[4];
+if (!REF || !FAMILY) { process.stderr.write('usage: probe_c84.mjs <url> <reference> <footprint family>\n'); process.exit(2); }
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const folder = path.resolve('.tools/release-review-browser');
 const profile = fs.mkdtempSync(path.join(folder, 'probe-'));
@@ -40,8 +43,8 @@ try {
   await send('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Escape', windowsVirtualKeyCode: 27});
   console.log(await eval_(`(() => {
     try {
-      const fam = window.views3d.familyOf('C84');
-      if (!fam) return 'no family for C84';
+      const fam = window.views3d.familyOf(${JSON.stringify(REF)});
+      if (!fam) return 'no family for ' + ${JSON.stringify(REF)};
       const g0 = window.views3d.kin.get(fam)[0];
       if (!g0) return 'no group';
       const snap = () => {
@@ -62,7 +65,7 @@ try {
       window.views3d.rotateSelected();          // 180
       const a180 = snap();
       // The elco family the reviewer touched: 180 must keep the body put now.
-      const g52 = window.views3d.kin.get('CAPPRD508W65D800H1100B')[0];
+      const g52 = window.views3d.kin.get(${JSON.stringify(FAMILY)})[0];
       const snap52 = () => {
         const box = new THREE.Box3().setFromObject(g52);
         const c = box.getCenter(new THREE.Vector3());

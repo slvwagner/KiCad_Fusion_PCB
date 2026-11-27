@@ -2,7 +2,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
-const url = process.argv[2] || 'http://127.0.0.1:8793/';
+const url = process.argv[2] || 'http://127.0.0.1:8770/';
+const REF = process.argv[3];
+if (!REF) { process.stderr.write('usage: probe_2d_state.mjs <url> <reference>\n'); process.exit(2); }
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const profile = fs.mkdtempSync(path.resolve('.tools/review-shot/prof-'));
 const chrome = spawn(CHROME, ['--headless=new','--disable-gpu','--no-first-run','--window-size=1600,1100','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'],{stdio:'ignore'});
@@ -22,7 +24,7 @@ try {
   await sleep(1500);
   console.log(JSON.stringify({
     rows: await ev("document.querySelectorAll('#components tr').length"),
-    u3row: await ev("[...document.querySelectorAll('#components tr')].some(r => r.dataset.ref === 'U3')"),
+    refRow: await ev("[...document.querySelectorAll('#components tr')].some(r => r.dataset.ref === ${JSON.stringify(REF)})"),
     vb: await ev("document.querySelector('#board').getAttribute('viewBox')"),
     svgChildren: await ev("document.querySelector('#board svg') !== null"),
     boardIsSvg: await ev("document.querySelector('#board').tagName"),

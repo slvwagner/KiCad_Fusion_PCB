@@ -25,7 +25,7 @@ YAML_TEXT = '''# synthetic-spec-r2.yaml
 schema_version: 1
 kind: project_specification
 project: demo
-title: "Demo board (moving board) - proposed specification, revision 2: revision 1 with decisions folded in"
+title: "Demo board (indicator board) - proposed specification, revision 2: revision 1 with decisions folded in"
 revision: 2
 draft: true
 drafted: {by: authoring agent, date: "2026-01-02", edited_after_lint: "2026-01-02"}
@@ -34,7 +34,7 @@ supersedes_draft: {path: "spec/drafts/spec-r1.yaml", note: "revision 1 was never
 profiles:
   product_name: {value: Demo, origin: stated-by-owner, ref: DD-007}
   discipline: [electronics]
-  firmware: {state: not_applicable, ruling: {reason: "Owner: 'no firmware'; 'only a fixture'.", authorized_by: owner, date: "2026-01-02"}, note: "quoted from the owner (DD-007)"}
+  firmware: {state: not_applicable, ruling: {reason: "Owner: 'no firmware'; 'only indicators'.", authorized_by: owner, date: "2026-01-02"}, note: "quoted from the owner (DD-007)"}
   mechanics: TBD
   market: CE
 
@@ -52,34 +52,34 @@ sections:
      note: "The agent did not rule this; it quotes the owner (DD-007)."}
 
 system_context:
-  chain: "sensor (x2) -> THIS BOARD -> 50 mm cable -> fixed board"
+  chain: "host (USB) -> THIS BOARD -> two LEDs"
   decisions:
     source: REF-DD
     items:
       - id: DD-001
-        what: "Signal chain: 10 V excitation; gain 100 with 60.4 Ohm; card input +/-1 V"
+        what: "Indicator: 5 V from USB; 2 mA per LED with 1 kOhm; brightness fixed"
         decided: owner-on-recommendation
         rows: [REQ-PWR-012, REQ-PWR-004]
         supersedes: [REQ-PWR-002]
-        reopens_when: ["the measured value is far from the estimate (one resistor changes, nothing else)", "the supply turns out symmetric"]
+        reopens_when: ["the measured value is far from the estimate (one resistor changes, nothing else)", "the host supply turns out to be 3.3 V"]
 
 requirements:
 
   # ---- 1 Purpose ----
   - id: REQ-SYS-001
     kind: requirement
-    statement: "The board shall connect two sensors to the chain that ends at the card."
-    rationale: "Owner: force-controlled placement; two sensors connect to this board."
+    statement: "The board shall show the state of two host signals on two LEDs."
+    rationale: "Owner: an example indicator; two signals drive this board."
     source: {origin: stated-by-owner, by: owner, date: "2026-01-02", ref: REF-OWNER}
     parents: []
     priority: MUST
     verification:
-      - {method: T, stage: bench test, bound: {review_item: RI-SYS-001-t}, criterion: "with both sensors connected, a 50 g weight changes the reading by more than the reading at rest, and the other input by less"}
+      - {method: T, stage: bench test, bound: {review_item: RI-SYS-001-t}, criterion: "with both signals driven, each LED lights only when its own signal is high, and the other LED stays dark"}
     status: proposed
   - id: REQ-SYS-002
     kind: constraint
     statement: "The board shall operate without firmware."
-    rationale: "Owner: 'no firmware'; 'only a fixture'."
+    rationale: "Owner: 'no firmware'; 'only indicators'."
     source: {origin: stated-by-owner, by: owner, date: "2026-01-02", ref: [REF-OWNER, DD-007], decided: owner}
     parents: []
     priority: MUST
@@ -88,33 +88,33 @@ requirements:
     status: proposed
   - id: REQ-PWR-002
     kind: requirement
-    statement: "The excitation shall be taken from the stated output of the card."
+    statement: "The supply shall be taken from the stated output of the host."
     rationale: "Gap row written by the agent. Owner: has 'not decided yet'. One answer is offered as REQ-PWR-012."
     source: {origin: proposed-by-agent, by: agent, date: "2026-01-02", ref: [REF-OWNER, REF-PART]}
     parents: [REQ-SYS-001]
     priority: MUST
     verification:
-      - {method: R, stage: RS1, bound: {not_verified: "source not decided"}, criterion: "system wiring names the card pins that feed J2.7 and J2.8"}
+      - {method: R, stage: RS1, bound: {not_verified: "source not decided"}, criterion: "system wiring names the host pins that feed J1.1 and J1.2"}
     status: superseded
     superseded_by: REQ-PWR-012
-    superseded_reason: "DD-001: the excitation is taken from the bridge supply; the open choice is closed"
+    superseded_reason: "DD-001: the supply is taken from the host output; the open choice is closed"
     r1_status: tbd
   - id: REQ-PWR-012
     kind: requirement
-    statement: "The board shall pass an excitation of 10 V from J2 pins 7 and 8 to the sensor connectors."
-    value: {nominal: 10, unit: "V"}
-    conditions: {source: "the bridge supply (REQ-PWR-012)", tolerance: "not stated (EMB-09)", polarity: "not stated"}
-    rationale: "DD-001 (the agent recommended it, the owner accepted): 10 V. Statement of the owner (addendum 2): 'I only need 0.4 N to 40 N.'"
+    statement: "The board shall take 5 V from J1 pins 1 and 2 for the LEDs."
+    value: {nominal: 5, unit: "V"}
+    conditions: {source: "the USB supply (REQ-PWR-012)", tolerance: "not stated (EMB-09)", polarity: "not stated"}
+    rationale: "DD-001 (the agent recommended it, the owner accepted): 5 V. Statement of the owner (addendum 2): 'USB power is enough.'"
     source: {origin: stated-by-owner, by: owner, date: "2026-01-02", ref: [DD-001, REF-ADD], decided: owner-on-recommendation, wording: agent}
     parents: [REQ-PWR-002]
     priority: MUST
     verification:
-      - {method: T, stage: bench test, bound: {not_verified: "tolerance not stated (EMB-09)"}, criterion: "voltage between J4 pins 2 and 3 equals 10 V within the stated tolerance"}
+      - {method: T, stage: bench test, bound: {not_verified: "tolerance not stated (EMB-09)"}, criterion: "voltage between J1 pins 1 and 2 equals 5 V within the stated tolerance"}
     status: proposed
   - id: REQ-MEC-002
     kind: constraint
-    statement: "The board shall be 1.0 mm thick."
-    value: {nominal: 1.0, min: 0.9, max: 1.1, unit: "mm"}
+    statement: "The board shall be 1.6 mm thick."
+    value: {nominal: 1.6, min: 1.5, max: 1.7, unit: "mm"}
     flag: AGENT-VALUE
     scope: system
     source: {origin: derived, by: "agent, from the owner's statement and the design", date: "2026-01-02", ref: DD-005}
@@ -132,7 +132,7 @@ JSON_TEXT = r'''{
  "schema_version": 1,
  "kind": "project_specification",
  "project": "demo",
- "title": "Demo board (moving board) - proposed specification, revision 2: revision 1 with decisions folded in",
+ "title": "Demo board (indicator board) - proposed specification, revision 2: revision 1 with decisions folded in",
  "revision": 2,
  "draft": true,
  "drafted": {"by": "authoring agent", "date": "2026-01-02", "edited_after_lint": "2026-01-02"},
@@ -140,7 +140,7 @@ JSON_TEXT = r'''{
  "profiles": {
   "product_name": {"value": "Demo", "origin": "stated-by-owner", "ref": "DD-007"},
   "discipline": ["electronics"],
-  "firmware": {"state": "not_applicable", "ruling": {"reason": "Owner: 'no firmware'; 'only a fixture'.", "authorized_by": "owner", "date": "2026-01-02"}, "note": "quoted from the owner (DD-007)"},
+  "firmware": {"state": "not_applicable", "ruling": {"reason": "Owner: 'no firmware'; 'only indicators'.", "authorized_by": "owner", "date": "2026-01-02"}, "note": "quoted from the owner (DD-007)"},
   "mechanics": "TBD",
   "market": "CE"
  },
@@ -157,55 +157,55 @@ JSON_TEXT = r'''{
    "note": "The agent did not rule this; it quotes the owner (DD-007)."}
  ],
  "system_context": {
-  "chain": "sensor (x2) -> THIS BOARD -> 50 mm cable -> fixed board",
+  "chain": "host (USB) -> THIS BOARD -> two LEDs",
   "decisions": {
    "source": "REF-DD",
    "items": [
     {"id": "DD-001",
-     "what": "Signal chain: 10 V excitation; gain 100 with 60.4 Ohm; card input +/-1 V",
+     "what": "Indicator: 5 V from USB; 2 mA per LED with 1 kOhm; brightness fixed",
      "decided": "owner-on-recommendation",
      "rows": ["REQ-PWR-012", "REQ-PWR-004"],
      "supersedes": ["REQ-PWR-002"],
-     "reopens_when": ["the measured value is far from the estimate (one resistor changes, nothing else)", "the supply turns out symmetric"]}
+     "reopens_when": ["the measured value is far from the estimate (one resistor changes, nothing else)", "the host supply turns out to be 3.3 V"]}
    ]
   }
  },
  "requirements": [
   {"id": "REQ-SYS-001", "kind": "requirement",
-   "statement": "The board shall connect two sensors to the chain that ends at the card.",
-   "rationale": "Owner: force-controlled placement; two sensors connect to this board.",
+   "statement": "The board shall show the state of two host signals on two LEDs.",
+   "rationale": "Owner: an example indicator; two signals drive this board.",
    "source": {"origin": "stated-by-owner", "by": "owner", "date": "2026-01-02", "ref": "REF-OWNER"},
    "parents": [], "priority": "MUST",
-   "verification": [{"method": "T", "stage": "bench test", "bound": {"review_item": "RI-SYS-001-t"}, "criterion": "with both sensors connected, a 50 g weight changes the reading by more than the reading at rest, and the other input by less"}],
+   "verification": [{"method": "T", "stage": "bench test", "bound": {"review_item": "RI-SYS-001-t"}, "criterion": "with both signals driven, each LED lights only when its own signal is high, and the other LED stays dark"}],
    "status": "proposed"},
   {"id": "REQ-SYS-002", "kind": "constraint",
    "statement": "The board shall operate without firmware.",
-   "rationale": "Owner: 'no firmware'; 'only a fixture'.",
+   "rationale": "Owner: 'no firmware'; 'only indicators'.",
    "source": {"origin": "stated-by-owner", "by": "owner", "date": "2026-01-02", "ref": ["REF-OWNER", "DD-007"], "decided": "owner"},
    "parents": [], "priority": "MUST",
    "verification": [{"method": "R", "stage": "RS2b", "bound": {"review_item": "RI-SYS-002-r"}, "criterion": "the parts list contains no programmable device"}],
    "status": "proposed"},
   {"id": "REQ-PWR-002", "kind": "requirement",
-   "statement": "The excitation shall be taken from the stated output of the card.",
+   "statement": "The supply shall be taken from the stated output of the host.",
    "rationale": "Gap row written by the agent. Owner: has 'not decided yet'. One answer is offered as REQ-PWR-012.",
    "source": {"origin": "proposed-by-agent", "by": "agent", "date": "2026-01-02", "ref": ["REF-OWNER", "REF-PART"]},
    "parents": ["REQ-SYS-001"], "priority": "MUST",
-   "verification": [{"method": "R", "stage": "RS1", "bound": {"not_verified": "source not decided"}, "criterion": "system wiring names the card pins that feed J2.7 and J2.8"}],
+   "verification": [{"method": "R", "stage": "RS1", "bound": {"not_verified": "source not decided"}, "criterion": "system wiring names the host pins that feed J1.1 and J1.2"}],
    "status": "superseded", "superseded_by": "REQ-PWR-012",
-   "superseded_reason": "DD-001: the excitation is taken from the bridge supply; the open choice is closed",
+   "superseded_reason": "DD-001: the supply is taken from the host output; the open choice is closed",
    "r1_status": "tbd"},
   {"id": "REQ-PWR-012", "kind": "requirement",
-   "statement": "The board shall pass an excitation of 10 V from J2 pins 7 and 8 to the sensor connectors.",
-   "value": {"nominal": 10, "unit": "V"},
-   "conditions": {"source": "the bridge supply (REQ-PWR-012)", "tolerance": "not stated (EMB-09)", "polarity": "not stated"},
-   "rationale": "DD-001 (the agent recommended it, the owner accepted): 10 V. Statement of the owner (addendum 2): 'I only need 0.4 N to 40 N.'",
+   "statement": "The board shall take 5 V from J1 pins 1 and 2 for the LEDs.",
+   "value": {"nominal": 5, "unit": "V"},
+   "conditions": {"source": "the USB supply (REQ-PWR-012)", "tolerance": "not stated (EMB-09)", "polarity": "not stated"},
+   "rationale": "DD-001 (the agent recommended it, the owner accepted): 5 V. Statement of the owner (addendum 2): 'USB power is enough.'",
    "source": {"origin": "stated-by-owner", "by": "owner", "date": "2026-01-02", "ref": ["DD-001", "REF-ADD"], "decided": "owner-on-recommendation", "wording": "agent"},
    "parents": ["REQ-PWR-002"], "priority": "MUST",
-   "verification": [{"method": "T", "stage": "bench test", "bound": {"not_verified": "tolerance not stated (EMB-09)"}, "criterion": "voltage between J4 pins 2 and 3 equals 10 V within the stated tolerance"}],
+   "verification": [{"method": "T", "stage": "bench test", "bound": {"not_verified": "tolerance not stated (EMB-09)"}, "criterion": "voltage between J1 pins 1 and 2 equals 5 V within the stated tolerance"}],
    "status": "proposed"},
   {"id": "REQ-MEC-002", "kind": "constraint",
-   "statement": "The board shall be 1.0 mm thick.",
-   "value": {"nominal": 1.0, "min": 0.9, "max": 1.1, "unit": "mm"},
+   "statement": "The board shall be 1.6 mm thick.",
+   "value": {"nominal": 1.6, "min": 1.5, "max": 1.7, "unit": "mm"},
    "flag": "AGENT-VALUE", "scope": "system",
    "source": {"origin": "derived", "by": "agent, from the owner's statement and the design", "date": "2026-01-02", "ref": "DD-005"},
    "parents": [], "priority": "MUST", "verification": [], "status": "tbd"}

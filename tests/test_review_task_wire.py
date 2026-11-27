@@ -111,7 +111,7 @@ class TaskWireTests(unittest.TestCase):
         (self.prep / 'review.html').write_text(
             '<script>\n'
             'const COMPONENT_REVIEW = {schema_version:1, domain:"components",'
-            ' review_id:"kct-trial-legacy"};\n'
+            ' review_id:"example-legacy"};\n'
             '</script>\n'
             '<script>\n'
             'const FINDING_REVIEW = ' + json.dumps(self.build_page()) + ';\n'
@@ -120,7 +120,7 @@ class TaskWireTests(unittest.TestCase):
         files = review_server.ReviewFiles(self.root, self.prep / 'review.html')
         merged = self.build_page()
         self.assertIn(merged['review_id'], files.reviews)
-        self.assertNotIn('kct-trial-legacy', files.reviews)
+        self.assertNotIn('example-legacy', files.reviews)
 
     def test_http_round_trip(self):
         merged = self.build_page()
@@ -225,7 +225,7 @@ class TaskWireTests(unittest.TestCase):
             srv.shutdown()
 
     def test_publish_review_walks_pages_not_role_ids(self):
-        """Measured 2026-11-02 (the live 2K-Cartridge refresh): build's
+        """Measured 2026-11-02 (a live refresh): build's
         publish walked the findings ROLE report's id, an id the chain had
         already superseded (an earlier generation published role -> merged),
         so every refresh raised Conflict.  The publish must bind the pages'

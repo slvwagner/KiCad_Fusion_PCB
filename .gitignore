@@ -116,3 +116,6 @@ desktop.ini
 # Agent scratchpad (per-session working files; nothing here is doctrine)
 # ============================================================
 scratchpad/
+
+# A local list of live project names for tests/test_no_project_data_in_tests.py (never committed)
+tests/local-project-terms.txt

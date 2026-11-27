@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 
-const url = process.argv[2] || 'http://127.0.0.1:8793/';
+const url = process.argv[2] || 'http://127.0.0.1:8770/';
+const REF = process.argv[3];
+if (!REF) { process.stderr.write('usage: probe_kin.mjs <url> <reference>\n'); process.exit(2); }
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const folder = path.resolve('.tools/release-review-browser');
 const profile = fs.mkdtempSync(path.join(folder, 'probe-'));
@@ -40,7 +42,7 @@ try {
   console.log('kin size:', await eval_('window.views3d.kin.size'));
   console.log('pick:', await eval_(`(() => {
     const {camera, renderer, shown} = window.views3d;
-    const g0 = shown.getObjectByName('bodies').children.find(c => c.name === 'R18');
+    const g0 = shown.getObjectByName('bodies').children.find(c => c.name === ${JSON.stringify(REF)});
     const p = new THREE.Box3().setFromObject(g0).getCenter(new THREE.Vector3()).project(camera);
     const r = renderer.domElement.getBoundingClientRect();
     const ray = new THREE.Raycaster();
@@ -55,7 +57,7 @@ try {
   })()`));
   const px = JSON.parse(await eval_(`(() => {
     const {camera, renderer, shown} = window.views3d;
-    const g0 = shown.getObjectByName('bodies').children.find(c => c.name === 'R18');
+    const g0 = shown.getObjectByName('bodies').children.find(c => c.name === ${JSON.stringify(REF)});
     const p = new THREE.Box3().setFromObject(g0).getCenter(new THREE.Vector3()).project(camera);
     const r = renderer.domElement.getBoundingClientRect();
     return JSON.stringify([Math.round((p.x + 1) / 2 * r.width + r.left),

@@ -1,13 +1,11 @@
-// Measure the exporter's model-local axis mapping, from an instance whose
-// model-space geometry is known: CAPPRD508W65D800H1100B, origin on lead 1,
-// can centered 2.5 mm away in fp +x (KiCad model frame). The instance's
-// local bbox center is (approximately) the can center -- which GLB-local
-// axis carries the +2.5 mm, and where does the height go?
+// Measure the exporter's model-local axis mapping: for every placed instance,
+// how far its GLB node lies from the board origin the families record says
+// (first written for a radial capacitor whose model origin sits on lead 1).
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 
-const url = process.argv[2] || 'http://127.0.0.1:8793/';
+const url = process.argv[2] || 'http://127.0.0.1:8770/';
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const folder = path.resolve('.tools/release-review-browser');
 const profile = fs.mkdtempSync(path.join(folder, 'probe-'));

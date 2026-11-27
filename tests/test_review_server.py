@@ -203,7 +203,7 @@ class RotationsApiTests(unittest.TestCase):
 
     def payload(self, sha=None, rotations=None):
         return {'schema_version': 1, 'model_sha256': sha or self.sha,
-                'rotations': {'CAPPRD508W65D800H1100B': 2} if rotations is None else rotations}
+                'rotations': {'CP_RADIAL_EXAMPLE': 2} if rotations is None else rotations}
 
     def post(self, data, origin=None, path='/api/rotations'):
         req = urllib.request.Request(self.base + path, data=json.dumps(data).encode(),
@@ -229,17 +229,17 @@ class RotationsApiTests(unittest.TestCase):
         target = self.glb.parent / 'rotations-posted.json'
         self.assertTrue(target.is_file())
         posted = json.loads(target.read_text(encoding='utf-8'))
-        self.assertEqual(posted['rotations'], {'CAPPRD508W65D800H1100B': 2})
+        self.assertEqual(posted['rotations'], {'CP_RADIAL_EXAMPLE': 2})
         self.assertIn('received_at', posted)
         log = (self.glb.parent / 'rotations-posted.json.log').read_text(encoding='utf-8')
         self.assertEqual(len(log.strip().splitlines()), 1)
         code, back = self.get()
         self.assertEqual(code, 200)
-        self.assertEqual(back['rotations'], {'CAPPRD508W65D800H1100B': 2})
+        self.assertEqual(back['rotations'], {'CP_RADIAL_EXAMPLE': 2})
 
     def test_second_post_replaces_latest_and_appends_log(self):
         self.post(self.payload())
-        self.post(self.payload(rotations={'ELCO_AXIAL_D6.3_12.8': -1, 'CAPPRD508W65D800H1100B': 2}))
+        self.post(self.payload(rotations={'ELCO_AXIAL_D6.3_12.8': -1, 'CP_RADIAL_EXAMPLE': 2}))
         code, back = self.get()
         self.assertEqual(code, 200)
         self.assertEqual(back['rotations']['ELCO_AXIAL_D6.3_12.8'], -1)

@@ -77,8 +77,8 @@ class Views3dTests(BuildTests):
         inline, hash- and model-bound; a moved or mismatched byte cancels
         the build."""
         src = self.make_source()
-        fam = {'refs': {'C84': 'ELCO_X'}, 'pivots': {'C84': [10.0, 20.0]},
-               'origins': {'C84': [10.0, 20.0]}}
+        fam = {'refs': {'C7': 'ELCO_X'}, 'pivots': {'C7': [10.0, 20.0]},
+               'origins': {'C7': [10.0, 20.0]}}
         self.add_views(src, [], model=b'glb-bytes', families=fam)
         result = build_mod.build(self.root, 'review-source.json')
         page = (self.root / result['preparation'] / 'review.html').read_text(encoding='utf-8')
@@ -90,7 +90,7 @@ class Views3dTests(BuildTests):
     def test_moved_families_bytes_cancel_the_build(self):
         src = self.make_source()
         self.add_views(src, [], model=b'glb-bytes',
-                       families={'refs': {'C84': 'ELCO_X'}, 'pivots': {}, 'origins': {}})
+                       families={'refs': {'C7': 'ELCO_X'}, 'pivots': {}, 'origins': {}})
         (self.root / 'in/board3d-families.json').write_bytes(b'changed')
         with self.assertRaisesRegex(ValueError, 'families hash'):
             build_mod.build(self.root, 'review-source.json')
@@ -98,7 +98,7 @@ class Views3dTests(BuildTests):
     def test_families_built_against_another_glb_rejected(self):
         src = self.make_source()
         self.add_views(src, [], model=b'glb-bytes',
-                       families={'refs': {'C84': 'ELCO_X'}, 'pivots': {}, 'origins': {}})
+                       families={'refs': {'C7': 'ELCO_X'}, 'pivots': {}, 'origins': {}})
         doc = json.loads((self.root / 'in/views3d.json').read_bytes())
         doc['model']['sha256'] = build_mod.sha(self.root / 'in/board3d.glb')
         doc['families']['sha256'] = build_mod.sha(self.root / 'in/board3d-families.json')

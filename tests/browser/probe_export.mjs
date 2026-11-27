@@ -6,8 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 
-const url = process.argv[2] || 'http://127.0.0.1:8793/';
-const outFile = process.argv[3] || path.join('E:/Projects/component-placement-rework-trial-20261019', 'review', '.rotations-readback.json');
+const url = process.argv[2] || 'http://127.0.0.1:8770/';
+const outFile = process.argv[3], family = process.argv[4];
+if (!outFile || !family) { process.stderr.write('usage: probe_export.mjs <url> <output.json> <footprint family to turn 180>\n'); process.exit(2); }
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const folder = path.resolve('.tools/release-review-browser');
 const profile = fs.mkdtempSync(path.join(folder, 'probe-'));
@@ -39,10 +40,10 @@ try {
     shown = await eval_("!!(window.views3d && window.views3d.shown)");
     if (!shown) await sleep(300);
   }
-  // The reviewer's adjustment: the radial elcos turned 180 (+2 R presses).
+  // An adjustment like a reviewer's: the named family turned 180 (+2 R presses).
   const payload = await eval_(`(async () => {
     try {
-      const fam = 'CAPPRD508W65D800H1100B';
+      const fam = ${JSON.stringify(family)};
       const g0 = window.views3d.kin.get(fam)[0];
       window.views3d.setSelection(g0);
       window.views3d.rotateSelected();

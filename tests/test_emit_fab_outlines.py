@@ -269,7 +269,7 @@ class ShadowEngineTests(unittest.TestCase):
         self.assertEqual([min(p[0] for p in points),min(p[1] for p in points),max(p[0] for p in points),max(p[1] for p in points)],[8,20,10,23])
 
     def test_shadow_of_a_prismatic_box_is_its_footprint(self):
-        # read a family whose solids are already trusted — the trial's B4B file
+        # read a family whose solids are already trusted — an earlier trial's connector file
         step = Path(os.environ.get('KFR_FABOUT_TEST_STEP', 'missing.step'))
         if not step.is_file():
             self.skipTest('set KFR_FABOUT_TEST_STEP to run this')

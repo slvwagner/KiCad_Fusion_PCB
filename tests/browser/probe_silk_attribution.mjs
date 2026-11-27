@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 
-const [url = 'http://127.0.0.1:8793/'] = process.argv.slice(2);
+const [url = 'http://127.0.0.1:8770/', camX, camY, camZ] = process.argv.slice(2);
+if ([camX, camY, camZ].some(v => v === undefined || !isFinite(+v))) { process.stderr.write('usage: probe_silk_attribution.mjs <url> <camera x> <camera y> <camera z> (metres, over the part to inspect)\n'); process.exit(2); }
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const folder = path.resolve('.tools/review-shot');
 fs.mkdirSync(folder, {recursive: true});
@@ -49,7 +50,7 @@ try {
         const silkSide = bb.min.y > 0 ? 'top' : 'bottom';
         o.visible = !(isSilk && (silkSide === ${JSON.stringify(hide)}));
       });
-      camera.position.set(0.1111, 0.16, 0.0917);   // over U3, near-top
+      camera.position.set(${+camX}, ${+camY}, ${+camZ});   // over the part to inspect
       controls.target.set(0.1111, 0.0016, 0.0917);
       controls.update();
       return true;
@@ -58,6 +59,6 @@ try {
     const s = await send('Page.captureScreenshot', {format: 'png'});
     fs.writeFileSync(`.tools/review-shot/full-hide-silk-${hide}.png`, Buffer.from(s.data, 'base64'));
   }
-  console.log('OK: full-hide-silk-{none,top,bottom}.png, camera fixed over U3');
+  console.log('OK: full-hide-silk-{none,top,bottom}.png, camera fixed at the given position');
   console.log('ERRORS:', errors.join(' | ') || 'none');
 } finally { chrome.kill('SIGKILL'); }

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 
-const [url = 'http://127.0.0.1:8793/', mode = ''] = process.argv.slice(2);
+const [url = 'http://127.0.0.1:8770/', mode = ''] = process.argv.slice(2);
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const folder = path.resolve('.tools/review-shot');
 fs.mkdirSync(folder, {recursive: true});

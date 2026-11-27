@@ -42,8 +42,8 @@ BOARD = '''(kicad_pcb (version 20241229) (generator test)
     (fp_line (start 2 2) (end 4 2) (layer "F.SilkS") (stroke (width 0.1) (type solid)))
     (pad "1" smd rect (at -0.9 0 0) (size 0.8 1.0) (layers "F.Cu" "F.Mask") (net 1 "SIG_A"))
     (pad "2" smd rect (at 0.9 0 0) (size 0.8 1.0) (layers "F.Cu" "F.Mask") (net 1 "SIG_A")))
-  (footprint "lib:CAPPRD508W65D800H1100B" (layer "F.Cu") (at 75 55 0)
-    (property "Reference" "C84" (at 0 0) (layer "F.SilkS"))
+  (footprint "lib:CP_RADIAL_EXAMPLE" (layer "F.Cu") (at 75 55 0)
+    (property "Reference" "C7" (at 0 0) (layer "F.SilkS"))
     (attr tht)
     (fp_circle (center 0 0) (end 4 0) (layer "F.Fab") (stroke (width 0.1) (type solid)))
     (fp_circle (center 2 1) (end 2.3 1) (layer "F.Fab") (stroke (width 0.05) (type solid)))
@@ -172,12 +172,12 @@ class BoardDataTests(unittest.TestCase):
         d5 = next(c for c in d['components'] if c['reference'] == 'D5')
         self.assertEqual(len(d5['body']), 1)          # silk proxy: closed loop only
         self.assertAlmostEqual(min(p[0] for p in d5['body'][0]), 58.6)
-        c84 = next(c for c in d['components'] if c['reference'] == 'C84')
-        self.assertEqual(len(c84['body']), 1)         # marker circle r=0.3 excluded
-        n = len(c84['body'][0]) - 1                   # circle chain length
+        c7 = next(c for c in d['components'] if c['reference'] == 'C7')
+        self.assertEqual(len(c7['body']), 1)         # marker circle r=0.3 excluded
+        n = len(c7['body'][0]) - 1                   # circle chain length
         self.assertTrue(n >= 16)
         import re
-        for ref in ('C84', 'D5'):
+        for ref in ('C7', 'D5'):
             top = d['faces']['top']
             hit = top.split('data-ref="%s"' % ref)[1].split('</g>')[0]
             self.assertIn('<polygon', hit)            # body-shaped hits, no bbox rect

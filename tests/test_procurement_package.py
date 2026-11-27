@@ -44,7 +44,7 @@ def board(*elements):
 class BomTests(unittest.TestCase):
     def test_rows_populate_dnp_and_bare_pcb(self):
         data = bom.bom_rows(self.write(board(
-            fp('J1', value='B4B-PH-SM4-TB', rot=0),
+            fp('J1', value='CONN_4P_EXAMPLE', rot=0),
             fp('U1', value='1.5MM_FID1.5MM_FID', np_only=True),
         )))
         self.assertEqual(len(data), 2)
@@ -66,9 +66,9 @@ class BomTests(unittest.TestCase):
         self.assertEqual(grouped[0]['value_deduplicated_refs'], ['J1'])
 
     def test_undoubled_value_passes_through(self):
-        data = bom.bom_rows(self.write(board(fp('J1', value='B4B-PH-SM4-TB'))))
+        data = bom.bom_rows(self.write(board(fp('J1', value='CONN_4P_EXAMPLE'))))
         self.assertIsNone(data[0]['doubling'])
-        self.assertEqual(bom.comment_of(data[0]), 'B4B-PH-SM4-TB')
+        self.assertEqual(bom.comment_of(data[0]), 'CONN_4P_EXAMPLE')
 
     def test_mpn_wins_the_comment(self):
         data = bom.bom_rows(self.write(board(fp('J1', value='X', mpn='M-1'))))
@@ -88,9 +88,9 @@ class BomTests(unittest.TestCase):
 
     def test_groups_consolidate_by_comment_footprint_side(self):
         data = bom.bom_rows(self.write(board(
-            fp('J1', value='B4B-PH-SM4-TB'),
-            fp('J2', value='B4B-PH-SM4-TB'),
-            fp('J5', value='B4B-PH-SM4-TB', layer='B.Cu'))))
+            fp('J1', value='CONN_4P_EXAMPLE'),
+            fp('J2', value='CONN_4P_EXAMPLE'),
+            fp('J5', value='CONN_4P_EXAMPLE', layer='B.Cu'))))
         grouped, bare, dnp = bom.groups(data)
         self.assertEqual(len(grouped), 2)
         self.assertEqual([g['quantity'] for g in grouped], [1, 2])
@@ -143,8 +143,8 @@ class PackageTests(unittest.TestCase):
                              release_id='TEST-Q001', **kw)
 
     def test_package_round_trip_and_zip(self):
-        record = self.build_pkg(fp('J1', value='B4B-PH-SM4-TB'),
-                                fp('J2', value='B4B-PH-SM4-TB'),
+        record = self.build_pkg(fp('J1', value='CONN_4P_EXAMPLE'),
+                                fp('J2', value='CONN_4P_EXAMPLE'),
                                 fp('U1', value='fid', np_only=True))
         self.assertFalse(record['order_ready'], 'no selections, gates not ready')
         self.assertEqual(record['assembly_references'], 2)
@@ -172,7 +172,7 @@ class PackageTests(unittest.TestCase):
                       (out / 'README.md').read_text(encoding='utf-8'))
 
     def test_selections_make_units_prices_and_order_ready_path(self):
-        record = self.build_pkg(fp('J1', value='B4B'), fp('J2', value='C'),
+        record = self.build_pkg(fp('J1', value='CONN4'), fp('J2', value='C'),
                                 selections={'J1': {'supplier': 'LCSC',
                                                    'sku': 'C1234',
                                                    'unit_price_chf_net': '0.25'},
@@ -229,7 +229,7 @@ class PackageTests(unittest.TestCase):
     def test_identity_must_equal_cad(self):
         rows = bom.bom_rows(self.tmp / 'none') if False else None
         board = self.tmp / 'pk.kicad_pcb'
-        board.write_text(board_text(fp('J1', value='B4B')), encoding='utf-8')
+        board.write_text(board_text(fp('J1', value='CONN4')), encoding='utf-8')
         rows = bom.bom_rows(board)
         bad = [{'References': 'J1', 'Value': 'WRONG', 'Package': '',
                 'Quantity_per_board': 1, 'Required_quantity': 1,
@@ -240,13 +240,13 @@ class PackageTests(unittest.TestCase):
 
     def test_reference_agreement_is_asserted(self):
         board = self.tmp / 'agree.kicad_pcb'
-        board.write_text(board_text(fp('J1', value='B4B'),
+        board.write_text(board_text(fp('J1', value='CONN4'),
                                     fp('U1', value='fid', np_only=True)),
                          encoding='utf-8')
         # a DNP'd pad footprint would leave CPL and plan disagreeing
         board.write_text(board_text(
-            fp('J1', value='B4B'),
-            fp('J2', value='B4B', dnp=True)),
+            fp('J1', value='CONN4'),
+            fp('J2', value='CONN4', dnp=True)),
             encoding='utf-8')
         # DNP excluded from both sides: the agreement still holds
         record = package.build(board, self.tmp / 'pkg2',

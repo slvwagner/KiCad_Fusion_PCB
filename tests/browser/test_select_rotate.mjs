@@ -13,7 +13,7 @@ import path from 'node:path';
 import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
 
-const url = process.argv[2] || 'http://127.0.0.1:8793/';
+const url = process.argv[2] || 'http://127.0.0.1:8770/';
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const folder = path.resolve('.tools/release-review-browser');
 fs.mkdirSync(folder, {recursive: true});

@@ -23,49 +23,49 @@ RECORD = '''# Engineering decisions, demo (r1)
 
 | Input | Value |
 |---|---|
-| Range | 0.4 N to 40 N |
+| Supply | 5 V from USB |
 
-## DD-001 Signal chain
+## DD-001 LED current
 
 **Decided: Owner, on recommendation** ("we go with your recommendations").
 
 | Element | Decision |
 |---|---|
-| Gain | 100, set by one 60.4 Ω resistor |
+| LED current | 2 mA, set by one 1 kΩ resistor |
 
 **Why**
 
 - Every element is inside a known limit:
-  14 mA of 40 mA.
-- One step is 0.003 N (*estimate*), see `spec.yaml`.
+  4 mA of 500 mA.
+- The LEDs read in daylight (*estimate*), see `spec.yaml`.
 
 **Depends on, still to confirm**
 
-1. Whether the supply is symmetric.
-2. The maximum voltage.
+1. Whether the host supplies 5 V or 3.3 V.
+2. The LED colour.
 
 **Reopens when:** the measured value is far from the estimate (DD-002).
 
-## DD-002 Two variants
+## DD-002 Two colours
 
 **Decided: Owner.**
 
-One layout with two variants.
+One layout, two LED colours.
 
-**Open:** the margin of the bench test.
+**Open:** the colour of the second LED.
 
 ## DD-003 Construction
 
 **Decided: Owner** for the layer count; **Owner, on
 recommendation** for the layer use.
 
-Four layers.
+Two layers.
 
-## DD-004 Proposed filter
+## DD-004 Proposed resistor array
 
 **Decided: Open.**
 
-A filter below 8 kHz.
+One array instead of two resistors.
 
 ## DD-005 No decided line
 
@@ -75,8 +75,8 @@ Text only.
 
 | Item | State |
 |---|---|
-| Offset limit | Agent proposal: ±1 mV. **Not yet accepted** |
-| Filter | Agent proposal |
+| Brightness | Agent proposal: 2 mA. **Not yet accepted** |
+| Resistor array | Agent proposal |
 
 ## Where the reasoning is
 
@@ -89,13 +89,13 @@ These were stated by the owner. They are **not yet rows**.
 
 | # | Statement (owner) | Replaces or adds |
 |---|---|---|
-| 1 | The sensor survives 200 N. | New overload requirement |
-| 2 | "I only need 0.4 N to 40 N." | Measuring range |
-| 3 | Thickness 1.0 mm. | Manufacturing; closes the `1.6 mm` question |
+| 1 | The board survives a short on either LED. | New protection requirement |
+| 2 | "USB power is enough." | Supply |
+| 3 | Thickness 1.6 mm. | Manufacturing; closes the `board thickness` question |
 
 Also established (reference facts, not owner statements):
 
-- Output current 16 mA.
+- USB current limit 500 mA.
 '''
 
 
@@ -139,8 +139,8 @@ class DecisionRecordTest(unittest.TestCase):
 
     def test_every_identified_heading_is_one_decision_in_file_order(self):
         self.assertEqual([(d['id'], d['title']) for d in self.record['decisions']],
-                         [('DD-001', 'Signal chain'), ('DD-002', 'Two variants'),
-                          ('DD-003', 'Construction'), ('DD-004', 'Proposed filter'),
+                         [('DD-001', 'LED current'), ('DD-002', 'Two colours'),
+                          ('DD-003', 'Construction'), ('DD-004', 'Proposed resistor array'),
                           ('DD-005', 'No decided line')])
         self.assertEqual(self.record['title'], 'Engineering decisions, demo (r1)')
 
@@ -163,10 +163,10 @@ class DecisionRecordTest(unittest.TestCase):
         self.assertEqual([b['type'] for b in first['blocks']],
                          ['table', 'p', 'list', 'p', 'list', 'p'])
         self.assertEqual(markdown_blocks.text_of(first['blocks'][0]['rows'][0][1]),
-                         '100, set by one 60.4 Ω resistor')
-        self.assertEqual(first['blocks'][2]['items'][0], [['Every element is inside a known limit: 14 mA of 40 mA.', '']])
+                         '2 mA, set by one 1 kΩ resistor')
+        self.assertEqual(first['blocks'][2]['items'][0], [['Every element is inside a known limit: 4 mA of 500 mA.', '']])
         self.assertEqual(first['blocks'][2]['items'][1],
-                         [['One step is 0.003 N (', ''], ['estimate', 'i'], ['), see ', ''],
+                         [['The LEDs read in daylight (', ''], ['estimate', 'i'], ['), see ', ''],
                           ['spec.yaml', 'c'], ['.', '']])
         self.assertTrue(first['blocks'][4]['ordered'])
         # the Decided line is the card's own field, not repeated in the body
@@ -180,9 +180,9 @@ class DecisionRecordTest(unittest.TestCase):
     def test_not_decided_items_are_never_decisions(self):
         open_items = self.record['not_decided']
         self.assertEqual(open_items['columns'], ['Item', 'State'])
-        self.assertEqual([r['item'] for r in open_items['rows']], ['Offset limit', 'Filter'])
+        self.assertEqual([r['item'] for r in open_items['rows']], ['Brightness', 'Resistor array'])
         self.assertEqual(open_items['rows'][0]['state'],
-                         [['Agent proposal: ±1 mV. ', ''], ['Not yet accepted', 'b']])
+                         [['Agent proposal: 2 mA. ', ''], ['Not yet accepted', 'b']])
         ids = [d['id'] for d in self.record['decisions']]
         titles = [d['title'] for d in self.record['decisions']]
         for item in open_items['rows']:
@@ -211,9 +211,9 @@ class OwnerStatementsTest(unittest.TestCase):
 
     def test_every_numbered_row_is_one_statement_with_its_effect(self):
         self.assertEqual([r['number'] for r in self.model['rows']], ['1', '2', '3'])
-        self.assertEqual(self.model['rows'][1]['statement'], [['"I only need 0.4 N to 40 N."', '']])
+        self.assertEqual(self.model['rows'][1]['statement'], [['"USB power is enough."', '']])
         self.assertEqual(self.model['rows'][2]['effect'],
-                         [['Manufacturing; closes the ', ''], ['1.6 mm', 'c'], [' question', '']])
+                         [['Manufacturing; closes the ', ''], ['board thickness', 'c'], [' question', '']])
         self.assertEqual((self.model['statement_label'], self.model['effect_label']),
                          ('Statement (owner)', 'Replaces or adds'))
         self.assertEqual(self.model['title'], 'Owner statements made later')
@@ -254,7 +254,7 @@ class SpecLinksTest(unittest.TestCase):
         self.assertEqual(spec_links.record_links(rows, ['REF-DD', 'REF-W']), ['R-1', 'R-3'])
 
     def test_statement_numbers_are_read_literally_from_the_row_text(self):
-        cases = {'Owner (addendum 2): "I only need 0.4 N to 40 N."': ['2'],
+        cases = {'Owner (addendum 2): "USB power is enough."': ['2'],
                  'fixed (addendum 12 and 15). In 4 layers': ['12', '15'],
                  'confirmed by statements 1 to 3 of the list': ['1', '2', '3'],
                  '(DD-006; addendum 9) 12-way, 1.00 mm': ['9'],

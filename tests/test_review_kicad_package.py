@@ -30,9 +30,9 @@ def project(tmp, with_paths=True):
     root = tmp / 'proj'
     root.mkdir(parents=True)
     board = PCB if with_paths else PCB.replace('\t\t(path "/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")\n', '')
-    (root / 'Cart.kicad_pcb').write_text(board, encoding='utf-8')
-    (root / 'Cart.kicad_sch').write_text(SCH, encoding='utf-8')
-    (root / 'Cart.kicad_pro').write_text('{}', encoding='utf-8')
+    (root / 'Example.kicad_pcb').write_text(board, encoding='utf-8')
+    (root / 'Example.kicad_sch').write_text(SCH, encoding='utf-8')
+    (root / 'Example.kicad_pro').write_text('{}', encoding='utf-8')
     return root
 
 
@@ -46,7 +46,7 @@ class PackageBuilderTests(unittest.TestCase):
 
     def test_identity_audit_resolves_a_well_linked_project(self):
         proj = project(self.tmp)
-        audit = kp.identity_audit(proj / 'Cart.kicad_pcb', proj)
+        audit = kp.identity_audit(proj / 'Example.kicad_pcb', proj)
         self.assertTrue(audit['live_update_paths'])
         self.assertEqual(audit['footprints'], 1)
         self.assertEqual(audit['unresolved'], [])
@@ -54,7 +54,7 @@ class PackageBuilderTests(unittest.TestCase):
     def test_the_measured_conversion_defect_reports_false(self):
         # a converted board with zero path tokens: the audit must say so
         proj = project(self.tmp, with_paths=False)
-        audit = kp.identity_audit(proj / 'Cart.kicad_pcb', proj)
+        audit = kp.identity_audit(proj / 'Example.kicad_pcb', proj)
         self.assertFalse(audit['live_update_paths'])
         self.assertEqual(audit['path_tokens'], 0)
 
@@ -64,15 +64,15 @@ class PackageBuilderTests(unittest.TestCase):
         out.mkdir()
         doc, audit = kp.build(
             self.tmp, proj,
-            out_zip='review/kct-trial-20261031-kicad.zip',
+            out_zip='review/example-review-kicad.zip',
             doc_path='review/kicad-review.json')
         self.assertFalse(audit is None)
         import zipfile, json as j
-        with zipfile.ZipFile(self.tmp / 'review/kct-trial-20261031-kicad.zip') as z:
+        with zipfile.ZipFile(self.tmp / 'review/example-review-kicad.zip') as z:
             names = z.namelist()
-            manifest = j.loads(z.read('Cart/project-manifest.json'))
-        self.assertIn('Cart/Cart.kicad_pro', names)
-        self.assertIn('Cart/project-manifest.json', names)
+            manifest = j.loads(z.read('Example/project-manifest.json'))
+        self.assertIn('Example/Example.kicad_pro', names)
+        self.assertIn('Example/project-manifest.json', names)
         self.assertEqual(manifest['board_sha256'], doc['board_sha256'])
         self.assertEqual({n.rsplit('/', 1)[-1] for n in names} | {'project-manifest.json'},
                          set(manifest['files']) | {'project-manifest.json'})
@@ -80,18 +80,18 @@ class PackageBuilderTests(unittest.TestCase):
         # the linking document's archive sha matches the zip's own bytes
         self.assertEqual(doc['archive']['sha256'],
                          __import__('hashlib').sha256(
-                             (self.tmp / 'review/kct-trial-20261031-kicad.zip')
+                             (self.tmp / 'review/example-review-kicad.zip')
                              .read_bytes()).hexdigest())
 
     def test_project_3d_models_travel_with_the_package(self):
         # Measured 2026-11-05: models/ was left out and KiCad's 3D view of the
         # opened project showed no components.
         proj = project(self.tmp)
-        board = (proj / 'Cart.kicad_pcb').read_text(encoding='utf-8')
+        board = (proj / 'Example.kicad_pcb').read_text(encoding='utf-8')
         board = board.replace('(layers "*.Cu" "*.Mask")))',
                               '(layers "*.Cu" "*.Mask"))\n\t\t(model "${KIPRJMOD}/models/a.step")'
                               '\n\t\t(model "${KIPRJMOD}/models/gone.wrl"))')
-        (proj / 'Cart.kicad_pcb').write_text(board, encoding='utf-8')
+        (proj / 'Example.kicad_pcb').write_text(board, encoding='utf-8')
         (proj / 'models').mkdir()
         (proj / 'models/a.step').write_bytes(b'ISO-10303-21;')
         (proj / 'models/unused.step').write_bytes(b'ISO-10303-21;')
@@ -100,9 +100,9 @@ class PackageBuilderTests(unittest.TestCase):
         import zipfile, json as j
         with zipfile.ZipFile(self.tmp / 'review/m.zip') as z:
             names = set(z.namelist())
-            manifest = j.loads(z.read('Cart/project-manifest.json'))
-        self.assertIn('Cart/models/a.step', names)
-        self.assertNotIn('Cart/models/unused.step', names)
+            manifest = j.loads(z.read('Example/project-manifest.json'))
+        self.assertIn('Example/models/a.step', names)
+        self.assertNotIn('Example/models/unused.step', names)
         self.assertEqual(manifest['missing_models'], ['models/gone.wrl'])
 
     def test_build_refuses_existing_outputs_and_bad_projects(self):

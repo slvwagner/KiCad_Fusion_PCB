@@ -25,15 +25,15 @@ def archive_doc(tmp, *, board_sha='b' * 64, schematic_sha='s' * 64,
     """Build + document a minimal verified package (entrypoints are
     prefix-free names — the manifest's own law)."""
     files = {
-        'Cart.kicad_pro': '(kicad_pro)',
-        'Cart.kicad_pcb': '(kicad_pcb)',
-        'Cart.kicad_sch': '(kicad_sch)',
+        'Example.kicad_pro': '(kicad_pro)',
+        'Example.kicad_pcb': '(kicad_pcb)',
+        'Example.kicad_sch': '(kicad_sch)',
     }
     blob = {
         'schema_version': 1,
         'source_id': 'trial',
-        'project': 'Cart.kicad_pro',
-        'board': 'Cart.kicad_pcb', 'schematic': 'Cart.kicad_sch',
+        'project': 'Example.kicad_pro',
+        'board': 'Example.kicad_pcb', 'schematic': 'Example.kicad_sch',
         'board_sha256': board_sha, 'schematic_sha256': schematic_sha,
         'identity': {'live_update_paths': live},
         'files': {name: __import__('hashlib').sha256(
@@ -68,7 +68,7 @@ class ArchiveLawTests(unittest.TestCase):
         _, doc = archive_doc(self.tmp)
         manifest, prefix = kr.inspect_archive(self.tmp / 'pkg.kicad_zip')
         self.assertEqual(prefix, 'pkg/')
-        self.assertEqual(manifest['project'], 'Cart.kicad_pro')
+        self.assertEqual(manifest['project'], 'Example.kicad_pro')
 
     def test_a_traversal_member_refuses(self):
         path = self.tmp / 'bad.kicad_zip'
@@ -99,7 +99,7 @@ class ArchiveLawTests(unittest.TestCase):
             blob = json.loads(original.read('pkg/project-manifest.json'))
             members = {n: original.read(n) for n in original.namelist()
                        if n != 'pkg/project-manifest.json'}
-        members['pkg/Cart.kicad_pcb'] = b'(tampered)'
+        members['pkg/Example.kicad_pcb'] = b'(tampered)'
         path = self.tmp / 'tampered.kicad_zip'
         with zf.ZipFile(path, 'w') as z:
             for name, data in members.items():
@@ -128,7 +128,7 @@ class ArchiveLawTests(unittest.TestCase):
         # the happy path binds and carries the manifest
         manifest, prefix = kr.verify_doc(self.tmp, doc,
                                          board_sha='b' * 64, schematic_sha='s' * 64)
-        self.assertEqual(manifest['project'], 'Cart.kicad_pro')
+        self.assertEqual(manifest['project'], 'Example.kicad_pro')
 
 
 class WorkspaceLawTests(unittest.TestCase):
@@ -170,13 +170,13 @@ class WorkspaceLawTests(unittest.TestCase):
         self.assertTrue(marker.is_file())
         ws.write_text('(user edited)')
         # a moved project is an error, never a silent reset
-        (ws.parent.parent / 'pkg' / 'Cart.kicad_pro').replace(
+        (ws.parent.parent / 'pkg' / 'Example.kicad_pro').replace(
             ws.parent.parent / 'pkg' / 'moved.kicad_pro')
         with self.assertRaises(ValueError) as caught:
             kr.open_project(self.tmp, doc, launch=self._launcher)
         self.assertIn('was moved or deleted', str(caught.exception))
         # launch argv: the exe plus the project, env isolated
-        self.assertIn(str(ws.parent.parent / 'pkg' / 'Cart.kicad_pro'), first_argv[1])
+        self.assertIn(str(ws.parent.parent / 'pkg' / 'Example.kicad_pro'), first_argv[1])
 
     def test_an_open_workspace_is_brought_forward_not_launched_twice(self):
         # Measured 2026-11-05: a second KiCad on a locked project stops at a
@@ -235,7 +235,7 @@ class ServedApiTests(unittest.TestCase):
                                    'fingerprint': 'f'},
             {}, [], [], {}, {}, board={'board_sha256': board_sha},
             findings_review=merged,
-            kicad_review={'archive': doc['archive'], 'project': 'Cart.kicad_pro',
+            kicad_review={'archive': doc['archive'], 'project': 'Example.kicad_pro',
                           'identity': {'live_update_paths': True}, 'proofs': {},
                           'proofed': False, 'source_id': 'trial'})
         self.prep.mkdir(parents=True, exist_ok=True)
@@ -246,7 +246,7 @@ class ServedApiTests(unittest.TestCase):
         merged, doc = self.build_page_with_package()
         files = review_server.ReviewFiles(self.root, self.prep / 'review.html')
         self.assertIsNotNone(files.kicad)
-        self.assertEqual(files.kicad['project'], 'Cart.kicad_pro')
+        self.assertEqual(files.kicad['project'], 'Example.kicad_pro')
         store = TaskStore(self.root / 'tasks.sqlite3')
         store.register(merged)
         with review_server.make_server(files, 0, store) as srv:
