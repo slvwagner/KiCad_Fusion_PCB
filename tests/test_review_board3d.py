@@ -117,6 +117,23 @@ class FeatureMeasureTest(unittest.TestCase):
             path=Path(tmp)/'board.kicad_pcb';path.write_text(text)
             self.assertEqual(len(features_from_board(path)['mounting_holes']),2)
 
+    def test_mounting_holes_are_known_by_their_footprint_not_their_size(self):
+        extra = ('''  (footprint "SMALL_MOUNT" (layer "F.Cu") (at 10 10)
+    (property "Reference" "H3" (at 0 0 0))
+    (pad "1" thru_hole circle (at 0 0) (size 3 3) (drill 1.6) (layers "*.Cu" "*.Mask") (net 1 "GND"))
+    (pad "1" thru_hole circle (at 1.2 0) (size 0.6 0.6) (drill 0.3) (layers "*.Cu" "*.Mask") (net 1 "GND")))
+  (footprint "CONN" (layer "F.Cu") (at 30 10)
+    (property "Reference" "J1" (at 0 0 0))
+    (pad "1" thru_hole circle (at 0 0) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask"))
+    (pad "2" thru_hole circle (at 2.54 0) (size 1.7 1.7) (drill 1.0) (layers "*.Cu" "*.Mask"))
+    (pad "" np_thru_hole circle (at 1.27 2) (size 2.2 2.2) (drill 2.2) (layers "*.Cu" "*.Mask")))
+)''')
+        text = BOARD_TEXT.rstrip()[:-1] + extra
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'board.kicad_pcb'; path.write_text(text)
+            holes = {(h['x_mm'], h['diameter_mm']) for h in features_from_board(path)['mounting_holes']}
+        self.assertEqual(holes, {(41.5, 2.7), (10.0, 1.6)})   # the M1.6 hole counts, the via ring and the peg do not
+
 
 class DeriveRowEmissionTest(unittest.TestCase):
     """derive() emits the families/sidecar rows: occurrence suffixes for the

@@ -58,7 +58,6 @@ from .glb_features import enhance
 from .glb_optimize import optimize
 
 SCHEMA_VERSION = 1
-MOUNTING_HOLE_DRILL_MM = 2.0
 
 
 def sha(path):
@@ -119,10 +118,27 @@ def load_model_map(root, path=None):
     return mapping
 
 
+def _round_drill(pad):
+    """A pad's round drill diameter; 0.0 for an oval or offset drill (no ring cutout matches
+    it); None when the pad has no drill."""
+    drill = _first_child(pad, ('drill',))
+    if drill is None or not drill[1:]:
+        return None
+    try:
+        return float(drill[1]) if len(drill) == 2 else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def features_from_board(board_path):
     """The display features measured from the board in hand.
 
-    Mounting holes: through/np-thru pads with a real drill >= 2.0 mm, at
+    Mounting holes: the drills of a mounting-hole footprint -- one whose
+    pads are all drilled and carry at most one pad number (a connector's
+    pegs sit among numbered pins and do not qualify) -- each np-thru drill
+    and the largest plated drill (a via ring's small drills are not
+    holes). Plated holes on a net count as well; there is no size cutoff
+    (a fixed 2.0 mm one missed every hole for a smaller screw). At
     their placed board coordinates (the pads' own position in the
     footprint frame, placed by the footprint's at -- measured through the
     placement law's clockwise rotation).  Fiducial copper: pads of
@@ -157,7 +173,13 @@ def features_from_board(board_path):
         name = str(fp[1]) if len(fp) > 1 else ''
         descriptions = [str(p[2]) for p in children(fp, 'property') if p[1] == 'Value']
         is_fid = 'fid' in (name + ' ' + ' '.join(descriptions)).lower()
-        for pad in children(fp, 'pad'):
+        pads = children(fp, 'pad')
+        drills = [_round_drill(pad) for pad in pads]
+        mounting = bool(pads) and all(d is not None for d in drills) and             len({str(pad[1]) for pad in pads if len(pad) > 1 and str(pad[1])}) <= 1
+        def npth(pad):
+            return len(pad) > 2 and str(pad[2]) == 'np_thru_hole'
+        largest = max((d for pad, d in zip(pads, drills) if d and not npth(pad)), default=0.0)
+        for pad in pads:
             layers = pad_layers(pad)
             layers = [l for l in layers if l[:4] in ('F.Cu', 'B.Cu')]
             drill = _first_child(pad, ('drill',))
@@ -180,7 +202,7 @@ def features_from_board(board_path):
                 px, py = float(pad_at[1]), float(pad_at[2])
             ax, ay = _rot_cw((px, py), theta)
             ax, ay = fx + ax, fy + ay
-            if drill_mm >= MOUNTING_HOLE_DRILL_MM:
+            if mounting and drill_mm > 0 and (npth(pad) or drill_mm == largest):
                 holes.append({'x_mm': ax, 'z_mm': ay,
                               'diameter_mm': drill_mm})
                 continue
