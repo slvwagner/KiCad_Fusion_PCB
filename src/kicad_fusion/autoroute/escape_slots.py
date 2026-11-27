@@ -116,15 +116,21 @@ def keepouts(tree):
 
 
 class Planner:
-    def __init__(self, board_path, config):
+    def __init__(self, board_path, config, rules_board=None):
         from ..ir.sexpr import child, children, parse
         self.board_path = Path(board_path)
+        # the board whose project rules bound the config (a seeded copy is checked
+        # against the rules of the board it was seeded from)
+        self.rules_board = Path(rules_board) if rules_board else self.board_path
         self.config = config
         self.clearance = float(config['clearance_mm'])
         self.trace = float(config['trace_mm'])
         self.drill_clearance = float(config['drill_clearance_mm'])
         self.edge = float(config['board_edge_clearance_mm'])
-        self.land_clearance = float(config.get('land_clearance_mm', 0.25))
+        if 'land_clearance_mm' not in config:
+            raise ValueError('Config land_clearance_mm is required (via drill to solderable land)')
+        self.land_clearance = float(config['land_clearance_mm'])
+        self._check_against_project_rules(config)
         self.bounds = box(*config['bounds']) if config.get('bounds') else None
         self.excluded = (unary_union([box(*pts) for pts in config['excluded_regions']])
                          if config.get('excluded_regions') else None)
@@ -162,6 +168,39 @@ class Planner:
         self.via_half = float(config['via']['diameter_mm']) / 2
         self.trace_half = self.trace / 2
         self.spoke_rings = self._spoke_rings(tree)
+        self.outline = self._outline(tree)
+
+    def _check_against_project_rules(self, config):
+        """Refuse a configured value looser than the board's own rules: this planner seeds
+        the board without a DRC run, so its numbers may only be stricter."""
+        from . import campaign
+        rules = campaign.project_rules(self.rules_board)
+        floors = (('clearance_mm', self.clearance, rules['clearance']),
+                  ('trace_mm', self.trace, rules['track_width']),
+                  ('drill_clearance_mm', self.drill_clearance, rules['hole_to_hole']),
+                  ('board_edge_clearance_mm', self.edge, rules['edge_clearance']),
+                  ('via.drill_mm', float(config['via']['drill_mm']), rules['via_drill']),
+                  ('via.diameter_mm', float(config['via']['diameter_mm']), rules['via_diameter']))
+        looser = ['%s %.4g < project %.4g' % (k, v, f) for k, v, f in floors if v < f - TOL]
+        if looser:
+            raise ValueError('Config is looser than the project rules: ' + '; '.join(looser))
+
+    def _outline(self, tree):
+        """The board's Edge.Cuts outline as segments (lines, arcs, circles, rectangles, polygons)."""
+        from .maze import _edge_segments
+        from shapely.geometry import MultiLineString
+        segments = []
+        for line in children(tree, 'gr_line'):
+            layer = child(line, 'layer')
+            if layer is not None and 'Edge.Cuts' in str(layer[1]):
+                s, e = child(line, 'start'), child(line, 'end')
+                segments.append(((float(s[1]), float(s[2])), (float(e[1]), float(e[2]))))
+        for tag in ('gr_arc', 'gr_circle', 'gr_rect', 'gr_poly'):
+            for shape in children(tree, tag):
+                layer = child(shape, 'layer')
+                if layer is not None and 'Edge.Cuts' in str(layer[1]):
+                    segments.extend(_edge_segments(tag, shape))
+        return MultiLineString(segments) if segments else None
 
     def shape_of(self, obj):
         if obj['kind'] == WIRE:
@@ -212,6 +251,8 @@ class Planner:
         labels = []
         if self.bounds is not None and not self.bounds.buffer(TOL).covers(shape_top):
             labels.append('board-edge clearance')
+        if self.outline is not None and shape_top.distance(self.outline) < self.edge - TOL:
+            labels.append('board-edge clearance (outline)')
         if self.excluded is not None and shape_top.intersects(self.excluded):
             labels.append('excluded region')
         for zone, kind, region, layers in self.keepouts:
@@ -521,7 +562,7 @@ def seed_board(board_path, config, assignment, output):
         remaining.remove(row)
     if remaining != _canon(original):
         return None, 'seeded copy changed retained copper'
-    final_planner = Planner(output, config)
+    final_planner = Planner(output, config, rules_board=board_path)
     for c in assignment:
         x, y = c['path'][-1]
         end = Point(x, y)

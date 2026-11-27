@@ -176,7 +176,7 @@ def corridor(board, layer, start, end, width, gap, step=0.25, max_seconds=60, ne
     def base(w):
         return maze.Profile(track_width=w, clearance=rules['clearance'],
                             hole_clearance=rules['hole_clearance'], drill_clearance=rules['hole_to_hole'],
-                            via_drill=rules['via_drill'], via_diameter=rules['via_diameter'])
+                            via_drill=rules['via_drill'], via_diameter=rules['via_diameter'], edge_clearance=rules.get('edge_clearance'))
     model = maze.BoardModel(parse(Path(board).read_text(encoding='utf-8')),
                             {'Default': base(rules['track_width']), 'Pair': base(fat)},
                             class_of={_PAIR: 'Pair'})

@@ -108,6 +108,19 @@ KICAD_RULE_DEFAULTS = {'min_clearance': 0.0, 'min_copper_edge_clearance': 0.5,
                        'min_hole_clearance': 0.25, 'min_hole_to_hole': 0.25}
 
 
+def power_width(profile, rules):
+    """The width for the profile's power nets: ``power_width_mm`` or the board's track width.
+
+    A profile may only widen: a power width below the project's track width is refused,
+    as ``dsn.widen_class`` refuses it on the Freerouting path, because DRC does not treat
+    a netclass width as a minimum and would let the narrower copper pass."""
+    width = float(profile.get('power_width_mm') or rules['track_width'])
+    if width < float(rules['track_width']) - 1e-9:
+        raise AutorouteError('power_width_mm %.4g is below the project track width %.4g; a profile may '
+                             'only widen' % (width, float(rules['track_width'])))
+    return width
+
+
 def project_rules(board_path):
     """The board's own rules from its ``.kicad_pro``, in millimetres.
 
@@ -285,7 +298,7 @@ def route(board_path, work, out_board, profile, protected=()):
         name: maze.Profile(track_width=width, clearance=rules['clearance'],
                            hole_clearance=rules['hole_clearance'],
                            drill_clearance=rules['hole_to_hole'],
-                           via_drill=rules['via_drill'], via_diameter=rules['via_diameter'])
+                           via_drill=rules['via_drill'], via_diameter=rules['via_diameter'], edge_clearance=rules.get('edge_clearance'))
         for name, width in (('Default', rules['track_width']), ('Power', power_width))}
     corridor = spoke_corridor(base, ground, rules['clearance'])
     ring_mm = float(profile['ring_margin_mm']) if 'ring_margin_mm' in profile         else corridor['margin_mm']

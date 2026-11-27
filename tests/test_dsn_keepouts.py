@@ -27,17 +27,29 @@ NETCLASS = ('(network\n    (class kicad_default NET1 "NET-2"\n'
 
 
 class InflateEdgeKeepouts(unittest.TestCase):
-    def test_scales_about_the_centroid_interleaved(self):
+    @staticmethod
+    def ring(text):
+        import re
+        rows = re.findall(r'\(keepout "" \(polygon signal 0\s+([-0-9. ]+)\)\)', text)
+        values = [float(v) for v in rows[0].split()]
+        return list(zip(values[0::2], values[1::2]))
+
+    def test_grows_by_a_true_offset_centred_and_interleaved(self):
         """The bare-factor bug (measured): scaling without the centroid
         anchor threw the keepout to an impossible position; a grouped
         xs-then-ys rewrite scrambled the ring into a bowtie.  The kept
-        shape stays a square, centred and interleaved."""
+        shape stays a square, centred and interleaved -- and every edge moves
+        out by the full distance (a scale about the centroid moved them 35.4)."""
         text, n = dsn_keepouts.inflate_edge_keepouts(DSN, 50.0)
         self.assertEqual(n, 1)
         self.assertNotIn(KEEPOUT, text)
-        self.assertIn('(keepout "" (polygon signal 0  '
-                      '-35.4 -35.4 135.4 -35.4 135.4 135.4 -35.4 135.4))',
-                      text)
+        self.assertEqual(sorted(self.ring(text)), [(-50, -50), (-50, 150), (150, -50), (150, 150)])
+
+    def test_a_narrow_slot_gets_the_full_clearance_on_its_narrow_side(self):
+        slot = '(keepout "" (polygon signal 0  0 0 10000 0 10000 1000 0 1000))'
+        text, n = dsn_keepouts.inflate_edge_keepouts(slot, 860.0)
+        xs = [x for x, _ in self.ring(text)]; ys = [y for _, y in self.ring(text)]
+        self.assertEqual((min(xs), max(xs), min(ys), max(ys)), (-860, 10860, -860, 1860))
 
     def test_tiny_polygons_left_alone(self):
         row = ('(keepout "" (polygon signal 0  '

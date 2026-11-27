@@ -71,6 +71,21 @@ CONFIG = {
 }
 
 
+#: The fixture boards' own project rules: the config above may equal them, never be looser.
+PROJECT_RULES = {'board': {'design_settings': {'rules': {
+    'min_clearance': 0.2, 'min_copper_edge_clearance': 0.5, 'min_hole_clearance': 0.2,
+    'min_hole_to_hole': 0.2}}},
+    'net_settings': {'classes': [{'name': 'Default', 'track_width': 0.2, 'clearance': 0.2,
+                                  'via_diameter': 0.6, 'via_drill': 0.3}]}}
+
+
+def write_board(path, text):
+    """A fixture board with its sibling project file (a board always has one)."""
+    path = Path(path)
+    path.write_text(text, encoding='utf-8')
+    path.with_suffix('.kicad_pro').write_text(json.dumps(PROJECT_RULES), encoding='utf-8')
+
+
 def config_file(tmp, **over):
     cfg = dict(CONFIG)
     import copy
@@ -91,7 +106,7 @@ class EscapeSlotTests(unittest.TestCase):
 
     def board_file(self, *elements, **kw):
         path = Path(self.tmp) / 'board.kicad_pcb'
-        path.write_text(board(*elements, **kw), encoding='utf-8')
+        write_board(path, board(*elements, **kw))
         return path
 
     def plan_for(self, elements, **over):
@@ -192,7 +207,7 @@ class EscapeSlotTests(unittest.TestCase):
         cfg = dict(CONFIG)
         cfg['required'] = ['U1.1']
         path = Path(self.tmp) / 'req.kicad_pcb'
-        path.write_text(board(*elements), encoding='utf-8')
+        write_board(path, board(*elements))
         cpath = Path(self.tmp) / 'req.json'
         cpath.write_text(json.dumps(cfg), encoding='utf-8')
         with self.assertRaises(ValueError) as caught:
@@ -211,7 +226,7 @@ class EscapeSlotTests(unittest.TestCase):
     def test_seed_board_copy_passes_the_retained_referee(self):
         elements = [smd_pad(50, 50, net='SIG'), smd_pad(60, 50, net='OTHER')]
         path = Path(self.tmp) / 'seed.kicad_pcb'
-        path.write_text(board(*elements), encoding='utf-8')
+        write_board(path, board(*elements))
         cfg = load_config(config_file(self.tmp))
         planner, assignment, data = plan(path, cfg)
         out = Path(self.tmp) / 'seeded.kicad_pcb'
@@ -230,7 +245,7 @@ class EscapeSlotTests(unittest.TestCase):
         # has no assignment, and an empty apply writes an unchanged copy
         elements = [smd_pad(50, 50), segment(50, 50.1, 130, 50.1)]
         path = Path(self.tmp) / 'clean.kicad_pcb'
-        path.write_text(board(*elements), encoding='utf-8')
+        write_board(path, board(*elements))
         cfg = load_config(config_file(self.tmp))
         planner, assignment, data = plan(path, cfg)
         self.assertEqual(data['candidates_per_pin'].get('U1.1'), [])
@@ -257,8 +272,7 @@ class EscapeSlotTests(unittest.TestCase):
         dirty_dir = Path(self.tmp) / 'dirty'
         dirty_dir.mkdir()
         dirty = dirty_dir / 'dirty.kicad_pcb'
-        dirty.write_text(board(smd_pad(50, 50), segment(50, 50.1, 130, 50.1)),
-                         encoding='utf-8')
+        write_board(dirty, board(smd_pad(50, 50), segment(50, 50.1, 130, 50.1)))
         out2 = Path(self.tmp) / 'dirty-plan'
         with mock.patch.object(sys, 'argv',
                                ['escape_slots', '--source', str(dirty),

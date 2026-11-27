@@ -78,7 +78,7 @@ def precheck(before, after, net=None):
     from ..ir.sexpr import parse
     rules = campaign.project_rules(after)
     profile = maze.Profile(rules['track_width'], rules['clearance'], rules['hole_clearance'],
-                           rules['hole_to_hole'], rules['via_drill'], rules['via_diameter'])
+                           rules['hole_to_hole'], rules['via_drill'], rules['via_diameter'], edge_clearance=rules.get('edge_clearance'))
     model = maze.BoardModel(parse(Path(after).read_text(encoding='utf-8')), {'Default': profile})
     fresh = new_copper(before, after)
     problems = []

@@ -54,28 +54,39 @@ def structure_clearance(text):
 
 
 def inflate_edge_keepouts(text, units):
-    """Scale every structure keepout polygon about its own centroid by
-    ``(r + units) / r``; small polygons (< 1 unit radius) are left alone.
+    """Grow every structure keepout polygon outward by ``units`` (a true offset).
 
-    The centroid anchor is the point of this function: scaling every
-    coordinate by the bare factor (an earlier bench version shipped exactly
-    this bug) throws the cutout keepouts anywhere from the pin fields to
-    outside the board, where the router ignores them and routes straight
-    through the hole.  Returns ``(new_text, count)``.
+    Every edge moves out by the full distance, corners stay square (mitre joins), so a
+    narrow slot gets the same clearance on its narrow side as on its long side. The
+    earlier version scaled each polygon about its centroid by ``(r + units) / r``: a
+    10 x 1 mm slot then grew about 0.09 mm on its narrow side where 0.86 mm was asked,
+    and concave cutouts were distorted. (Scaling about the origin instead of the
+    centroid was an older bug still: it threw the keepouts off the board.) Degenerate
+    rows (fewer than three points, no area, under one DSN unit across) are left alone. Returns ``(new_text, count)``.
     """
+    from shapely.geometry import Polygon
     inflated = [0]
 
     def rewrite(match):
         coords = [float(v) for v in match.group(1).split()]
-        xs, ys = coords[0::2], coords[1::2]
-        cx, cy = sum(xs) / len(xs), sum(ys) / len(ys)
-        r = max(math.hypot(x - cx, y - cy) for x, y in zip(xs, ys))
-        if r < 1.0 or units <= 0:
+        points = list(zip(coords[0::2], coords[1::2]))
+        if units <= 0 or len(points) < 3:
             return match.group(0)
+        cx = sum(x for x, _ in points) / len(points)
+        cy = sum(y for _, y in points) / len(points)
+        if max(math.hypot(x - cx, y - cy) for x, y in points) < 1.0:
+            return match.group(0)          # below one DSN unit: noise, not a cutout
+        shape = Polygon(points)
+        if not shape.is_valid:
+            shape = shape.buffer(0)
+        if shape.is_empty or shape.area <= 0:
+            return match.group(0)
+        grown = shape.buffer(units, join_style=2, mitre_limit=10.0)
+        if grown.geom_type != 'Polygon':
+            raise AutorouteError('a keepout grew into %s; refusing to guess its outline' % grown.geom_type)
         inflated[0] += 1
-        s = (r + units) / r
-        pts = ' '.join('%.1f %.1f' % (cx + (x - cx) * s, cy + (y - cy) * s)
-                       for x, y in zip(xs, ys))
+        ring = list(grown.exterior.coords)[:-1]
+        pts = ' '.join('%.1f %.1f' % (x, y) for x, y in ring)
         return '(keepout "" (polygon signal 0  %s))' % pts
     text = _KEEPOUT_ROW.sub(rewrite, text)
     return text, inflated[0]

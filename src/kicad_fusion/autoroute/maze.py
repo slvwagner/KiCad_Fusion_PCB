@@ -253,6 +253,7 @@ class Profile:
     via_diameter: float
     via_cost_multi: float = 12.0
     same_net_smd_via: float = None   # default: clearance
+    edge_clearance: float = None     # copper to board edge; default: clearance
     grid_step: float = 0.1
     anchor_box: float = 0.25
 
@@ -269,6 +270,22 @@ class Profile:
             raise ValueError('track width and grid step must be positive')
         if self.via_drill > 0 and self.via_diameter < self.via_drill:
             raise ValueError('via diameter smaller than its drill')
+
+
+def drill_radius(drill):
+    """The radius a pad's ``(drill ...)`` keeps clear: ``(drill D)`` -> D/2; an oval
+    ``(drill oval W H)`` -> max(W, H)/2, conservative; no drill -> 0."""
+    if drill is None:
+        return 0.0
+    sizes = []
+    for token in drill[1:]:
+        if isinstance(token, list):
+            continue                       # (offset x y)
+        try:
+            sizes.append(float(token))
+        except (TypeError, ValueError):
+            continue                       # the word 'oval'
+    return max(sizes) / 2 if sizes else 0.0
 
 
 @dataclass(frozen=True)
@@ -488,8 +505,7 @@ class BoardModel:
                 prot = float(pat[3]) if len(pat) > 3 else 0.0
                 size = child(pad, 'size')
                 drill = child(pad, 'drill')
-                drill_r = (float(drill[1]) / 2) if drill and len(drill) > 1 \
-                    and str(drill[1]).replace('.', '').isdigit() else 0.0
+                drill_r = drill_radius(drill)
                 net = _net_ref(child(pad, 'net'), self.nets)
                 rratio = 0.0
                 rr = child(pad, 'roundrect_rratio')
@@ -701,7 +717,10 @@ class BoardModel:
     # -- exact clearance: the verifier, not the raster ------------------
 
     def _outline_margin(self):
-        return self.profiles['Default'].clearance
+        # the board's own copper-to-edge rule (min_copper_edge_clearance), not the signal
+        # clearance; a profile without one falls back to the clearance as before
+        profile = self.profiles['Default']
+        return profile.clearance if profile.edge_clearance is None else profile.edge_clearance
 
     def point_clear(self, net, layer, x, y, width):
         """Is a track-centre point legal?  Exact, against full copper."""

@@ -68,13 +68,21 @@ def propose_passives(board_path, requests, body_bounds):
     return result
 
 
-def propose_escape(board_path, reference_pin, layer, radius=4, step=0.1, width=0.25, drill=0.35, diameter=0.8):
-    """Find a legal nearby via with a short checked surface escape from a pad."""
+def propose_escape(board_path, reference_pin, layer, radius=4, step=0.1, width=None, drill=None, diameter=None):
+    """Find a legal nearby via with a short checked surface escape from a pad.
+
+    Track width and via sizes default to the project's own rules (``campaign.project_rules``);
+    a value given explicitly may only be larger, never below those rules."""
     from ..ir.sexpr import parse
     from ..autoroute import maze,campaign
     rules=campaign.project_rules(board_path)
+    width=rules['track_width'] if width is None else width
+    drill=rules['via_drill'] if drill is None else drill
+    diameter=rules['via_diameter'] if diameter is None else diameter
+    for name,value,floor in (('width',width,rules['track_width']),('drill',drill,rules['via_drill']),('diameter',diameter,rules['via_diameter'])):
+        if value<floor-1e-9:raise ValueError('Escape %s %.4g is below the project rule %.4g'%(name,value,floor))
     profile=maze.Profile(track_width=width,clearance=rules['clearance'],hole_clearance=rules['hole_clearance'],
-        drill_clearance=rules['hole_to_hole'],via_drill=drill,via_diameter=diameter)
+        drill_clearance=rules['hole_to_hole'],via_drill=drill,via_diameter=diameter,edge_clearance=rules['edge_clearance'])
     model=maze.BoardModel(parse(Path(board_path).read_text()),{'Default':profile})
     pads=[p for p in model.pads if p.label==reference_pin and layer in p.layers]
     if not pads:raise ValueError('Escape pad absent from requested layer')

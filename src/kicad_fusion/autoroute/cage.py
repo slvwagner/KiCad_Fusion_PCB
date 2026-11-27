@@ -36,7 +36,7 @@ def _model(board):
     from ..ir.sexpr import parse
     rules = campaign.project_rules(board)
     profile = maze.Profile(rules['track_width'], rules['clearance'], rules['hole_clearance'],
-                           rules['hole_to_hole'], rules['via_drill'], rules['via_diameter'])
+                           rules['hole_to_hole'], rules['via_drill'], rules['via_diameter'], edge_clearance=rules.get('edge_clearance'))
     return maze.BoardModel(parse(Path(board).read_text(encoding='utf-8')), {'Default': profile})
 
 

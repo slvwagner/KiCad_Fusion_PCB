@@ -461,7 +461,7 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
     ground = set(stack.ground_nets(profile, board_path))
     _use_layers(board_path, profile)
     jobs = parallel_jobs(profile)
-    power_width = float(profile.get('power_width_mm') or rules['track_width'])
+    power_width = campaign.power_width(profile, rules)
     work.mkdir(parents=True, exist_ok=True)
     keep_boards, floor_gb = disk.keep_rejected(profile), disk.min_free(profile)
     disk.require_space(work, floor_gb)
@@ -475,7 +475,7 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
     from . import maze
     maze_profiles = {name: maze.Profile(width_mm, rules['clearance'], rules['hole_clearance'],
                                         rules['hole_to_hole'], rules['via_drill'],
-                                        rules['via_diameter'])
+                                        rules['via_diameter'], edge_clearance=rules.get('edge_clearance'))
                      for name, width_mm in (('Default', rules['track_width']),
                                             ('Power', power_width))}
     clusters_once = OncePerBoard(boards.net_clusters)
@@ -710,7 +710,7 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
     power = set(profile.get('power_nets') or [])
     ground = set(stack.ground_nets(profile, board_path))
     _use_layers(board_path, profile)
-    power_width = float(profile.get('power_width_mm') or rules['track_width'])
+    power_width = campaign.power_width(profile, rules)
     work.mkdir(parents=True, exist_ok=True)
     current = work / 'input' / board_path.name
     copy_electronics(board_path.parent, current.parent)
@@ -723,7 +723,7 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
     targets = shorten_targets(quality['detours'], nets, protected)
     maze_profiles = {name: maze.Profile(width_mm, rules['clearance'], rules['hole_clearance'],
                                         rules['hole_to_hole'], rules['via_drill'],
-                                        rules['via_diameter'])
+                                        rules['via_diameter'], edge_clearance=rules.get('edge_clearance'))
                      for name, width_mm in (('Default', rules['track_width']),
                                             ('Power', power_width))}
     attempt_no = 0
@@ -1335,7 +1335,7 @@ def _board_pads(board):
     from ..ir.sexpr import parse
     rules = campaign.project_rules(board)
     profile = maze.Profile(rules['track_width'], rules['clearance'], rules['hole_clearance'],
-                           rules['hole_to_hole'], rules['via_drill'], rules['via_diameter'])
+                           rules['hole_to_hole'], rules['via_drill'], rules['via_diameter'], edge_clearance=rules.get('edge_clearance'))
     model = maze.BoardModel(parse(Path(board).read_text(encoding='utf-8')), {'Default': profile})
     return [(p.label, p.net, p.x, p.y, set(p.layers)) for p in model.pads if p.net]
 
@@ -1449,7 +1449,7 @@ def inner_layer_trial(board_path, work, layer, net=None, distro=DEFAULT_DISTRO):
     from . import maze
     snap = _via_snapper(board_path, {'profiles': {'Default': maze.Profile(
         rules['track_width'], rules['clearance'], rules['hole_clearance'], rules['hole_to_hole'],
-        rules['via_drill'], rules['via_diameter'])}, 'class_of': {}})
+        rules['via_drill'], rules['via_diameter'], edge_clearance=rules.get('edge_clearance'))}, 'class_of': {}})
     report = {'schema_version': 1, 'layer': layer, 'tries': []}
     for d, n, ((la, xa, ya, _a), (lb, xb, yb, _b)) in sorted(pairs)[:5]:
         sites = [snap(n, xa + (xb - xa) * f, ya + (yb - ya) * f) for f in (0.25, 0.75)]

@@ -448,7 +448,7 @@ def route(board_path, work, out_board, profile, only=None, exclude=()):
         return maze.Profile(track_width=width_, clearance=clearance,
                             hole_clearance=rules['hole_clearance'],
                             drill_clearance=rules['hole_to_hole'],
-                            via_drill=rules['via_drill'], via_diameter=rules['via_diameter'])
+                            via_drill=rules['via_drill'], via_diameter=rules['via_diameter'], edge_clearance=rules.get('edge_clearance'))
 
     for gi, group in enumerate(found):
         n = len(group['order'])
