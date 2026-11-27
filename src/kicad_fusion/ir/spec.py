@@ -74,7 +74,7 @@ _COMPONENT_KEYS = frozenset([
     'unit', 'rotate', 'mirror', 'near', 'around', 'supply', 'merge_units'])
 _SELECTORS = ('symbol', 'mpn', 'hint')
 _TOP_KEYS = frozenset(['project', 'paper', 'seed', 'mpn_map', 'libs', 'fabnotes',
-                       'board_thickness_mm', 'board_thickness_range_mm',
+                       'board_thickness_mm', 'board_thickness_range_mm', 'rule_profile',
                        'components', 'nets'])
 
 
@@ -567,6 +567,16 @@ def _validate(spec, source):
         if not isinstance(spec['fabnotes'], str) or not spec['fabnotes'].strip():
             bad('fabnotes must name a markdown file next to the spec')
 
+    if 'rule_profile' in spec:
+        # The fabrication rules the board is designed to: a profile a person chose
+        # (rules.py, rule_profiles.json). Absent, the synthesized board's rules are
+        # the tool's own choice, and the gate says so (R1_rule_source, not_verified).
+        from .. import rules as rule_module
+        name = spec['rule_profile']
+        known = sorted(json.loads(rule_module.PROFILES.read_text(encoding='utf-8'))['profiles'])
+        if not isinstance(name, str) or name not in known:
+            bad('rule_profile must name one of %s, found %r' % (', '.join(known), name))
+
     low = high = None
     if 'board_thickness_range_mm' in spec:
         bounds = spec['board_thickness_range_mm']
@@ -732,6 +742,7 @@ def spec_summary(spec):
         'mpn_map': spec['mpn_map'],
         'libs': list(spec['libs']),
         'board_thickness_mm': spec.get('board_thickness_mm'),
+        'rule_profile': spec.get('rule_profile'),
         'component_count': len(spec['components']),
         'net_count': len(spec['nets']),
         'terminal_count': sum(len(net['terminals']) for net in spec['nets']),

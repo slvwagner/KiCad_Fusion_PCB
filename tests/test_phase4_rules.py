@@ -166,5 +166,62 @@ class GlobalMinimaBoundEveryClass(unittest.TestCase):
         self.assertEqual((d.track_width, d.via_drill, d.via_diameter), (0.15, 0.3, 0.6))
 
 
+class RuleProfileLabels(unittest.TestCase):  # R2
+    def test_confirmed_means_at_or_above_a_published_fabricator_minimum(self):
+        from kicad_fusion import rules as rule_module
+        doc = json.loads(rule_module.PROFILES.read_text(encoding='utf-8'))
+        for name, profile in doc['profiles'].items():
+            for key in rule_module.RULE_KEYS:
+                rule = profile['rules'][key]
+                self.assertIn(rule['source'], ('fabricator', 'design', 'owner'), (name, key))
+                published = rule['fabricator_min']
+                expected = published is not None and rule['value'] >= published - 1e-9
+                self.assertEqual(rule['confirmed'], expected, (name, key))
+                if rule['source'] == 'fabricator':
+                    self.assertEqual(rule['value'], published, (name, key))
+
+
+class SynthesisRuleSource(unittest.TestCase):  # R1
+    MODEL = {'track_width': 0.25, 'clearance': 0.2, 'via_drill': 0.4, 'via_diameter': 0.8}
+
+    def test_without_a_profile_the_rules_are_the_tools_and_not_verified(self):
+        from kicad_fusion.emit.kicad_pcb import synthesis_rules, TOOL_CHOSEN_RULES
+        from kicad_fusion.fab.gate import rule_source_clause
+        rules = synthesis_rules(dict(self.MODEL))
+        self.assertEqual({k: rules[k] for k in TOOL_CHOSEN_RULES}, TOOL_CHOSEN_RULES)
+        clause = rule_source_clause(None)
+        self.assertEqual((clause['status'], clause['kind']), ('not_verified', 'hard'))
+
+    def test_no_waiver_can_make_a_tool_chosen_rule_set_ready(self):
+        from kicad_fusion.fab.gate import rule_source_clause, apply_waivers, verdict, EXIT_NOT_VERIFIED
+        clause = rule_source_clause(None)
+        waiver = {'clause': 'R1_rule_source', 'reason': 'prototype', 'authorized_by': 'someone', 'date': '2026-11-27'}
+        self.assertEqual(apply_waivers([clause], [waiver]), [])
+        _, code, ready = verdict([clause], [])
+        self.assertEqual((code, ready), (EXIT_NOT_VERIFIED, False))
+        self.assertIn('chosen by the synthesis tool', clause['reason'])
+
+    def test_a_named_profile_is_written_and_a_board_routed_below_it_is_refused(self):
+        from kicad_fusion.emit.kicad_pcb import synthesis_rules
+        rules = synthesis_rules(dict(self.MODEL, rule_profile='high_bga'))
+        self.assertEqual(rules['min_track_width'], 0.125)
+        with self.assertRaisesRegex(ValueError, 'routed below rule profile'):
+            synthesis_rules(dict(self.MODEL, track_width=0.1, rule_profile='high_bga'))
+
+    def test_the_clause_passes_only_for_a_fully_confirmed_profile(self):
+        from kicad_fusion.fab.gate import rule_source_clause
+        self.assertEqual(rule_source_clause('high_bga')['status'], 'pass')
+        clause = rule_source_clause('low_cost')
+        self.assertEqual(clause['status'], 'not_verified')
+        self.assertIn('min_through_hole_diameter', clause['detail']['unconfirmed'])
+
+    def test_the_spec_accepts_only_a_known_profile(self):
+        from kicad_fusion.ir import spec as spec_module
+        import test_spec
+        self.assertEqual(spec_module.parse_spec(test_spec.BASE + 'rule_profile: high_bga' + chr(10))['rule_profile'], 'high_bga')
+        with self.assertRaisesRegex(spec_module.SpecError, 'rule_profile must name one of'):
+            spec_module.parse_spec(test_spec.BASE + 'rule_profile: nonexistent' + chr(10))
+
+
 if __name__ == '__main__':
     unittest.main()

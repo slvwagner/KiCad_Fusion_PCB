@@ -573,7 +573,9 @@ def apply_waivers(clauses, waivers):
     changed = []
     for waiver in waivers:
         clause = by_id.get(waiver['clause'])
-        if clause is None or clause['status'] != 'not_verified':
+        if clause is None or clause['status'] != 'not_verified' or clause.get('kind') == 'hard':
+            # a hard clause is decided by evidence, never by a waiver (the docstring's
+            # promise; before 2026-11-27 the kind was not checked here)
             continue
         clause['status'] = 'waived'
         clause['waiver'] = {
@@ -936,6 +938,30 @@ def _estimate_clauses():
     }
 
 
+def rule_source_clause(profile_name):
+    """``R1_rule_source``: the board's design rules come from a rule profile a person named.
+
+    A hard clause, decided by the owner 2026-11-27: without a profile the synthesized board's
+    rules are the tool's own choice and the clause stays not_verified -- a draft can be built
+    and reviewed, but no waiver can make it fabrication-ready. A named profile with a value no
+    fabricator minimum confirms is not_verified as well."""
+    clause = _clause('R1_rule_source', 'design rules from a named rule profile', 'hard')
+    if not profile_name:
+        clause['reason'] = ('the spec names no rule_profile: the design rules of the board were chosen by the '
+                            'synthesis tool, not by a fabricator or the project')
+        return clause
+    from .. import rules as rule_module
+    profile = json.loads(rule_module.PROFILES.read_text(encoding='utf-8'))['profiles'][profile_name]
+    unconfirmed = sorted(k for k in rule_module.RULE_KEYS if not profile['rules'][k]['confirmed'])
+    clause['detail'] = {'rule_profile': profile_name, 'unconfirmed': unconfirmed}
+    if unconfirmed:
+        clause['reason'] = 'rule profile %s has values no published fabricator minimum confirms: %s' % (
+            profile_name, ', '.join(unconfirmed))
+    else:
+        clause['status'] = 'pass'
+    return clause
+
+
 def verdict(clauses, findings):
     """``(not_verified ids, exit code, fabrication_ready)``; adds missing findings in place.
 
@@ -1126,6 +1152,9 @@ def _run_gate(loaded, outdir, waivers_path, cli, registry):
             clause = _clause(identifier, title, 'hard')
             clause['reason'] = _NO_BOARD_REASON
             clauses.append(clause)
+
+    # -- rule source ---------------------------------------------------------
+    clauses.append(rule_source_clause(loaded.get('rule_profile')))
 
     # -- estimate clauses ----------------------------------------------------
     estimate = _estimate_clauses()

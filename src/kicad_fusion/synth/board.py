@@ -405,6 +405,8 @@ def build_board(spec, resolution, footprints=None):
         # Carried as the spec states it, absence included: the writer decides
         # what a missing thickness means, and says so (board_thickness.declaration).
         'board_thickness_mm': spec.get('board_thickness_mm'),
+        # the fabrication rules the board is designed to (absent: the tool's own choice)
+        'rule_profile': spec.get('rule_profile'),
         'clearance': CLEARANCE,
         'track_width': TRACK_WIDTH,
         'via_diameter': VIA_DIAMETER,

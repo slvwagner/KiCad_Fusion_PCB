@@ -6,8 +6,11 @@ prevent, so no tool here picks a profile or edits rules on its own:
 
 - ``list`` -- the profiles in ``rule_profiles.json`` (e.g. ``high_bga``: through
   vias 0.4/0.2 mm for a 0.8 mm-pitch BGA escape; ``low_cost``: 0.35 mm smallest
-  drill).  Each value carries ``confirmed``: an unconfirmed value is an
-  estimate until the fabricator confirms it.
+  drill).  Each value carries its ``source`` (the fabricator's own number, a
+  reference design's rule, or the owner's choice), the fabricator's published
+  minimum ``fabricator_min`` where the recorded read states one, and
+  ``confirmed``: true only when the value is at or above that published minimum.
+  An unconfirmed value is an estimate until the fabricator confirms it.
 - ``apply`` -- writes a profile's rules and default via into a project's
   ``.kicad_pro``; a rule the project already has stricter is kept (listed as
   ``kept_stricter``) -- applying a profile never relaxes a rule.  It refuses without ``--authorized-by`` and ``--date``, and

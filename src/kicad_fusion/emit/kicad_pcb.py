@@ -440,6 +440,34 @@ def render_board(model):
     return dumps(root) + '\n'
 
 
+#: The rules a synthesized board declares when its spec names no rule profile: the
+#: synthesis tool's own choice, which the gate reports as not verified (R1_rule_source).
+TOOL_CHOSEN_RULES = {'min_through_hole_diameter': 0.3, 'min_hole_to_hole': 0.25,
+                     'min_copper_edge_clearance': 0.3, 'min_via_annular_width': 0.1}
+
+
+def synthesis_rules(model):
+    """The design rules a synthesized board declares.
+
+    With a ``rule_profile`` the profile's minimums are written, and the router's own
+    sizes must meet them: a board routed below its profile is refused, never relaxed to
+    fit. Without one, the tool's own choice (``TOOL_CHOSEN_RULES``) is written and the
+    gate marks the rule source not verified."""
+    if not model.get('rule_profile'):
+        return dict(TOOL_CHOSEN_RULES, min_clearance=model['clearance'], min_track_width=model['track_width'])
+    from .. import rules as rule_module
+    profile = json.loads(rule_module.PROFILES.read_text(encoding='utf-8'))['profiles'][model['rule_profile']]
+    minimums = {key: profile['rules'][key]['value'] for key in rule_module.RULE_KEYS}
+    routed = {'min_track_width': model['track_width'], 'min_clearance': model['clearance'],
+              'min_through_hole_diameter': model['via_drill'], 'min_via_diameter': model['via_diameter'],
+              'min_via_annular_width': (model['via_diameter'] - model['via_drill']) / 2}
+    below = ['%s %.4g < %.4g' % (k, v, minimums[k]) for k, v in routed.items() if v < minimums[k] - 1e-9]
+    if below:
+        raise ValueError('the synthesized board is routed below rule profile %s: %s'
+                         % (model['rule_profile'], '; '.join(below)))
+    return minimums
+
+
 def _write_design_rules(model, outdir):
     """Write the board's design rules into the project file, without clobbering it.
 
@@ -454,20 +482,14 @@ def _write_design_rules(model, outdir):
         if project_path.is_file() else {}
     rules = payload.setdefault('board', {}).setdefault('design_settings', {}) \
         .setdefault('rules', {})
-    rules.update({
-        'min_clearance': model['clearance'],
-        'min_track_width': model['track_width'],
-        'min_through_hole_diameter': 0.3,
-        'min_hole_to_hole': 0.25,
-        'min_copper_edge_clearance': 0.3,
-        'min_via_annular_width': 0.1,
-    })
+    rules.update(synthesis_rules(model))
     payload.setdefault('net_settings', {})['classes'] = [{
         'name': 'Default',
         'clearance': model['clearance'],
         'track_width': model['track_width'],
-        'via_diameter': 0.8,
-        'via_drill': 0.4,
+        # the router's own via sizes (a model without them keeps the earlier 0.8 / 0.4)
+        'via_diameter': model.get('via_diameter', 0.8),
+        'via_drill': model.get('via_drill', 0.4),
         'diff_pair_width': 0.2,
         'diff_pair_gap': 0.25,
     }]

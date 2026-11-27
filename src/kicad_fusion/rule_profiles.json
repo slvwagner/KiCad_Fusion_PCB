@@ -1,42 +1,156 @@
 {
   "schema_version": 1,
-  "note": "Fabrication rule profiles. A profile is chosen for a project by a person, never by a tool; applying it records authorized_by and a date. A value with confirmed=false is an estimate until a fabricator confirms it. 'confirmed' here means stated in the fabricator's published capabilities (source + date below), not a quote for a specific order.",
+  "note": "Fabrication rule profiles. A profile is chosen for a project by a person, never by a tool; applying it records authorized_by and a date. Per rule: 'value' is what the profile sets; 'source' says who chose it ('fabricator' = the fabricator's own published number, 'design' = a reference design's rule, 'owner' = the owner's choice); 'fabricator_min' is the fabricator's published minimum from the read named under 'fabricator' (null when that read states none). 'confirmed' is true only when the value is at or above a published fabricator_min; it is not a quote for a specific order, and an unconfirmed value is not_verified.",
   "profiles": {
     "high_bga": {
       "title": "High end: 0.8 mm-pitch BGA escape with through vias (JLCPCB multilayer, 1 oz)",
-      "basis": "Reference design's rules (Fusion source, agreed 2026-11-18), raised where JLCPCB's published minimum is stricter.",
-      "fabricator": {"name": "JLCPCB", "source": "https://jlcpcb.com/capabilities/pcb-capabilities", "read": "2026-11-18",
-                     "cost_note": "a 0.2 mm hole with a via under 0.45 mm is JLCPCB's small-via option, at extra cost"},
-      "via_types": ["through"],
-      "rules": {
-        "min_through_hole_diameter": {"value": 0.2, "confirmed": true, "why": "design 0.2; JLCPCB min 0.15 (0.2 preferred)"},
-        "min_via_annular_width": {"value": 0.1, "confirmed": true, "why": "design 0.1; JLCPCB via >= hole + 0.1"},
-        "min_via_diameter": {"value": 0.4, "confirmed": true, "why": "design 0.4; JLCPCB min 0.25"},
-        "min_track_width": {"value": 0.125, "confirmed": true, "why": "design 0.125; JLCPCB multilayer 1 oz 0.09"},
-        "min_clearance": {"value": 0.125, "confirmed": true, "why": "design 0.125; JLCPCB multilayer 1 oz 0.09"},
-        "min_hole_clearance": {"value": 0.2, "confirmed": true, "why": "JLCPCB via hole to track 0.2 (design had 0.1524)"},
-        "min_hole_to_hole": {"value": 0.2, "confirmed": true, "why": "JLCPCB via hole-to-hole 0.2 (design had 0.1524)"},
-        "min_copper_edge_clearance": {"value": 0.2, "confirmed": true, "why": "JLCPCB routed edge 0.2"}
+      "basis": "Rules of a reference design for 0.8 mm-pitch BGA escape with through vias (2026-11-18), raised to JLCPCB's published minimum where that is stricter; the source of each value is stated per rule.",
+      "fabricator": {
+        "name": "JLCPCB",
+        "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+        "read": "2026-11-18",
+        "cost_note": "a 0.2 mm hole with a via under 0.45 mm is JLCPCB's small-via option, at extra cost"
       },
-      "default_via": {"diameter": 0.4, "drill": 0.2}
+      "via_types": [
+        "through"
+      ],
+      "rules": {
+        "min_through_hole_diameter": {
+          "value": 0.2,
+          "source": "design",
+          "fabricator_min": 0.15,
+          "confirmed": true,
+          "why": "design 0.2; JLCPCB min 0.15 (0.2 preferred)"
+        },
+        "min_via_annular_width": {
+          "value": 0.1,
+          "source": "design",
+          "fabricator_min": 0.05,
+          "confirmed": true,
+          "why": "design 0.1; JLCPCB via >= hole + 0.1"
+        },
+        "min_via_diameter": {
+          "value": 0.4,
+          "source": "design",
+          "fabricator_min": 0.25,
+          "confirmed": true,
+          "why": "design 0.4; JLCPCB min 0.25"
+        },
+        "min_track_width": {
+          "value": 0.125,
+          "source": "design",
+          "fabricator_min": 0.09,
+          "confirmed": true,
+          "why": "design 0.125; JLCPCB multilayer 1 oz 0.09"
+        },
+        "min_clearance": {
+          "value": 0.125,
+          "source": "design",
+          "fabricator_min": 0.09,
+          "confirmed": true,
+          "why": "design 0.125; JLCPCB multilayer 1 oz 0.09"
+        },
+        "min_hole_clearance": {
+          "value": 0.2,
+          "source": "fabricator",
+          "fabricator_min": 0.2,
+          "confirmed": true,
+          "why": "JLCPCB via hole to track 0.2 (design had 0.1524)"
+        },
+        "min_hole_to_hole": {
+          "value": 0.2,
+          "source": "fabricator",
+          "fabricator_min": 0.2,
+          "confirmed": true,
+          "why": "JLCPCB via hole-to-hole 0.2 (design had 0.1524)"
+        },
+        "min_copper_edge_clearance": {
+          "value": 0.2,
+          "source": "fabricator",
+          "fabricator_min": 0.2,
+          "confirmed": true,
+          "why": "JLCPCB routed edge 0.2"
+        }
+      },
+      "default_via": {
+        "diameter": 0.4,
+        "drill": 0.2
+      }
     },
     "low_cost": {
       "title": "Low cost: 0.35 mm smallest drill (JLCPCB two-layer, 1 oz, no small-via surcharge)",
-      "basis": "Owner: smallest via drill 0.35 mm (2026-11-18); other values from JLCPCB's published two-layer capabilities.",
-      "fabricator": {"name": "JLCPCB", "source": "https://jlcpcb.com/capabilities/pcb-capabilities", "read": "2026-11-18",
-                     "cost_note": "holes of 0.3 mm and up avoid the small-via surcharge"},
-      "via_types": ["through"],
-      "rules": {
-        "min_through_hole_diameter": {"value": 0.35, "confirmed": true, "why": "owner's choice"},
-        "min_via_annular_width": {"value": 0.075, "confirmed": true, "why": "JLCPCB via = hole + 0.15 preferred"},
-        "min_via_diameter": {"value": 0.5, "confirmed": true, "why": "0.35 hole + 0.15 (JLCPCB preferred margin)"},
-        "min_track_width": {"value": 0.1, "confirmed": true, "why": "JLCPCB two-layer 1 oz 0.10"},
-        "min_clearance": {"value": 0.1, "confirmed": true, "why": "JLCPCB two-layer 1 oz 0.10"},
-        "min_hole_clearance": {"value": 0.2, "confirmed": true, "why": "JLCPCB via hole to track 0.2"},
-        "min_hole_to_hole": {"value": 0.2, "confirmed": true, "why": "JLCPCB via hole-to-hole 0.2"},
-        "min_copper_edge_clearance": {"value": 0.2, "confirmed": true, "why": "JLCPCB routed edge 0.2"}
+      "basis": "Smallest via drill 0.35 mm, the owner's choice for a no-surcharge two-layer tier (2026-11-18); the other values are JLCPCB's published two-layer numbers. The source of each value is stated per rule.",
+      "fabricator": {
+        "name": "JLCPCB",
+        "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+        "read": "2026-11-18",
+        "cost_note": "holes of 0.3 mm and up avoid the small-via surcharge"
       },
-      "default_via": {"diameter": 0.5, "drill": 0.35}
+      "via_types": [
+        "through"
+      ],
+      "rules": {
+        "min_through_hole_diameter": {
+          "value": 0.35,
+          "source": "owner",
+          "fabricator_min": null,
+          "confirmed": false,
+          "why": "owner's choice; the recorded read states no fabricator minimum for this"
+        },
+        "min_via_annular_width": {
+          "value": 0.075,
+          "source": "fabricator",
+          "fabricator_min": 0.075,
+          "confirmed": true,
+          "why": "JLCPCB via = hole + 0.15 preferred"
+        },
+        "min_via_diameter": {
+          "value": 0.5,
+          "source": "owner",
+          "fabricator_min": null,
+          "confirmed": false,
+          "why": "0.35 hole + 0.15 (JLCPCB preferred margin); the recorded read states no fabricator minimum for this"
+        },
+        "min_track_width": {
+          "value": 0.1,
+          "source": "fabricator",
+          "fabricator_min": 0.1,
+          "confirmed": true,
+          "why": "JLCPCB two-layer 1 oz 0.10"
+        },
+        "min_clearance": {
+          "value": 0.1,
+          "source": "fabricator",
+          "fabricator_min": 0.1,
+          "confirmed": true,
+          "why": "JLCPCB two-layer 1 oz 0.10"
+        },
+        "min_hole_clearance": {
+          "value": 0.2,
+          "source": "fabricator",
+          "fabricator_min": 0.2,
+          "confirmed": true,
+          "why": "JLCPCB via hole to track 0.2"
+        },
+        "min_hole_to_hole": {
+          "value": 0.2,
+          "source": "fabricator",
+          "fabricator_min": 0.2,
+          "confirmed": true,
+          "why": "JLCPCB via hole-to-hole 0.2"
+        },
+        "min_copper_edge_clearance": {
+          "value": 0.2,
+          "source": "fabricator",
+          "fabricator_min": 0.2,
+          "confirmed": true,
+          "why": "JLCPCB routed edge 0.2"
+        }
+      },
+      "default_via": {
+        "diameter": 0.5,
+        "drill": 0.35
+      }
     }
   }
 }
