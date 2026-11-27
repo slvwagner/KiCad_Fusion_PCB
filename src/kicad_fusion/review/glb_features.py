@@ -57,9 +57,19 @@ def clip_mask(ts,holes):
    out.append(dict(points=pts,normals=[n]*3,material=t['material']))
  return out,removed
 
+def thin_core(doc,parts,minimum=.05):
+ """The substrate of a board thinner than 0.5 mm (a flex print): the one thickest non-metallic,
+ opaque part, when it is at least ``minimum`` mm thick and no other part is as thick."""
+ height=lambda ts:bounds(ts)[1][1]-bounds(ts)[0][1]
+ mat=lambda ts:doc['materials'][ts[0]['material']]
+ found=sorted(((height(ts),i) for i,ts in parts.items() if height(ts)>minimum and mat(ts)['pbrMetallicRoughness'].get('metallicFactor',1)<.1 and mat(ts).get('alphaMode')!='BLEND'),reverse=True)
+ return [found[0][1]] if found and (len(found)==1 or found[1][0]<found[0][0]-1e-6) else []
+
 def enhance(source,target,features):
  old,data=read(source);doc=copy.deepcopy(old);binary=bytearray(data);root=doc['nodes'][doc['scenes'][doc.get('scene',0)]['nodes'][0]];assert not any(k in root for k in ('matrix','translation','rotation','scale'));refs=set(features['component_references']);board_nodes=[i for i in root['children'] if doc['nodes'][i].get('name') not in refs];parts={i:triangles(old,data,old['meshes'][old['nodes'][i]['mesh']]) for i in board_nodes}
- core=[i for i,ts in parts.items() if bounds(ts)[1][1]-bounds(ts)[0][1]>.5 and old['materials'][ts[0]['material']]['pbrMetallicRoughness'].get('metallicFactor',1)<.1];assert len(core)==1;core=core[0];core_bounds=bounds(parts[core]);top,bottom=core_bounds[1][1],core_bounds[0][1];closed=manifold(parts[core]);assert closed['nonmanifold_edges']==0
+ core=[i for i,ts in parts.items() if bounds(ts)[1][1]-bounds(ts)[0][1]>.5 and old['materials'][ts[0]['material']]['pbrMetallicRoughness'].get('metallicFactor',1)<.1]
+ if not core:core=thin_core(old,parts)
+ assert len(core)==1;core=core[0];core_bounds=bounds(parts[core]);top,bottom=core_bounds[1][1],core_bounds[0][1];closed=manifold(parts[core]);assert closed['nonmanifold_edges']==0
  pads=[i for i,ts in parts.items() if old['materials'][ts[0]['material']]['pbrMetallicRoughness'].get('metallicFactor',0)>.5];assert len(pads)==1;pads=pads[0]
  masks=[i for i,ts in parts.items() if i!=core and old['materials'][ts[0]['material']].get('alphaMode')=='BLEND' and max(old['materials'][ts[0]['material']]['pbrMetallicRoughness']['baseColorFactor'][:3])<.8]
  for h in features['mounting_holes']:

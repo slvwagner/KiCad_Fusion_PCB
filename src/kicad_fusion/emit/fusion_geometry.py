@@ -101,6 +101,8 @@ def graphic(parent, node, transform, layer):
         # Derive text orientation from the supplied coordinate transform.
         p=tuple(map(float,at[1:3]));direction=transform((p[0]+math.cos(math.radians(a)),p[1]-math.sin(math.radians(a))))
         ang=math.degrees(math.atan2(direction[1]-origin[1],direction[0]-origin[0]))
-        text(parent,content,origin,font_size(node),layer,ang)
+        effects=child(node,'effects');just=child(effects,'justify') if effects is not None else None
+        # a mirrored (bottom side) text stays mirrored: Fusion writes it as rot="MR<angle>"
+        text(parent,content,origin,font_size(node),layer,ang,mirror=just is not None and 'mirror' in just)
     else:
         raise ValueError('Unsupported native drawing primitive: '+str(node[0]))

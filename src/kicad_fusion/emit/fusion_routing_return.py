@@ -75,6 +75,11 @@ def _arc_mid(p1, p2, curve):
     return cx + r * math.cos(am), cy + r * math.sin(am)
 
 
+#: Public names for the helpers other return paths share.
+kicad_number = _n
+arc_mid = _arc_mid
+
+
 def _is_rule_area(zone):
     return child(zone, 'keepout') is not None
 

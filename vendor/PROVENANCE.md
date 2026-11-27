@@ -706,7 +706,7 @@ JS assets carry (the source path lives only here):
 | source (wagniusMotion) | here | source sha256-16 | delta |
 | --- | --- | --- | --- |
 | `hardware/tools/optimize_review_glb.py` | `src/kicad_fusion/review/glb_optimize.py` | 371edca3bd647ae9 | Verbatim; package-import only |
-| `hardware/tools/board3d_geometry_features.py` | `src/kicad_fusion/review/glb_features.py` | (trial copy's source) | Verbatim; the import renamed to the package's `glb_optimize` |
+| `hardware/tools/board3d_geometry_features.py` | `src/kicad_fusion/review/glb_features.py` | (trial copy's source) | Verbatim; the import renamed to the package's `glb_optimize`. Delta 2026-11-25: when no substrate part is thicker than 0.5 mm (a flex print), `thin_core` takes the one thickest opaque non-metallic part over 0.05 mm; boards over 0.5 mm unchanged |
 | (new, this repo) | `src/kicad_fusion/review/board3d.py` + CLI `review board3d` | — | The producer ported from the bench scripts; the mounting-hole measurement places pads absolutely (footprint at + pad at, placed by the clockwise-positive law) and oval/offset drills are refused rather than matched to a ring |
 
 ### The general router is Freerouting (2026-11-01, cartridge finish)
