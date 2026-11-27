@@ -40,7 +40,7 @@ LAYERS={'F.Cu':'1','F.SilkS':'21','B.SilkS':'22','F.Mask':'29','B.Mask':'30',
         'Edge.Cuts':'20','Dwgs.User':'97','Cmts.User':'48','Margin':'46'}
 
 
-#: KiCad's numbered user drawing layers ``User.1`` .. ``User.9`` land on Fusion user layers
+#: KiCad's numbered user drawing layers ``User.1`` .. ``User.45`` land on Fusion user layers
 #: 100 + N (Fusion keeps 100..255 for user layers), named ``User_N``.
 USER_LAYER_BASE = 100
 USER_LAYER_MAX = 255

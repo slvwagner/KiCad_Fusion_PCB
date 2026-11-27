@@ -51,6 +51,10 @@ OUTLINE = '20'
 NUMERIC = ('x', 'y', 'x1', 'y1', 'x2', 'y2', 'width', 'size', 'curve', 'radius')
 
 
+#: KiCad's highest numbered user layer: ``User.1`` .. ``User.45`` (KiCad 10 source,
+#: ``include/layer_ids.h``: ``MAX_USER_DEFINED_LAYERS 45``); only 1..9 came back before.
+MAX_USER_LAYER = 45
+
 def layer_names(board):
     """{Fusion layer number: name} of a board document's layer table (empty when it has none)."""
     return {l.get('number'): l.get('name') for l in board.findall('drawing/layers/layer')}
@@ -68,11 +72,11 @@ def kicad_layer(number, names=None):
     name = (names or {}).get(str(number))
     if name is not None:
         suffix = name[5:] if name.startswith('User_') else ''
-        return 'User.%d' % int(suffix) if suffix.isdigit() and 1 <= int(suffix) <= 9 else None
+        return 'User.%d' % int(suffix) if suffix.isdigit() and 1 <= int(suffix) <= MAX_USER_LAYER else None
     if names:
         return None
     n = int(number) - USER_LAYER_BASE if str(number).isdigit() else 0
-    return 'User.%d' % n if 1 <= n <= 9 else None
+    return 'User.%d' % n if 1 <= n <= MAX_USER_LAYER else None
 
 
 def _key(item):

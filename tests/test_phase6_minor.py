@@ -341,6 +341,14 @@ class StatedValues(unittest.TestCase):  # L7
         self.assertIn('Quantities not stated', ' '.join(report['errors']))
 
 
+class UserLayers(unittest.TestCase):  # F17
+    def test_every_kicad_user_layer_comes_back(self):
+        from kicad_fusion.emit.fusion_drawing_return import kicad_layer
+        self.assertEqual(kicad_layer('140', {'140': 'User_45'}), 'User.45')
+        self.assertEqual(kicad_layer('112'), 'User.12')
+        self.assertIsNone(kicad_layer('146', {'146': 'User_46'}))
+
+
 class AssemblyExclusions(unittest.TestCase):  # L13
     def test_kicad_exclude_attributes_are_honoured(self):
         from kicad_fusion.procurement import bom, cpl
