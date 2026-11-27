@@ -481,12 +481,18 @@ class BoardModel:
             fx, fy = (float(at[1]), float(at[2])) if at else (0.0, 0.0)
             frot = float(at[3]) if at and len(at) > 3 else 0.0
             box = None
+            corners = []
             for rect in children(footprint, 'fp_rect'):
                 layer = child(rect, 'layer')
                 if layer and 'CrtYd' in str(layer[1]):
+                    # every courtyard rectangle counts, rotated with the footprint like
+                    # its pads (pad_position): the box spans all their corners
                     start, end = child(rect, 'start'), child(rect, 'end')
-                    box = ((float(start[1]) + fx, float(start[2]) + fy,
-                            float(end[1]) + fx, float(end[2]) + fy))
+                    x0, y0, x1, y1 = float(start[1]), float(start[2]), float(end[1]), float(end[2])
+                    corners += [pad_position(fx, fy, frot, x, y) for x in (x0, x1) for y in (y0, y1)]
+            if corners:
+                xs, ys = [c[0] for c in corners], [c[1] for c in corners]
+                box = (min(xs), min(ys), max(xs), max(ys))
             for pad in children(footprint, 'pad'):
                 pat = child(pad, 'at')
                 if pat is None:

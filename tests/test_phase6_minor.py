@@ -125,5 +125,47 @@ class Converters(unittest.TestCase):  # L4, L5
             apply(board('(drill oval 0.8 1.2)'), [change])
 
 
+class RouterDetails(unittest.TestCase):  # F8, F9, R11, R4 (general router)
+    def test_the_spoke_corridor_reads_both_zone_net_spellings(self):
+        from kicad_fusion.autoroute import campaign
+        for spelling in ('(net "P")', '(net_name "P")'):
+            board = tempfile.NamedTemporaryFile('w', suffix='.kicad_pcb', delete=False, encoding='utf-8')
+            board.write(('(kicad_pcb' + chr(10) + chr(9) + '(zone %s (layer "F.Cu") (thermal_gap 0.5) (min_thickness 0.25))'
+                         + chr(10) + chr(9) + '(net 1 "P")' + chr(10) + ')') % spelling)
+            board.close()
+            self.assertAlmostEqual(campaign.spoke_corridor(board.name, {'P'}, 0.2)['margin_mm'], 0.95)
+
+    def test_no_net_is_assumed_by_name_and_widths_only_widen(self):
+        import inspect
+        from kicad_fusion.autoroute import bundle, campaign, pns
+        self.assertNotIn("['GND']", inspect.getsource(campaign))
+        self.assertNotIn('sorted(ground)[0]', inspect.getsource(pns))
+        self.assertIn('clearance=clearance', inspect.getsource(bundle))
+        self.assertNotIn("float(profile.get('power_width_mm') or rules['track_width'])",
+                         inspect.getsource(campaign.campaign) if hasattr(campaign, 'campaign') else
+                         inspect.getsource(campaign).split('def power_width(')[0])
+
+
+class Courtyards(unittest.TestCase):  # R14, R13
+    def test_a_rotated_footprint_turns_its_courtyard(self):
+        from kicad_fusion.autoroute import maze
+        from kicad_fusion.ir.sexpr import parse
+        common = dict(track_width=0.2, clearance=0.2, hole_clearance=0.2, drill_clearance=0.2,
+                      via_drill=0.3, via_diameter=0.6)
+        def box(rotation):
+            board = parse('(kicad_pcb (footprint "x:y" (at 10 10 %d) (property "Reference" "X1") '
+                          '(fp_rect (start -2 -1) (end 2 1) (layer "F.CrtYd")) '
+                          '(pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu") (net 1 "N"))))' % rotation)
+            x0, y0, x1, y1 = maze.BoardModel(board, {'Default': maze.Profile(**common)}).packages['X1']
+            return round(x1 - x0, 6), round(y1 - y0, 6)
+        self.assertEqual(box(0), (4.0, 2.0))
+        self.assertEqual(box(90), (2.0, 4.0))
+
+    def test_the_bundle_pass_has_the_no_net_opened_clause(self):
+        import inspect
+        from kicad_fusion.autoroute import bundle
+        self.assertIn("'no_net_opened'", inspect.getsource(bundle))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -33,7 +33,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import AutorouteError, campaign, groups, links, maze, stack
+from . import AutorouteError, boards, campaign, groups, links, maze, stack
 from .. import telemetry
 
 _BUNDLE = '__bundle__'
@@ -432,6 +432,7 @@ def route(board_path, work, out_board, profile, only=None, exclude=()):
     current = work / 'input' / board_path.name
     copy_electronics(board_path.parent, current.parent)
     state, _drc = links._measure(current, current.parent / 'drc.json')
+    accepted_board = None                 # the last accepted board; the input until one is
     report = {'schema_version': 1, 'rules': rules, 'pitch': pitch,
               'input': {'path': str(board_path), 'sha256': campaign.sha(board_path)},
               'baseline': state, 'groups': []}
@@ -463,7 +464,7 @@ def route(board_path, work, out_board, profile, only=None, exclude=()):
                                 class_of={_BUNDLE: 'Bundle'})
         entry = {'refs': group['refs'], 'nets': group['order'], 'fat_width': round(fat, 3)}
         trunk, tries = plan_trunk(model, group, pins, width, pitch, layers, step,
-                                  max_seconds, margins=(1.0, 2.5, 5.0))
+                                  max_seconds, margins=(1.0, 2.5, 5.0), clearance=clearance)
         entry['trunk_tries'] = tries
         if trunk is None:
             entry['verdict'] = 'no_trunk'
@@ -545,8 +546,13 @@ def route(board_path, work, out_board, profile, only=None, exclude=()):
         entry.update(written=written, failed=failed)
         after, _ = links._measure(current, current.parent / 'drc.json')
         entry['after'] = after
+        # the same three clauses as the sibling passes: a falling total can hide a pour
+        # or net split elsewhere, so no net may be opened
+        before_board = accepted_board if accepted_board is not None else work / 'input' / board_path.name
+        clusters = boards.clusters_differ(boards.net_clusters(before_board), boards.net_clusters(current))
         clauses = {'unconnected_falls': after['unconnected'] < state['unconnected'],
-                   'non_silk_held': after['non_silk'] <= state['non_silk']}
+                   'non_silk_held': after['non_silk'] <= state['non_silk'],
+                   'no_net_opened': not clusters['opened'] and not clusters['only_before']}
         entry['clauses'] = clauses
         if written and all(clauses.values()):
             entry['verdict'] = 'accepted'

@@ -566,7 +566,7 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
                             entry.update(after=quick_after, clauses=quick_clauses, accepted=False,
                                          checked_by='native', board=str(cand), sha256=campaign.sha(cand))
                             return entry, cand
-                after, _ = _measure(cand)
+                after, cand_drc = _measure(cand)
                 clusters = boards.clusters_differ(before_clusters, boards.net_clusters(cand))
                 if quick_clauses is not None:
                     # both checks judged the same board, each against its own
@@ -576,7 +576,11 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
                     agrees = quick_clauses == gate_clauses(state, after, clusters)
                     entry['native_check']['agrees'] = agrees
                     tally['confirmed' if agrees else 'disagreed'] += 1
-                if after['unconnected'] >= state['unconnected'] and net in clusters['closed']                         and ground:
+                # the pour that split, as the engine reports it (links._pour_rows) -- not the
+                # alphabetically first ground net
+                from .links import _pour_rows
+                split = sorted(_pour_rows(cand_drc or {}, ground)) if ground else []
+                if after['unconnected'] >= state['unconnected'] and net in clusters['closed']                         and split:
                     # The link closed but its copper cut a pour into a
                     # stranded piece (measured: a B.Cu route split the GND
                     # pour at two connectors).  Re-stitch the pour with
@@ -586,7 +590,7 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
                     copy_electronics(trial_dir, stitched.parent)
                     # Undecorated: a candidate is not a verified checkpoint yet.
                     _code, stitch = contact_via.stitch.__wrapped__(cand, trial_dir / 'stitch', stitched,
-                                                                   net=sorted(ground)[0])
+                                                                   net=split[0])
                     entry['stitch'] = {'kept_vias': stitch['kept_vias'],
                                        'verdict': stitch['verdict']}
                     if stitch['kept_vias']:

@@ -226,6 +226,9 @@ def class_profiles(board_path, rules, power=(), power_width_mm=None):
     return profiles, class_of
 
 
+power_width_of = power_width
+
+
 def project_rules(board_path):
     """The board's own rules from its ``.kicad_pro``, in millimetres.
 
@@ -272,7 +275,7 @@ def spoke_corridor(board_path, ground_nets, clearance):
     for match in re.finditer(r'\n\t\(zone\s', text):
         end = text.find('\n\t(', match.end())
         block = text[match.start():end if end > 0 else len(text)]
-        net = re.search(r'\(net "([^"]*)"\)', block)
+        net = re.search(r'\(net "([^"]*)"\)', block) or re.search(r'\(net_name "([^"]*)"\)', block)
         gap = re.search(r'\(thermal_gap ([0-9.]+)\)', block)
         thick = re.search(r'\(min_thickness ([0-9.]+)\)', block)
         if net and net.group(1) in ground_nets and gap and thick:
@@ -340,8 +343,10 @@ def route(board_path, work, out_board, profile, protected=()):
     work.mkdir(parents=True, exist_ok=True)
     rules = project_rules(board_path)
     power = sorted(profile.get('power_nets') or [])
-    power_width = float(profile.get('power_width_mm') or rules['track_width'])
-    ground = list(profile.get('ground_nets') or ['GND'])
+    power_width = power_width_of(profile, rules)
+    # the profile's ground nets, else the board's poured nets -- never a net assumed by name
+    from . import stack
+    ground = list(stack.ground_nets(profile, board_path))
 
     # The input stays untouched: the baseline is measured on a refilled copy
     # that carries the project's libraries, so library findings are the
