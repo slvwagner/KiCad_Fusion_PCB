@@ -174,7 +174,8 @@ class Planner:
         """Refuse a configured value looser than the board's own rules: this planner seeds
         the board without a DRC run, so its numbers may only be stricter."""
         from . import campaign
-        rules = campaign.project_rules(self.rules_board)
+        from .rule_dimensions import effective_dimensions, check_annulus
+        rules = effective_dimensions(self.rules_board, campaign.project_rules(self.rules_board))
         floors = (('clearance_mm', self.clearance, rules['clearance']),
                   ('trace_mm', self.trace, rules['track_width']),
                   ('drill_clearance_mm', self.drill_clearance, rules['hole_to_hole']),
@@ -184,6 +185,7 @@ class Planner:
         looser = ['%s %.4g < project %.4g' % (k, v, f) for k, v, f in floors if v < f - TOL]
         if looser:
             raise ValueError('Config is looser than the project rules: ' + '; '.join(looser))
+        check_annulus(float(config['via']['drill_mm']), float(config['via']['diameter_mm']), rules)
 
     def _outline(self, tree):
         """The board's Edge.Cuts outline as segments (lines, arcs, circles, rectangles, polygons)."""
@@ -199,8 +201,25 @@ class Planner:
             for shape in children(tree, tag):
                 layer = child(shape, 'layer')
                 if layer is not None and 'Edge.Cuts' in str(layer[1]):
-                    segments.extend(_edge_segments(tag, shape))
-        return MultiLineString(segments) if segments else None
+                    edges = _edge_segments(tag, shape)
+                    if tag == 'gr_circle' and edges:
+                        edges[-1] = (edges[-1][0], edges[0][0])
+                    segments.extend(edges)
+        self.board_material = None
+        if not segments:
+            return None
+        from shapely.ops import polygonize_full
+        from .maze import _inside_poly_outlines
+        outline = MultiLineString(segments)
+        faces, cuts, dangles, invalid = polygonize_full(unary_union(outline))
+        if any(not geometry.is_empty for geometry in (cuts, dangles, invalid)) or faces.is_empty:
+            raise ValueError('Edge.Cuts does not form closed board material')
+        # Polygonization also returns the cutout faces. Odd/even containment
+        # retains board material, including separate boards and nested islands.
+        material = [face for face in faces.geoms
+                    if _inside_poly_outlines(tuple(face.representative_point().coords)[0], segments)]
+        self.board_material = unary_union(material)
+        return outline
 
     def shape_of(self, obj):
         if obj['kind'] == WIRE:
@@ -253,6 +272,8 @@ class Planner:
             labels.append('board-edge clearance')
         if self.outline is not None and shape_top.distance(self.outline) < self.edge - TOL:
             labels.append('board-edge clearance (outline)')
+        if self.board_material is not None and not self.board_material.covers(shape_top):
+            labels.append('outside board material')
         if self.excluded is not None and shape_top.intersects(self.excluded):
             labels.append('excluded region')
         for zone, kind, region, layers in self.keepouts:

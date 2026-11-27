@@ -75,12 +75,14 @@ def propose_escape(board_path, reference_pin, layer, radius=4, step=0.1, width=N
     a value given explicitly may only be larger, never below those rules."""
     from ..ir.sexpr import parse
     from ..autoroute import maze,campaign
-    rules=campaign.project_rules(board_path)
+    from ..autoroute.rule_dimensions import effective_dimensions, check_annulus
+    rules=effective_dimensions(board_path,campaign.project_rules(board_path))
     width=rules['track_width'] if width is None else width
     drill=rules['via_drill'] if drill is None else drill
-    diameter=rules['via_diameter'] if diameter is None else diameter
+    diameter=max(rules['via_diameter'],drill+2*rules['via_annular_width']) if diameter is None else diameter
     for name,value,floor in (('width',width,rules['track_width']),('drill',drill,rules['via_drill']),('diameter',diameter,rules['via_diameter'])):
         if value<floor-1e-9:raise ValueError('Escape %s %.4g is below the project rule %.4g'%(name,value,floor))
+    check_annulus(drill,diameter,rules)
     profile=maze.Profile(track_width=width,clearance=rules['clearance'],hole_clearance=rules['hole_clearance'],
         drill_clearance=rules['hole_to_hole'],via_drill=drill,via_diameter=diameter,edge_clearance=rules['edge_clearance'])
     model=maze.BoardModel(parse(Path(board_path).read_text()),{'Default':profile})

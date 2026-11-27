@@ -4259,3 +4259,26 @@ Re-check:
 python -m kicad_fusion.emit.kicad_to_fusion <project.kicad_pro> <template.f3z> <new-dir> --name <name> --f3z   # 0 checks pass
 PYTHONPATH=src python -m unittest tests.test_drop_3d_link tests.test_kicad_fusion_mapping
 ```
+
+## Escape planning: global dimensions and board material (2026-11-27)
+
+Default netclass dimensions alone do not enforce the global track, via, and
+through-hole minima. Both escape entry points now use `autoroute.rule_dimensions`
+to combine their existing defaults with explicitly stored global minima, including
+the via annular width. Explicitly enlarging a drill must preserve that annulus.
+The helper does not modify the project or infer missing native defaults; custom
+rules and final acceptance still require native DRC.
+
+Distance from Edge.Cuts is also insufficient: copper entirely inside a cutout
+can be far from every edge. The slot planner polygonizes the outline, selects
+board material by odd/even containment, and requires the whole escape copper to
+be covered. It retains the separate edge-distance check. Open or malformed
+present outlines are refused. Curves use the existing segmented approximation;
+an absent outline still provides no board-material verification.
+
+Re-check with synthetic global minima, cutouts, exterior points, crossing tracks,
+separate board regions, circular outlines, and unchanged project bytes:
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_escape_rule_boundaries
+```
