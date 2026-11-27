@@ -14,6 +14,8 @@ one constant offset; otherwise the part is refused. The native pads are then pla
 that transform. DRC of the result is the caller's (``review.board_revision``).
 """
 
+import math
+
 from ..ir.sexpr import children, child
 
 EPS = 1e-4
@@ -99,22 +101,43 @@ def plan(tree, native, reference, aliases=None):
 
 
 def apply(tree, changes):
+    """Validate the whole batch before mutation; retain drill position metadata."""
     fps = {next(str(p[2]) for p in children(fp, 'property') if p[1] == 'Reference'): fp for fp in children(tree, 'footprint')}
+    prepared = []
     for c in changes:
         pad = next(p for p in children(fps[c['reference']], 'pad') if str(p[1]) == c['pad'])
         at = child(pad, 'at')
-        at[1:] = [_fmt(c['at'][0]), _fmt(c['at'][1])] + ([_fmt(c['at'][2])] if abs(c['at'][2]) > EPS else [])
-        size = child(pad, 'size'); size[1:] = [_fmt(c['size'][0]), _fmt(c['size'][1])]
+        size = child(pad, 'size')
+        if at is None or size is None:
+            raise ValueError('Pad %s.%s lacks position or size' % (c['reference'], c['pad']))
+        coords = [float(v) for v in c['at']]
+        dimensions = [float(v) for v in c['size']]
+        if len(coords) != 3 or len(dimensions) != 2 or not all(math.isfinite(v) for v in coords + dimensions) or min(dimensions) <= 0:
+            raise ValueError('Pad change requires finite position and positive dimensions')
+        at_values = [_fmt(coords[0]), _fmt(coords[1])] + ([_fmt(coords[2])] if abs(coords[2]) > EPS else [])
+        size_values = [_fmt(v) for v in dimensions]
         drill = child(pad, 'drill')
+        drill_value = None
         if c.get('drill') is not None:
             if drill is None:
                 raise ValueError('Pad %s.%s gains a drill in the native package; a pad type change is not carried'
                                  % (c['reference'], c['pad']))
+            if len(drill) < 2:
+                raise ValueError('Pad %s.%s has no drill diameter' % (c['reference'], c['pad']))
             if 'oval' in [str(v) for v in drill[1:]]:
                 raise ValueError('Pad %s.%s has an oval drill; a round native drill is a shape change, not carried'
                                  % (c['reference'], c['pad']))
-            drill[1:] = [_fmt(c['drill'])]          # the drill the native package states, not the old one
+            value = float(c['drill'])
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError('Pad drill diameter must be finite and positive')
+            drill_value = _fmt(value)
         elif drill is not None and 'drill' in c:
             raise ValueError('Pad %s.%s loses its drill in the native package; a pad type change is not carried'
                              % (c['reference'], c['pad']))
+        prepared.append((at, at_values, size, size_values, drill, drill_value))
+    for at, at_values, size, size_values, drill, drill_value in prepared:
+        at[1:] = at_values
+        size[1:] = size_values
+        if drill_value is not None:
+            drill[1] = drill_value  # retain (offset x y) and any other drill metadata
     return tree

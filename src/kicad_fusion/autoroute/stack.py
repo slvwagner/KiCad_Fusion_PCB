@@ -55,18 +55,33 @@ def pad_layers(layers, stack):
     return out
 
 
+def copper_pours(board):
+    """Yield (net name, zone) from parsed copper pours, independent of whitespace."""
+    from ..ir.sexpr import parse, children, child, Q
+    root = parse(Path(board).read_text(encoding='utf-8'))
+    nets = {str(n[1]): str(n[2]) for n in children(root, 'net') if len(n) > 2}
+    for zone in children(root, 'zone'):
+        if child(zone, 'keepout') is not None or child(zone, 'rule_area') is not None:
+            continue
+        layers = child(zone, 'layers') or child(zone, 'layer')
+        if layers is not None and not any(str(layer).endswith('.Cu') for layer in layers[1:]):
+            continue
+        name, code = child(zone, 'net_name'), child(zone, 'net')
+        if name is not None:
+            net = str(name[1])
+        elif code is not None:
+            net = str(code[1]) if isinstance(code[1], Q) else nets.get(str(code[1]), '')
+        else:
+            net = ''
+        if net:
+            yield net, zone
+
+
 def poured_nets(board):
     """Nets owning copper pours (rule areas excluded), most pours first."""
-    text = Path(board).read_text(encoding='utf-8')
     counts = {}
-    for match in re.finditer(r'\n\t\(zone\b', text):
-        end = text.find('\n\t(', match.end())
-        block = text[match.start(): end if end > 0 else len(text)]
-        if '(keepout' in block or '(rule_area' in block:
-            continue
-        net = re.search(r'\(net "([^"]+)"\)', block) or re.search(r'\(net_name "([^"]+)"\)', block)
-        if net and net.group(1):
-            counts[net.group(1)] = counts.get(net.group(1), 0) + 1
+    for net, _zone in copper_pours(board):
+        counts[net] = counts.get(net, 0) + 1
     return [n for n, _c in sorted(counts.items(), key=lambda kv: -kv[1])]
 
 

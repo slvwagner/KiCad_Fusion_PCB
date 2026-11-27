@@ -4402,3 +4402,34 @@ Re-check with the native and browser prerequisites documented in README:
 PYTHONPATH=src python -m unittest tests.test_fab.GateOnBlinkTest tests.test_fab.GateWithoutThicknessTest
 PYTHONPATH=src python -m unittest tests.test_review_browser tests.test_review_board_browser tests.test_review_gate_pages_browser tests.test_page_tools
 ```
+
+## Review follow-up: pad edits, pour parsing, and truthful verdicts (2026-11-27)
+
+The native pad synchronizer now validates a complete batch before changing its
+input tree. A late unsupported drill change leaves every earlier pad unchanged;
+changing a round drill's diameter retains its offset rather than replacing the
+entire drill record. Non-finite positions and non-positive dimensions are refused.
+
+Pour discovery and thermal-spoke corridors now read the parsed zone tree rather
+than depending on newline/tab layout. Compact boards and numeric net IDs resolve
+to the same named pours as pretty-printed boards. Keepouts and non-copper zones
+do not supply thermal-corridor evidence.
+
+A board revision's CLI result now reflects its native DRC, uncapped connectivity,
+and imported-routing findings: findings are exit 5, missing verification exit 6,
+and only verified clean board checks exit 0. Fusion application acceptance remains
+a separately reported limitation outside that board-edit command's scope.
+
+KiCad 10.0.6 position export includes a physical footprint marked `board_only`:
+this flag excludes schematic membership, not assembly. BOM/CPL generation now
+retains such parts unless the appropriate explicit exclusion or DNP applies.
+The optional native regression compares the reference list against KiCad's export.
+
+The Fusion consistency CLI no longer reports `consistent: true` when managed
+attributes remain unchecked. A reference must contain the matching part, library
+URN and package; merely supplying an unrelated reference archive leaves exit 6.
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_latest_review_edges
+# KFR_KICAD_ROOT additionally enables the native position-export comparison.
+```

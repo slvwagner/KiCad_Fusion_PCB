@@ -12,7 +12,7 @@ never inferred), MPN (empty unless the board declares it), Population
 (DNP from the footprint's own (attr dnp) token), Side, plus the bare-PCB
 class: fiducials and holes carry no copper pads and are BARE_PCB_FEATURE,
 excluded from assembly like the sibling's production export; so is a footprint
-KiCad itself marks ``board_only`` or ``exclude_from_bom`` (the reason is kept in
+KiCad itself marks ``exclude_from_bom`` (the reason is kept in
 ``excluded_by``).
 
 Consolidation (`groups`): rows with the same Comment + Footprint (+ Side)
@@ -76,7 +76,7 @@ def bom_rows(board_path):
         if attr is not None:
             attr_tokens = [str(t).lower() for t in sexpr.atoms(attr)]
             dnp = 'dnp' in attr_tokens or sexpr.child(attr, 'dnp') is not None
-        excluded_by = [t for t in ('board_only', 'exclude_from_bom') if t in attr_tokens]
+        excluded_by = [t for t in ('exclude_from_bom',) if t in attr_tokens]
         pads = sexpr.children(fp, 'pad')
         copper_pads = 0
         for pad in pads:

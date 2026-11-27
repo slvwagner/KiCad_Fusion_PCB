@@ -269,17 +269,17 @@ def spoke_corridor(board_path, ground_nets, clearance):
     ring under a 0.5 mm thermal gap starved two GND pads' spokes).  The
     largest corridor over the ground pours wins; no pour means no rings.
     """
-    import re
-    text = Path(board_path).read_text(encoding='utf-8')
+    from .stack import copper_pours
+    from ..ir.sexpr import child
     corridors = []
-    for match in re.finditer(r'\n\t\(zone\s', text):
-        end = text.find('\n\t(', match.end())
-        block = text[match.start():end if end > 0 else len(text)]
-        net = re.search(r'\(net "([^"]*)"\)', block) or re.search(r'\(net_name "([^"]*)"\)', block)
-        gap = re.search(r'\(thermal_gap ([0-9.]+)\)', block)
-        thick = re.search(r'\(min_thickness ([0-9.]+)\)', block)
-        if net and net.group(1) in ground_nets and gap and thick:
-            corridors.append(float(gap.group(1)) + float(thick.group(1)) + clearance)
+    for net, zone in copper_pours(board_path):
+        fill = child(zone, 'fill')
+        gap = child(fill, 'thermal_gap') if fill is not None else None
+        if gap is None:
+            gap = child(zone, 'thermal_gap')
+        thick = child(zone, 'min_thickness')
+        if net in ground_nets and gap is not None and thick is not None:
+            corridors.append(float(gap[1]) + float(thick[1]) + clearance)
     margin = max(corridors) if corridors else 0.0
     return {'margin_mm': round(margin, 4), 'pours': len(corridors),
             'law': 'thermal_gap + min_thickness + clearance'}

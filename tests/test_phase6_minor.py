@@ -257,9 +257,9 @@ class AssemblyExclusions(unittest.TestCase):  # L13
         b = board(part('X1', 'smd'), part('X2', 'smd exclude_from_bom'), part('X3', 'smd exclude_from_pos_files'),
                   part('X4', 'smd board_only'))
         fitted, bare, dnp = bom.groups(bom.bom_rows(b))
-        self.assertEqual(sorted(sum((g['designators'].split(',') for g in fitted), [])), ['X1', 'X3'])
-        self.assertEqual(sorted(bare), ['X2', 'X4'])
-        self.assertEqual(sorted(r['designator'] for r in cpl.cpl_rows(b)), ['X1', 'X2'])
+        self.assertEqual(sorted(sum((g['designators'].split(',') for g in fitted), [])), ['X1', 'X3', 'X4'])
+        self.assertEqual(sorted(bare), ['X2'])
+        self.assertEqual(sorted(r['designator'] for r in cpl.cpl_rows(b)), ['X1', 'X2', 'X4'])
 
 
 if __name__ == '__main__':

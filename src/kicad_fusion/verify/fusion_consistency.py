@@ -21,7 +21,7 @@ Packageless parts (supply symbols, frames) have no board element and are not com
     python -m kicad_fusion.verify.fusion_consistency DESIGN.f3z | BOARD.brd SCHEMATIC.sch [--reference OWNER.f3z]
 
 Exit codes: 0 consistent, 5 findings, 6 no finding but a managed-library part whose
-attributes were not checked (no ``--reference``), 2 unreadable input.
+attributes were not checked (missing or unmatched ``--reference``), 2 unreadable input.
 """
 import argparse
 import json
@@ -121,17 +121,25 @@ def main(argv=None):
     ap.add_argument('--reference', help="the owner's design (.f3z) whose managed parts define the attributes")
     a = ap.parse_args(argv)
     try:
-        findings = check_files(*a.paths, reference=a.reference)
+        if len(a.paths) == 1:
+            schematic, board = _documents(a.paths[0])
+        elif len(a.paths) == 2:
+            board, schematic = (ET.parse(path).getroot() for path in a.paths)
+        else:
+            raise ValueError('Expected one archive or board and schematic paths')
+        reference = _documents(a.reference)[1] if a.reference else None
+        findings = check(schematic, board, reference)
+        unchecked = []
+        refs = {e.get('name'): e for e in reference.iter('element')} if reference is not None else {}
+        for element in board.iter('element'):
+            if not element.get('library_urn'):
+                continue
+            ref = refs.get(element.get('name'))
+            if ref is None or any(ref.get(k) != element.get(k) for k in ('library_urn', 'package')):
+                unchecked.append('managed-library attributes for %s: no matching reference part' % element.get('name'))
     except (ValueError, OSError, ET.ParseError) as error:
         print(json.dumps({'error': str(error)})); return 2
-    unchecked = []
-    if not a.reference:
-        # the managed-library attribute clause needs the owner's design; without it that
-        # clause is not checked, and saying "consistent" with exit 0 would claim it was
-        board = ET.parse(a.paths[0]).getroot() if len(a.paths) == 2 else _documents(a.paths[0])[1]
-        if any(e.get('library_urn') for e in board.iter('element')):
-            unchecked.append('managed-library attributes: no --reference design given')
-    print(json.dumps(dict(consistent=not findings, findings=findings, not_verified=unchecked), indent=2))
+    print(json.dumps(dict(consistent=not findings and not unchecked, findings=findings, not_verified=unchecked), indent=2))
     return 5 if findings else (6 if unchecked else 0)
 
 

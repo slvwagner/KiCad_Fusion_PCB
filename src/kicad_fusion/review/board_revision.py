@@ -497,6 +497,9 @@ def build(root, revision, plan_path, output):
     report=dict(input_revision=str(revision),board_sha256=sha(board),project_rules_unchanged=sha(pro)==sha((revision/'project')/pro.name),
         added=sorted(additions),removed=sorted(removals),unconnected=boards.unconnected_count(board),routing=routing,fusion='not_verified')
     if not report['project_rules_unchanged']:raise ValueError('Project rules changed')
+    from ..fab import gate
+    report['drc'] = gate.parse_drc_report(output/'drc.json')
+    report['exit_code'] = revision_exit_code(report)
     save(output/'board-revision-report.json',report);return report
 
 
@@ -586,14 +589,31 @@ def present_references(board_path, positions, output):
     return out
 
 
+def revision_exit_code(report):
+    """Board revision checks: findings stay 5, missing verification stays 6.
+
+    Fusion application acceptance is outside this board-edit command's scope;
+    the report keeps it separate from native DRC and physical connectivity.
+    """
+    drc = report.get('drc') or {}
+    routing = report.get('routing') or {}
+    if (report.get('unconnected', 0) > 0 or routing.get('findings', 0) > 0
+            or report.get('project_rules_unchanged') is False or drc.get('ok') is False):
+        return 5
+    if (report.get('unconnected') != 0 or report.get('project_rules_unchanged') is not True
+            or drc.get('ok') is not True or drc.get('counts_reliable') is not True):
+        return 6
+    return 0
+
+
 def main():
     if len(sys.argv)==3 and sys.argv[1]=='--worker':worker(sys.argv[2]);return 0
     p=argparse.ArgumentParser(description=__doc__.splitlines()[0])
     for key in ('root','revision','plan','out'):p.add_argument('--'+key,required=True)
     a=p.parse_args()
     try:report=build(a.root,a.revision,a.plan,a.out)
-    except (ValueError,OSError,KeyError) as error:print(json.dumps({'error':str(error)}));return 2
-    print(json.dumps(report));return 0
+    except (ValueError,OSError,KeyError,RuntimeError) as error:print(json.dumps({'error':str(error)}));return 2
+    print(json.dumps(report));return revision_exit_code(report)
 
 
 if __name__=='__main__':raise SystemExit(main())
