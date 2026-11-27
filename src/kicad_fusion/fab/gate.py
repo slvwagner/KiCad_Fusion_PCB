@@ -117,6 +117,7 @@ _NO_BOARD_REASON = ('no board to check: the spec did not resolve, so no board '
 # The finding type each board clause fails with.  These are the machine-readable
 # names the registry catalogs; the clause id says *where*, the type says *what*.
 _FAILURE_TYPE = {
+    'F3_drc': 'drc_violation',
     'F4_fills': 'unfilled_zone',
     'F5_exports': 'export_incomplete',
     'F6_outline': 'outline_open',
@@ -342,17 +343,17 @@ def outline_closure(source):
     closed_shapes = 0
     for tag in ('gr_circle', 'gr_rect'):
         closed_shapes += sum(1 for item in children(root, tag) if _on_edge_cuts(item))
-    if closed_shapes:
-        return {'closed': True, 'segments': len(edges), 'closed_shapes': closed_shapes,
-                'open_endpoints': []}
 
+    # A circle or rectangle on Edge.Cuts is closed by itself, but it does not close
+    # the line/arc outline: an open line outline stays open beside a closed cut-out.
+    # This checks endpoint degree only; it does not prove a manufacturable outline.
     degree = collections.Counter()
     for point_a, point_b in edges:
         degree[point_a] += 1
         degree[point_b] += 1
     open_endpoints = sorted(point for point, count in degree.items() if count % 2)
-    return {'closed': bool(edges) and not open_endpoints,
-            'segments': len(edges), 'closed_shapes': 0,
+    return {'closed': bool(edges or closed_shapes) and not open_endpoints,
+            'segments': len(edges), 'closed_shapes': closed_shapes,
             'open_endpoints': open_endpoints}
 
 
@@ -364,7 +365,8 @@ def zone_fill_state(source):
     nothing to fill, which is not the same as "the pours are fresh".
     """
     root = _board_node(source)
-    zones = children(root, 'zone')
+    # A rule area (``keepout``) is a zone that is never filled; it is not a pour.
+    zones = [zone for zone in children(root, 'zone') if child(zone, 'keepout') is None]
     unfilled = [zone for zone in zones if child(zone, 'filled_polygon') is None]
     return {'zones': len(zones), 'unfilled': len(unfilled), 'ok': not unfilled}
 
@@ -377,7 +379,11 @@ def classify_drill(stats):
     cannot price or panel from, so the clause passes only when every hole says
     which kind it is.
     """
-    holes = (stats or {}).get('drill_holes') or []
+    if not isinstance(stats, dict) or not isinstance(stats.get('drill_holes'), list):
+        # No drill list at all is missing evidence, not a verified board without holes.
+        return {'holes': None, 'plated': None, 'npth': None, 'unclassified': None,
+                'ok': None, 'reason': 'the statistics report has no drill_holes list'}
+    holes = stats['drill_holes']
     plated = sum(1 for hole in holes if hole.get('plated') is True)
     non_plated = sum(1 for hole in holes if hole.get('plated') is False)
     unclassified = sum(1 for hole in holes if hole.get('plated') is None)
@@ -466,7 +472,11 @@ def diff_rule_set(previous, current):
     for name in sorted(set(before_rules) | set(after_rules)):
         before = before_rules.get(name)
         after = after_rules.get(name)
-        if before is None or after is None:
+        if before is None:
+            continue
+        if after is None:
+            # a rule that was set and is gone falls back to the engine default
+            relaxed.append({'rule': name, 'before': before, 'after': None})
             continue
         if _is_relaxation(name, before, after):
             relaxed.append({'rule': name, 'before': before, 'after': after})
@@ -477,11 +487,16 @@ def diff_rule_set(previous, current):
         before = before_classes[name]
         after = after_classes.get(name)
         if after is None:
+            # its nets fall back to the Default class
+            relaxed.append({'rule': f'netclass {name}', 'before': 'present', 'after': None})
             continue
         for field in _NETCLASS_RELAX_FIELDS:
             old = before.get(field)
             new = after.get(field)
-            if old is None or new is None:
+            if old is None:
+                continue
+            if new is None:
+                relaxed.append({'rule': f'{name}.{field}', 'before': old, 'after': None})
                 continue
             if _is_relaxation(field, old, new):
                 relaxed.append({'rule': f'{name}.{field}', 'before': old, 'after': new})
@@ -825,6 +840,13 @@ def _board_clauses(board, outdir, project, cli, fabnotes=None, stated_thickness_
                              'counts_reliable': drc['counts_reliable'],
                              'types_at_cap': drc['types_at_cap'],
                              'unconnected_at_cap': drc['unconnected_at_cap']}
+    # The DRC's own violations become findings by type (the registry matches DRC
+    # types such as ``clearance`` and ``unconnected_items`` on clause F3_drc).
+    drc_findings = _group(drc['violations'], 'F3_drc', 'type')
+    if drc['unconnected_count']:
+        drc_findings.append({'clause': 'F3_drc', 'type': 'unconnected_items',
+                             'count': drc['unconnected_count'], 'detail': None})
+    clauses[-1]['_findings'] = drc_findings
 
     clauses.append(_clause('F4_fills', 'fresh fills', 'hard'))
     fill_state = zone_fill_state(board)
@@ -846,7 +868,8 @@ def _board_clauses(board, outdir, project, cli, fabnotes=None, stated_thickness_
     stats_doc = _load_json(exports['stats']['output'])
     clauses.append(_clause('F7_drill', 'drill classified PTH/NPTH', 'hard'))
     drill = classify_drill(stats_doc)
-    clauses[-1]['status'] = 'pass' if drill['ok'] else 'fail'
+    clauses[-1]['status'] = 'not_verified' if drill['ok'] is None else ('pass' if drill['ok'] else 'fail')
+    clauses[-1]['reason'] = drill.get('reason')
     clauses[-1]['detail'] = drill
 
     clauses.append(_clause('F8_pnp', 'PnP rows equal placed refs', 'hard'))
@@ -913,7 +936,59 @@ def _estimate_clauses():
     }
 
 
-def _rule_clause(previous, current):
+def verdict(clauses, findings):
+    """``(not_verified ids, exit code, fabrication_ready)``; adds missing findings in place.
+
+    Invariant: a failed clause is always a finding.  A clause that failed without a
+    mapped finding type (a new clause, a missed map entry) still blocks readiness,
+    under the generic type ``clause_failed``; a waiver never touches a failed clause.
+    """
+    covered = {finding['clause'] for finding in findings}
+    for clause in clauses:
+        clause.pop('_findings', None)
+        if clause['status'] == 'fail' and clause['id'] not in covered:
+            findings.append({'clause': clause['id'],
+                             'type': _FAILURE_TYPE.get(clause['id'], 'clause_failed'),
+                             'count': 1, 'detail': clause['detail']})
+            covered.add(clause['id'])
+    not_verified = [clause['id'] for clause in clauses if clause['status'] == 'not_verified']
+    if findings:
+        code = EXIT_FINDINGS
+    elif not_verified:
+        code = EXIT_NOT_VERIFIED
+    else:
+        code = EXIT_OK
+    return not_verified, code, not findings and not not_verified
+
+
+RULE_BASELINE = 'rule-baseline.json'
+
+
+def _read_baseline(outdir):
+    """``(rule set or None, problem or None)``: the rule set the next run is compared with.
+
+    Kept in ``rule-baseline.json``, which only a run whose rule clause passed writes, so a
+    failed or erroring run can never erase it.  A manifest of an older run is read when no
+    baseline file exists yet.  A file that exists but cannot be read is a problem: the
+    comparison is then not verified, never a silent first run."""
+    outdir = Path(outdir)
+    for path, key in ((outdir / RULE_BASELINE, None), (outdir / 'fabrication_manifest.json', 'rule_set')):
+        if not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError) as error:
+            return None, f'{path.name} is unreadable: {error}'
+        rules = data.get(key) if key else data
+        if key and rules is None:
+            continue          # an erroring run's manifest carries no rule set
+        if not isinstance(rules, dict):
+            return None, f'{path.name} holds no rule set'
+        return rules, None
+    return None, None
+
+
+def _rule_clause(previous, current, problem=None):
     """The doctrine clause: nothing was relaxed between runs.
 
     On the first run there is no previous rule set to relax, so the clause passes
@@ -921,6 +996,10 @@ def _rule_clause(previous, current):
     reported with the exact rule and its before/after so a human can see what moved.
     """
     clause = _clause('R0_rule_set', 'rule set not relaxed', 'hard')
+    if problem:
+        clause['reason'] = problem
+        clause['detail'] = {'relaxations': []}
+        return clause
     relaxations = diff_rule_set(previous, current)
     clause['status'] = 'fail' if relaxations else 'pass'
     clause['detail'] = {'relaxations': relaxations}
@@ -1010,7 +1089,12 @@ def _run_gate(loaded, outdir, waivers_path, cli, registry):
         stackup_report['board_thickness_origin'] = board_thickness.declaration(
             loaded.get('board_thickness_mm'))
         for clause in board_clauses:
-            if clause['status'] == 'fail' and clause['id'] in _FAILURE_TYPE:
+            own = clause.pop('_findings', None)
+            if clause['status'] != 'fail':
+                continue
+            if own:
+                findings.extend(own)
+            elif clause['id'] in _FAILURE_TYPE:
                 findings.append({'clause': clause['id'],
                                  'type': _FAILURE_TYPE[clause['id']],
                                  'count': 1, 'detail': clause['detail']})
@@ -1028,29 +1112,15 @@ def _run_gate(loaded, outdir, waivers_path, cli, registry):
     # -- rule-set doctrine clause ---------------------------------------------
     current_rules = extract_rule_set(outdir, project)
     previous_manifest = outdir / 'fabrication_manifest.json'
-    previous_rules = None
-    if previous_manifest.is_file():
-        try:
-            previous_rules = json.loads(previous_manifest.read_text(encoding='utf-8')) \
-                .get('rule_set')
-        except (OSError, ValueError):
-            previous_rules = None
-    rule_clause = _rule_clause(previous_rules, current_rules)
+    previous_rules, baseline_problem = _read_baseline(outdir)
+    rule_clause = _rule_clause(previous_rules, current_rules, baseline_problem)
     clauses.append(rule_clause)
     for relaxation in rule_clause['detail']['relaxations']:
         findings.append({'clause': 'R0_rule_set', 'type': 'rule_relaxed',
                          'count': 1, 'detail': relaxation})
 
     # -- verdict ---------------------------------------------------------------
-    not_verified = [clause['id'] for clause in clauses
-                    if clause['status'] == 'not_verified']
-    if findings:
-        exit_code = EXIT_FINDINGS
-    elif not_verified:
-        exit_code = EXIT_NOT_VERIFIED
-    else:
-        exit_code = EXIT_OK
-    fabrication_ready = not findings and not not_verified
+    not_verified, exit_code, fabrication_ready = verdict(clauses, findings)
 
     # -- registry cross-reference ---------------------------------------------
     detected, unmapped = [], []
@@ -1097,6 +1167,9 @@ def _run_gate(loaded, outdir, waivers_path, cli, registry):
         raise GateError(str(error)) from None
 
     io.write_json(previous_manifest, manifest)
+    if rule_clause['status'] == 'pass':
+        # only a run that relaxed nothing moves the baseline forward
+        io.write_json(outdir / RULE_BASELINE, current_rules)
     return manifest, exit_code
 
 

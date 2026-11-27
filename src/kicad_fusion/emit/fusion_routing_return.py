@@ -101,6 +101,15 @@ def transfer(native_board, kicad_text, layer_map, replace=False):
     dx, dy = frame(native_board, tree)
     to_kicad = lambda x, y: (round(float(x) + dx, 6), round(dy - float(y), 6))
     by_fusion = {str(v): k for k, v in layer_map.items()}
+    # A through via spans the board's first to last copper layer in its layerSetup numbering
+    # (a 64-layer dialect numbers the bottom layer 304 but writes through vias as 1-64); a
+    # design without a layerSetup falls back to the layer map's top and bottom numbers.
+    from ..ir.eagle_compat import through_extent as stack_extent
+    through_extent = stack_extent(native_board)
+    if through_extent is None:
+        if 'F.Cu' not in layer_map or 'B.Cu' not in layer_map:
+            raise ValueError('the layer map must name the Fusion numbers of F.Cu and B.Cu')
+        through_extent = '%s-%s' % (layer_map['F.Cu'], layer_map['B.Cu'])
     board = native_board.find('drawing/board')
     rules = {p.get('name'): p.get('value') for p in board.iter('param')}
     names = set()
@@ -146,7 +155,13 @@ def transfer(native_board, kicad_text, layer_map, replace=False):
                     tree.append(Node(['segment', Node(['start', *map(_n, to_kicad(*p1))]), Node(['end', *map(_n, to_kicad(*p2))]), *common]))
                     written['segment'] += 1
             elif c.tag == 'via':
-                extent = c.get('extent', '1-16')
+                # A through via spans exactly the board's top to bottom copper layer, in
+                # Fusion's numbering for this board. Any other extent (blind, buried) or a
+                # missing one is not written as a through via: it is left over, as a finding.
+                extent = c.get('extent')
+                if extent is None or extent != through_extent:
+                    left[('via-extent ' + str(extent), fname, 'via')] += 1
+                    continue
                 drill = float(c.get('drill'))
                 if c.get('diameter') is not None:
                     dia = float(c.get('diameter'))
@@ -156,8 +171,6 @@ def transfer(native_board, kicad_text, layer_map, replace=False):
                                   Node(['drill', _n(drill)]), Node(['layers', Q('F.Cu'), Q('B.Cu')]), Node(['net', name]),
                                   Node(['uuid', Q(str(uuid.uuid4()))])]))
                 written['via'] += 1
-                if extent not in ('1-16', '1-64') and not extent.startswith('1-'):
-                    left[('via-extent ' + extent, fname, 'via')] += 1
             else:
                 ring = c.find('polygonoutlineobjects') if c.tag == 'polygonpour' else c
                 verts = ring.findall('vertex') if ring is not None else []

@@ -226,7 +226,8 @@ def build(board, out_dir, *, release_id, boards=1, title, quantity_basis,
                     'Unit_price_CHF_net': sel.get('unit_price_chf_net', '')})
     check = validate_purchase(plan, bom=rows, boards=boards)
     order_ready = check['consistent'] and engineering_ready and \
-        open_review_groups == 0 and not check['unresolved_selections']
+        open_review_groups == 0 and not check['unresolved_selections'] and \
+        not component_findings
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
