@@ -206,9 +206,26 @@ class BackendTests(unittest.TestCase):
         # an off-screen tool window stands in for a wx assert box
         import os
         import sys
-        script = ('import tkinter as t; r=t.Tk(); r.title("KFR dialog probe"); '
-                  'r.attributes("-toolwindow", True); r.geometry("1x1+-32000+-32000"); '
-                  'r.after(20000, r.destroy); r.mainloop()')
+        # Use a real Win32 window, without an optional Tcl/Tk runtime. Restricted
+        # Python installations can import tkinter but cannot load init.tcl.
+        script = '''
+import ctypes, time
+from ctypes import wintypes as w
+u = ctypes.WinDLL('user32', use_last_error=True)
+u.CreateWindowExW.argtypes = [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD,
+    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    w.HWND, w.HMENU, w.HINSTANCE, ctypes.c_void_p]
+u.CreateWindowExW.restype = w.HWND
+u.DestroyWindow.argtypes = [w.HWND]
+hwnd = u.CreateWindowExW(0x80, 'STATIC', 'KFR dialog probe', 0x90000000,
+                       -32000, -32000, 1, 1, None, None, None, None)
+if not hwnd:
+    raise ctypes.WinError(ctypes.get_last_error())
+try:
+    time.sleep(20)
+finally:
+    u.DestroyWindow(hwnd)
+'''
         began = __import__('time').monotonic()
         with self.assertRaisesRegex(w.NativeDialogError, 'KFR dialog probe'):
             # the base interpreter: a venv's python.exe is a launcher whose

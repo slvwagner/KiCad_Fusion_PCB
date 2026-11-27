@@ -874,8 +874,14 @@ Re-check:
 
 ```bash
 node tests/browser/probe_silk_iso.mjs http://127.0.0.1:8793/
-node tests/browser/probe_silk_attribution.mjs    # legends, one silk side hidden at a time
+node tests/browser/probe_silk_attribution.mjs <url> <camera-x> <camera-y> <camera-z> <target-x> <target-y> <target-z>
 ```
+
+The attribution probe takes both camera position and look-at target in metres;
+neither defaults to coordinates from a particular board. For component-table
+diagnostics, use `node tests/browser/probe_2d_state.mjs <url> <reference>`.
+The reference is quoted for the browser expression; browser evaluation exceptions
+make this probe exit 2 instead of silently omitting a result and exiting 0.
 
 Silk isolated (1,650 meshes, legends readable) versus silk in the full
 scene, and the attribution pair (hide bottom ink: mirrored legends vanish
@@ -4323,4 +4329,47 @@ an exit-5 failure manifest rather than letting it escape as an exception.
 
 ```bash
 PYTHONPATH=src python -m unittest tests.test_synthesis_rule_safety
+```
+
+## Windows process tests: cancellation and native window fixtures (2026-11-27)
+
+Under restricted Windows execution, `taskkill /T /F` returned access denied for
+a child created by the test, while termination through its existing `Popen`
+handle succeeded. Both chat providers now use `chat_process.terminate_chat_process`:
+tree termination has a bounded timeout, and the owned child is terminated and
+reaped even if that command fails or is unavailable. A failed tree operation is
+reported as an activity warning: descendant termination remains not verified.
+
+The native-window test had a separate dependency failure: importing Tk worked,
+but constructing its window failed because Tcl could not load `init.tcl`.
+The fixture now creates a real off-screen Win32 tool window directly. The same
+watcher must still detect its title, kill the process, and meet the original
+deadline; the test is neither skipped nor replaced with a mocked detection.
+
+Re-check without elevated permissions:
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_chat_process tests.test_claude_chat tests.test_codex_chat tests.test_pns_windows
+```
+
+## Headless DRC needs private writable application paths (2026-11-27)
+
+Enabling the native acceptance tests exposed a KiCad 10.0.6 access violation
+(`0xC0000005`) in `pcb drc` after its default Documents directory was denied.
+The same generated board and command completed with private writable settings
+and documents paths. `gate.run_drc` now allocates a temporary private profile
+when its caller supplies none; explicit profiles are retained.
+
+A fresh profile also needs stock symbol and footprint library tables. Without
+them the same fixture returned six missing-library findings. Private profile
+initialization now copies missing tables from the selected installation's
+templates, preserving existing tables. With these tables the same generated
+fixture reports zero violations and zero unconnected items. No board geometry,
+rule, severity, or waiver was changed to achieve that result. This identifies
+the triggering configuration; no native debugger stack trace was captured.
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_drc_private_config
+# With KFR_KICAD_ROOT pointing at the installation:
+PYTHONPATH=src python -m unittest tests.test_autoroute.AutorouteOnBlinkTest
 ```

@@ -221,6 +221,14 @@ def run_drc(board, outfile, cli=None, refill_zones=False, kicad_config_home=None
     ``save_board`` (only with ``refill_zones``) passes ``--save-board``: KiCad
     writes the refilled board over ``board`` -- give it a copy.
     """
+    if kicad_config_home is None:
+        # A headless check must not initialize the user's desktop profile.
+        # KiCad can fault when its default Documents folder is inaccessible.
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix='kfr-drc-') as config:
+            return run_drc(board, outfile, cli=cli, refill_zones=refill_zones,
+                           kicad_config_home=config, schematic_parity=schematic_parity,
+                           save_board=save_board)
     command = [
         str(cli or env.kicad_cli()), 'pcb', 'drc',
         '--output', str(outfile), '--format', 'json', '--units', 'mm',

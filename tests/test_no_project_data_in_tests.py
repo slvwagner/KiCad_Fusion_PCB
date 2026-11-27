@@ -6,18 +6,20 @@ Two kinds of check, kept apart on purpose (Codex's review, 2026-11-27):
   user directory. A probe that defaults to writing into a real project folder, or a
   fixture read from one, fails here.
 - **Local, optional:** a git-ignored list of the live projects' own names (product,
-  board, part numbers, net names) in ``tests/local-project-terms.txt``, one term per
+  board, part numbers, net names) supplied by ``KFR_PROJECT_TERMS_FILE`` or the
+  legacy ``tests/local-project-terms.txt``, one term per
   line, is searched for in ``src/`` and ``tests/``. Live names cannot be written into
   the repository to deny them, so without that file this check is skipped and says so;
   it is a local safeguard, not reproducible CI coverage.
 """
+import os
 import re
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / 'tests'
-TERMS = TESTS / 'local-project-terms.txt'
+TERMS = Path(os.environ['KFR_PROJECT_TERMS_FILE']) if os.environ.get('KFR_PROJECT_TERMS_FILE') else TESTS / 'local-project-terms.txt'
 SUFFIXES = ('.py', '.mjs', '.js')
 # a drive or home path into project data or a user's folders; a program install path
 # (the browser default, C:/Program Files/...) is a machine fact, not project data
@@ -44,6 +46,8 @@ class NoProjectData(unittest.TestCase):
 
     def test_the_local_list_of_live_project_terms_is_absent_from_src_and_tests(self):
         if not TERMS.is_file():
+            if os.environ.get('KFR_PROJECT_TERMS_FILE'):
+                self.fail('KFR_PROJECT_TERMS_FILE does not name an existing file')
             self.skipTest('no tests/local-project-terms.txt: the local live-name check did not run')
         terms = [t.strip() for t in TERMS.read_text(encoding='utf-8').splitlines()
                  if t.strip() and not t.startswith('#')]

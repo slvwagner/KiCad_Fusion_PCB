@@ -70,6 +70,18 @@ def english_kicad_config(config_home, version=None):
     if settings.get('system', {}).get('language') != 'English':
         settings.setdefault('system', {})['language'] = 'English'
         common.write_text(json.dumps(settings, indent=2) + '\n', encoding='utf-8')
+    # An isolated profile has no first-run GUI to install the stock library
+    # tables. Use the installed engine's tables, retaining any explicit private
+    # tables. Otherwise every stock footprint produces a missing-library finding.
+    try:
+        template = kicad_root() / 'share' / 'kicad' / 'template'
+    except ConfigError:
+        template = None
+    if template is not None:
+        for name in ('fp-lib-table', 'sym-lib-table'):
+            source, target = template / name, common.parent / name
+            if source.is_file() and not target.exists():
+                target.write_bytes(source.read_bytes())
     return common
 
 

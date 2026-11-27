@@ -273,6 +273,22 @@ The suite does not require KiCad. Set `KFR_KICAD_ROOT` to enable applicable nati
 configuration. Skipped tests are not evidence of qualification. Windows process-control tests
 need permission to start and stop their own test children.
 
+Optional test inputs are selected through the environment; keep their data in an
+external project or verification folder:
+
+| Variable | Input or opt-in |
+| --- | --- |
+| `KFR_KICAD_ROOT` | KiCad installation containing `bin/` and `share/` |
+| `KFR_BROWSER_TESTS=1` | Enable headless browser tests; `CHROME_PATH` can select Chrome |
+| `KFR_PARITY_CORPUS` | Folder containing `root-netlist-9.xml`, `root-netlist-10.xml`, and `root-netlist-resaved.xml` from the same real design |
+| `KFR_REAL_ARCHIVE` | Real Fusion `.f3z` containing schematic and board documents |
+| `KFR_FABOUT_TEST_STEP` | Real connector STEP fixture with a single body silhouette |
+| `KFR_PROJECT_TERMS_FILE` | External UTF-8 list of project-specific names to exclude from source and tests, one term per line |
+
+The native STEP/model tests also require OCP bindings. Enabling a test does not
+guarantee it passes: retain its findings and inspect failures before changing code
+or fixtures. Do not fabricate cross-engine evidence or change constraints to pass.
+
 Useful focused checks:
 
 ```text

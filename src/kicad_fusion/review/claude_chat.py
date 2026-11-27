@@ -186,12 +186,10 @@ class ClaudeProvider:
         def stop():
             while proc.poll() is None:
                 if cancel.wait(.1):
-                    if os.name == 'nt':
-                        subprocess.run(['taskkill', '/PID', str(proc.pid), '/T', '/F'],
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                       creationflags=subprocess.CREATE_NO_WINDOW)
-                    else:
-                        proc.terminate()
+                    from .chat_process import terminate_chat_process
+                    warning = terminate_chat_process(proc)
+                    if warning:
+                        emit('activity', warning)
                     return
 
         def permission(event):

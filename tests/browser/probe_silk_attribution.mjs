@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 
-const [url = 'http://127.0.0.1:8770/', camX, camY, camZ] = process.argv.slice(2);
-if ([camX, camY, camZ].some(v => v === undefined || !isFinite(+v))) { process.stderr.write('usage: probe_silk_attribution.mjs <url> <camera x> <camera y> <camera z> (metres, over the part to inspect)\n'); process.exit(2); }
+const [url = 'http://127.0.0.1:8770/', camX, camY, camZ, targetX, targetY, targetZ] = process.argv.slice(2);
+if ([camX, camY, camZ, targetX, targetY, targetZ].some(v => v === undefined || v.trim() === '' || !Number.isFinite(+v))) { process.stderr.write('usage: probe_silk_attribution.mjs <url> <camera x> <camera y> <camera z> <target x> <target y> <target z> (metres)\n'); process.exit(2); }
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const folder = path.resolve('.tools/review-shot');
 fs.mkdirSync(folder, {recursive: true});
@@ -51,7 +51,7 @@ try {
         o.visible = !(isSilk && (silkSide === ${JSON.stringify(hide)}));
       });
       camera.position.set(${+camX}, ${+camY}, ${+camZ});   // over the part to inspect
-      controls.target.set(0.1111, 0.0016, 0.0917);
+      controls.target.set(${+targetX}, ${+targetY}, ${+targetZ});
       controls.update();
       return true;
     })()`);
