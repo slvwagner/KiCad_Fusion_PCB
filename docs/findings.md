@@ -4302,3 +4302,25 @@ and unchanged project bytes. Native routing was not used to qualify this fix.
 ```bash
 PYTHONPATH=src python -m unittest tests.test_netclass_priority
 ```
+
+## Synthesis validates retained rules before replacing outputs (2026-11-27)
+
+The output project's saved constraints are inputs to regeneration. Applying a
+named profile must retain stricter global minima and Default dimensions, other
+netclasses, and unrelated settings. Generated dimensions below retained limits
+are refused; the project limits are not reduced to fit the generated board.
+Schematic regeneration retains an existing valid project file byte-for-byte,
+so it cannot erase board constraints before board generation reads them.
+
+`write_board` prepares the merged project settings and renders the board before
+writing either file. Profile and retained-dimension validation failures therefore
+leave the previous board, project, board facts, and fabrication notes unchanged.
+This is validation preflight, not a multi-file transaction against disk failures.
+Native DRC remains necessary for geometric compliance beyond these dimension checks.
+
+`SynthesisRuleError` is a design finding. The fabrication gate converts it into
+an exit-5 failure manifest rather than letting it escape as an exception.
+
+```bash
+PYTHONPATH=src python -m unittest tests.test_synthesis_rule_safety
+```

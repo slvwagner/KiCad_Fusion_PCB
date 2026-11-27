@@ -446,6 +446,10 @@ TOOL_CHOSEN_RULES = {'min_through_hole_diameter': 0.3, 'min_hole_to_hole': 0.25,
                      'min_copper_edge_clearance': 0.3, 'min_via_annular_width': 0.1}
 
 
+class SynthesisRuleError(ValueError):
+    """Generated dimensions violate the selected or retained project rules."""
+
+
 def synthesis_rules(model):
     """The design rules a synthesized board declares.
 
@@ -463,13 +467,13 @@ def synthesis_rules(model):
               'min_via_annular_width': (model['via_diameter'] - model['via_drill']) / 2}
     below = ['%s %.4g < %.4g' % (k, v, minimums[k]) for k, v in routed.items() if v < minimums[k] - 1e-9]
     if below:
-        raise ValueError('the synthesized board is routed below rule profile %s: %s'
+        raise SynthesisRuleError('the synthesized board is routed below rule profile %s: %s'
                          % (model['rule_profile'], '; '.join(below)))
     return minimums
 
 
-def _write_design_rules(model, outdir):
-    """Write the board's design rules into the project file, without clobbering it.
+def _design_rule_payload(model, outdir):
+    """Prepare and validate project settings without writing any output.
 
     KiCad's DRC reads clearance and track width from the project's netclasses and
     design rules; a board whose rules are only in the file's defaults is a board
@@ -482,8 +486,9 @@ def _write_design_rules(model, outdir):
         if project_path.is_file() else {}
     rules = payload.setdefault('board', {}).setdefault('design_settings', {}) \
         .setdefault('rules', {})
-    rules.update(synthesis_rules(model))
-    payload.setdefault('net_settings', {})['classes'] = [{
+    for key, value in synthesis_rules(model).items():
+        rules[key] = max(value, rules.get(key, value))
+    desired = {
         'name': 'Default',
         'clearance': model['clearance'],
         'track_width': model['track_width'],
@@ -492,10 +497,41 @@ def _write_design_rules(model, outdir):
         'via_drill': model.get('via_drill', 0.4),
         'diff_pair_width': 0.2,
         'diff_pair_gap': 0.25,
-    }]
+    }
+    classes = payload.setdefault('net_settings', {}).setdefault('classes', [])
+    default = next((c for c in classes if c['name'] == 'Default'), None)
+    if default is None:
+        default = {}
+        classes.append(default)
+    for key, value in desired.items():
+        if key == 'name':
+            default[key] = value
+        elif default.get(key) is None:
+            default[key] = value
+        else:
+            default[key] = max(value, default[key])
+    # Retained settings are constraints too: refuse incompatible generated
+    # dimensions before replacing the previous board or project.
+    drill, diameter = model.get('via_drill', 0.4), model.get('via_diameter', 0.8)
+    measured = {'min_track_width': model['track_width'], 'min_clearance': model['clearance'],
+                'min_through_hole_diameter': drill, 'min_via_diameter': diameter,
+                'min_via_annular_width': (diameter - drill) / 2}
+    below = [key for key, value in measured.items() if value < rules.get(key, 0) - 1e-9]
+    for key, value in (('track_width', model['track_width']), ('clearance', model['clearance']),
+                       ('via_drill', drill), ('via_diameter', diameter)):
+        if value < default[key] - 1e-9:
+            below.append('Default.' + key)
+    if below:
+        raise SynthesisRuleError('the synthesized board is below retained project rules: ' + ', '.join(below))
     # The schematic fields of the class belong to it as much as its board
     # fields: without them the engine plots every schematic wire with no stroke.
     schematic_defaults.fill(payload)
+    return project_path, payload
+
+
+def _write_design_rules(model, outdir):
+    """Write validated settings while retaining stricter rules and other netclasses."""
+    project_path, payload = _design_rule_payload(model, outdir)
     io.write_json(project_path, payload)
 
 
@@ -557,10 +593,12 @@ def write_board(model, outdir, fabnotes=None):
     its own go to ``board-facts.md``, which nothing gates on.
     """
     outdir = Path(outdir)
+    project_path, payload = _design_rule_payload(model, outdir)
+    board_bytes = render_board(model).encode('utf-8')
     outdir.mkdir(parents=True, exist_ok=True)
     board = outdir / f'{model["project"]}.kicad_pcb'
-    io.write_bytes(board, render_board(model).encode('utf-8'))
-    _write_design_rules(model, outdir)
+    io.write_bytes(board, board_bytes)
+    io.write_json(project_path, payload)
     _write_board_facts(model, outdir)
     notes_path = outdir / 'fab-notes.md'
     if fabnotes is None:

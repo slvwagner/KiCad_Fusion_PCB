@@ -256,17 +256,25 @@ def write_project(model, outdir):
     paths = {'schematic': outdir / f'{project}.kicad_sch',
              'project': outdir / f'{project}.kicad_pro'}
     try:
+        # A shared project also owns board constraints. Regenerating a sheet
+        # must not replace those settings before the board writer validates them.
+        existing_project = paths['project'].is_file()
+        if existing_project:
+            payload = json.loads(paths['project'].read_text(encoding='utf-8'))
+            if not isinstance(payload, dict):
+                raise ValueError('project settings must be a JSON object')
         outdir.mkdir(parents=True, exist_ok=True)
         io.write_bytes(paths['schematic'], render_sheet(model).encode('utf-8'))
-        payload = {
+        defaults = {
             'meta': {'filename': paths['project'].name, 'version': 1},
             'schematic': {},
             'sheets': [],
             'libraries': {'pinned_footprint_libs': [], 'pinned_symbol_libs': []},
             'text_variables': {},
         }
-        io.write_bytes(paths['project'],
-                       (json.dumps(payload, indent=2, sort_keys=True) + '\n').encode('utf-8'))
+        if not existing_project:
+            io.write_bytes(paths['project'],
+                           (json.dumps(defaults, indent=2, sort_keys=True) + '\n').encode('utf-8'))
         if libraries:
             paths['lib_table'] = outdir / 'sym-lib-table'
             io.write_bytes(paths['lib_table'], render_lib_table(libraries).encode('utf-8'))
@@ -274,6 +282,6 @@ def write_project(model, outdir):
                 target = outdir / Path(source).name
                 paths[f'library:{name}'] = target
                 io.write_bytes(target, Path(source).read_bytes())
-    except (OSError, RuntimeError) as error:
+    except (OSError, RuntimeError, ValueError) as error:
         raise SchEmitError(f'{outdir}: {error}') from None
     return paths

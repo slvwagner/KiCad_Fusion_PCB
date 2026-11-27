@@ -1083,10 +1083,10 @@ def _run_gate(loaded, outdir, waivers_path, cli, registry):
             board_model = board_module.build_board(loaded, artifacts['resolution'])
             kicad_pcb.write_board(board_model, outdir,
                                   fabnotes=loaded.get('fabnotes_text'))
-        except board_module.BoardError as error:
+        except (board_module.BoardError, kicad_pcb.SynthesisRuleError) as error:
             raise GateError(f'the board could not be routed: {error}',
                             kind='findings') from None
-        except (OSError, RuntimeError) as error:
+        except (OSError, RuntimeError, ValueError) as error:
             raise GateError(f'could not write the board: {error}') from None
 
     clauses = []
