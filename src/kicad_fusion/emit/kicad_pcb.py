@@ -133,6 +133,7 @@ def import_board(brd_path, output, cli=None):
         'stack_remapped': stack,
         'restricts_rewritten': notes.get('restricts', {}),
         'unmapped_annotations_placed': placed,
+        'unmapped_source_layers': unmapped_source_layers(staged),
         'source_format': importer.get('source_format'),
         'statistics': importer.get('statistics', {}),
         'warnings': importer.get('warnings', []),
@@ -250,6 +251,30 @@ def apply_design_rules(project_path, eagle_board):
 
     io.write_json(project_path, project)
     return {'rules': settings['rules'], 'classes': [c['name'] for c in classes]}
+
+
+#: EAGLE layer numbers KiCad 10's EAGLE importer maps to a KiCad layer (``pcb_io_eagle.cpp``,
+#: ``defaultKicadLayer``, read in the KiCad 10.0.6 source): copper 1..16, then the non-copper
+#: cases of its switch. Every other number lands on UNDEFINED, which ``_place_unmapped_annotations``
+#: moves to the documentation layer; ``unmapped_source_layers`` names those source layers.
+IMPORTER_MAPPED_LAYERS = frozenset(range(1, 17)) | frozenset(
+    (19, 20, 21, 22, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 39, 40, 48, 49, 50, 51, 52,
+     160, 161, 162, 163, *range(170, 179)))
+
+
+def unmapped_source_layers(brd_path):
+    """``[{number, name, items}]``: source layers outside the importer's table that carry drawn
+    items (board plain items and package graphics), with how many each carries."""
+    import xml.etree.ElementTree as ET
+    root = ET.parse(brd_path).getroot()
+    names = {l.get('number'): l.get('name') for l in root.findall('.//layers/layer')}
+    counts = {}
+    for scope in root.findall('.//board/plain') + root.findall('.//packages/package'):
+        for item in scope:
+            number = item.get('layer')
+            if number and number.isdigit() and int(number) not in IMPORTER_MAPPED_LAYERS:
+                counts[number] = counts.get(number, 0) + 1
+    return [dict(number=int(n), name=names.get(n, ''), items=k) for n, k in sorted(counts.items(), key=lambda x: int(x[0]))]
 
 
 def _count_board_vias(brd_path):

@@ -349,6 +349,19 @@ class UserLayers(unittest.TestCase):  # F17
         self.assertIsNone(kicad_layer('146', {'146': 'User_46'}))
 
 
+class UndefinedLayers(unittest.TestCase):  # L11
+    def test_source_layers_outside_the_importer_table_are_named(self):
+        from kicad_fusion.emit.kicad_pcb import unmapped_source_layers
+        brd = tempfile.NamedTemporaryFile('w', suffix='.brd', delete=False, encoding='utf-8')
+        brd.write('<eagle><drawing><layers><layer number="21" name="tPlace"/><layer number="97" name="Info"/>'
+                  '<layer number="47" name="Measures"/></layers><board><plain><wire layer="21"/><text layer="97"/>'
+                  '<text layer="97"/></plain><libraries><library><packages><package><wire layer="47"/></package>'
+                  '</packages></library></libraries></board></drawing></eagle>')
+        brd.close()
+        self.assertEqual(unmapped_source_layers(brd.name), [dict(number=47, name='Measures', items=1),
+                                                            dict(number=97, name='Info', items=2)])
+
+
 class AssemblyExclusions(unittest.TestCase):  # L13
     def test_kicad_exclude_attributes_are_honoured(self):
         from kicad_fusion.procurement import bom, cpl
