@@ -979,13 +979,36 @@ def _read_baseline(outdir):
             data = json.loads(path.read_text(encoding='utf-8'))
         except (OSError, ValueError) as error:
             return None, f'{path.name} is unreadable: {error}'
+        if not isinstance(data, dict):
+            return None, f'{path.name} holds no rule set'
+        if data.get('baseline_problem'):
+            return None, str(data['baseline_problem'])
         rules = data.get(key) if key else data
-        if key and rules is None:
-            continue          # an erroring run's manifest carries no rule set
         if not isinstance(rules, dict):
             return None, f'{path.name} holds no rule set'
         return rules, None
     return None, None
+
+
+def _preserve_rule_baseline(outdir):
+    """Migrate legacy evidence before a failed run can overwrite its manifest.
+
+    An existing run without readable rules leaves a durable not_verified marker,
+    not a new baseline. Exclusive creation never replaces a concurrent baseline.
+    """
+    outdir = Path(outdir)
+    target = outdir / RULE_BASELINE
+    if target.exists() or not (outdir / 'fabrication_manifest.json').exists():
+        return
+    rules, problem = _read_baseline(outdir)
+    data = {'baseline_problem': problem} if problem else rules
+    try:
+        with target.open('x', encoding='utf-8') as stream:
+            json.dump(data, stream, indent=2)
+    except FileExistsError:
+        pass
+    except OSError as error:
+        raise GateError('Cannot preserve previous rule baseline: ' + str(error)) from error
 
 
 def _rule_clause(previous, current, problem=None):
@@ -1196,6 +1219,9 @@ def run_gate(spec_path, outdir=None, waivers_path=None, cli=None, registry=None)
     if waivers_path is None:
         waivers_path = spec_path.parent / 'waivers.yaml'
 
+    # Do this outside the failure-manifest handler: if preservation itself fails,
+    # the original evidence must remain intact.
+    _preserve_rule_baseline(outdir)
     try:
         return _run_gate(loaded, outdir, waivers_path, cli, registry)
     except GateError as error:

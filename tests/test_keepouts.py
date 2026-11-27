@@ -233,10 +233,10 @@ class BlindViaStackTest(unittest.TestCase):
         for setup in ('(1:2*63+64)', '[2:1+2*63+2:63]'):
             with self.assertRaisesRegex(EagleCompatError, 'layerSetup .* is not a stack'):
                 normalize_for_kicad(_source(plain=_shape('1'), setup=setup))
-            # ...and only a document that depends on the reading is stopped by it.
-            found, notes = _restricts(_source(plain=_shape(None), setup=setup), 'plain')
-            self.assertEqual(found, [('polygon', '41', None)])
-            self.assertEqual(notes, {'polygonshape_to_polygon': 1})
+            # Stack normalization also needs this reading: absence of a
+            # restrictlayers attribute must not permit unmapped copper.
+            with self.assertRaisesRegex(EagleCompatError, 'layerSetup .* is not a stack'):
+                _restricts(_source(plain=_shape(None), setup=setup), 'plain')
 
 
 class RestrictLayersOnABoardLevelShapeTest(unittest.TestCase):

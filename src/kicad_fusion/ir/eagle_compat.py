@@ -405,13 +405,11 @@ def _normalize_stack(drawing):
     if setup is None:
         return {}
 
-    # read with the blind-via-aware reader: a plain digit scan counts the [n:...:n] depth
-    # numbers as layers and miscounts every blind-via stack. A setup this cannot read is not
-    # refused here: only the stages that depend on the reading refuse it (restricts).
-    try:
-        stack = _copper_stack(setup.get('value') or '')
-    except EagleCompatError:
-        return {}
+    # A failed stack reading is not evidence that no remapping is needed.
+    # Propagate the refusal before the native importer can lose extended copper.
+    stack = _copper_stack(setup.get('value') or '')
+    if len(stack) < 2:
+        raise EagleCompatError('layerSetup has fewer than two readable copper layers')
     if len(stack) > MAX_STANDARD_LAYER:
         # KiCad's EAGLE importer takes copper only from EAGLE layers 1..16
         # (pcb_io_eagle.cpp, loadLayerDefs), so a deeper stack cannot pass this

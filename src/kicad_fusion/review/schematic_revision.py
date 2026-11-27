@@ -726,15 +726,46 @@ def _open_notes(recipe):
 
     Project facts (a supply budget, a calibration still open) are the project's to declare;
     the tool publishes them as given and adds none of its own."""
-    notes = []
+    notes = []; keys = set()
     for item in recipe.get('open_notes') or []:
         if not isinstance(item, dict) or not all(isinstance(item.get(k), str) and item[k].strip()
                                                 for k in ('key', 'title', 'description')):
             raise ValueError('Each open note needs a key, a title and a description')
         if item['key'] == PCB_IMPLEMENTATION:
             raise ValueError('The open note key %r is reserved' % PCB_IMPLEMENTATION)
+        if item['key'] in keys:
+            raise ValueError('Duplicate open note key: ' + item['key'])
+        keys.add(item['key'])
         notes.append((item['key'], item['title'], item['description']))
     return notes
+
+
+def _merge_revision_notes(rows, recipe, pcb_pending):
+    """Carry project notes forward; only the generated PCB implementation note is replaced.
+
+    Stable note keys retain finding IDs and dispositions when wording is updated.
+    Omission in a later recipe is not an owner's decision to resolve a finding.
+    Legacy notes without keys remain intact rather than guessing their ownership.
+    """
+    rows = [copy.deepcopy(row) for row in rows if not (
+        row.get('kind') == 'schematic_revision' and (
+            row.get('note_key') == PCB_IMPLEMENTATION or
+            row.get('id', '').endswith('-' + PCB_IMPLEMENTATION)))]
+    notes = _open_notes(recipe)
+    if pcb_pending:
+        notes.insert(0, (PCB_IMPLEMENTATION, 'Schematic revision awaits PCB implementation',
+                        'The PCB/3D views retain the baseline. Added parts and routing must be implemented before use.'))
+    for key, title, description in notes:
+        matches = [r for r in rows if r.get('kind') == 'schematic_revision' and
+                   (r.get('note_key') == key or r.get('id') == recipe['id']+'-'+key)]
+        if len(matches) > 1:
+            raise ValueError('Ambiguous project note key: ' + key)
+        if matches:
+            matches[0].update(note_key=key, title=title, description=description)
+        else:
+            rows.append(dict(id=recipe['id']+'-'+key, note_key=key, kind='schematic_revision',
+                             status='open', severity='warning', references=[], title=title, description=description))
+    return rows
 
 
 def rebuild_model_check(root, cfg, board, name):
@@ -781,22 +812,12 @@ def publish(root, output):
                  + not_verified_text)
     # Open connections are those of the board being published, from this revision's own DRC of
     # it -- never carried over from a board measured earlier (a carried row named nets that no
-    # longer existed). The generic notes of earlier revisions are superseded by this one's.
+    # longer existed). Project notes remain until explicitly disposed of by the owner.
     from .playground import open_connection_findings
     drc_now = json.loads((output/'drc.json').read_bytes())
-    rows = [r for r in rows if r.get('kind') not in ('native_open', 'schematic_revision')]
+    rows = [r for r in rows if r.get('kind') != 'native_open']
     rows += open_connection_findings(drc_now, sha(board), scope, board)['findings']
-    notes = [(PCB_IMPLEMENTATION, 'Schematic revision awaits PCB implementation',
-              'The PCB/3D views retain the baseline. Added parts and routing must be implemented before use.')]
-    notes += _open_notes(recipe)
-    if board_changed or not drc_now.get('schematic_parity'):
-        # The published board implements the schematic (its own DRC finds no parity issue);
-        # what remains open is that DRC's list, above.
-        notes = [n for n in notes if n[0] != PCB_IMPLEMENTATION]
-    for key, title, description in notes:
-        identity = recipe['id']+'-'+key
-        if not any(row['id'] == identity for row in rows):
-            rows.append(dict(id=identity, kind='schematic_revision', status='open', severity='warning', references=[], title=title, description=description))
+    rows = _merge_revision_notes(rows, recipe, pcb_pending=not board_changed and bool(drc_now.get('schematic_parity')))
     findings = dict(schema_version=1, board_sha256=sha(board), engine=report['engine'], findings=rows,
                     input_hashes={'revision_report': sha(output/'revision-report.json')}, scope=scope)
     findings['review_id'] = review_id(findings); save(output/'findings.json', findings)

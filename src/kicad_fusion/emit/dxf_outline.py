@@ -143,23 +143,50 @@ def loops(segs):
     return closed + sum(1 for s in segs if s[0] == 'circle'), opened
 
 
+def outline_segments(entities):
+    """Require every selected geometric entity to yield finite, nondegenerate geometry."""
+    result = []
+    for entity in entities:
+        try:
+            converted = list(segments(entity))
+        except (IndexError, TypeError, ZeroDivisionError) as error:
+            raise ValueError('Invalid DXF geometry: ' + entity['type']) from error
+        if not converted:
+            raise ValueError('DXF entity produces no outline geometry: ' + entity['type'])
+        for segment in converted:
+            points = [segment[1]] if segment[0] == 'circle' else segment[1:]
+            if not all(isinstance(v, (int, float)) and math.isfinite(v) for p in points for v in p):
+                raise ValueError('DXF outline has nonfinite coordinates')
+            if segment[0] == 'circle':
+                if not math.isfinite(segment[2]) or segment[2] <= 0:
+                    raise ValueError('DXF circle needs a positive finite radius')
+            elif segment[1] == segment[-1]:
+                raise ValueError('DXF outline contains a degenerate segment')
+        result.extend(converted)
+    if not result:
+        raise ValueError('DXF produces no outline geometry')
+    return result
+
+
 def apply(board_text, units, entities, offset=(0.0, 0.0), flip=True, scale=None, width=0.05, layers=None):
     if scale is None:
         if units != 4:
             raise ValueError(f'DXF units {units} are not millimetres; give --scale')
         scale = 1.0
     entities, read = classify(entities, set(layers) if layers else None)
+    segs = outline_segments(entities)
+    if not math.isfinite(scale) or scale <= 0 or not all(math.isfinite(v) for v in offset):
+        raise ValueError('DXF scale must be positive and offset finite')
+    tf = lambda p: (round(p[0] * scale + offset[0], 6), round((-p[1] if flip else p[1]) * scale + offset[1], 6))
+    if any(s[0] != 'circle' and tf(s[1]) == tf(s[-1]) for s in segs):
+        raise ValueError('DXF outline collapses at the output precision')
     tree = parse(board_text)
     removed = 0
     for tag in ('gr_line', 'gr_arc', 'gr_circle', 'gr_poly', 'gr_rect', 'gr_curve'):
         for n in list(children(tree, tag)):
             if child(n, 'layer') is not None and str(child(n, 'layer')[1]) == 'Edge.Cuts':
                 tree.remove(n); removed += 1
-    tf = lambda p: (round(p[0] * scale + offset[0], 6), round((-p[1] if flip else p[1]) * scale + offset[1], 6))
-    segs, written = [], []
-    for e in entities:
-        for s in segments(e):
-            segs.append(s)
+    written = []
     stroke = lambda: Node(['stroke', Node(['width', str(width)]), Node(['type', 'default'])])
     xy = lambda tag, p: Node([tag, str(p[0]), str(p[1])])
     for s in segs:

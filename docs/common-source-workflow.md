@@ -1,5 +1,33 @@
 # Common-source readback workflow
 
+## Failure boundaries and persistent project notes
+
+Revision recipes may declare `open_notes` entries with `key`, `title` and
+`description`. These are project-owned findings: later readback/refill recipes
+that omit them do not resolve or delete them. Publication carries them forward,
+and a repeated key updates wording while retaining the finding ID and disposition.
+Keys must be unique within a recipe. Legacy notes without a key are preserved;
+review their provenance explicitly instead of guessing whether they were intended.
+Only native connectivity findings and the tool-owned `pcb-implementation` note
+are replaced by their corresponding current evidence. No automatic resolution
+of project notes is introduced here.
+
+The fabrication gate migrates an older manifest's rule baseline before running
+tools that can fail. An earlier run with unreadable or absent rules leaves a
+durable `not_verified` marker; it is not treated as a first run. Failure to preserve
+that evidence refuses the run without overwriting the original manifest.
+
+DXF outline intake validates the converted segments before removing an outline:
+each selected geometric entity must produce finite, nondegenerate geometry. A
+recognized entity type alone is insufficient. An unreadable EAGLE/Fusion layer
+stack likewise refuses normalization rather than leaving extended copper unmapped.
+
+Recheck these boundaries with:
+
+```text
+PYTHONPATH=src python -m unittest tests.test_review_fix_edges
+```
+
 `roundtrip/workflow.py` provides one scripted transaction path for saved KiCad
 files and returned Fusion archives. It adapts the reference workflow into the
 shared library. The existing review delivery pointer is the only published

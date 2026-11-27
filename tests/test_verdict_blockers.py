@@ -111,7 +111,9 @@ class RuleBaseline(unittest.TestCase):
             (out / 'fabrication_manifest.json').write_text(json.dumps({'exit_code': 2, 'clauses': []}), encoding='utf-8')
             self.assertEqual(gate._read_baseline(out), ({'rules': {'min_clearance': 0.3}}, None))
             (out / gate.RULE_BASELINE).unlink()      # older layout: only a manifest of a run that errored
-            self.assertEqual(gate._read_baseline(out), (None, None))
+            rules, problem = gate._read_baseline(out)
+            self.assertIsNone(rules)
+            self.assertTrue(problem, 'an earlier run without rules is missing evidence, not a first run')
 
 
 class OrderReady(unittest.TestCase):
