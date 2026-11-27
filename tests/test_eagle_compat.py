@@ -277,6 +277,17 @@ class StackupDecidesTest(unittest.TestCase):
         self.assertEqual(root.find('.//via').get('extent'), '1-16')
         self.assertEqual(root.find('.//signal/wire').get('layer'), '16')
 
-    def test_without_a_matching_stackup_nothing_is_guessed(self):
+    def test_without_a_matching_stackup_nothing_is_guessed_and_the_board_is_refused(self):
+        # neither guessed nor imported with layers missing: the importer would drop their copper
         bare = TWO_LAYER_WITH_ACTIVE_INNER.replace(b'type="Signal" layer="304"', b'type="Core" layer="304"')
-        self.assertEqual(normalize_for_kicad(bare)[3], {})
+        with self.assertRaisesRegex(EagleCompatError, 'cannot be mapped without losing copper'):
+            normalize_for_kicad(bare)
+
+    def test_a_blind_via_stack_is_counted_by_its_layers_not_its_depth_numbers(self):
+        from kicad_fusion.ir.eagle_compat import _copper_stack, through_extent
+        import xml.etree.ElementTree as ET
+        self.assertEqual(_copper_stack('[2:1+2*63+64:63]'), [1, 2, 63, 64])
+        doc = ET.fromstring('<eagle><drawing><board><designrules><param name="layerSetup" value="[2:1+2*63+64:63]"/>'
+                            '</designrules></board></drawing></eagle>')
+        self.assertEqual(through_extent(doc), '1-64')
+        self.assertIsNone(through_extent(ET.fromstring('<eagle/>')))

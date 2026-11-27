@@ -12,7 +12,14 @@ without ``--scale``. The report lists every entity written, the closed loops fou
 matching end points (tolerance 1 um), and the outline's bounding box; an open contour is a
 finding (exit 5), not silently closed.
 
-    python -m kicad_fusion.emit.dxf_outline BOARD DRAWING.dxf NEW_BOARD [--offset X Y] [--no-flip]
+Nothing is removed before the drawing has been read completely: a geometric entity this
+reader does not convert (SPLINE, POLYLINE, ELLIPSE, INSERT, ...) refuses the whole import,
+as does a drawing with no outline geometry at all, so a board never loses its outline to a
+drawing that was only partly understood. Annotation entities (text, dimensions, points,
+hatches) are not outline; they are skipped and counted in the report. ``--layer`` keeps
+only the entities on the named DXF layers (repeatable); every layer seen is reported.
+
+    python -m kicad_fusion.emit.dxf_outline BOARD DRAWING.dxf NEW_BOARD [--offset X Y] [--no-flip] [--layer NAME]
 
 Exit codes: 0 written and every contour closed, 5 written but a contour is open, 2 bad input.
 """
@@ -26,6 +33,34 @@ from pathlib import Path
 from ..ir.sexpr import Node, Q, children, child, dumps, parse
 
 TOL = 0.001
+#: Entities converted into outline geometry.
+SUPPORTED = ('LWPOLYLINE', 'LINE', 'ARC', 'CIRCLE')
+#: Entities that are drawing annotation, never outline: skipped and counted.
+ANNOTATION = ('TEXT', 'MTEXT', 'DIMENSION', 'POINT', 'HATCH', 'LEADER', 'MLEADER', 'ATTDEF', 'ATTRIB',
+              'VIEWPORT', 'TOLERANCE')
+
+
+def entity_layer(entity):
+    return next((v for k, v in entity['codes'] if k == '8'), '0')
+
+
+def classify(entities, layers=None):
+    """``(outline entities, report)``; raises ValueError for anything that cannot be converted."""
+    from collections import Counter
+    seen = Counter(entity_layer(e) for e in entities)
+    chosen = [e for e in entities if layers is None or entity_layer(e) in layers]
+    if layers is not None and not chosen:
+        raise ValueError('no entity on the DXF layer(s) %s; layers present: %s' % (sorted(layers), sorted(seen)))
+    unsupported = Counter(e['type'] for e in chosen if e['type'] not in SUPPORTED + ANNOTATION)
+    if unsupported:
+        raise ValueError('DXF entities this import cannot convert: %s; nothing was changed'
+                         % ', '.join('%s x%d' % kv for kv in sorted(unsupported.items())))
+    outline = [e for e in chosen if e['type'] in SUPPORTED]
+    if not outline:
+        raise ValueError('the drawing has no outline geometry (LWPOLYLINE, LINE, ARC, CIRCLE); nothing was changed')
+    skipped = Counter(e['type'] for e in chosen if e['type'] in ANNOTATION)
+    return outline, dict(dxf_layers=dict(sorted(seen.items())), layers_used=sorted(layers) if layers else 'all',
+                         skipped_annotation=dict(sorted(skipped.items())))
 
 
 def read_dxf(path):
@@ -108,11 +143,12 @@ def loops(segs):
     return closed + sum(1 for s in segs if s[0] == 'circle'), opened
 
 
-def apply(board_text, units, entities, offset=(0.0, 0.0), flip=True, scale=None, width=0.05):
+def apply(board_text, units, entities, offset=(0.0, 0.0), flip=True, scale=None, width=0.05, layers=None):
     if scale is None:
         if units != 4:
             raise ValueError(f'DXF units {units} are not millimetres; give --scale')
         scale = 1.0
+    entities, read = classify(entities, set(layers) if layers else None)
     tree = parse(board_text)
     removed = 0
     for tag in ('gr_line', 'gr_arc', 'gr_circle', 'gr_poly', 'gr_rect', 'gr_curve'):
@@ -138,7 +174,7 @@ def apply(board_text, units, entities, offset=(0.0, 0.0), flip=True, scale=None,
         tree.append(node); written.append(s[0])
     pts = [tf(p) for s in segs for p in (s[1:] if s[0] != 'circle' else [s[1]])]
     closed, opened = loops(segs)
-    report = dict(removed_edge_graphics=removed, written={k: written.count(k) for k in sorted(set(written))},
+    report = dict(read, removed_edge_graphics=removed, written={k: written.count(k) for k in sorted(set(written))},
                   closed_contours=closed, open_contours=opened, flip_y=flip, offset_mm=list(offset), scale=scale,
                   bbox_mm=[min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts)] if pts else None)
     return dumps(tree) + '\n', report
@@ -149,13 +185,15 @@ def main(argv=None):
     p.add_argument('board'); p.add_argument('dxf'); p.add_argument('output')
     p.add_argument('--offset', nargs=2, type=float, default=[0.0, 0.0])
     p.add_argument('--no-flip', action='store_true'); p.add_argument('--scale', type=float)
+    p.add_argument('--layer', action='append', help='keep only entities on this DXF layer (repeatable)')
     a = p.parse_args(argv)
     try:
         out = Path(a.output)
         if out.exists() or out.resolve() == Path(a.board).resolve():
             raise ValueError('the new board must be a new file')
         units, entities = read_dxf(a.dxf)
-        text, report = apply(Path(a.board).read_text(encoding='utf-8-sig'), units, entities, tuple(a.offset), not a.no_flip, a.scale)
+        text, report = apply(Path(a.board).read_text(encoding='utf-8-sig'), units, entities, tuple(a.offset), not a.no_flip,
+                             a.scale, layers=a.layer)
         out.write_text(text, encoding='utf-8')
         print(json.dumps(report, indent=2))
         return 5 if report['open_contours'] else 0

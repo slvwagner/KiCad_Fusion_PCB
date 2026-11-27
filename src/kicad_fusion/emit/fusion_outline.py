@@ -29,7 +29,7 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from .dxf_outline import loops, read_dxf
+from .dxf_outline import classify, loops, read_dxf
 from .fusion import FusionArchive, repack
 
 OUTLINE_LAYER = '20'
@@ -170,6 +170,8 @@ def replace_outline(board_xml, elements):
 
 def write(design, dxf, out, offset=(0.0, 0.0)):
     units, entities = read_dxf(dxf)
+    # an entity this import cannot convert refuses the whole outline (dxf_outline.classify)
+    entities, _ = classify(entities)
     if units != 4:
         raise ValueError(f'DXF units {units} are not millimetres')
     elements, segs = contour_elements(entities, offset)

@@ -180,6 +180,20 @@ def _copper_stack(setup):
     return stack
 
 
+def through_extent(document):
+    """The via extent of a through via on this design: first to last copper layer of its
+    ``layerSetup``, in that numbering (measured: ``(1*64)``, ``(1+2*63+64)`` and
+    ``(1+2*3+62*63+64)`` all write through vias as ``1-64``). ``None`` when the design has no
+    ``layerSetup``; a value this cannot read raises ``EagleCompatError``."""
+    setup = next((p.get('value') for p in document.iter('param') if p.get('name') == 'layerSetup'), None)
+    if not setup:
+        return None
+    stack = _copper_stack(setup)
+    if len(stack) < 2:
+        raise EagleCompatError('layerSetup %r has fewer than two copper layers' % setup)
+    return '%d-%d' % (stack[0], stack[-1])
+
+
 def _copper_faces(drawing):
     """``{layer number: 'top' | 'inner' | 'bottom'}`` in the ``layerSetup`` numbering.
 
@@ -391,7 +405,13 @@ def _normalize_stack(drawing):
     if setup is None:
         return {}
 
-    stack = [int(n) for n in re.findall(r'\d+', setup.get('value') or '')]
+    # read with the blind-via-aware reader: a plain digit scan counts the [n:...:n] depth
+    # numbers as layers and miscounts every blind-via stack. A setup this cannot read is not
+    # refused here: only the stages that depend on the reading refuse it (restricts).
+    try:
+        stack = _copper_stack(setup.get('value') or '')
+    except EagleCompatError:
+        return {}
     if len(stack) > MAX_STANDARD_LAYER:
         # KiCad's EAGLE importer takes copper only from EAGLE layers 1..16
         # (pcb_io_eagle.cpp, loadLayerDefs), so a deeper stack cannot pass this
@@ -421,10 +441,16 @@ def _normalize_stack(drawing):
         signal = [_as_int(d.get('layer')) for d in board.iter('layerdef') if d.get('type') == 'Signal']
         if len(signal) == len(stack) and None not in signal and all(n in declared for n in signal):
             declared = signal
-    if len(declared) != len(stack):
-        # The two lists do not agree, so there is no positional mapping to trust.
-        # Better to import a board with the wrong layer count than to guess at the
-        # stack and silently move copper.
+    if declared and len(declared) != len(stack):
+        # The two lists do not agree, so there is no positional mapping to trust. Importing
+        # anyway would let KiCad's importer drop the unmapped layers with their tracks and
+        # vias without a word, so the board is refused instead.
+        raise EagleCompatError(
+            'layerSetup %r names %d copper layers but the layer table marks %d active (%s) and no '
+            'layer stack-up resolves them; the copper layers cannot be mapped without losing copper'
+            % (setup.get('value'), len(stack), len(declared), ', '.join(map(str, declared))))
+    if not declared:
+        # a layer table that names no copper at all describes nothing to remap
         return {}
 
     table_mapping = {}

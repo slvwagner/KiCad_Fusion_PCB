@@ -687,20 +687,54 @@ def build(root, recipe_path, output):
                   board_revision=board_source, readback=readback_record, model_links=models_record,
                   board_changed=bool(refill or layer_record or board_source or models_record or (readback_record and any(f.endswith('.kicad_pcb') for f in readback_record['files']))),
                   connector_contract=recipe['connector_contract'], engineering=recipe['engineering'],power_symbol_audit=power_symbol_audit,
-                  pcb_implementation='not_verified', fusion_return='not_verified', bench_noise='not_verified',
+                  pcb_implementation='not_verified', fusion_return='not_verified',
+                  not_verified=_not_verified(recipe),
                   outputs={p.relative_to(output).as_posix(): sha(p) for p in project.rglob('*') if p.is_file() and p.suffix in ('.kicad_sch', '.kicad_pcb', '.kicad_pro', '.kicad_sym', '.kicad_mod')})
     if recipe.get('placement_envelope'):
         from .placement_envelope import build as envelope
         report['placement_envelope'] = envelope(new_board, project, recipe, output)
     save(output/'revision-report.json', report)
     with (output/'added-components.csv').open('w', encoding='utf-8', newline='') as handle:
-        writer = csv.writer(handle); writer.writerow(['Reference', 'Value', 'Symbol', 'Footprint', 'For component', 'Package exception'])
+        # every metadata key any added part carries becomes a column, in sorted order:
+        # the recipe names its own fields; none is assumed here
+        placed = [p for p in recipe['parts'] if p.get('footprint')]
+        keys = sorted({k for p in placed for k in (p.get('metadata') or {})})
+        writer = csv.writer(handle); writer.writerow(['Reference', 'Value', 'Symbol', 'Footprint', *keys])
         seen = set()
-        for part in recipe['parts']:
-            if not part.get('footprint') or part['ref'] in seen: continue
-            seen.add(part['ref']); metadata = part.get('metadata', {})
-            writer.writerow([part['ref'], part['value'], part['symbol'], part['footprint'], metadata.get('FOR_COMPONENT', ''), metadata.get('PACKAGE_EXCEPTION', '')])
+        for part in placed:
+            if part['ref'] in seen: continue
+            seen.add(part['ref']); metadata = part.get('metadata') or {}
+            writer.writerow([part['ref'], part['value'], part['symbol'], part['footprint'], *[metadata.get(k, '') for k in keys]])
     return report
+
+
+#: Id suffix of the one note the tool itself writes; ``board_delivery`` closes it when the
+#: board implements the revision.
+PCB_IMPLEMENTATION = 'pcb-implementation'
+
+
+def _not_verified(recipe):
+    """What the revision plan declares not verified (``engineering.not_verified``: text or list)."""
+    value = (recipe.get('engineering') or {}).get('not_verified')
+    if not value or value == 'as before':
+        return []
+    return [str(v) for v in value] if isinstance(value, list) else [str(value)]
+
+
+def _open_notes(recipe):
+    """The open items the revision plan publishes as findings: ``open_notes`` = [{key, title, description}].
+
+    Project facts (a supply budget, a calibration still open) are the project's to declare;
+    the tool publishes them as given and adds none of its own."""
+    notes = []
+    for item in recipe.get('open_notes') or []:
+        if not isinstance(item, dict) or not all(isinstance(item.get(k), str) and item[k].strip()
+                                                for k in ('key', 'title', 'description')):
+            raise ValueError('Each open note needs a key, a title and a description')
+        if item['key'] == PCB_IMPLEMENTATION:
+            raise ValueError('The open note key %r is reserved' % PCB_IMPLEMENTATION)
+        notes.append((item['key'], item['title'], item['description']))
+    return notes
 
 
 def rebuild_model_check(root, cfg, board, name):
@@ -732,19 +766,19 @@ def publish(root, output):
     cfg_path = root/'review-source.json'; previous = cfg_path.read_bytes(); cfg = json.loads(previous)
     if sha(cfg_path) != report['publication_source_sha256']: raise ValueError('Current review advanced')
     project = output/'project'; board, sch, _ = project_entrypoints(project)
+    open_items = _not_verified(recipe)
+    not_verified_text = (' Not verified, as the revision plan declares: ' + '; '.join(open_items) + '.') if open_items else ''
     scope = ('Schematic revision: declared terminal changes and connector pinout verified by native netlist. '
-             'PCB and supplied 3D assembly are the retained baseline: new circuitry is not placed or routed there. '
-             'Machine supply capacity, capacitor qualification, startup, thermal and noise measurements remain not_verified. '
-             'Existing ERC/DRC findings remain open. Fusion source is historical baseline evidence.')
+             'PCB and supplied 3D assembly are the retained baseline: new circuitry is not placed or routed there.'
+             + not_verified_text + ' Existing ERC/DRC findings remain open.')
     prior = json.loads(delivery.require_record(root, cfg['inputs']['findings']).read_bytes())
     rows = copy.deepcopy(prior.get('findings', []))
     board_changed = bool(report.get('board_changed'))
     if board_changed or not report.get('retained_board_and_rules_unchanged', True):
         board_changed = True
         scope = ('Schematic and board revision: declared terminal changes verified by native netlist; the board '
-                 'is the revised one (%s). Machine supply capacity, component qualification, thermal and noise '
-                 'measurements remain not_verified.'
-                 % (report.get('board_revision') or {}).get('path', 'board changed in this revision'))
+                 'is the revised one (%s).' % (report.get('board_revision') or {}).get('path', 'board changed in this revision')
+                 + not_verified_text)
     # Open connections are those of the board being published, from this revision's own DRC of
     # it -- never carried over from a board measured earlier (a carried row named nets that no
     # longer existed). The generic notes of earlier revisions are superseded by this one's.
@@ -752,15 +786,13 @@ def publish(root, output):
     drc_now = json.loads((output/'drc.json').read_bytes())
     rows = [r for r in rows if r.get('kind') not in ('native_open', 'schematic_revision')]
     rows += open_connection_findings(drc_now, sha(board), scope, board)['findings']
-    notes = [
-            ('pcb-implementation', 'Schematic revision awaits PCB implementation', 'The PCB/3D views retain the baseline. Added parts, power-net separation and routing must be implemented before use.'),
-            ('supply-capacity', 'Machine supply current and flex capacity not verified', 'The revision plan states the additional supply-current budget. Upstream source, cable drop and startup current still require confirmation.'),
-            ('analog-qualification', 'Analog supply qualification not verified', 'Effective capacitor values, stability, noise and temperature performance require component qualification and bench measurements.'),
-            ('sensor-calibration', 'Excitation and force calibration remain open', 'The excitation voltage used for the sensor measurement and the required bandwidth are not yet confirmed. Gain values have not been finalized.')]
+    notes = [(PCB_IMPLEMENTATION, 'Schematic revision awaits PCB implementation',
+              'The PCB/3D views retain the baseline. Added parts and routing must be implemented before use.')]
+    notes += _open_notes(recipe)
     if board_changed or not drc_now.get('schematic_parity'):
         # The published board implements the schematic (its own DRC finds no parity issue);
         # what remains open is that DRC's list, above.
-        notes = [n for n in notes if n[0] != 'pcb-implementation']
+        notes = [n for n in notes if n[0] != PCB_IMPLEMENTATION]
     for key, title, description in notes:
         identity = recipe['id']+'-'+key
         if not any(row['id'] == identity for row in rows):

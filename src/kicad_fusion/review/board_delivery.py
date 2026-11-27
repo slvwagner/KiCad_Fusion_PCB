@@ -11,6 +11,22 @@ from pathlib import Path
 import shutil
 
 from . import build as delivery
+from .schematic_revision import PCB_IMPLEMENTATION
+
+
+def assembly_title(missing):
+    return 'Assembly models and thickness require qualification' if missing else 'Assembly thickness requires qualification'
+
+
+def assembly_description(missing):
+    """What is known about the assembly, stated from the delivery's own data: the declared
+    missing models, and that the board thickness was not compared with the source here."""
+    parts=[]
+    if missing:
+        shown=', '.join(missing[:12])+(' ...' if len(missing)>12 else '')
+        parts.append('%d placed item(s) have no exact solid model (%s).'%(len(missing),shown))
+    parts.append('The board thickness against the source design is not verified by this delivery.')
+    return ' '.join(parts)
 from .schematic_revision import save, sha
 
 
@@ -127,13 +143,13 @@ def publish(root, output):
             for a,b in zip(old_models[ref]['transform'][key],new_models[ref]['transform'][key]))}
     rows=copy.deepcopy(prior['findings'])
     for row in rows:
-        if row['id'].endswith('-pcb-implementation'):
+        if row['id'].endswith('-' + PCB_IMPLEMENTATION):
             row['title']='PCB placed and routed; manufacturing qualification remains open'
             row['description']='Native DRC reports zero open connections and no schematic parity mismatch. Remaining DRC findings are retained; fabrication is not approved.'
     rows=[row for row in rows if row['id']!='assembly-model-qualification']
+    missing=list(report['models']['missing_models'])
     rows.append(dict(id='assembly-model-qualification',kind='board_revision',status='open',severity='warning',
-        references=report['models']['missing_models'],title='Assembly models and thickness require qualification',
-        description='Some placed items have no exact solid model. Source and KiCad board thickness differ; enclosure clearance is not_verified.'))
+        references=missing,title=assembly_title(missing),description=assembly_description(missing)))
     scope=plan['scope']
     findings=dict(schema_version=1,board_sha256=sha(board),engine=prior['engine'],findings=rows,
         input_hashes={'board_delivery_report':sha(output/'board-delivery-report.json')},scope=scope)
@@ -193,7 +209,7 @@ def publish(root, output):
             carry_body_outlines(row,old,delta)
     view['source_body_evidence']=cfg['inputs']['views3d']
     view['source_body_translation_mm']=list(translation)
-    view['model']['note']+=' Missing exact component models and assembly thickness qualification remain not_verified.'
+    view['model']['note']+=' '+assembly_description(list(report['models']['missing_models']))
     save(frozen/'views3d.json',view);cfg['inputs']['views3d']=delivery.record(root,frozen/'views3d.json')
     if config.read_bytes()!=previous:raise ValueError('Current review advanced during preparation')
     try:

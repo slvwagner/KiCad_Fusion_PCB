@@ -256,6 +256,15 @@ def arc_sweep(a,m,b):
     return c,r,t0,sweep
 
 
+def via_extent(template):
+    """A through via's extent on the template's own stack (``eagle_compat.through_extent``);
+    a template without a readable ``layerSetup`` is refused, never given a guessed extent."""
+    from ..ir.eagle_compat import through_extent
+    extent=through_extent(template)
+    if extent is None:raise ValueError('The template has no layerSetup; the via extent cannot be stated')
+    return extent
+
+
 def circle_centre(a,m,b):
     """Centre of the circle through three points."""
     ax,ay=a;bx,by=m;cx,cy=b;d=2*(ax*(by-cy)+bx*(cy-ay)+cx*(ay-by))
@@ -482,7 +491,7 @@ def build(template, board_path, net_names, project_settings):
         elif item[0]=='via':
             if list(map(str,child(item,'layers')[1:]))!=['F.Cu','B.Cu'] or 'blind' in item or 'micro' in item:raise ValueError('Unsupported via extent')
             x,y=to_native(xy(item,'at'));n=net_names[str(child(item,'net')[-1])]
-            element(signal(n),'via',x=number(x),y=number(y),drill=number(value(item,'drill')),diameter=number(value(item,'size')),extent='1-64' if layers['B.Cu']=='304' else '1-16',shape='round')
+            element(signal(n),'via',x=number(x),y=number(y),drill=number(value(item,'drill')),diameter=number(value(item,'size')),extent=via_extent(template),shape='round')
         elif item[0]=='zone':
             if child(item,'keepout') is not None:
                 restrict(board.find('plain'),item,stack,to_native,notes)

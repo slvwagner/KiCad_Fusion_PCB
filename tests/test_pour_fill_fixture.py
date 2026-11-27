@@ -43,6 +43,8 @@ ENGINE = bool(os.environ.get('KFR_KICAD_ROOT'))
 def _template_board(thermal='10mil', edge='40mil', stack=('1', '304')):
     """An invented native board of another design: its own outline, part, pour and caches."""
     layers = ''.join('<layerdef layer="%s" type="Signal"/>' % number for number in stack)
+    # a saved design always states its stack; the 304-numbered dialect writes it as (1*64)
+    setup = '(1*64)' if '304' in stack else '(%s*%s)' % (stack[0], stack[-1])
     return ('<?xml version="1.0" encoding="utf-8"?><eagle version="9.7.0"><drawing>'
             '<settings><setting extendedlayers="yes"/></settings><layers/><board>'
             '<plain><wire x1="0" y1="0" x2="90" y2="0" width="0.15" layer="20"/>'
@@ -53,7 +55,8 @@ def _template_board(thermal='10mil', edge='40mil', stack=('1', '304')):
             '<libraries><library name="L"><packages><package name="HOLE">'
             '<circle x="0" y="0" radius="1" width="0.1" layer="20"/></package></packages></library></libraries>'
             '<classes><class number="0" name="default" width="0" drill="0"/></classes>'
-            '<designrules name="rules"><param name="mdWireWire" value="6mil"/>'
+            '<designrules name="rules"><param name="layerSetup" value="%s"/>' % setup +
+            '<param name="mdWireWire" value="6mil"/>'
             '<param name="mdWirePad" value="6mil"/><param name="mdWireVia" value="6mil"/>'
             '<param name="mdPadPad" value="6mil"/><param name="mdPadVia" value="6mil"/>'
             '<param name="mdViaVia" value="6mil"/><param name="mdCopperDimension" value="%s"/>'

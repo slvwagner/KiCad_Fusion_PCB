@@ -59,6 +59,31 @@ def font_size(node):
     return float(child(font, 'size')[1]) if font and child(font, 'size') else 1.27
 
 
+#: Board graphics write ``(fill yes|no|solid|none)``; symbol graphics ``(fill (type ...))``.
+_FILLED_TOKENS = ('yes', 'solid')
+_UNFILLED_TOKENS = ('no', 'none')
+
+
+def is_filled(node):
+    """Whether a KiCad graphic is filled.
+
+    Board form ``(fill yes)`` / ``(fill solid)`` is filled, ``no`` / ``none`` is not; an unknown
+    token is refused rather than guessed. Symbol form ``(fill (type ...))``: ``solid`` and
+    ``outline`` are filled; ``background`` (a pale body tint) and ``none`` are drawn as outline,
+    because a Fusion polygon is always solid."""
+    fill = child(node, 'fill')
+    if fill is None or len(fill) < 2:
+        return False
+    if isinstance(fill[1], list):
+        return value(fill, 'type') in ('solid', 'outline')
+    token = str(fill[1])
+    if token in _FILLED_TOKENS:
+        return True
+    if token in _UNFILLED_TOKENS:
+        return False
+    raise ValueError('Unknown KiCad fill %r on %s' % (token, node[0]))
+
+
 def graphic(parent, node, transform, layer):
     kind = str(node[0]).removeprefix('fp_').removeprefix('gr_')
     w = width(node)
@@ -74,8 +99,7 @@ def graphic(parent, node, transform, layer):
         # KiCad's symbol fill 'background' is a pale body tint, not copper-like solid: in Fusion a
         # polygon is always solid, so only 'solid'/'outline' fills become polygons; 'background'
         # and 'none' are drawn as the outline.
-        fill=child(node,'fill')
-        filled=fill is not None and (str(fill[1])=='solid' or value(fill,'type') in ('solid','outline'))
+        filled=is_filled(node)
         if filled:
             poly=element(parent,'polygon',width=number(w),layer=layer)
             for p in pts:
@@ -86,9 +110,13 @@ def graphic(parent, node, transform, layer):
         center=xy(node,'center')
         r=float(value(node,'radius')) if child(node,'radius') else math.dist(center,xy(node,'end'))
         x,y=transform(center)
-        fill=child(node,'fill');filled=fill is not None and (str(fill[1])=='solid' or value(fill,'type') in ('solid','outline'))
-        # a Fusion circle of width 0 is a solid disc: an outline circle keeps a visible stroke
-        element(parent,'circle',x=number(x),y=number(y),radius=number(r),width=number(0 if filled else (w or OUTLINE_CIRCLE_WIDTH_MM)),layer=layer)
+        filled=is_filled(node)
+        # A Fusion circle of width 0 is a solid disc. A filled KiCad circle covers its stroke
+        # too (outer edge r + w/2); an outline circle keeps a visible stroke.
+        if filled:
+            element(parent,'circle',x=number(x),y=number(y),radius=number(r+w/2),width='0',layer=layer)
+        else:
+            element(parent,'circle',x=number(x),y=number(y),radius=number(r),width=number(w or OUTLINE_CIRCLE_WIDTH_MM),layer=layer)
     elif kind=='arc':
         from ..roundtrip.merge import sweep
         a,m,b=[transform(xy(node,key)) for key in ('start','mid','end')]
