@@ -32,6 +32,13 @@ def symbol_records(root):
     return result
 
 
+def _symbol_values(root):
+    """``{reference: Value}`` for every placed symbol."""
+    return {next(str(p[2]) for p in children(s,'property') if p[1]=='Reference'):
+            next((str(p[2]) for p in children(s,'property') if p[1]=='Value'),'')
+            for _,tree in sheets(root) for s in children(tree,'symbol')}
+
+
 def footprint_records(root):
     """Pin library artwork/apertures too; pad-only checks cannot prove reuse."""
     board=Path(root).with_suffix('.kicad_pcb');result={}
@@ -76,10 +83,20 @@ def capture(root,native):
     aliases={r:native_name(r,physical) for r in records if not r.startswith('#')}
     aliases={r:n for r,n in aliases.items() if n is not None}
     # Packageless parts (supply symbols) keep their native name when KiCad carries it
-    # (SUPPLY1 stays SUPPLY1); otherwise KiCad's #PWR numbering is matched in sorted order.
+    # (SUPPLY1 stays SUPPLY1); otherwise KiCad's #PWR symbols are bound by their net (the
+    # symbol's value): within one net the parts are interchangeable and bound in sorted order,
+    # across nets a #PWR is never bound to another net's supply part (sorted order over all
+    # of them was, whenever the numbering interleaved two nets).
     virtual={r:r for r in records if r in packageless}
     rest=sorted(packageless-set(virtual.values()))
-    virtual.update({f'#PWR{i:04d}':name for i,name in enumerate(rest,1) if f'#PWR{i:04d}' in records})
+    native_value={p.get('name'):p.get('value') or p.get('deviceset') or '' for p in sch.findall('parts/part')}
+    kicad_value=_symbol_values(root)
+    pwr=sorted(r for r in records if r.startswith('#PWR') and r not in virtual)
+    for net in sorted({native_value[n] for n in rest}|{kicad_value.get(r,'') for r in pwr}):
+        names=[n for n in rest if native_value[n]==net];refs=[r for r in pwr if kicad_value.get(r,'')==net]
+        if len(names)!=len(refs):
+            raise ValueError('Supply symbols on net %s: %d native, %d in KiCad' % (net or '(no value)',len(names),len(refs)))
+        virtual.update(zip(refs,names))
     if len(set(aliases.values()))!=len(aliases):raise ValueError('Two references bind the same native part')
     if set(aliases.values())!=physical or set(records)!=set(aliases)|set(virtual) or set(virtual.values())!=packageless:
         raise ValueError('Imported symbol/native reference coverage differs')

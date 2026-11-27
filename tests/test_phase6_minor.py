@@ -276,6 +276,27 @@ class RoutingBundleZones(unittest.TestCase):  # L10
         self.assertNotIn('!=.5', inspect.getsource(routing_bundle.build))
 
 
+class SupplyBinding(unittest.TestCase):  # L12
+    def test_power_symbols_bind_to_the_supply_part_of_their_own_net(self):
+        import xml.etree.ElementTree as ET
+        from unittest import mock
+        from kicad_fusion.emit import fusion_bindings as fb
+        sch = ET.fromstring('<eagle><drawing><schematic><parts><part name="A" value="VCC"/><part name="B" value="GND"/>'
+                            '<part name="C" value="GND"/></parts></schematic></drawing></eagle>')
+        brd = ET.fromstring('<eagle><drawing><board><elements/></board></drawing></eagle>')
+        records = {r: {} for r in ('#PWR0001', '#PWR0002', '#PWR0003')}
+        values = {'#PWR0001': 'GND', '#PWR0002': 'VCC', '#PWR0003': 'GND'}
+        with mock.patch.object(fb, 'symbol_records', return_value=records), \
+                mock.patch.object(fb, '_symbol_values', return_value=values), \
+                mock.patch.object(fb, 'footprint_records', return_value={}):
+            out = fb.capture('x', {'sch': sch, 'brd': brd})
+            self.assertEqual({r: v['native_reference'] for r, v in out['symbols'].items()},
+                             {'#PWR0001': 'B', '#PWR0002': 'A', '#PWR0003': 'C'})
+            values['#PWR0002'] = 'GND'
+            with self.assertRaisesRegex(ValueError, 'net'):
+                fb.capture('x', {'sch': sch, 'brd': brd})
+
+
 class AssemblyExclusions(unittest.TestCase):  # L13
     def test_kicad_exclude_attributes_are_honoured(self):
         from kicad_fusion.procurement import bom, cpl

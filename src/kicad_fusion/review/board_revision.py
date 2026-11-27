@@ -29,7 +29,11 @@ def propose_passives(board_path, requests, body_bounds):
     """Find conservative two-pad placements near declared support-pin anchors.
 
     Pad circumscribed circles clear retained copper and holes. Body envelopes
-    are caller-supplied evidence. This proposes positions; native DRC is still
+    are caller-supplied evidence: ``body_bounds`` for retained parts and each
+    request's ``body_size`` ``[along the pads, across]`` in mm for the proposed
+    part (a fixed 2.0 x 1.2 mm body was assumed before, right for one package
+    only). ``side`` is ``top`` (default) or ``bottom``; pads are checked on that
+    side's copper. This proposes positions; native DRC is still
     required, and it does not establish routability.
     """
     from ..ir.sexpr import parse, children
@@ -46,6 +50,11 @@ def propose_passives(board_path, requests, body_bounds):
     for ref,request in requests.items():
         x,y=request['anchor'];radius=request.get('radius',4);step=request.get('step',0.2)
         width=math.hypot(*request['pad_size']); spacing=request['pad_spacing']; found=[]
+        if 'body_size' not in request:raise ValueError('Request needs body_size [along, across] in mm: '+ref)
+        along,across=(float(v)/2 for v in request['body_size'])
+        side=request.get('side','top')
+        if side not in ('top','bottom'):raise ValueError('side must be top or bottom: '+ref)
+        layer='F.Cu' if side=='top' else 'B.Cu'
         count=math.ceil(radius/step)
         for ix in range(-count,count+1):
             for iy in range(-count,count+1):
@@ -54,16 +63,16 @@ def propose_passives(board_path, requests, body_bounds):
                     rad=math.radians(angle); dx=spacing/2*math.cos(rad);dy=-spacing/2*math.sin(rad)
                     pads=[(cx-dx,cy-dy),(cx+dx,cy+dy)]
                     if not all(maze._inside_poly_outlines(p,model.outline) for p in pads):continue
-                    halfx,halfy=(1.0,0.6) if angle%180==0 else (0.6,1.0)
+                    halfx,halfy=(along,across) if angle%180==0 else (across,along)
                     bounds=[cx-halfx,cy-halfy,cx+halfx,cy+halfy]
                     if any(min(bounds[2],b[2])>max(bounds[0],b[0]) and min(bounds[3],b[3])>max(bounds[1],b[1]) for b in occupied):continue
                     if any(maze._seg_point(a,b,p)<rules['edge_clearance']+width/2 for p in pads for a,b in model.outline):continue
-                    if not all(model.point_clear(net,'F.Cu',*p,width) for net,p in zip(request['nets'],pads)):continue
+                    if not all(model.point_clear(net,layer,*p,width) for net,p in zip(request['nets'],pads)):continue
                     score=math.dist(pads[0],(x,y))
                     found.append((score,cx,cy,angle,bounds))
         if not found:raise ValueError('No conservative placement near support pin: '+ref)
         score,cx,cy,angle,bounds=min(found)
-        result[ref]=dict(x=round(cx,6),y=round(cy,6),angle=angle,side='top',pad_to_owner_mm=round(score,4))
+        result[ref]=dict(x=round(cx,6),y=round(cy,6),angle=angle,side=side,pad_to_owner_mm=round(score,4))
         occupied.append(bounds)
     return result
 
