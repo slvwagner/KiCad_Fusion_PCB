@@ -12,6 +12,7 @@ from .workflow import documents
 from .readback import semantic_board,child,children,value,atom,props,canonical,encoded
 from collections import Counter
 from .merge import frame,wire_from,via_from,via_mask,net,to_native
+from ..emit.fusion_routing_return import _mm
 from .policy import native_canonical
 from ..emit.fusion import repack
 from ..ir.fusion import FusionArchive
@@ -22,6 +23,16 @@ def ring(points):
     return min(p[i:]+p[:i] for p in (p,tuple(reversed(p))) for i in range(len(p)))
 
 
+def _zone_layers(zone,copper):
+    """A zone's layers from ``(layer ..)`` or ``(layers ..)``, ``*.Cu``/``F&B.Cu`` expanded against
+    the mapped copper (the rule of ``fusion_board.zone_layers``, on readback's quoted atoms)."""
+    node=child(zone,'layer') or child(zone,'layers')
+    found=[]
+    for name in (atom(x) for x in (node[1:] if node else [])):
+        found.extend(copper if name=='*.Cu' else ('F.Cu','B.Cu') if name=='F&B.Cu' else (name,))
+    return list(dict.fromkeys(found))
+
+
 def build(source,board,policy,output):
     source,board,output=map(Path,(source,board,output))
     if output.exists():raise ValueError('Bundle output must be new')
@@ -30,19 +41,28 @@ def build(source,board,policy,output):
     current=semantic_board(board.read_text(encoding='utf-8-sig'))
     ctx=frame(current,docs['brd'],policy)
     native=docs['brd'].find('drawing/board')
+    # A pour's clearance (``isolate``) and thermal gap (the ``slThermalIsolate`` rule) are compared
+    # with the zone's own values -- the import writes them from these sources -- instead of
+    # requiring one projection's constants (clearance 0, gap 0.5).
+    rules={p.get('name'):p.get('value') for p in native.findall('designrules/param')}
+    gap=round(_mm(rules['slThermalIsolate']),6) if rules.get('slThermalIsolate') else .5
     source_pours=[]
     for signal in native.findall('signals/signal'):
         for p in signal.findall('polygonpour'):
-            source_pours.append((signal.get('name'),p.get('layer'),ring([(v.get('x'),v.get('y')) for v in p.findall('polygonoutlineobjects/vertex')]),float(p.get('width')),float(p.get('thermalwidth'))))
+            source_pours.append((signal.get('name'),p.get('layer'),ring([(v.get('x'),v.get('y')) for v in p.findall('polygonoutlineobjects/vertex')]),float(p.get('width')),float(p.get('thermalwidth')),round(float(p.get('isolate') or 0),6),gap))
         if signal.findall('polygon'):raise ValueError('Legacy polygons need separate mapping')
+    copper=[name for name in ctx['layers'] if name.endswith('.Cu')]
     target_pours=[]
     for item in current['items'].values():
         z=item['node']
         if z[0]!='zone':continue
         if len(children(z,'polygon'))!=1 or child(z,'keepout'):raise ValueError('Unsupported zone topology')
+        on=_zone_layers(z,copper)
+        if len(on)!=1 or on[0] not in ctx['layers']:raise ValueError('A pour must sit on one mapped copper layer: %s' % ', '.join(on))
         pts=children(child(child(z,'polygon'),'pts'),'xy')
-        target_pours.append((net(z,ctx),ctx['layers'][value(z,'layer')],ring([to_native(p[1:3],ctx) for p in pts]),float(value(z,'min_thickness')),float(value(child(z,'fill'),'thermal_bridge_width'))))
-        if float(value(child(z,'connect_pads'),'clearance'))!=0 or float(value(child(z,'fill'),'thermal_gap'))!=.5:raise ValueError('Zone settings differ from the verified import projection')
+        fill=child(z,'fill')
+        target_pours.append((net(z,ctx),ctx['layers'][on[0]],ring([to_native(p[1:3],ctx) for p in pts]),float(value(z,'min_thickness')),float(value(fill,'thermal_bridge_width')),
+                             round(float(value(child(z,'connect_pads'),'clearance',0)),6),round(float(value(fill,'thermal_gap',.5)),6)))
     if sorted(source_pours)!=sorted(target_pours):raise ValueError('Source and reviewed pours differ')
     signals={n.get('name'):n for n in native.findall('signals/signal')}
     for signal in signals.values():

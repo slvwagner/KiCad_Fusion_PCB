@@ -265,6 +265,17 @@ class CurveApproximations(unittest.TestCase):  # R12
             self.assertIn('math.cos(math.pi / steps)', inspect.getsource(module))
 
 
+class RoutingBundleZones(unittest.TestCase):  # L10
+    def test_a_layers_zone_is_read_and_its_own_settings_are_compared(self):
+        import inspect
+        from kicad_fusion.roundtrip import routing_bundle
+        z = ['zone', ['layers', '"F.Cu"']]
+        self.assertEqual(routing_bundle._zone_layers(z, ['F.Cu', 'B.Cu']), ['F.Cu'])
+        self.assertEqual(routing_bundle._zone_layers(['zone', ['layers', '"*.Cu"']], ['F.Cu', 'In1.Cu', 'B.Cu']),
+                         ['F.Cu', 'In1.Cu', 'B.Cu'])
+        self.assertNotIn('!=.5', inspect.getsource(routing_bundle.build))
+
+
 class AssemblyExclusions(unittest.TestCase):  # L13
     def test_kicad_exclude_attributes_are_honoured(self):
         from kicad_fusion.procurement import bom, cpl

@@ -154,7 +154,23 @@ def glb_component_bounds(path, references):
     return result
 
 
-def inspect_and_export(step, board, output, board_product='Board'):
+#: Largest origin offset (mm) and rotation-matrix element difference between a STEP occurrence
+#: and its PCB footprint before the placement is refused.
+PLACEMENT_TOLERANCE_MM = 0.002
+ROTATION_TOLERANCE = 1e-6
+#: Board thickness agreement between the STEP slab and the KiCad stack (mm).
+THICKNESS_TOLERANCE_MM = 0.002
+#: Meshing: linear deflection (mm) and angular deflection (rad) for the GLB export.
+MESH_DEFLECTION_MM = 0.03
+MESH_ANGLE_RAD = 0.25
+#: A mesh's bounds may differ from the exact solid's by the deflection on each side.
+MESH_BOUNDS_TOLERANCE_MM = 2 * MESH_DEFLECTION_MM
+#: The STEP product name of the board slab. ``Board`` is what KiCad's STEP exporter writes;
+#: another exporter's name is passed as ``board_product`` (``--board-product``).
+DEFAULT_BOARD_PRODUCT = 'Board'
+
+
+def inspect_and_export(step, board, output, board_product=DEFAULT_BOARD_PRODUCT):
     from ..emit.fab_outlines import classify_solids, silhouette
     bindings=os.environ.get('KFR_OCP_BINDINGS')
     if bindings:sys.path.insert(0,bindings)
@@ -198,7 +214,7 @@ def inspect_and_export(step, board, output, board_product='Board'):
             if ref in rows:raise ValueError('Ambiguous STEP occurrence: '+ref)
             t=world.Transformation();matrix=[[t.Value(i,j) for j in range(1,5)] for i in range(1,4)]
             error=placement_error(parts[ref],matrix)
-            if error['origin_mm']>0.002 or error['rotation']>1e-6:
+            if error['origin_mm']>PLACEMENT_TOLERANCE_MM or error['rotation']>ROTATION_TOLERANCE:
                 raise ValueError('STEP placement differs from PCB: '+ref+' '+json.dumps(error))
             occurrences[label_name]=ref
             rows[ref]=dict(parts[ref],step_occurrence=label_name,step_product=product,bounds_step_mm=box,
@@ -220,7 +236,7 @@ def inspect_and_export(step, board, output, board_product='Board'):
     if len(slabs)!=1:raise ValueError('Expected one STEP board product: '+board_product)
     output=Path(output);output.mkdir(parents=True,exist_ok=True)
     for i in range(1,roots.Length()+1):
-        BRepMesh_IncrementalMesh(shapes.GetShape_s(roots.Value(i)),0.03,False,0.25,True).Perform()
+        BRepMesh_IncrementalMesh(shapes.GetShape_s(roots.Value(i)),MESH_DEFLECTION_MM,False,MESH_ANGLE_RAD,True).Perform()
     raw=output/'source.glb';writer=RWGltf_CafWriter(TCollection_AsciiString(str(raw)),True)
     writer.SetNodeNameFormat(RWMesh_NameFormat_InstanceOrProduct);writer.SetTransformationFormat(RWGltf_WriterTrsfFormat_Mat4)
     converter=writer.ChangeCoordinateSystemConverter();converter.SetInputCoordinateSystem(RWMesh_CoordinateSystem_Zup)
@@ -233,16 +249,16 @@ def inspect_and_export(step, board, output, board_product='Board'):
     for ref in expected:
         bounds=rows[ref]['bounds_step_mm'];wanted=[bounds[i]/1000 for i in (0,2,1,3,5,4)]
         error=max(abs(a-b)*1000 for a,b in zip(mesh_bounds[ref],wanted))
-        if error>0.06:raise ValueError('STEP mesh bounds differ from source: '+ref+' '+str(error)+' mm')
+        if error>MESH_BOUNDS_TOLERANCE_MM:raise ValueError('STEP mesh bounds differ from source: '+ref+' '+str(error)+' mm')
         rows[ref]['bounds_glb']=mesh_bounds[ref];rows[ref]['mesh_bounds_error_mm']=error
     source_thickness=slabs[0]['bounds'][5]-slabs[0]['bounds'][2]
     return {'rows':list(rows.values()),'board_bounds_step_mm':slabs[0]['bounds'],
             'step_thickness_mm':source_thickness,'kicad_thickness_mm':thickness,
-            'thickness_matches':thickness is not None and abs(thickness-source_thickness)<0.002,
+            'thickness_matches':thickness is not None and abs(thickness-source_thickness)<THICKNESS_TOLERANCE_MM,
             'rendered_references':rendered,'scope':'Source STEP geometry; PCB reference origins and rotations verified. Model qualification and electrical checks remain separate.'}
 
 
-def build(root, step, out, board_product='Board'):
+def build(root, step, out, board_product=DEFAULT_BOARD_PRODUCT):
     root=Path(root).resolve();step=Path(step).resolve();out=(root/out).resolve();out.relative_to(root)
     if out.exists():raise ValueError('STEP review output directory must be new')
     source_path=root/'review-source.json';source=json.loads(source_path.read_bytes())
@@ -286,7 +302,7 @@ def build(root, step, out, board_product='Board'):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__.splitlines()[0]);p.add_argument('--root',type=Path,required=True)
-    p.add_argument('--step',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--board-product',default='Board')
+    p.add_argument('--step',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--board-product',default=DEFAULT_BOARD_PRODUCT)
     a=p.parse_args()
     try:
         result=build(a.root,a.step,a.out,a.board_product);print(json.dumps({'status':result['status'],'coverage':result['coverage'],'note':result['model']['note']}));return {'findings':5,'not_verified':6,'passed':0}[result['status']]
