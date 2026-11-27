@@ -121,6 +121,85 @@ def power_width(profile, rules):
     return width
 
 
+def board_net_names(board_path):
+    """Every net name the board file uses (its net table and its pads)."""
+    text = Path(board_path).read_text(encoding='utf-8')
+    names = set(re.findall(r'\(net \d+ "((?:[^"\\]|\\.)*)"\)', text))
+    names |= set(re.findall(r'\(net "((?:[^"\\]|\\.)*)"\)', text))
+    return {n for n in names if n}
+
+
+def net_classes(board_path):
+    """``{net: [class, ...]}`` for every net the project assigns to a class other than Default.
+
+    Read from the ``.kicad_pro`` the way KiCad resolves it: explicit ``netclass_assignments``
+    (a class name or a list of names) and wildcard ``netclass_patterns``. A class the project
+    defines but assigns no net to changes nothing, as in KiCad's own DRC."""
+    import fnmatch
+    pro = Path(board_path).with_suffix('.kicad_pro')
+    doc = json.loads(pro.read_text(encoding='utf-8'))
+    settings = doc.get('net_settings') or {}
+    defined = {c['name'] for c in settings.get('classes') or []}
+    out = {}
+    for net, assigned in (settings.get('netclass_assignments') or {}).items():
+        names = [assigned] if isinstance(assigned, str) else list(assigned or [])
+        out.setdefault(net, []).extend(names)
+    patterns = settings.get('netclass_patterns') or []
+    if patterns:
+        for net in board_net_names(board_path):
+            for row in patterns:
+                if fnmatch.fnmatchcase(net, str(row.get('pattern', ''))):
+                    out.setdefault(net, []).append(row.get('netclass'))
+    result = {}
+    for net, names in out.items():
+        names = sorted({n for n in names if n and n != 'Default'})
+        unknown = [n for n in names if n not in defined]
+        if unknown:
+            raise AutorouteError('net %s is assigned to undefined netclass %s' % (net, ', '.join(unknown)))
+        if names:
+            result[net] = names
+    return result
+
+
+def class_profiles(board_path, rules, power=(), power_width_mm=None):
+    """``(profiles, class_of)`` for the maze passes: one profile per netclass in use.
+
+    Each class keeps its own width, clearance and via sizes; its clearance never goes below
+    the project's ``min_clearance`` (taken from ``rules``). A net in several classes gets the
+    strictest of each value. Power nets keep their class and are only widened to
+    ``power_width_mm``. Nets in no class use the ``Default`` profile built from ``rules``."""
+    from . import maze
+    pro = Path(board_path).with_suffix('.kicad_pro')
+    doc = json.loads(pro.read_text(encoding='utf-8'))
+    classes = {c['name']: c for c in (doc.get('net_settings') or {}).get('classes') or []}
+    floor_clearance = float(rules['clearance'])
+
+    def profile(width, clearance, drill, diameter):
+        return maze.Profile(track_width=width, clearance=max(clearance, floor_clearance),
+                            hole_clearance=rules['hole_clearance'], drill_clearance=rules['hole_to_hole'],
+                            via_drill=drill, via_diameter=diameter, edge_clearance=rules.get('edge_clearance'))
+
+    default = (float(rules['track_width']), floor_clearance, float(rules['via_drill']), float(rules['via_diameter']))
+    profiles = {'Default': profile(*default)}
+    class_of = {}
+    assigned = net_classes(board_path)
+    for net in set(assigned) | set(power):
+        values = list(default)
+        for name in assigned.get(net, []):
+            c = classes[name]
+            values = [max(values[0], float(c.get('track_width', values[0]))),
+                      max(values[1], float(c.get('clearance', values[1]))),
+                      max(values[2], float(c.get('via_drill', values[2]))),
+                      max(values[3], float(c.get('via_diameter', values[3])))]
+        if net in power and power_width_mm is not None:
+            values[0] = max(values[0], float(power_width_mm))
+        key = '+'.join(assigned.get(net, ['Default'])) + ('+Power' if net in power else '')
+        if key not in profiles:
+            profiles[key] = profile(*values)
+        class_of[net] = key
+    return profiles, class_of
+
+
 def project_rules(board_path):
     """The board's own rules from its ``.kicad_pro``, in millimetres.
 
@@ -294,12 +373,8 @@ def route(board_path, work, out_board, profile, protected=()):
 
     clearance_um = dsn_keepouts.structure_clearance(text)
     inflate = math.ceil(rules['edge_clearance'] * 1000 - clearance_um) + 10
-    profiles = {
-        name: maze.Profile(track_width=width, clearance=rules['clearance'],
-                           hole_clearance=rules['hole_clearance'],
-                           drill_clearance=rules['hole_to_hole'],
-                           via_drill=rules['via_drill'], via_diameter=rules['via_diameter'], edge_clearance=rules.get('edge_clearance'))
-        for name, width in (('Default', rules['track_width']), ('Power', power_width))}
+    # one profile per netclass in use (net_classes), power nets only widened
+    profiles, class_of = class_profiles(base, rules, power, power_width)
     corridor = spoke_corridor(base, ground, rules['clearance'])
     ring_mm = float(profile['ring_margin_mm']) if 'ring_margin_mm' in profile         else corridor['margin_mm']
     report['spoke_corridor'] = dict(corridor, used_mm=ring_mm)
@@ -307,7 +382,7 @@ def route(board_path, work, out_board, profile, protected=()):
         dsn_path, base, inflate_units=inflate,
         ring_margin_um=ring_mm * 1000,
         ground_nets=tuple(ground), profiles=profiles,
-        class_of={n: 'Power' for n in power})
+        class_of=class_of)
     if profile.get('autoroute_settings'):
         report['autoroute_settings'] = add_autoroute_settings(dsn_path, profile['autoroute_settings'])
     report['dsn'] = {'path': dsn_path.name, 'sha256': sha(dsn_path)}

@@ -52,13 +52,8 @@ def close(board_path, work, out_board, profile, max_seconds=300.0, protected=())
     corridor = campaign.spoke_corridor(board_path, ground, rules['clearance'])['margin_mm']
     power = set(profile.get('power_nets') or [])
     power_width = campaign.power_width(profile, rules)
-    profiles = {name: maze.Profile(track_width=width, clearance=rules['clearance'],
-                                   hole_clearance=rules['hole_clearance'],
-                                   drill_clearance=rules['hole_to_hole'],
-                                   via_drill=rules['via_drill'],
-                                   via_diameter=rules['via_diameter'], edge_clearance=rules.get('edge_clearance'))
-                for name, width in (('Default', rules['track_width']), ('Power', power_width))}
-    class_of = {n: 'Power' for n in power}
+    # one profile per netclass in use (campaign.net_classes), power nets only widened
+    profiles, class_of = campaign.class_profiles(board_path, rules, power, power_width)
     work.mkdir(parents=True, exist_ok=True)
     current = work / 'input' / board_path.name
     copy_electronics(board_path.parent, current.parent)

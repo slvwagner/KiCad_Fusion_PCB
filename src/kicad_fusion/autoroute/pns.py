@@ -473,11 +473,8 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
     attempt_no = 0
     pads = _board_pads(current)
     from . import maze
-    maze_profiles = {name: maze.Profile(width_mm, rules['clearance'], rules['hole_clearance'],
-                                        rules['hole_to_hole'], rules['via_drill'],
-                                        rules['via_diameter'], edge_clearance=rules.get('edge_clearance'))
-                     for name, width_mm in (('Default', rules['track_width']),
-                                            ('Power', power_width))}
+    # one profile per netclass in use (campaign.net_classes), power nets only widened
+    maze_profiles, class_of = campaign.class_profiles(board_path, rules, power, power_width)
     clusters_once = OncePerBoard(boards.net_clusters)
     precheck = native_precheck(profile)
     report['native_precheck'] = bool(precheck)
@@ -515,10 +512,9 @@ def close(board_path, work, out_board, profile, distro=DEFAULT_DISTRO, max_varia
     for row in rows:
         if row.get('join') is not None and row['join'] in joined:
             continue                  # an alternative for a join already made
-        snap = _via_snapper(current, {'profiles': maze_profiles,
-                                      'class_of': {n: 'Power' for n in power}})
+        snap = _via_snapper(current, {'profiles': maze_profiles, 'class_of': class_of})
         net = row['net']
-        width = power_width if net in power else rules['track_width']
+        width = maze_profiles[class_of.get(net, 'Default')].track_width
         movable = movable_nets(_track_nets(current), ground, net, protected)
         link = {'net': net, 'from': row['from'], 'to': row['to'], 'tries': []}
         def trial(variant, mode, number):
@@ -721,11 +717,8 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
               'quality_before': quality['totals'], 'nets': []}
     protected = set(protected)
     targets = shorten_targets(quality['detours'], nets, protected)
-    maze_profiles = {name: maze.Profile(width_mm, rules['clearance'], rules['hole_clearance'],
-                                        rules['hole_to_hole'], rules['via_drill'],
-                                        rules['via_diameter'], edge_clearance=rules.get('edge_clearance'))
-                     for name, width_mm in (('Default', rules['track_width']),
-                                            ('Power', power_width))}
+    # one profile per netclass in use (campaign.net_classes), power nets only widened
+    maze_profiles, class_of = campaign.class_profiles(board_path, rules, power, power_width)
     attempt_no = 0
     for net in targets:
         pads = [p for p in _board_pads(current) if p[1] == net]
@@ -843,9 +836,8 @@ def shorten(board_path, work, out_board, profile, nets=None, distro=DEFAULT_DIST
         row = {'net': net, 'from': dict(zip(('reference', 'pad'), ra.rsplit('.', 1))),
                'to': dict(zip(('reference', 'pad'), rb.rsplit('.', 1))),
                'layers': [l for l in _layers() if _on(la, l) and _on(layers_b, l)]}
-        snap = _via_snapper(ripped, {'profiles': maze_profiles,
-                                     'class_of': {n: 'Power' for n in power}})
-        width = power_width if net in power else rules['track_width']
+        snap = _via_snapper(ripped, {'profiles': maze_profiles, 'class_of': class_of})
+        width = maze_profiles[class_of.get(net, 'Default')].track_width
         movable = movable_nets(_track_nets(ripped), ground, net, protected)
         found, trial_dirs = [], []
         disk.require_space(work, disk.min_free(profile))
