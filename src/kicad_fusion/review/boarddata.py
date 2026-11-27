@@ -41,9 +41,12 @@ def _child(node, tag, default=None):
     cs = children(node, tag)
     return cs[0] if cs else default
 
-COPPER = ('F.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'B.Cu')
-LAYER_COLORS = {'F.Cu': '#e8503a', 'In1.Cu': '#e0b13c', 'In2.Cu': '#6adecf',
-                'In3.Cu': '#7fb5ff', 'In4.Cu': '#c084fc', 'B.Cu': '#57c96b'}
+#: Every copper layer KiCad allows (F.Cu, In1..In30, B.Cu), top to bottom: a board with
+#: more than six layers draws all of them, not only the first four inner ones.
+COPPER = ('F.Cu', *('In%d.Cu' % i for i in range(1, 31)), 'B.Cu')
+_INNER_COLORS = ('#e0b13c', '#6adecf', '#7fb5ff', '#c084fc', '#f08bb4', '#9ad65b', '#f2a65a', '#5fb3f2')
+LAYER_COLORS = {'F.Cu': '#e8503a', 'B.Cu': '#57c96b',
+                **{'In%d.Cu' % i: _INNER_COLORS[(i - 1) % len(_INNER_COLORS)] for i in range(1, 31)}}
 POUR_PALETTE = ['#4c8df6', '#e8563a', '#3fbf7f', '#d4a02a', '#8a63d9', '#3ab5b5', '#e866a8']
 SILK = '#e8eef2'
 # The artwork palette, measured from the sibling release's rendered top face
@@ -323,16 +326,11 @@ def _stroke_width(node, default=0.15):
     return w if w else default
 
 
-# Reviewed footprint packages whose body the board's documentation layer
-# (F.Fab/B.Fab, the import's mapping of the original Fusion tDocu layer 51
-# drawings) does not carry: their closed SILK loop / closed document drawing
-# is the reviewed body size, never arbitrary silkscreen (sibling doctrine:
-# do not interpret arbitrary silkscreen or pin markers as an undocumented
-# body size).  Measured on this board's 77 packages: 73 carry Fab bodies;
-# these four fall back (TI_DBZ0003A_BRAKE's body drawing sits on the
-# document layer, the sibling's Eagle source had it on layer 48).
-_BODY_SILK_PROXY = ('SOD123', 'DO214AA_SMB', 'CETUS_J1B1211CCD', 'VO617A_OPTION8')
-_BODY_DOC_FALLBACK = ('TI_DBZ0003A_BRAKE',)
+# Packages whose body the documentation layer (F.Fab/B.Fab) does not carry may name, in
+# the project's review policy, the layer whose closed drawing is their reviewed body size
+# (``page.body_layer_fallback``: {package: "silk" | "document"}); nothing is assumed here.
+# A closed silk loop or document drawing is used only for a package named there, never
+# arbitrary silkscreen (sibling doctrine: do not read pin markers as a body size).
 _BODY_MIN_CIRCLE_AREA = 0.785    # mm^2 (pi*r^2, r >= 0.5): smaller circles are pin markers
 
 
@@ -376,17 +374,20 @@ def _closed_body_shapes(fp, want):
     return closed, open_loops
 
 
-def _fp_body(fp, fx, fy, frot, face, pkg):
+def _fp_body(fp, fx, fy, frot, face, pkg, fallback=None):
     """Component body polygons in board coordinates, from the footprint's
     own Fab graphics; the reviewed silk/document proxies only for the named
     packages.  Returns (body_loops, open_loops_disclosed)."""
     fab = 'F.Fab' if face == 'top' else 'B.Fab'
     short = pkg.split(':', 1)[-1] if ':' in pkg else pkg
     wants = [fab]
-    if short in _BODY_SILK_PROXY:
+    extra = (fallback or {}).get(short)
+    if extra == 'silk':
         wants.append('F.SilkS' if face == 'top' else 'B.SilkS')
-    if short in _BODY_DOC_FALLBACK:
+    elif extra == 'document':
         wants.append('Dwgs.User')
+    elif extra is not None:
+        raise ValueError('body_layer_fallback for %s must be "silk" or "document", not %r' % (short, extra))
     opened_total = 0
     for want in wants:
         loops, opened = _closed_body_shapes(fp, want)
@@ -612,7 +613,7 @@ def pad_marks(board, wanted, origin):
     return marks
 
 
-def board_view_blob(board, *, body_projections=None):
+def board_view_blob(board, *, body_projections=None, body_layer_fallback=None):
     """Parsed board tree (or path to .kicad_pcb) -> ready-to-embed DATA dict."""
     root = sexpr_parse(Path(board).read_text(encoding='utf-8')) \
         if isinstance(board, (str, Path)) else board
@@ -703,7 +704,7 @@ def board_view_blob(board, *, body_projections=None):
                     if r:
                         for f in ('top', 'bottom'):
                             holes.append((pxy[0], pxy[1], r, f))
-        body, body_open = _fp_body(fp, fx, fy, frot, face, pkg)
+        body, body_open = _fp_body(fp, fx, fy, frot, face, pkg, body_layer_fallback)
         body_open_count += body_open
         # A footprint without a pad is as large as what it draws on the board:
         # its copper, else its mask opening, else its cut-out.  Only when it
@@ -820,6 +821,7 @@ def board_view_blob(board, *, body_projections=None):
                        'svg': ''.join(chunks)})
 
     pours = []
+    pour_area = {}
     for i, zone in enumerate(children(root, 'zone')):
         net_child = _child(zone, 'net_name') or _child(zone, 'net')
         net = net_child[1] if net_child else '?'
@@ -835,9 +837,11 @@ def board_view_blob(board, *, body_projections=None):
                 continue
             d += 'M' + 'L'.join('%.3f %.3f' % v for v in verts) + 'Z'
             n_polys += 1
+            area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(verts, verts[1:] + verts[:1])) / 2
+            pour_area[net] = pour_area.get(net, 0.0) + abs(area)
         if not d:
             continue
-        color = '#2f6f4f' if net == 'GND' else POUR_PALETTE[sum(net.encode()) % len(POUR_PALETTE)]
+        color = POUR_PALETTE[sum(net.encode()) % len(POUR_PALETTE)]
         pours.append({'id': 'pour-%d' % i, 'net': net, 'layer': layer,
                       'label': layer_label(layer, user_names),
                       'color': color,
@@ -958,6 +962,8 @@ def board_view_blob(board, *, body_projections=None):
         'schema_version': 1,
         'width': width, 'height': height, 'fit_view': [-3, -3, width + 6, height + 6],
         'components': parts, 'routes': routes, 'pours': pours,
+        # largest poured area first (the board's planes), then by name: read from the board
+        'pour_order': sorted(pour_area, key=lambda n: (-round(pour_area[n], 3), n)),
         'faces': {'top': face_svg('top'), 'bottom': face_svg('bottom')},
         'substrate': substrate,
         'outline': outline,

@@ -15,7 +15,8 @@ const names = {outline:'Board outline',mask: 'Copper pads / vias', 'mask-opening
 // What the two hole entries mean, as a tooltip on the entry itself: the legend below the list can be out of sight.
 const layerHints = {holes: 'Drilled holes: pad drills, slots and vias, as a drill file lists them', cutouts: 'Cut-out in the outline, not a drill: it is in no drill file'};
 const selectedPours = new Set();
-const pourOrder = ['GND', '+3V3_DIG', '+5V_SYS', '+48V_MOTOR', 'VCORE'];
+// the board data orders pours by poured area (its planes first); no net names are assumed here
+const pourOrder = Array.isArray(DATA.pour_order) ? DATA.pour_order : [];
 const pourNets = [...new Set(DATA.pours.map(p=>p.net))].sort((a,b)=>{
     const rank=n=>pourOrder.includes(n)?pourOrder.indexOf(n):pourOrder.length;
     return rank(a)-rank(b)||a.localeCompare(b);

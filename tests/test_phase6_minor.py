@@ -83,5 +83,19 @@ class NeutralNames(unittest.TestCase):  # P9, P10, P11
         self.assertNotIn('thermal performance', source)
 
 
+class BoardView(unittest.TestCase):  # F4, P2
+    def test_every_kicad_copper_layer_is_drawn_and_coloured(self):
+        from kicad_fusion.review import boarddata
+        self.assertEqual(len(boarddata.COPPER), 32)
+        self.assertEqual((boarddata.COPPER[0], boarddata.COPPER[-1]), ('F.Cu', 'B.Cu'))
+        self.assertTrue(all(layer in boarddata.LAYER_COLORS for layer in boarddata.COPPER))
+
+    def test_the_viewer_names_no_net(self):
+        js = (Path(__file__).resolve().parents[1] / 'src' / 'kicad_fusion' / 'review' / 'assets'
+              / 'board_viewer.js').read_text(encoding='utf-8')
+        for name in ('+3V3', '+5V', '+48V', 'VCORE'):
+            self.assertNotIn(name, js)
+
+
 if __name__ == '__main__':
     unittest.main()

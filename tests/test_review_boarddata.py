@@ -107,7 +107,9 @@ class BoardDataTests(unittest.TestCase):
         self.assertEqual(pour['net'], 'GND')
         self.assertEqual(pour['layer'], 'F.Cu')
         self.assertIn('M2.000 2.000L78.000 2.000L78.000 48.000L2.000 48.000Z', pour['svg'])
-        self.assertEqual(pour['color'], '#2f6f4f')
+        # no net is coloured by its name: the colour comes from the palette
+        self.assertIn(pour['color'], boarddata.POUR_PALETTE)
+        self.assertEqual(self.data['pour_order'], ['GND'])
 
     def test_empty_board_refused(self):
         with self.assertRaisesRegex(ValueError, 'neither'):
@@ -160,9 +162,14 @@ class BoardDataTests(unittest.TestCase):
     def test_bodies_from_fab_proxies_and_pin_marker_rule(self):
         """Sibling-parity bodies: closed Fab outlines (poly, chained line
         loops, circles >= 0.785 mm2) are bodies; a silk proxy only for the
-        reviewed fallback packages; pin markers under the area bound never
+        packages the project's policy names; pin markers under the area bound never
         read as bodies; CrtYd is an assembly zone, never a body."""
-        d = self.data
+        # the silk fallback is the project's statement (review policy), never assumed
+        plain = boarddata.board_view_blob(sexpr.parse(BOARD))
+        self.assertEqual(next(c for c in plain['components'] if c['reference'] == 'D5')['body'], [])
+        d = boarddata.board_view_blob(sexpr.parse(BOARD), body_layer_fallback={'SOD123': 'silk'})
+        with self.assertRaisesRegex(ValueError, 'silk" or "document'):
+            boarddata.board_view_blob(sexpr.parse(BOARD), body_layer_fallback={'SOD123': 'paint'})
         u9 = next(c for c in d['components'] if c['reference'] == 'U9')
         # U9 at (30,40) rot 90: fab poly local y-> -x under the KiCad law ->
         # board (29,42),(29,38),(31,38),(31,42), shifted by (10,20)

@@ -308,7 +308,8 @@ def build_preparation(root, context_path, policy, payload, publish=False, runner
         from . import boarddata
         projections={r['reference']:[[(float(x),-float(y)) for x,y in ring] for ring in r['body_outline_step_mm']]
                      for r in (views3d or {}).get('rows',[]) if r.get('body_outline_step_mm')}
-        board_blob = boarddata.board_view_blob(Path(board_path),body_projections=projections)
+        board_blob = boarddata.board_view_blob(Path(board_path),body_projections=projections,
+            body_layer_fallback=policy.get('page', {}).get('body_layer_fallback'))
         # The blob's identity: every page consumer (COMPONENT_REVIEW binding,
         # the 3D rotation card's BOARD3D_DATA) binds to this sha like the
         # pointer's download binding does.
