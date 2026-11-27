@@ -315,6 +315,32 @@ class TextAndLabels(unittest.TestCase):  # L6, L8
         self.assertEqual(linked_import.GLOBAL_LABEL_SHAPE, 'passive')
 
 
+class StatedValues(unittest.TestCase):  # L7
+    def test_a_pour_default_is_named_and_reported(self):
+        import xml.etree.ElementTree as ET
+        from kicad_fusion.emit.pours import pour_settings, DEFAULT_THERMAL_GAP_MM
+        full = pour_settings(ET.fromstring('<polygonpour width="0.3" thermalwidth="0.2" isolate="0.1" rank="1"/>'),
+                             {'slThermalIsolate': '10mil'})
+        self.assertEqual((full['defaulted'], full['priority'], full['min_thickness']), ([], 5, '0.2'))
+        bare = pour_settings(ET.fromstring('<polygonpour/>'), {})
+        self.assertEqual(sorted(bare['defaulted']), ['isolate', 'rank', 'slThermalIsolate', 'thermalwidth', 'width'])
+        self.assertEqual(bare['thermal_gap'], DEFAULT_THERMAL_GAP_MM)
+
+    def test_a_missing_via_ring_rule_is_refused(self):
+        from kicad_fusion.emit.fusion_routing_return import via_diameter
+        self.assertAlmostEqual(via_diameter(0.3, {'rvViaOuter': '0.25', 'rlMinViaOuter': '0.2mm',
+                                                   'rlMaxViaOuter': '0.5mm'}), 0.7)
+        with self.assertRaisesRegex(ValueError, 'rlMaxViaOuter'):
+            via_diameter(0.3, {'rvViaOuter': '0.25', 'rlMinViaOuter': '0.2mm'})
+
+    def test_a_purchase_row_without_its_quantities_is_an_error(self):
+        from kicad_fusion.procurement import package
+        report = package.validate_purchase([{'References': 'X1', 'Quantity_per_board': 1,
+                                             'Required_quantity': 1, 'Order_quantity': 1}])
+        self.assertFalse(report['consistent'])
+        self.assertIn('Quantities not stated', ' '.join(report['errors']))
+
+
 class AssemblyExclusions(unittest.TestCase):  # L13
     def test_kicad_exclude_attributes_are_honoured(self):
         from kicad_fusion.procurement import bom, cpl

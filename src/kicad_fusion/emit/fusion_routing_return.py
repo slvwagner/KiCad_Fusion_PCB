@@ -43,7 +43,7 @@ from pathlib import Path
 from ..ir.sexpr import Node, Q, children, child, dumps, parse
 from .fusion import FusionArchive
 from .fusion_board import frame
-from .pours import _zone, zone_min_width
+from .pours import _zone, pour_settings
 
 UNROUTED = '19'
 
@@ -60,8 +60,12 @@ def _n(v):
 
 
 def via_diameter(drill, rules):
-    ring = min(max(drill * float(rules.get('rvViaOuter', '0.25')), _mm(rules.get('rlMinViaOuter', '0.2mm'))),
-               _mm(rules.get('rlMaxViaOuter', '0.5mm')))
+    """The via's outer diameter from the board's own annular-ring rules; a board that does not
+    state them is refused (a ring rule is a board rule, never a filled-in default)."""
+    missing = [k for k in ('rvViaOuter', 'rlMinViaOuter', 'rlMaxViaOuter') if not rules.get(k)]
+    if missing:
+        raise ValueError('The board states no via ring rule: ' + ', '.join(missing))
+    ring = min(max(drill * float(rules['rvViaOuter']), _mm(rules['rlMinViaOuter'])), _mm(rules['rlMaxViaOuter']))
     return drill + 2 * ring
 
 
@@ -180,12 +184,9 @@ def transfer(native_board, kicad_text, layer_map, replace=False):
                 if any(v.get('curve') for v in verts):
                     left[(layer, fname, c.tag + ' curved edges written straight')] += 1
                 pts = [list(map(repr, to_kicad(v.get('x'), v.get('y')))) for v in verts]
-                pour = dict(net=net or fname, kicad_layer=by_fusion[layer], pts=pts,
-                            min_thickness=zone_min_width(c), thermal_width=c.get('thermalwidth') or '0.5',
-                            thermal_gap=_mm(rules['slThermalIsolate']) if rules.get('slThermalIsolate') else 0.5,
-                            clearance=float(c.get('isolate', '0')), priority=6 - int(c.get('rank', '6')),
-                            island_removal_mode=1 if c.get('orphans', 'no') == 'yes' else 0)
-                tree.append(_zone(pour)); zones.append(dict(net=pour['net'], layer=pour['kicad_layer'], vertices=len(pts)))
+                pour = dict(net=net or fname, kicad_layer=by_fusion[layer], pts=pts, **pour_settings(c, rules))
+                tree.append(_zone(pour))
+                zones.append(dict(net=pour['net'], layer=pour['kicad_layer'], vertices=len(pts), defaulted=pour['defaulted']))
                 written['zone'] += 1
     findings = []
     for (layer, net, tag), k in sorted(left.items()):

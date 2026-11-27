@@ -110,6 +110,11 @@ def validate_purchase(rows, bom=None, boards=None):
     spare = 0
     order = 0
     for row in rows:
+        # every quantity is stated by the plan; a missing one is an error, not a 1 or a 0
+        missing = [k for k in ('Board_quantity', 'Spare_quantity', 'Pack_multiple')
+                   if row.get(k) in (None, '')]
+        if missing:
+            errors.append('Quantities not stated (%s): %s' % (', '.join(missing), row.get('References')))
         board_qty = _integer(row.get('Board_quantity', 1), 'Board_quantity')
         per_board = _integer(row.get('Quantity_per_board'), 'Quantity_per_board')
         spare_n = _integer(row.get('Spare_quantity', 0), 'Spare_quantity')
@@ -202,7 +207,7 @@ def _csv_text(path, columns, rows):
     return text
 
 
-def build(board, out_dir, *, release_id, boards=1, title, quantity_basis,
+def build(board, out_dir, *, release_id, boards, title, quantity_basis,
           selections=None, engineering_ready=False, open_review_groups=0,
           component_findings=None):
     """Build the order package for one board; returns the build record.

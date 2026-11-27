@@ -126,7 +126,7 @@ class OrderReady(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             board = Path(tmp) / 'board.kicad_pcb'
             board.write_text(tp.board_text(tp.fp('X1', value='V')), encoding='utf-8')
-            common = dict(release_id='TEST-1', title='T', quantity_basis='baseline',
+            common = dict(release_id='TEST-1', boards=1, title='T', quantity_basis='baseline',
                           selections={'X1': selection}, engineering_ready=True, open_review_groups=0)
             clean = package.build(board, Path(tmp) / 'a', **common)
             flagged = package.build(board, Path(tmp) / 'b', component_findings={'X1': ['open question']}, **common)

@@ -138,6 +138,7 @@ class PackageTests(unittest.TestCase):
         board = self.tmp / 'board.kicad_pcb'
         board.write_text(board_text(*elements), encoding='utf-8')
         kw.setdefault('title', 'Trial')
+        kw.setdefault('boards', 1)
         kw.setdefault('quantity_basis', 'per-board planning baseline')
         return package.build(board, self.tmp / 'pkg',
                              release_id='TEST-Q001', **kw)

@@ -97,13 +97,52 @@ def _vertices(ring):
     return [[repr(round(x, 6)), repr(round(-y, 6))] for x, y in points]
 
 
+#: What a pour gets when its source leaves a value out. Each use is reported in the pour's
+#: ``defaulted`` list, never applied silently. Width and thermal width follow EAGLE's own polygon
+#: defaults (10 mil stroke); thermal gap 0.5 mm and clearance 0 are the values KiCad's own zone
+#: defaults would otherwise give; rank 6 is the lowest EAGLE rank (KiCad priority 0).
+DEFAULT_POUR_WIDTH_MM = 0.254
+DEFAULT_THERMAL_WIDTH_MM = 0.5
+DEFAULT_THERMAL_GAP_MM = 0.5
+DEFAULT_POUR_CLEARANCE_MM = 0.0
+DEFAULT_POUR_RANK = 6
+
+
+def _length_mm(text):
+    text = str(text)
+    return float(text[:-3]) * 0.0254 if text.endswith('mil') else float(text.removesuffix('mm'))
+
+
+def pour_settings(pour, rules):
+    """The zone settings of one ``<polygonpour>`` (``rules``: the board's design-rule params),
+    with ``defaulted``: every setting the source did not state and a named default filled."""
+    defaulted = []
+    def given(name, default, where=None):
+        raw = (where if where is not None else pour).get(name)
+        if raw in (None, ''):
+            defaulted.append(name)
+            return default
+        return raw
+    thermal = given('thermalwidth', None)
+    width = float(given('width', DEFAULT_POUR_WIDTH_MM))
+    gap = given('slThermalIsolate', None, rules)
+    return dict(
+        min_thickness=repr(min(width, float(thermal))) if thermal is not None else repr(width),
+        thermal_width=thermal if thermal is not None else repr(DEFAULT_THERMAL_WIDTH_MM),
+        thermal_gap=_length_mm(gap) if gap is not None else DEFAULT_THERMAL_GAP_MM,
+        clearance=float(given('isolate', DEFAULT_POUR_CLEARANCE_MM)),
+        priority=6 - int(given('rank', DEFAULT_POUR_RANK)),
+        island_removal_mode=1 if pour.get('orphans', 'no') == 'yes' else 0,
+        defaulted=defaulted)
+
+
 def zone_min_width(pour):
     """KiCad ``min_thickness`` for a Fusion pour: its ``width``, but never more than its
     ``thermalwidth``. Fusion draws thermal spokes of ``thermalwidth`` even when that is narrower
     than ``width``; KiCad drops every spoke narrower than the zone's minimum width, and the pad
     is then unconnected. Measured (2026-11-25): width 0.3048 with thermalwidth 0.1524 left an
     SMD GND pad open after refill; min_thickness 0.1524 connected it, nothing else changed."""
-    width = float(pour.get('width') or '0.254')
+    width = float(pour.get('width') or DEFAULT_POUR_WIDTH_MM)
     thermal = pour.get('thermalwidth')
     return repr(min(width, float(thermal))) if thermal else repr(width)
 
@@ -112,9 +151,6 @@ def read_pours(brd_path):
     """Every ``<polygonpour>`` in the board: net, layer, outline, widths."""
     root = ET.parse(brd_path).getroot()
     params={p.get('name'):p.get('value') for p in root.findall('.//designrules/param')}
-    thermal=params.get('slThermalIsolate')
-    if thermal is not None:
-        thermal=float(thermal[:-3])*.0254 if thermal.endswith('mil') else float(thermal.removesuffix('mm'))
     pours = []
     for signal in root.iter('signal'):
         net = signal.get('name') or ''
@@ -135,12 +171,7 @@ def read_pours(brd_path):
                 'eagle_layer': layer,
                 'kicad_layer': COPPER_LAYER[layer],
                 'pts': pts,
-                'min_thickness': zone_min_width(pour),
-                'thermal_width': pour.get('thermalwidth') or '0.5',
-                'thermal_gap': thermal if thermal is not None else .5,
-                'clearance': float(pour.get('isolate','0')),
-                'priority': 6-int(pour.get('rank','6')),
-                'island_removal_mode': 1 if pour.get('orphans','no')=='yes' else 0,
+                **pour_settings(pour, params),
             })
     return pours
 
@@ -190,6 +221,7 @@ def rebuild(brd_path, board_path):
         zone_idx += 1
         new_zones.append({'net': pour['net'],
                           'layer': pour['kicad_layer'],
-                          'vertices': len(pour['pts'])})
+                          'vertices': len(pour['pts']),
+                          'defaulted': pour['defaulted']})
     Path(board_path).write_text(dumps(tree), encoding='utf-8')
     return {'pours': new_zones}
