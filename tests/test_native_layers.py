@@ -9,8 +9,9 @@ finished document's declared stack rather than about the edits that produced it.
 
 import unittest
 
-from kicad_fusion.emit.native_layers import (
-    SIGNATURE, NativeLayerError, signature, to_native)
+import re
+
+from kicad_fusion.emit.native_layers import NativeLayerError, signature, to_native
 
 ANALYSIS = """<eagle><drawing><board>
   <settings><setting alwaysvectorfont="no" /><setting verticaltext="up" /></settings>
@@ -42,7 +43,12 @@ NATIVE = """<eagle><drawing><board>
     <layer number="304" name="Bottom" />
   </layers>
   <designrules name="native" version="V2_ExtendedLayers">
-    <layerstackup name="6 Layer Stack" type="Standard Stackup" version="V2" />
+    <param name="layerSetup" value="(1+2*3+62*63+64)" />
+    <layerstackup name="6 Layer Stack" type="Standard Stackup" version="V2">
+      <layerdef type="Signal" layer="1" name="a" /><layerdef type="Signal" layer="2" name="b" />
+      <layerdef type="Signal" layer="3" name="c" /><layerdef type="Signal" layer="302" name="d" />
+      <layerdef type="Signal" layer="303" name="e" /><layerdef type="Signal" layer="304" name="f" />
+    </layerstackup>
   </designrules>
 </board></drawing></eagle>"""
 
@@ -70,7 +76,7 @@ class ToNativeTest(unittest.TestCase):
                          'the analysis design rules were not replaced')
 
     def test_the_declared_stack_is_the_native_one(self):
-        self.assertEqual(signature(self.out), SIGNATURE)
+        self.assertEqual(signature(self.out), signature(NATIVE))
 
     def test_geometry_and_net_names_survive(self):
         self.assertIn('name="A"', self.out)
@@ -83,19 +89,28 @@ class ToNativeTest(unittest.TestCase):
             to_native(ANALYSIS, ANALYSIS)
 
     def test_a_reference_with_the_wrong_stack_is_refused(self):
-        wrong = NATIVE.replace('name="Signal 1"', 'name="Route14"')
+        wrong = NATIVE.replace('<layer number="302" name="Signal 1" />', '')
         with self.assertRaises(NativeLayerError):
             to_native(ANALYSIS, wrong)
 
     def test_a_reference_without_a_stackup_is_refused(self):
-        wrong = NATIVE.replace('<layerstackup name="6 Layer Stack" type="Standard Stackup" '
-                               'version="V2" />', '')
+        wrong = re.sub(r'<layerstackup.*?</layerstackup>', '', NATIVE, flags=re.S)
         with self.assertRaises(NativeLayerError):
             to_native(ANALYSIS, wrong)
 
     def test_accepts_bytes_as_well_as_text(self):
         out = to_native(ANALYSIS.encode(), NATIVE.encode())
-        self.assertEqual(signature(out), SIGNATURE)
+        self.assertEqual(signature(out), signature(NATIVE))
+
+    def test_a_four_layer_reference_maps_by_its_own_stack(self):
+        four = re.sub(r'<layer number="(2|3)" name="[^"]*" />', '', NATIVE)
+        four = re.sub(r'<layerdef type="Signal" layer="(2|3|302)"[^>]*/>', '', four)
+        four = four.replace('<layer number="302" name="Signal 1" />', '').replace('(1+2*3+62*63+64)', '(1+303*304)')
+        board = re.sub(r'<layer number="(2|3)"[^>]*/>', '', ANALYSIS).replace('layer="14"', 'layer="15"')
+        board = board.replace('<layer number="14" name="Route14" fill="1" visible="no" active="no" color="7" />', '')
+        out = to_native(board, four)
+        self.assertEqual([n for n, _ in signature(out)], [1, 303, 304])
+        self.assertIn('extent="1-304"', out)
 
 
 if __name__ == '__main__':
