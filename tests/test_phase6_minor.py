@@ -97,5 +97,33 @@ class BoardView(unittest.TestCase):  # F4, P2
             self.assertNotIn(name, js)
 
 
+class Converters(unittest.TestCase):  # L4, L5
+    def test_a_curved_pour_edge_is_written_along_its_arc(self):
+        import math
+        import xml.etree.ElementTree as ET
+        from kicad_fusion.emit.pours import _vertices, ARC_STEP_DEG
+        ring = ET.fromstring('<o><vertex x="0" y="0" curve="90"/><vertex x="10" y="0"/><vertex x="10" y="10"/></o>')
+        points = [(float(x), -float(y)) for x, y in _vertices(ring)]       # back to Fusion's frame
+        self.assertEqual(len(points), 3 + int(math.ceil(90 / ARC_STEP_DEG)) - 1)
+        centre, radius = (5.0, 5.0), math.hypot(5, 5)                         # 90 degrees over a 10 mm chord
+        for x, y in points[1:-2]:
+            self.assertAlmostEqual(math.hypot(x - centre[0], y - centre[1]), radius, places=4)
+
+    def test_the_pad_sync_carries_the_drill_and_refuses_a_pad_type_change(self):
+        from kicad_fusion.emit.native_pad_sync import apply
+        from kicad_fusion.ir.sexpr import parse, children, child
+        def board(drill):
+            return parse('(kicad_pcb (footprint "x:y" (property "Reference" "X1") (pad "1" thru_hole circle '
+                         '(at 0 0) (size 1.6 1.6) %s (layers "*.Cu"))))' % drill)
+        change = dict(reference='X1', pad='1', at=[0, 0, 0], size=[1.8, 1.8], drill=1.0)
+        tree = apply(board('(drill 0.8)'), [change])
+        pad = children(children(tree, 'footprint')[0], 'pad')[0]
+        self.assertEqual(float(child(pad, 'drill')[1]), 1.0)
+        with self.assertRaisesRegex(ValueError, 'gains a drill'):
+            apply(board(''), [change])
+        with self.assertRaisesRegex(ValueError, 'oval drill'):
+            apply(board('(drill oval 0.8 1.2)'), [change])
+
+
 if __name__ == '__main__':
     unittest.main()

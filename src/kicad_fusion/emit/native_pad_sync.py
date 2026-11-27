@@ -56,6 +56,13 @@ def plan(tree, native, reference, aliases=None):
         if set(npads) != set(rpads) or set(rpads) != set(kpads):
             raise ValueError('Pad set of %s differs between the native package and the KiCad footprint' % ref)
         differing = [n for n in npads if any(npads[n].get(k) != rpads[n].get(k) for k in ('x', 'y', 'dx', 'dy', 'rot', 'diameter', 'drill'))]
+        # a change of shape, corner roundness or copper layer is not carried by this sync:
+        # it is refused rather than left behind while position and size are taken over
+        unsupported = [(n, k) for n in npads for k in ('shape', 'roundness', 'layer')
+                       if npads[n].get(k) != rpads[n].get(k)]
+        if unsupported:
+            raise ValueError('Pad %s of %s changes %s in the native package; this sync carries only position, '
+                             'size and drill' % (unsupported[0][0], ref, unsupported[0][1]))
         if not differing:
             continue
         # measure the frame on the export's package, which this KiCad footprint produced
@@ -86,6 +93,7 @@ def plan(tree, native, reference, aliases=None):
             changes.append(dict(reference=ref, pad=n,
                                 at=[sx * float(np_.get('x')), sy * float(np_.get('y')), (_rot(np_) + offset) % 360],
                                 size=[float(np_.get('dx') or np_.get('diameter')), float(np_.get('dy') or np_.get('diameter'))],
+                                drill=float(np_.get('drill')) if np_.get('drill') else None,
                                 before=[float(v) for v in child(kpads[n], 'at')[1:3]]))
     return changes
 
@@ -97,4 +105,16 @@ def apply(tree, changes):
         at = child(pad, 'at')
         at[1:] = [_fmt(c['at'][0]), _fmt(c['at'][1])] + ([_fmt(c['at'][2])] if abs(c['at'][2]) > EPS else [])
         size = child(pad, 'size'); size[1:] = [_fmt(c['size'][0]), _fmt(c['size'][1])]
+        drill = child(pad, 'drill')
+        if c.get('drill') is not None:
+            if drill is None:
+                raise ValueError('Pad %s.%s gains a drill in the native package; a pad type change is not carried'
+                                 % (c['reference'], c['pad']))
+            if 'oval' in [str(v) for v in drill[1:]]:
+                raise ValueError('Pad %s.%s has an oval drill; a round native drill is a shape change, not carried'
+                                 % (c['reference'], c['pad']))
+            drill[1:] = [_fmt(c['drill'])]          # the drill the native package states, not the old one
+        elif drill is not None and 'drill' in c:
+            raise ValueError('Pad %s.%s loses its drill in the native package; a pad type change is not carried'
+                             % (c['reference'], c['pad']))
     return tree

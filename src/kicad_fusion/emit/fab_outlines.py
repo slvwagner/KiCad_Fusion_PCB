@@ -1,7 +1,7 @@
 """Fab-body outlines: the model families' 2D bodies onto Fab layers.
 
-The 2K-Cartridge trial's measured one-shot (``review/body_outlines.py`` in
-the trial trail), generalized: a converted board whose footprints carry no
+An earlier trial's measured one-shot (``review/body_outlines.py`` in that
+trial), generalized: a converted board whose footprints carry no
 Fab body graphics (the recorded missing input "2D component bodies,
 body_graphics 0") gets its outlines from the per-family STEP models the
 3D chain already trusts — the SAME measured facts, made maintainable.
@@ -13,12 +13,13 @@ Inputs: a KiCad board, a ``step-models.json`` family record (per family:
   * body solids (dz > 0.5 mm, min plan dim > 1.0 mm — the extractor's body
     rule) become their plan SHADOW: meshed triangles projected to x/y and
     unioned — exact for any body curvature, where plane-sectioning refuses
-    on Fusion's faceted B-reps (measured: the M8's tessellated section);
+    on Fusion's faceted B-reps (measured on a connector's tessellated section);
   * the silhouette is converted to footprint-local coordinates through the
     measured def-frame laws (``probe_compose.py`` +
     ``extract_step_models.py`` docstring): with x identity both sides, the
     local y is the file's y on the bottom side and its negation on top —
-    every model instance on this class of board sits at rotation 0, so
+    a law measured on boards whose model instances all sit at rotation 0
+    (asserted, not assumed: another rotation is refused), so
     board = at + local through the 2D pipeline's own transform;
   * the pins/lands referee runs BEFORE anything is written: the family's
     small solids (pins, SMD lands) must land on the anchor's copper pads

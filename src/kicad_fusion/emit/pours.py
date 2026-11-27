@@ -42,6 +42,7 @@ that tells the truth about joins.
 
   pours.rebuild(import_source_brd, out_board) -> report dict
 """
+import math
 import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -60,13 +61,40 @@ class PourError(ValueError):
     pass
 
 
+#: Largest angle one straight piece of a curved pour edge may span.
+ARC_STEP_DEG = 5.0
+
+
+def _arc_points(p1, p2, curve):
+    """Points strictly between p1 and p2 on the arc of signed sweep ``curve`` degrees
+    (counter-clockwise positive, Fusion's frame), at most ``ARC_STEP_DEG`` apart."""
+    sweep = math.radians(curve)
+    dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+    chord = math.hypot(dx, dy)
+    if chord == 0 or abs(sweep) < 1e-9:
+        return []
+    h = (chord / 2) / math.tan(sweep / 2)
+    cx, cy = (p1[0] + p2[0]) / 2 - dy / chord * h, (p1[1] + p2[1]) / 2 + dx / chord * h
+    r, a0 = math.hypot(p1[0] - cx, p1[1] - cy), math.atan2(p1[1] - cy, p1[0] - cx)
+    steps = max(1, int(math.ceil(abs(curve) / ARC_STEP_DEG)))
+    return [(cx + r * math.cos(a0 + sweep * i / steps), cy + r * math.sin(a0 + sweep * i / steps))
+            for i in range(1, steps)]
+
+
 def _vertices(ring):
-    """Outline ring, y negated into KiCad's y-up frame (see module doc)."""
-    pts = []
-    for vertex in ring.findall('vertex'):
-        pts.append([repr(round(float(vertex.get('x')), 6)),
-                    repr(round(-float(vertex.get('y')), 6))])
-    return pts
+    """Outline ring, y negated into KiCad's y-up frame (see module doc).
+
+    A vertex's ``curve`` bends the edge to the next vertex into an arc; it is written as
+    straight pieces of at most ``ARC_STEP_DEG`` along that arc, not as one straight edge."""
+    raw = [(float(v.get('x')), float(v.get('y')), float(v.get('curve') or 0))
+           for v in ring.findall('vertex')]
+    points = []
+    for i, (x, y, curve) in enumerate(raw):
+        points.append((x, y))
+        if curve and len(raw) > 1:
+            nx, ny, _ = raw[(i + 1) % len(raw)]
+            points.extend(_arc_points((x, y), (nx, ny), curve))
+    return [[repr(round(x, 6)), repr(round(-y, 6))] for x, y in points]
 
 
 def zone_min_width(pour):
