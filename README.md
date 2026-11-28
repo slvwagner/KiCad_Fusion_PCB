@@ -1,6 +1,6 @@
 # KiCad_Fusion_routing
 
-Software versions start at **0.1.0**. Run `kfr --version` to identify the installed
+The current development version is **0.2.0**. Run `kfr --version` to identify the installed
 version. See the [changelog](CHANGELOG.md) and [versioning procedure](docs/versioning.md)
 for release history and how to create the next version.
 

@@ -15,7 +15,7 @@ Use `MAJOR.MINOR.PATCH`:
 - Major: incompatible changes once a stable 1.0 API has been declared.
 
 A commit is an exact code revision, not automatically a new software version.
-Group changes under `Unreleased` in `CHANGELOG.md` until a release is prepared.
+Group changes under the version's `unreleased` heading in `CHANGELOG.md` until a release is prepared.
 Describe observable behavior, fixes and any migration requirements.
 
 ## Preparing and releasing
