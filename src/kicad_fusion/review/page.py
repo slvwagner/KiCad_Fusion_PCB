@@ -600,7 +600,11 @@ def write(root, prep, data, alias_names=(), workbench_href=None):
     css_lines = '\n'.join(_load(name) for name in BOARD_CSS_FILES)
     # The release section always renders: its data is the preparation blob
     # (context/checks/rows), independent of whether a board is bound.
-    prep_blob = json.dumps(data.get('preparation_data') or {}, separators=(',', ':'),
+    # the release steps come from the checklist schema, the one list the stored answers are keyed on
+    from .checklist import schema as checklist_schema
+    prep_data = dict(data.get('preparation_data') or {},
+                     release_steps=checklist_schema(data.get('checklist_context'))['steps'])
+    prep_blob = json.dumps(prep_data, separators=(',', ':'),
                            ensure_ascii=False).replace('</', '<\\/')
     prep_lines = ('<script type="application/json" id="preparation-data">'
                   + prep_blob + '</script>\n'

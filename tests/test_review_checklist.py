@@ -1,3 +1,4 @@
+import unittest
 import json,tempfile,unittest
 from pathlib import Path
 from kicad_fusion.review.checklist import ChecklistStore,descriptor
@@ -54,3 +55,16 @@ class ChecklistHTTPTests(unittest.TestCase):
                 history=json.load(urllib.request.urlopen(base+'/api/review-activity'))
                 self.assertEqual(history['total'],1);self.assertEqual(history['events'][0]['kind'],'checklist')
             finally:srv.shutdown();srv.server_close();thread.join()
+
+
+class ReleaseStepsTest(unittest.TestCase):  # P8
+    def test_steps_come_from_the_policy_or_a_neutral_default(self):
+        from kicad_fusion.review import checklist
+        default = checklist.schema()['steps']
+        for word in ('JLCPCB', 'logo', 'QR', 'software binding'):
+            self.assertFalse(any(word in step for step in default), word)
+        own = checklist.schema({'release_steps': ['Check A', 'Check B']})
+        self.assertEqual(own['steps'], ['Check A', 'Check B'])
+        self.assertNotEqual(own['sha256'], checklist.schema()['sha256'])   # a new list is a new checklist
+        with self.assertRaises(ValueError):
+            checklist.schema({'release_steps': ['', 'x']})

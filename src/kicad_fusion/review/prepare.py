@@ -377,6 +377,8 @@ def build_preparation(root, context_path, policy, payload, publish=False, runner
                                    'schematic_sha256': context['inputs']['schematic']['sha256']})
         work_update.validate_findings(update, findings_review or {'findings': []})
         data['work_update'] = update
+    if policy.get('page', {}).get('release_steps'):
+        review_context['release_steps'] = list(policy['page']['release_steps'])
     data['checklist_context'] = review_context
     schematic_role = policy.get('page', {}).get('schematic_role')
     if schematic_role:

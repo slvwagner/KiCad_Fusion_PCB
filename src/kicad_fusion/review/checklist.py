@@ -1,21 +1,34 @@
 """Durable preparation checklist/notes, separate from manufacturing approval."""
 from pathlib import Path
-import ast,contextlib,datetime,hashlib,json,re,sqlite3,uuid
+import contextlib,datetime,hashlib,json,re,sqlite3,uuid
 from .tasks import Conflict
 
 
-def schema():
-    text=(Path(__file__).with_name('assets') / 'preparation_renderer.js').read_text(encoding='utf-8')
-    match=re.search(r'const steps=(\[[^\n]+\]);',text)
-    if not match:raise ValueError('Checklist schema is not explicitly declared')
-    steps=ast.literal_eval(match[1])
-    if not isinstance(steps,list) or not steps or not all(isinstance(v,str) for v in steps):raise ValueError('Invalid checklist schema')
+#: The release-preparation steps when the review policy names none (``page.release_steps``).
+#: Neutral on purpose: no supplier, product feature or project artefact is named here; a project
+#: that needs those writes its own list into its policy.
+DEFAULT_STEPS = (
+    'Review component ratings, tolerances and packages',
+    'Review exact parts, consolidation and dated sourcing',
+    'Review remaining routing, DRC and population conflicts',
+    'Review orientation, markings, 3D models, fiducials and mounting exclusions',
+    'Review the Fusion validation and same-version export loop',
+    'Review purchasing files, external dependencies and prototype test requirements',
+)
+
+
+def schema(context=None):
+    """The checklist's steps -- the context's ``release_steps`` (from the policy) or
+    ``DEFAULT_STEPS`` -- and their hash. The hash is part of the checklist key, so a reworded
+    list starts a new checklist; answers given to other wording are kept, never carried over."""
+    steps = list((context or {}).get('release_steps') or DEFAULT_STEPS)
+    if not steps or not all(isinstance(v, str) and v.strip() for v in steps):raise ValueError('Invalid checklist schema')
     digest=hashlib.sha256(json.dumps(steps,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
     return dict(sha256=digest,steps=steps)
 
 
 def descriptor(payload):
-    context=payload['context'];inputs=context['inputs'];shape=schema()
+    context=payload['context'];inputs=context['inputs'];shape=schema(context)
     binding={name:inputs[name]['sha256'] for name in ('board','schematic')}
     if any(not re.fullmatch('[0-9a-f]{64}',v) for v in binding.values()):raise ValueError('Checklist needs exact CAD hashes')
     key=hashlib.sha256(json.dumps([binding,shape['sha256']],sort_keys=True).encode()).hexdigest()

@@ -17,7 +17,7 @@ $('#gates').innerHTML=Object.entries(titles).map(([g,title])=>{const own=DATA.ch
 // Component review is maintained once in component_review.js.
 $('#assembly').innerHTML=`<p>${DATA.assembly.plain_holes.length} plain holes; ${DATA.assembly.declared_feature_components.length} declared mounting/fiducial components detected. Geometry and supplier acceptance remain open.</p><ul>${DATA.assembly.required.map(s=>'<li>'+esc(s)+'</li>').join('')}</ul><p class="sub">${esc(DATA.assembly.scope)}</p>`;
 $('#exports').innerHTML=DATA.exports.map(r=>`<div class="export-row"><b>${esc(r.required_file)}</b> · ${esc(r.status)}<br>${esc(r.instruction)}</div>`).join('');
-const steps=['Review component power, tolerance and package work queue','Review exact parts, consolidation and dated sourcing requirements','Review remaining routing, DRC and population conflicts','Review orientation, logo/QR, models, fiducials and mounting exclusions','Review the Fusion validation and same-version export loop','Review purchasing/JLCPCB Excel, software binding and prototype test requirements'];
+const steps=DATA.release_steps||[];
 $('#steps').innerHTML=steps.map((s,i)=>`<label class="step"><input type="checkbox" data-step="${i}" ${saved.checks?.[i]?'checked':''}>${esc(s)}</label>`).join('');$('#reviewer').value=saved.reviewer||'';$('#notes').value=saved.notes||'';
 function values(){return {checks:[...all('[data-step]')].map(c=>c.checked),reviewer:$('#reviewer').value,notes:$('#notes').value}}function persist(){try{localStorage.setItem(key,JSON.stringify(values()))}catch{}}
 all('[data-step],#reviewer,#notes').forEach(n=>n.addEventListener('change',persist));
