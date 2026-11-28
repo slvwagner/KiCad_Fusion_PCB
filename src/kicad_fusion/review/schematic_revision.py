@@ -559,6 +559,41 @@ def draw(tree, recipe):
                               Node(['color', '0', '0', '0', '0']), Node(['uuid', Q(uid(seed, 'junction', *p))])]))
 
 
+def copy_revision_models(source_project, project, source_board, report, baseline_project, pins):
+    """Copy models only from recorded bytes; pin source and output through the build.
+
+    Older board revisions can retain models already pinned by the baseline. New
+    or changed models require the model revision's per-file manifest.
+    """
+    from .kicad_package import project_models
+    manifest = {}
+    for row in report.get('models', {}).get('models', []):
+        path = delivery.local(source_project, row['path'])
+        key = str(path.resolve())
+        if key in manifest and manifest[key] != row['sha256']:
+            raise ValueError('Conflicting board revision model hashes: ' + row['path'])
+        manifest[key] = row['sha256']
+    for rel in project_models(source_project, [source_board]):
+        src = delivery.local(source_project, rel)
+        dst = delivery.local(project, rel)
+        expected = manifest.get(str(src.resolve()))
+        if expected is None:
+            expected = pins.get(str(delivery.local(baseline_project, rel)))
+        if expected is None:
+            raise ValueError('Board revision model has no recorded hash: ' + rel)
+        if not src.is_file():
+            raise ValueError('Board revision names a model it does not carry: ' + rel)
+        data = src.read_bytes()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError('Board revision model changed after its report: ' + rel)
+        if dst.exists() and sha(dst) != expected:
+            raise ValueError('Board revision model differs from the project file: ' + rel)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(data)
+        pins[str(src)] = expected
+        pins[str(dst)] = expected
+
+
 def build(root, recipe_path, output):
     root, recipe_path = Path(root).resolve(), Path(recipe_path).resolve()
     recipe = json.loads(recipe_path.read_bytes()); output = delivery.local(root, str(output))
@@ -605,19 +640,7 @@ def build(root, recipe_path, output):
         if sha(source_board) != source_report['board_sha256']:
             raise ValueError('Board revision output changed after its report')
         new_board.write_bytes(source_board.read_bytes())
-        # the 3D models the revised board names inside its project travel with it (a model
-        # revision adds them under models/); each is copied once and must not replace a
-        # different file of the same name
-        from .kicad_package import project_models
-        for rel in project_models(source_dir/'project', [source_board]):
-            src = (source_dir/'project'/rel).resolve(); src.relative_to((source_dir/'project').resolve())
-            dst = (project/rel).resolve(); dst.relative_to(project.resolve())
-            if not src.is_file():
-                raise ValueError('Board revision names a model it does not carry: '+rel)
-            if dst.exists():
-                if sha(dst) != sha(src): raise ValueError('Board revision model differs from the project file: '+rel)
-                continue
-            dst.parent.mkdir(parents=True, exist_ok=True); dst.write_bytes(src.read_bytes())
+        copy_revision_models(source_dir/'project', project, source_board, source_report, board.parent, pins)
         board_source = dict(path=source_dir.relative_to(root).as_posix(), board_sha256=source_report['board_sha256'],
                             removed=source_report.get('removed', []), added=source_report.get('added', []))
         pins[str(source_dir/'board-revision-report.json')] = sha(source_dir/'board-revision-report.json')
@@ -722,7 +745,7 @@ def build(root, recipe_path, output):
                   connector_contract=recipe['connector_contract'], engineering=recipe['engineering'],power_symbol_audit=power_symbol_audit,
                   pcb_implementation='not_verified', fusion_return='not_verified',
                   not_verified=_not_verified(recipe),
-                  outputs={p.relative_to(output).as_posix(): sha(p) for p in project.rglob('*') if p.is_file() and p.suffix in ('.kicad_sch', '.kicad_pcb', '.kicad_pro', '.kicad_sym', '.kicad_mod')})
+                  outputs={p.relative_to(output).as_posix(): sha(p) for p in project.rglob('*') if p.is_file() and p.suffix.lower() in ('.kicad_sch', '.kicad_pcb', '.kicad_pro', '.kicad_sym', '.kicad_mod', '.step', '.stp', '.wrl')})
     if recipe.get('placement_envelope'):
         from .placement_envelope import build as envelope
         report['placement_envelope'] = envelope(new_board, project, recipe, output)

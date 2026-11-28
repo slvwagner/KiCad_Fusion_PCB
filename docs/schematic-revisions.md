@@ -243,3 +243,19 @@ Board revision placement checks resolve imported reference aliases before decidi
 which footprints are new. Retained aliases receive the schematic's value and
 native pad nets. A symbol excluded from the board cannot be retained through an
 alias; removing its existing footprint requires an explicit removal in the recipe.
+
+## STEP frame and model evidence
+
+STEP review and assembly-model attachment anchor XY translation to the board's
+Edge.Cuts centre-line extents (including footprint edges and arc extrema), then
+require every component to agree within the existing placement tolerance. Moving
+components alone cannot establish a new board frame. Missing or unsupported
+outline geometry is refused. Matching extents establish translation only; full
+outline equivalence and model qualification remain unverified.
+
+When a board revision brings project-local models into a schematic revision,
+each model must match its recorded model hash. Older revisions may retain models
+already hash-bound by the baseline; newly introduced models require a manifest.
+Both source and copied model paths are checked again at the end of the build,
+and STEP/STP/WRL files are included in the output manifest. A later model edit
+therefore invalidates the revision evidence rather than silently replacing it.

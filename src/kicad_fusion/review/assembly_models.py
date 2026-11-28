@@ -141,7 +141,7 @@ def assign_models(root, board_path, assignments, geometry_check=check_step_geome
 def attach(board_path, source_step, output_report, missing_models=(), board_product='Board'):
     from .. import env
     from ..ir.sexpr import parse,children,child,Node,Q,dumps
-    from .step3d import board_parts,placement_error
+    from .step3d import board_parts,placement_error,verified_frame_offset
     if os.environ.get('KFR_OCP_BINDINGS'):sys.path.insert(0,os.environ['KFR_OCP_BINDINGS'])
     from OCP.STEPCAFControl import STEPCAFControl_Reader,STEPCAFControl_Writer
     from OCP.STEPControl import STEPControl_AsIs
@@ -202,16 +202,7 @@ def attach(board_path, source_step, output_report, missing_models=(), board_prod
             for i in range(1,sequence.Length()+1):walk(sequence.Value(i),world)
     for i in range(1,roots.Length()+1):walk(roots.Value(i),TopLoc_Location())
     if len(slabs)!=1:raise ValueError('Expected one source board solid')
-    # every part where the board puts it, up to one rigid shift of the whole board shared by all
-    # (review.step3d: a board moved as a whole after the export); anything else is refused
-    if deltas:
-        first=sorted(deltas)[0];shared=deltas[first]
-        for ref,(dx,dy) in sorted(deltas.items()):
-            if math.hypot(dx-shared[0],dy-shared[1])>0.002:
-                raise ValueError('Source model placement differs: %s is off by (%.4f, %.4f) mm, %s by (%.4f, %.4f) mm'
-                                 % (ref,dx,dy,first,shared[0],shared[1]))
-    else:
-        shared=[0.0,0.0]
+    shared=verified_frame_offset(board_path, slabs[0], deltas)
     tree=parse(board_path.read_text(encoding='utf-8-sig'));records=[]
     for fp in children(tree,'footprint'):
         ref=next(str(p[2]) for p in children(fp,'property') if p[1]=='Reference')

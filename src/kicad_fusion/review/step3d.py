@@ -176,6 +176,65 @@ MESH_BOUNDS_TOLERANCE_MM = 2 * MESH_DEFLECTION_MM
 DEFAULT_BOARD_PRODUCT = 'Board'
 
 
+def board_xy_bounds(board):
+    """Exact Edge.Cuts centre-line extents in STEP XY, including footprint graphics.
+
+    This anchors a translation only; matching extents do not qualify outline shape.
+    Unsupported outline primitives refuse verification rather than disappearing.
+    """
+    from ..ir import board_features as features
+    from ..ir.inspect_design import _arc_extremes
+    from ..emit.fusion_board import arc_sweep
+    tree = parse(Path(board).read_text(encoding='utf-8-sig'))
+    owners = [tree] + children(tree, 'footprint')
+    for owner in owners:
+        for node in owner[1:]:
+            if not isinstance(node, list) or not node:
+                continue
+            layer = child(node, 'layer')
+            if layer and str(layer[1]) == 'Edge.Cuts' and str(node[0]) not in {
+                    prefix + kind for prefix in ('gr_', 'fp_') for kind in features.GRAPHIC_KINDS}:
+                raise ValueError('Unsupported board outline primitive: ' + str(node[0]))
+    graphics = features.board_graphics(tree)
+    graphics += [g for fp in features.footprints(tree) for g in features.graphics(fp)]
+    points = []
+    for g in graphics:
+        if 'Edge.Cuts' not in g['layers']:
+            continue
+        if g['kind'] == 'circle':
+            x, y = g['center']; r = g['radius']
+            points.extend([(x-r, y), (x+r, y), (x, y-r), (x, y+r)])
+        else:
+            pts = g['points']
+            if g['kind'] == 'arc':
+                if len(pts) != 3:
+                    raise ValueError('Board outline arc needs start, mid and end')
+                _, _, _, sweep = arc_sweep(*pts)
+                points.extend(_arc_extremes(*pts[0], *pts[2], math.degrees(sweep)))
+            points.extend(pts)
+    if not points or not all(math.isfinite(v) for p in points for v in p):
+        raise ValueError('Board outline extents unavailable')
+    return [min(x for x,y in points), -max(y for x,y in points),
+            max(x for x,y in points), -min(y for x,y in points)]
+
+
+def verified_frame_offset(board, slab, deltas):
+    """Anchor a shared translation to board extents, then check every component."""
+    target = board_xy_bounds(board)
+    source = [slab[i] for i in (0, 1, 3, 4)]
+    if not all(math.isfinite(v) for v in source):
+        raise ValueError('STEP board extents unavailable')
+    offset = [source[i] - target[i] for i in (0, 1)]
+    if any(abs(source[i+2] - target[i+2] - offset[i]) > PLACEMENT_TOLERANCE_MM for i in (0, 1)):
+        raise ValueError('STEP board extents differ from PCB')
+    if math.hypot(*offset) <= PLACEMENT_TOLERANCE_MM:
+        offset = [0.0, 0.0]
+    for ref, delta in sorted(deltas.items()):
+        if not all(math.isfinite(v) for v in delta) or math.dist(delta, offset) > PLACEMENT_TOLERANCE_MM:
+            raise ValueError('STEP placement differs from PCB: ' + ref + ' disagrees with board frame')
+    return offset
+
+
 def inspect_and_export(step, board, output, board_product=DEFAULT_BOARD_PRODUCT):
     from ..emit.fab_outlines import classify_solids, silhouette
     bindings=os.environ.get('KFR_OCP_BINDINGS')
@@ -243,17 +302,9 @@ def inspect_and_export(step, board, output, board_product=DEFAULT_BOARD_PRODUCT)
             for i in range(1,children_.Length()+1):walk(children_.Value(i),world,depth+1)
     for i in range(1,roots.Length()+1):walk(roots.Value(i),TopLoc_Location(),0)
     if set(rows)!=set(parts):raise ValueError('STEP references differ from PCB: '+str(sorted(set(parts)-set(rows))))
-    # Every part must sit where the board puts it. One rigid shift of the whole board between the
-    # two frames is allowed (a board moved as a whole in KiCad after the export: measured, every
-    # part off by the same vector) -- but only when every part shows the same shift within the
-    # placement tolerance; it is applied to the 3D scene and reported. Any other offset refuses.
+    if len(slabs)!=1:raise ValueError('Expected one STEP board product: '+board_product)
     deltas={ref:row['placement_error']['delta_step_mm'] for ref,row in rows.items()}
-    first=sorted(deltas)[0];offset=deltas[first]
-    for ref,(dx,dy) in sorted(deltas.items()):
-        if math.hypot(dx-offset[0],dy-offset[1])>PLACEMENT_TOLERANCE_MM:
-            raise ValueError('STEP placement differs from PCB: %s is off by (%.4f, %.4f) mm, %s by (%.4f, %.4f) mm'
-                             % (ref,dx,dy,first,offset[0],offset[1]))
-    if math.hypot(*offset)<=PLACEMENT_TOLERANCE_MM:offset=[0.0,0.0]
+    offset=verified_frame_offset(board, slabs[0]['bounds'], deltas)
     for row in rows.values():
         row['placement_error']['origin_mm']=math.hypot(row['placement_error']['delta_step_mm'][0]-offset[0],
                                                        row['placement_error']['delta_step_mm'][1]-offset[1])
@@ -299,7 +350,7 @@ def inspect_and_export(step, board, output, board_product=DEFAULT_BOARD_PRODUCT)
             'kicad_body_mm':body,'kicad_outer_allowance_mm':allowance,
             'thickness_matches':body is not None and abs(body-source_thickness)<THICKNESS_TOLERANCE_MM,
             'rendered_references':rendered,'frame_offset_step_mm':offset,
-            'scope':'Source STEP geometry; PCB reference origins and rotations verified (one rigid frame offset allowed, applied and reported). Model qualification and electrical checks remain separate.'}
+            'scope':'Source STEP geometry; PCB reference origins and rotations verified against a frame offset anchored to board XY extents. Full outline equivalence, model qualification and electrical checks remain separate.'}
 
 
 def build(root, step, out, board_product=DEFAULT_BOARD_PRODUCT):
