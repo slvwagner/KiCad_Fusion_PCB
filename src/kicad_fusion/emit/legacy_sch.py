@@ -339,6 +339,18 @@ def calibrate_transform(model, converter):
     # transform assumption the landing test does.
     for rot, (mirror, _order, angle) in samples.items():
         rule[rot] = (angle, mirror)
+    # An instance the landing test cannot measure (no pins, or a gate off the symbol origin --
+    # a frame, a logo) still needs its rotation: the analytic rule gives it, and the report says
+    # it was not measured. Measured: one pinless MR0 instance stopped a whole schematic.
+    unmeasured = {}
+    for sheet in model.sheets:
+        for instance in sheet.findall('instances/instance'):
+            rot = instance.get('rot', 'R0')
+            if rot in rule:
+                continue
+            theta = float(''.join(ch for ch in rot if ch.isdigit()) or 0) % 360
+            rule[rot] = ((180 + theta) % 360, 'x') if 'M' in rot else (theta, None)
+            unmeasured[rot] = unmeasured.get(rot, 0) + 1
 
     report = {
         'transform_rule': {'no_mirror': 'angle = eagle theta',
@@ -348,6 +360,9 @@ def calibrate_transform(model, converter):
         'oracle': 'schematic_geometry.pin_geometry terminal landings -- NOTE this oracle '
                   'and eagle_terminal share one transform formula, so this is not fully '
                   'independent evidence',
+        'unmeasured_rots': {rot: {'angle': rule[rot][0], 'mirror': rule[rot][1], 'instances': n,
+                                  'source': 'analytic rule; no measurable instance'}
+                            for rot, n in sorted(unmeasured.items())},
         'ambiguous_rots': {rot: [list(c) for c in sorted(forms, key=_transform_key)]
                            for rot, forms in sorted(ambiguous.items())},
         'landing_oracle_disagreements': {rot: who

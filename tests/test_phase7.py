@@ -215,6 +215,23 @@ class ModelBindings(unittest.TestCase):  # 3D-5, 3D-6
         self.assertEqual(closure(board), dict(missing=['models/gone.step'], external=[], complete=False))
 
 
+class UnmeasuredRotation(unittest.TestCase):  # found on a new playground, 2026-11-28
+    def test_a_pinless_mirrored_instance_gets_the_analytic_rule(self):
+        import types
+        import xml.etree.ElementTree as ET
+        from kicad_fusion.emit.legacy_sch import calibrate_transform
+        lib = ET.fromstring('<library><symbols><symbol name="LOGO"/></symbols><devicesets><deviceset name="L">'
+                            '<gates><gate name="G" symbol="LOGO" x="0" y="0"/></gates></deviceset></devicesets></library>')
+        sheet = ET.fromstring('<sheet><instances><instance part="X1" gate="G" x="0" y="0" rot="MR0"/>'
+                              '<instance part="X2" gate="G" x="0" y="0" rot="R90"/></instances></sheet>')
+        model = types.SimpleNamespace(sheets=[sheet], sch=None,
+                                      deviceset_of=lambda name: (lib, lib.find('devicesets/deviceset')))
+        converter = types.SimpleNamespace(pin_geometry=lambda sch, sh: {})
+        rule, report = calibrate_transform(model, converter)
+        self.assertEqual(rule, {'MR0': (180.0, 'x'), 'R90': (90.0, None)})
+        self.assertEqual(report['unmeasured_rots']['MR0']['instances'], 1)
+
+
 class ReadbackCoverage(unittest.TestCase):  # GT3
     def test_a_read_back_refuses_files_it_cannot_apply_and_keeps_model_edits(self):
         from kicad_fusion.review import schematic_revision
