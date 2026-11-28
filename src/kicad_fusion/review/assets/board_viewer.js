@@ -17,20 +17,22 @@ const layerHints = {keepouts:'Dashed rule-area boundaries: restrictions on track
 const selectedPours = new Set();
 // the board data orders pours by poured area (its planes first); no net names are assumed here
 const pourOrder = Array.isArray(DATA.pour_order) ? DATA.pour_order : [];
-const pourNets = [...new Set(DATA.pours.map(p=>p.net))].sort((a,b)=>{
+// one entry per pour, not per net: a net poured on two layers is two pours (owner, 2026-11-28)
+const pourLayerRank = l=>{const i=DATA.routes.findIndex(r=>r.layer===l);return i<0?DATA.routes.length:i;};
+const pourEntries = [...DATA.pours].sort((a,b)=>{
     const rank=n=>pourOrder.includes(n)?pourOrder.indexOf(n):pourOrder.length;
-    return rank(a)-rank(b)||a.localeCompare(b);
+    return rank(a.net)-rank(b.net)||a.net.localeCompare(b.net)||pourLayerRank(a.layer)-pourLayerRank(b.layer);
 });
-for (const net of pourNets) {
+for (const pour of pourEntries) {
     const label=document.createElement('label'),box=document.createElement('input'),swatch=document.createElement('span');
-    box.type='checkbox';box.dataset.pourNet=net;box.style.accentColor=DATA.pours.find(p=>p.net===net).color;
-    swatch.className='swatch';swatch.style.backgroundColor=DATA.pours.find(p=>p.net===net).color;
-    label.title=[...new Set(DATA.pours.filter(p=>p.net===net).map(p=>p.label))].join(', ');
-    box.onchange=()=>{if(box.checked)selectedPours.add(net);else selectedPours.delete(net);updateLayers();};
-    label.append(box,' ',swatch,net);$('pour-nets').append(label);
+    box.type='checkbox';box.dataset.pourId=pour.id;box.style.accentColor=pour.color;
+    swatch.className='swatch';swatch.style.backgroundColor=pour.color;
+    label.title=pour.net+' on '+(pour.label||pour.layer);
+    box.onchange=()=>{if(box.checked)selectedPours.add(pour.id);else selectedPours.delete(pour.id);updateLayers();};
+    label.append(box,' ',swatch,pour.net+' · '+(pour.label||pour.layer));$('pour-nets').append(label);
 }
 for(const layer of DATA.routes){const option=document.createElement('option');option.value=layer.layer;option.textContent=layer.label;$('pour-layer').append(option);}
-function selectAllPours(enabled){selectedPours.clear();if(enabled)pourNets.forEach(net=>selectedPours.add(net));document.querySelectorAll('[data-pour-net]').forEach(b=>b.checked=enabled);updateLayers();}
+function selectAllPours(enabled){selectedPours.clear();if(enabled)pourEntries.forEach(p=>selectedPours.add(p.id));document.querySelectorAll('[data-pour-id]').forEach(b=>{if(b.tagName==='INPUT')b.checked=enabled;});updateLayers();}
 $('pours-all').onclick=()=>selectAllPours(true);$('pours-none').onclick=()=>selectAllPours(false);
 $('pour-layer').onchange=updateLayers;$('pour-opacity').oninput=updateLayers;
 for (const [id, enabled] of visible) {
@@ -63,7 +65,7 @@ function updateLayers() {
         const area=(DATA.keepouts||[]).find(k=>k.id===g.dataset.keepoutId);
         g.style.display=area && (area.layers.includes(side==='top'?'F.Cu':'B.Cu') || $('xray').checked) ? '' : 'none';
     });
-    const activePours=DATA.pours.filter(p=>selectedPours.has(p.net)&&($('pour-layer').value==='all'||p.layer===$('pour-layer').value));
+    const activePours=DATA.pours.filter(p=>selectedPours.has(p.id)&&($('pour-layer').value==='all'||p.layer===$('pour-layer').value));
     projection.querySelectorAll('[data-pour-id]').forEach(g=>{
         g.style.display=activePours.some(p=>p.id===g.dataset.pourId)?'':'none';
         g.style.opacity=String(Number($('pour-opacity').value)/100);

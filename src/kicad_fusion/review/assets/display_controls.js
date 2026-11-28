@@ -26,12 +26,12 @@
   for(const old of [...container.querySelectorAll(':scope > label')]){
    const row=document.createElement('div');row.className='display-option';row.id=listId+'-option-'+entries.length;row.setAttribute('role','option');
    row.append(...old.childNodes);old.remove();const input=row.querySelector('input');input.hidden=true;input.tabIndex=-1;
-   row.dataset.optionValue=input.dataset.layer||input.dataset.pourNet||input.dataset.option;
+   row.dataset.optionValue=input.dataset.layer||input.dataset.pourId||input.dataset.option;
    const item={row,input};entries.push(item);list.append(row);
   }
   const shown=()=>entries.filter(e=>!e.row.hidden);
-  const checked=e=>adapter?adapter.checked(e.input.dataset.option):e.input.dataset.layer ? !!visible.get(e.input.dataset.layer) : selectedPours.has(e.input.dataset.pourNet);
-  function set(e,value){e.input.checked=value;if(adapter){adapter.set(e.input.dataset.option,value);return;}if(e.input.dataset.layer)visible.set(e.input.dataset.layer,value);else if(value)selectedPours.add(e.input.dataset.pourNet);else selectedPours.delete(e.input.dataset.pourNet);}
+  const checked=e=>adapter?adapter.checked(e.input.dataset.option):e.input.dataset.layer ? !!visible.get(e.input.dataset.layer) : selectedPours.has(e.input.dataset.pourId);
+  function set(e,value){e.input.checked=value;if(adapter){adapter.set(e.input.dataset.option,value);return;}if(e.input.dataset.layer)visible.set(e.input.dataset.layer,value);else if(value)selectedPours.add(e.input.dataset.pourId);else selectedPours.delete(e.input.dataset.pourId);}
   const status=document.createElement('p');status.id=listId+'-status';status.className='display-list-status';status.setAttribute('aria-live','polite');
   function sync(){
    const rows=shown();if(!active||active.row.hidden)active=rows.find(checked)||rows[0]||null;
@@ -92,7 +92,7 @@
    (holeCounts.outline_cutouts?' Dashed ring: cut-out in the outline, not a drill ('+holeCounts.outline_cutouts+'); it is in no drill file.':' This board has no circular cut-out in its outline.');
   layers.append(holeLegend);
  }
- const pours=$('pour-panel');sidebar.append(pours);searchList($('pour-nets'),'pour-list','pour-search','Find a pour net');
+ const pours=$('pour-panel');sidebar.append(pours);searchList($('pour-nets'),'pour-list','pour-search','Find a pour');
  // Visual styles use the exact saved paths, including clearance holes.
  const styleLabel=document.createElement('label');styleLabel.textContent='Pour display';
  const pourStyle=document.createElement('select');pourStyle.id='pour-style';pourStyle.setAttribute('aria-label','Pour display style');

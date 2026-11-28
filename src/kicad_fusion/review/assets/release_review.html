@@ -233,9 +233,9 @@ function build(){
     badge('','review '+esc((D.source.fingerprint||'').slice(0,12))),
   ];
   if(HAS_DATA&&DATA.components){
-    const pourNets=DATA.pours&&DATA.pours.length?new Set(DATA.pours.map(p=>p.net)).size:0;
+    const pours=DATA.pours?DATA.pours.length:0;
     chips.push(badge('',DATA.components.length+' references'));
-    if(pourNets)chips.push(badge('',pourNets+' pour net'+(pourNets>1?'s':'')));
+    if(pours)chips.push(badge('',pours+' copper pour'+(pours>1?'s':'')));
     if(DATA.routes&&DATA.routes.length)chips.push(badge('',DATA.routes.length+' copper layers shown'));
   }
   $('badges').innerHTML=chips.join('');
