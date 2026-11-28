@@ -102,6 +102,15 @@ class NativeTemplateTest(unittest.TestCase):
         names = [l.get('name') for l in composed['sch'].findall('drawing/schematic/libraries/library')]
         self.assertIn('Vendor', names)
 
+    def test_the_current_attribute_value_survives_restoration(self):  # LIB-5
+        from kicad_fusion.emit.fusion_native_template import compose
+        newest = native_docs('CurrentDesign', attrs='<attribute name="MPN" value="NEW-2"/>')
+        earlier = native_docs('Vendor', urn='urn:x', attrs='<attribute name="MPN" value="OLD-1" x="5" y="6"/>'
+                                                          '<attribute name="VENDOR" value="V"/>')
+        composed, taken, _ = compose([newest, earlier])
+        element = composed['brd'].find('drawing/board/elements/element')
+        self.assertEqual({a.get('name'): a.get('value') for a in element.findall('attribute')}, {'MPN': 'NEW-2', 'VENDOR': 'V'})
+
     def test_an_earlier_identity_with_other_pads_is_not_restored(self):  # LIB-2
         from kicad_fusion.emit.fusion_native_template import compose
         composed, taken, skipped = compose([native_docs('CurrentDesign'), native_docs('Vendor', urn='urn:x', x='3')])

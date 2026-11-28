@@ -17,7 +17,7 @@ identity never replaces a native one. Parts with no native identity anywhere sta
 import copy
 import xml.etree.ElementTree as ET
 
-from .fusion_bindings import native_name
+from .fusion_bindings import _attribute_values, native_name
 from .fusion_geometry import number
 
 SECTIONS = ('packages', 'packages3d', 'symbols', 'devicesets')
@@ -109,13 +109,20 @@ def compose(sources):
                     if se.get(key) is not None:
                         e.set(key, se.get(key))
                 dx = float(e.get('x')) - float(se.get('x')); dy = float(e.get('y')) - float(se.get('y'))
+                # the earlier return lends placement and the attributes the design does not state;
+                # an attribute the current element states keeps its current value (LIB-5)
+                current_values = _attribute_values(e)
                 for a in list(e.findall('attribute')):
                     e.remove(a)
                 for a in se.findall('attribute'):
                     a = copy.deepcopy(a)
                     if a.get('x') is not None:
                         a.set('x', number(float(a.get('x')) + dx)); a.set('y', number(float(a.get('y')) + dy))
+                    if a.get('name') in current_values:
+                        a.set('value', current_values.pop(a.get('name')))
                     e.append(a)
+                for key, val in current_values.items():
+                    ET.SubElement(e, 'attribute', name=key, value=val, display='off')
             taken.append(dict(part=name, library=cand.get('library'), deviceset=cand.get('deviceset'), source_index=index))
             break
     return base, taken, skipped

@@ -104,6 +104,13 @@ def capture(root,native):
                 symbols={r:dict(v,native_reference=virtual.get(r,aliases.get(r,r))) for r,v in records.items()})
 
 
+def _attribute_values(node):
+    """``{name: value}`` of the attributes a part or element states (NAME/VALUE are placement
+    fields, not data, and are left to the template)."""
+    return {a.get('name'):a.get('value') for a in node.findall('attribute')
+            if a.get('value') is not None and a.get('name') not in ('NAME','VALUE')}
+
+
 def pad_key(p):
     keys=('x','y','dx','dy','drill','diameter','roundness')
     angle=float(p.get('rot','R0').replace('R',''))%180
@@ -146,12 +153,19 @@ def restore(schematic,board,template,root,registry,pcb_report):
         # The native element's own attributes (a managed part's MPN, VENDOR, VPN, PACKAGE ...)
         # belong to the binding too: Fusion reports every one the board lacks as a consistency
         # error ("Attribute MPN of part 4 not found in board"). Carried over, moved with the part.
+        # The values are the current design's, though: an attribute the generated element states
+        # (an updated MPN or manufacturer) overrides the template's, which only lends placement
+        # and the attributes the design does not state (LIB-5).
         dx=float(e.get('x'))-float(old.get('x'));dy=float(e.get('y'))-float(old.get('y'))
+        current_values=_attribute_values(e)
         for a in list(e.findall('attribute')):e.remove(a)
         for a in old.findall('attribute'):
             a=copy.deepcopy(a)
             if a.get('x') is not None:a.set('x',number(float(a.get('x'))+dx));a.set('y',number(float(a.get('y'))+dy))
+            if a.get('name') in current_values:a.set('value',current_values.pop(a.get('name')))
             e.append(a)
+        for name,value in current_values.items():
+            ET.SubElement(e,'attribute',name=name,value=value,display='off')
         for contact in pcb.findall('signals/signal/contactref'):
             if contact.get('element')==ref:contact.set('pad',mapping[contact.get('pad')]);contact.set('element',old.get('name'))
         if old.get('name')!=ref:renamed[ref]=old.get('name');e.set('name',old.get('name'))
@@ -201,6 +215,10 @@ def restore(schematic,board,template,root,registry,pcb_report):
             if link.get('part')==ref:
                 gate,pin=pinmap[(link.get('gate'),link.get('pin'))];link.set('part',native_ref);link.set('gate',gate);link.set('pin',pin)
         replacement=copy.deepcopy(old);replacement.set('value',generated.get('value',''))
+        part_values=_attribute_values(generated)
+        for a in replacement.findall('attribute'):
+            if a.get('name') in part_values:a.set('value',part_values.pop(a.get('name')))
+        for name,value in part_values.items():ET.SubElement(replacement,'attribute',name=name,value=value)
         index=list(sch.find('parts')).index(generated);sch.find('parts').remove(generated);sch.find('parts').insert(index,replacement)
         rows.append(dict(reference=kref,native_reference=native_ref,library=old.get('library'),package3d_urn=old.get('package3d_urn')))
     # Multi-pad symbol pins expand in KiCad; the native pin is represented once.
