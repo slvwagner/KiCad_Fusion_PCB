@@ -55,7 +55,15 @@ def symbols(project):
 
 
 def materialize_symbols(project,definitions):
-    """Make project-local libraries agree with the accepted embedded definitions."""
+    """Make project-local libraries hold the accepted definitions.
+
+    A library file the project already has (captured with it) is the authority and is kept whole:
+    every symbol, used or not, and every property -- writing it from the schematic's embedded
+    copies dropped newer properties and unused symbols (LIB-1). Each used definition is compared
+    with the library's: ``library_definition`` is ``same``, ``differs`` or ``absent`` (the
+    schematic's copy is what the design uses; a difference is recorded, never resolved silently).
+    Only a library the project lacks is written, from the embedded copies. The library table keeps
+    the entries it has and gains the missing ones."""
     by_library={};records={}
     for identity,definition in definitions.items():
         nick,name=identity.split(':',1);leaf(nick)
@@ -68,12 +76,28 @@ def materialize_symbols(project,definitions):
                                library=nick+'.kicad_sym',name=name,
                                pins=[dict(number=str(value(p,'number')),name=str(value(p,'name')),electrical_type=str(p[1]))
                                      for b in children(out,'symbol') for p in children(b,'pin')])
-    table=Node(['sym_lib_table',Node(['version','7'])])
+    table_path=project/'sym-lib-table'
+    table=parse(table_path.read_text(encoding='utf-8')) if table_path.is_file() else Node(['sym_lib_table',Node(['version','7'])])
+    listed={str(value(lib,'name')) for lib in children(table,'lib')}
     for nick,entries in sorted(by_library.items()):
-        lib=Node(['kicad_symbol_lib',Node(['version','20251024']),Node(['generator',Q('kicad_fusion')]),*entries])
-        (project/(nick+'.kicad_sym')).write_text(dumps(lib),encoding='utf-8')
-        table.append(Node(['lib',Node(['name',Q(nick)]),Node(['type',Q('KiCad')]),Node(['uri',Q('${KIPRJMOD}/'+nick+'.kicad_sym')]),Node(['options',Q('')]),Node(['descr',Q('Ground-truth definitions')])]))
-    (project/'sym-lib-table').write_text(dumps(table),encoding='utf-8')
+        path=project/(nick+'.kicad_sym')
+        if path.is_file():
+            held={str(d[1]):dumps(d) for d in children(parse(path.read_text(encoding='utf-8')),'symbol')}
+            for out in entries:
+                identity=nick+':'+str(out[1])
+                found=held.get(str(out[1]))
+                records[identity]['library_authority']='project library'
+                records[identity]['library_definition']='absent' if found is None else 'same' if found==dumps(out) else 'differs'
+        else:
+            lib=Node(['kicad_symbol_lib',Node(['version','20251024']),Node(['generator',Q('kicad_fusion')]),*entries])
+            path.write_text(dumps(lib),encoding='utf-8')
+            for out in entries:records[nick+':'+str(out[1])]['library_authority']='written from the schematic'
+            # the written file is this nick's library now: an entry pointing elsewhere is replaced
+            for old in [lib for lib in children(table,'lib') if str(value(lib,'name'))==nick]:table.remove(old)
+            listed.discard(nick)
+        if nick not in listed:
+            table.append(Node(['lib',Node(['name',Q(nick)]),Node(['type',Q('KiCad')]),Node(['uri',Q('${KIPRJMOD}/'+nick+'.kicad_sym')]),Node(['options',Q('')]),Node(['descr',Q('Ground-truth definitions')])]))
+    table_path.write_text(dumps(table),encoding='utf-8')
     return records
 
 

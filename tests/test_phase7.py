@@ -173,6 +173,27 @@ class OneSheetOnly(unittest.TestCase):  # GT7
         self.assertIn("sheets=len(sch.findall('drawing/schematic/sheets/sheet'))", inspect.getsource(fusion_readback.native_model))
 
 
+class LibraryAuthority(unittest.TestCase):  # LIB-1
+    def test_a_captured_project_library_is_kept_whole_and_compared(self):
+        from kicad_fusion.ir.design_truth import materialize_symbols
+        from kicad_fusion.ir.sexpr import parse
+        project = Path(tempfile.mkdtemp())
+        library = ('(kicad_symbol_lib (version 20251024) (symbol "R" (property "MPN" "NEW") (symbol "R_0_1"))'
+                   ' (symbol "Unused" (symbol "Unused_0_1")))')
+        (project / 'Lib.kicad_sym').write_text(library, encoding='utf-8')
+        (project / 'sym-lib-table').write_text('(sym_lib_table (version 7) (lib (name "Other") (type "KiCad") '
+                                               '(uri "${KICAD_SYMBOL_DIR}/Other.kicad_sym") (options "") (descr "")))',
+                                               encoding='utf-8')
+        embedded = parse('(symbol "Lib:R" (property "MPN" "OLD") (symbol "R_0_1"))')
+        records = materialize_symbols(project, {'Lib:R': embedded,
+                                                'Gen:C': parse('(symbol "Gen:C" (symbol "C_0_1"))')})
+        self.assertEqual((project / 'Lib.kicad_sym').read_text(encoding='utf-8'), library)      # untouched
+        self.assertEqual(records['Lib:R']['library_definition'], 'differs')
+        self.assertEqual(records['Gen:C']['library_authority'], 'written from the schematic')
+        table = (project / 'sym-lib-table').read_text(encoding='utf-8')
+        self.assertTrue('"Other"' in table and '"Lib"' in table and '"Gen"' in table, table)
+
+
 class ReadbackCoverage(unittest.TestCase):  # GT3
     def test_a_read_back_refuses_files_it_cannot_apply_and_keeps_model_edits(self):
         from kicad_fusion.review import schematic_revision
