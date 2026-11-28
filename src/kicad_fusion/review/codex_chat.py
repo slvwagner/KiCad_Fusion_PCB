@@ -9,6 +9,7 @@ interface so another agent can join the same selector without sharing history.
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import threading
@@ -361,7 +362,7 @@ def codex_login_status(root, data):
     """``(signed_in, detail)`` for the project's own Codex home, asked of Codex itself."""
     command = list(data['command']) + CODEX_CREDENTIALS + ['login', 'status']
     try:
-        result = subprocess.run(command, env=_codex_env(root, data), capture_output=True, text=True,
+        result = subprocess.run(command, cwd=data['workspace'], env=_codex_env(root, data), capture_output=True, text=True,
                                 timeout=60, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except (OSError, subprocess.TimeoutExpired) as error:
         return False, 'login status could not be read: %s' % error
@@ -375,7 +376,7 @@ def login(root):
     root = Path(root).resolve()
     data = json.loads((root / 'review-chat.json').read_bytes())
     command = list(data['command']) + CODEX_CREDENTIALS + ['login']
-    return subprocess.run(command, env=_codex_env(root, data)).returncode
+    return subprocess.run(command, cwd=data['workspace'], env=_codex_env(root, data)).returncode
 
 
 def readiness(root):
@@ -401,8 +402,13 @@ def readiness(root):
     for name, command in (('codex', data.get('command')), ('claude', (data.get('claude') or {}).get('command'))):
         if command is None:
             continue
-        executable = Path(command[0]) if isinstance(command, list) and command else None
-        if executable is None or not executable.is_file():
+        executable = command[0] if isinstance(command, list) and command else None
+        workspace = (data.get('claude') or {}).get('workspace', data.get('workspace')) if name == 'claude' else data.get('workspace')
+        if executable and os.path.dirname(executable):
+            found = (Path(workspace) / executable).is_file()
+        else:
+            found = bool(executable and shutil.which(executable))
+        if not found:
             problems.append('%s executable not found: %s' % (name, command[0] if command else command))
             continue
         if name == 'codex':
@@ -439,9 +445,9 @@ def write_from_template(root):
     try:
         scratch.replace(target)
         _check_configured(root)
-    except (ValueError, OSError):
+    except (ValueError, OSError, KeyError, TypeError) as error:
         target.unlink(missing_ok=True)
-        raise
+        raise ValueError('Chat template cannot be used: ' + str(error)) from error
     return dict(written=True, template=str(template))
 
 

@@ -242,7 +242,7 @@ class FollowPointerFiles:
         return self.snapshot().page
 
 
-def make_server(files, port=8770, task_store=None, chat_service=None):
+def make_server(files, port=8770, task_store=None, chat_service=None, *, allow_no_chat=False):
     if task_store is None:
         raise ValueError('An explicit TaskStore path is required; a shared queue is never implicit')
     store = task_store
@@ -267,7 +267,15 @@ def make_server(files, port=8770, task_store=None, chat_service=None):
     from .return_jobs import ReturnJobs
     return_jobs = ReturnJobs(initial.root)
     from .codex_chat import configured, ChatBusy
-    chat = chat_service if chat_service is not None else configured(initial.root)
+    chat = chat_service
+    if chat is None:
+        try:
+            chat = configured(initial.root)
+        except (ValueError, OSError, KeyError, TypeError) as error:
+            if not allow_no_chat:
+                raise
+            import warnings
+            warnings.warn('Review served without chat: ' + str(error), RuntimeWarning, stacklevel=2)
 
     def kicad_available():
         from . import kicad_review

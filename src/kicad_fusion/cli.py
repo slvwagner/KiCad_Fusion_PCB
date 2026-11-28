@@ -1156,10 +1156,13 @@ def _review(args):
                 return 2
         store = TaskStore(root / '.tools/review/tasks.sqlite3')
         try:
-            server_cm = review_server.make_server(files, args.port, store)
+            server_cm = review_server.make_server(files, args.port, store, allow_no_chat=args.allow_no_chat)
         except OSError as error:
             print(json.dumps({'error': 'port %d is in use (another review server?): %s' % (args.port, error)}),
                   file=sys.stderr)
+            return 2
+        except (ValueError, KeyError, TypeError) as error:
+            print(json.dumps({'error': 'review server cannot start: ' + str(error)}), file=sys.stderr)
             return 2
         with server_cm as server:
             print(json.dumps({'url': f'http://127.0.0.1:{server.server_port}/', **files.health}),

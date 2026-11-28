@@ -66,6 +66,86 @@ class Readiness(unittest.TestCase):
                 codex_chat.write_from_template(root)
 
 
+class StartupRegressions(unittest.TestCase):
+    def test_path_command_uses_path_lookup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/'review-chat.json').write_text(json.dumps({'schema_version':1,'workspace':str(root),
+                                                           'claude':{'command':['example-agent']}}))
+            with mock.patch.object(codex_chat.shutil,'which',return_value=str(root/'bin/agent')) as lookup:
+                self.assertEqual(codex_chat.readiness(root),(True,[],['claude']))
+                lookup.assert_called_once_with('example-agent')
+            with mock.patch.object(codex_chat.shutil,'which',return_value=None):
+                self.assertFalse(codex_chat.readiness(root)[0])
+
+    def test_relative_command_uses_provider_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);workspace=root/'workspace';(workspace/'bin').mkdir(parents=True)
+            fake_executable(workspace/'bin','agent.exe')
+            (root/'review-chat.json').write_text(json.dumps({'schema_version':1,'workspace':str(root),
+                'claude':{'workspace':str(workspace),'command':['./bin/agent.exe']}}))
+            self.assertEqual(codex_chat.readiness(root),(True,[],['claude']))
+
+    def test_codex_login_commands_use_the_provider_workspace(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);workspace=root/'workspace';workspace.mkdir()
+            data={'schema_version':1,'workspace':str(workspace),'command':['./agent.exe']}
+            (root/'review-chat.json').write_text(json.dumps(data))
+            reply=subprocess.CompletedProcess([],0,stdout='Logged in',stderr='')
+            with mock.patch.object(codex_chat.subprocess,'run',return_value=reply) as run:
+                self.assertTrue(codex_chat.codex_login_status(root,data)[0])
+                self.assertEqual(run.call_args.kwargs['cwd'],str(workspace))
+                self.assertEqual(codex_chat.login(root),0)
+                self.assertEqual(run.call_args.kwargs['cwd'],str(workspace))
+
+    def test_server_fallback_disables_bad_chat_configuration(self):
+        from kicad_fusion.review.server import ReviewFiles,make_server
+        from kicad_fusion.review.tasks import TaskStore
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);page=root/'review.html';page.write_text('<html>Example</html>')
+            (root/'review-chat.json').write_text('{invalid')
+            files=ReviewFiles(root,page);store=TaskStore(root/'tasks.sqlite3')
+            with self.assertRaises(ValueError):make_server(files,0,store)
+            with self.assertWarnsRegex(RuntimeWarning,'without chat'):
+                with make_server(files,0,store,allow_no_chat=True) as server:
+                    self.assertGreater(server.server_port,0)
+
+    def test_cli_passes_fallback_and_reports_configuration_errors(self):
+        import contextlib,io,types
+        from kicad_fusion import cli
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/'pointer.json').write_text('{}')
+            args=types.SimpleNamespace(root=root,source='review-source.json',review_kind='serve',
+                                      mode='review',port=0,allow_no_chat=True)
+            files=types.SimpleNamespace(health={})
+            server=mock.MagicMock();server.__enter__.return_value.server_port=12345
+            with mock.patch('kicad_fusion.review.build.load_source',return_value={}), mock.patch('kicad_fusion.review.build.load_policy',return_value={'pointer':'pointer.json','page':{'workbench':True}}), mock.patch('kicad_fusion.review.server.FollowPointerFiles',return_value=files), mock.patch('kicad_fusion.review.server.make_server',return_value=server) as start, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli._review(args),0)
+                self.assertTrue(start.call_args.kwargs['allow_no_chat'])
+                start.side_effect=ValueError('invalid chat')
+                self.assertEqual(cli._review(args),2)
+
+    def test_invalid_template_does_not_commit_workbench_inputs(self):
+        from tests.test_review_workbench import WorkbenchBuildTests
+        from kicad_fusion.review import workbench
+        case=WorkbenchBuildTests();case.setUp()
+        try:
+            case.prepare();root=case.root
+            source=root/'review-source.json'
+            policy=root/json.loads(source.read_bytes())['policy']['path']
+            before={p:p.read_bytes() for p in (source,policy)}
+            template=root/'template.json'
+            for text in ('{invalid',json.dumps({'schema_version':1,'command':['example-agent']})):
+                template.write_text(text)
+                with self.subTest(text=text), mock.patch.dict(os.environ,{codex_chat.CHAT_TEMPLATE_ENV:str(template)}):
+                    with self.assertRaises(ValueError):
+                        workbench.bind(root,specification='spec/spec.yaml',sheet='spec/sheet.md')
+                    self.assertEqual({p:p.read_bytes() for p in before},before)
+                    self.assertFalse((root/'review-chat.json').exists())
+        finally:case.doCleanups()
+
+
 class OneServerPerPort(unittest.TestCase):
     def test_a_second_server_on_the_same_port_is_refused(self):
         from kicad_fusion.review import server

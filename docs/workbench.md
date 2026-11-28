@@ -402,6 +402,14 @@ time, the check's schematic clicks land on the board, and it fails.
 [--shot=out.png]` prints values measured on the served page at a window size;
 it is the instrument behind the layout statements above.
 
+Chat readiness accepts executable names resolved through the server's `PATH`,
+absolute executable paths, and explicit relative paths resolved against the
+provider's workspace. With `--allow-no-chat`, a configuration error is reported
+as a warning and the server starts with chat disabled; without the flag, startup
+refuses the configuration. Workbench binding validates a new chat template before
+committing its source and policy changes, so an invalid template leaves those
+files unchanged.
+
 ## Next
 
 Record the owner's decisions and answers; an allocation table to replace the
