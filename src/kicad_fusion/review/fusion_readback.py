@@ -100,11 +100,14 @@ def native_model(design):
                 ends = tuple(sorted(((r(c.get('x1')), r(c.get('y1'))), (r(c.get('x2')), r(c.get('y2'))))))
                 copper[s.get('name')].append(('wire', c.get('layer'), r(c.get('width')), ends, r(c.get('curve') or 0)))
             elif c.tag == 'via':
-                copper[s.get('name')].append(('via', r(c.get('x')), r(c.get('y')), r(c.get('drill'))))
+                # diameter and extent too: a changed via size or span compared equal before (GT1)
+                copper[s.get('name')].append(('via', r(c.get('x')), r(c.get('y')), r(c.get('drill')),
+                                              r(c.get('diameter') or 0), c.get('extent') or ''))
             elif c.tag in ('polygon', 'polygonpour'):
                 ring = c.find('polygonoutlineobjects') if c.tag == 'polygonpour' else c
                 pts = tuple((r(v.get('x')), r(v.get('y'))) for v in (ring.findall('vertex') if ring is not None else []))
-                copper[s.get('name')].append(('pour', c.get('layer'), tuple(sorted(pts))))
+                settings = tuple(c.get(k) or '' for k in ('width', 'isolate', 'thermalwidth', 'rank', 'orphans', 'thermals'))
+                copper[s.get('name')].append(('pour', c.get('layer'), tuple(sorted(pts)), settings))
     copper = {k: sorted(v) for k, v in copper.items()}
     elements = {e.get('name'): (e.get('x'), e.get('y'), e.get('rot') or 'R0', e.get('package'))
                 for e in board.find('elements')}
@@ -112,7 +115,40 @@ def native_model(design):
                      for e in board.find('plain') if e.get('layer') == '20' and e.tag == 'wire')
     symbols = {(i.get('part'), i.get('gate')): (round(float(i.get('x')), 3), round(float(i.get('y')), 3), i.get('rot') or 'R0')
                for i in sch.iter('instance')}
-    return dict(terminals=terminals, drawing=drawing, copper=copper, elements=elements, outline=outline, symbols=symbols)
+    # what a part states beyond its connections: value, attributes and native identity (GT1)
+    def attrs(node):
+        return tuple(sorted((a.get('name'), a.get('value') or '') for a in node.findall('attribute')
+                            if a.get('name') not in ('NAME', 'VALUE')))
+    parts = {q.get('name'): dict(value=q.get('value') or '', attributes=attrs(q),
+                                 identity=tuple(q.get(k) or '' for k in ('library', 'library_urn', 'deviceset', 'device')))
+             for q in sch.findall('drawing/schematic/parts/part')}
+    element_data = {e.get('name'): dict(value=e.get('value') or '', attributes=attrs(e),
+                                        identity=tuple(e.get(k) or '' for k in ('library', 'library_urn', 'package')))
+                    for e in board.find('elements')}
+    return dict(terminals=terminals, drawing=drawing, copper=copper, elements=elements, outline=outline, symbols=symbols,
+                parts=parts, element_data=element_data)
+
+
+def unapplied_changes(owner, exported):
+    """Differences this read-back has no way to apply, as messages (GT1: every incoming
+    difference is applied or refused, never dropped): a removed connection, a changed part or
+    board value, and a changed attribute on a part whose native identity stayed the same (an
+    identity swap brings its library's attributes and is handled by the native template)."""
+    found = []
+    removed = sorted(t for t in exported['terminals'] if t not in owner['terminals'] and t[0] in
+                     {k[0] for k in owner['terminals']})
+    if removed:
+        found.append('connections removed: ' + ', '.join('%s.%s' % t for t in removed))
+    for kind in ('parts', 'element_data'):
+        mine, theirs = owner.get(kind, {}), exported.get(kind, {})
+        for name in sorted(set(mine) & set(theirs)):
+            a, b = mine[name], theirs[name]
+            if a['value'] != b['value']:
+                found.append('%s value changed: %s %r -> %r' % ('part' if kind == 'parts' else 'board', name, b['value'], a['value']))
+            if a['identity'] == b['identity'] and a['attributes'] != b['attributes']:
+                changed = sorted({k for k, _ in set(a['attributes']) ^ set(b['attributes'])})
+                found.append('%s attributes changed: %s (%s)' % ('part' if kind == 'parts' else 'board', name, ', '.join(changed)))
+    return found
 
 
 def kicad_terminals(schematic, workdir):
@@ -194,6 +230,10 @@ def plan(root, design, name):
                          'KiCad sheet -- this read-back supports wiring and copper changes only' % ', '.join(shifted))
     if owner['outline'] != exported['outline'] and set(owner['outline']) != set(exported['outline']):
         raise ValueError('Board outline changed; not supported by this read-back')
+    unapplied = unapplied_changes(owner, exported)
+    if unapplied:
+        raise ValueError('The returned design has changes this read-back cannot apply; nothing was applied: '
+                         + '; '.join(unapplied))
     work = root / 'revisions' / name
     work.mkdir(parents=True, exist_ok=False)
     current = kicad_terminals(schematic, work)

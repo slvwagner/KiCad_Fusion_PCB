@@ -99,6 +99,31 @@ class ReturnAncestry(unittest.TestCase):  # GT2
         self.assertEqual(len(body.findall('attributes/attribute')), 1)
 
 
+class EveryFusionChange(unittest.TestCase):  # GT1
+    @staticmethod
+    def model(**overrides):
+        base = dict(terminals={('R1', '1'): 'A', ('R1', '2'): 'B'},
+                    parts={'R1': dict(value='10k', attributes=(('MPN', 'X'),), identity=('L', '', 'R', ''))},
+                    element_data={'R1': dict(value='10k', attributes=(), identity=('L', '', 'P'))})
+        base.update(overrides)
+        return base
+
+    def test_a_value_attribute_or_removed_connection_is_refused(self):
+        from kicad_fusion.review.fusion_readback import unapplied_changes
+        exported = self.model()
+        self.assertEqual(unapplied_changes(self.model(), exported), [])
+        changed = self.model(parts={'R1': dict(value='22k', attributes=(('MPN', 'Y'),), identity=('L', '', 'R', ''))})
+        found = unapplied_changes(changed, exported)
+        self.assertTrue(any('value changed' in f for f in found) and any('attributes changed' in f for f in found))
+        cut = self.model(terminals={('R1', '1'): 'A'})
+        self.assertEqual(unapplied_changes(cut, exported), ['connections removed: R1.2'])
+
+    def test_attributes_that_come_with_a_library_swap_are_left_to_the_native_template(self):
+        from kicad_fusion.review.fusion_readback import unapplied_changes
+        swapped = self.model(parts={'R1': dict(value='10k', attributes=(('MPN', 'V-1'),), identity=('Vendor', 'urn:v', 'R', ''))})
+        self.assertEqual(unapplied_changes(swapped, self.model()), [])
+
+
 class ReadbackCoverage(unittest.TestCase):  # GT3
     def test_a_read_back_refuses_files_it_cannot_apply_and_keeps_model_edits(self):
         from kicad_fusion.review import schematic_revision
