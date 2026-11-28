@@ -425,3 +425,10 @@ files unchanged.
 Record the owner's decisions and answers; an allocation table to replace the
 text link; verification records behind the verdict; gate states from gate
 records; net selection in the viewers; plan and cost inputs.
+
+Queue safety: starting a new conversation requires finishing or removing that
+provider's queued messages first; queued instructions cannot cross the session
+boundary. If a queued worker cannot start, its message stays queued and the queue
+pauses for an explicit retry. Queue removal and transcript insertion are committed
+together before the worker can run; a failed startup leaves no phantom running turn
+or duplicate user message.

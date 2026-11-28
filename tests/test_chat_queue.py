@@ -8,6 +8,8 @@ import threading
 import time
 import unittest
 import uuid
+from unittest.mock import patch
+from contextlib import contextmanager
 from pathlib import Path
 
 from kicad_fusion.review.codex_chat import ChatBusy, ChatService
@@ -91,6 +93,69 @@ class ChatQueue(unittest.TestCase):
             self.chat.queue_remove('codex', item['id'])
         with self.assertRaises(ValueError):
             self.chat.send('codex', 'x', delivery='later')
+
+    def paused_message(self):
+        self.chat.send('codex','active');self.started(1)
+        item=self.chat.send('codex','queued instruction',delivery='queue')['queue'][0]
+        self.chat.stop('codex');until(lambda:'codex' not in self.chat.running)
+        return item
+
+    def test_reset_refuses_pending_queue_without_changing_session_or_text(self):
+        item=self.paused_message();before=self.chat.status('codex')
+        with self.assertRaisesRegex(ChatBusy,'Run or remove queued messages'):
+            self.chat.reset('codex')
+        after=self.chat.status('codex')
+        self.assertEqual(after['session'],before['session'])
+        self.assertEqual(after['messages'],before['messages'])
+        self.assertEqual(after['queue'],[item])
+        self.chat.queue_remove('codex',item['id'])
+        self.assertIsNone(self.chat.reset('codex')['session'])
+        self.chat.send('codex','new task');self.started(2)
+        self.agent.gate.set();until(lambda:'codex' not in self.chat.running)
+        self.assertEqual(self.agent.calls,['active','new task'])
+
+    def test_failed_dispatch_preserves_message_and_pauses_for_retry(self):
+        item=self.paused_message()
+        with patch.object(self.chat,'_start',side_effect=OSError('startup unavailable')):
+            result=self.chat.queue_run('codex')
+        self.assertEqual(result['queue'],[item])
+        self.assertTrue(result['queue_paused'])
+        self.assertIn('startup unavailable',result['error'])
+        self.chat.queue_run('codex');self.started(2)
+        self.assertEqual(self.agent.calls,['active','queued instruction'])
+
+    def test_thread_start_failure_rolls_back_transcript_and_running_state(self):
+        item=self.paused_message()
+        with patch('threading.Thread.start',side_effect=RuntimeError('cannot start thread')):
+            result=self.chat.queue_run('codex')
+        self.assertEqual(result['queue'],[item])
+        self.assertTrue(result['queue_paused'])
+        self.assertNotIn('codex',self.chat.running)
+        self.assertFalse(any(m['role']=='user' and m['text']==item['text'] for m in result['messages']))
+        self.chat.queue_run('codex');self.started(2)
+        status=self.chat.status('codex')
+        self.assertEqual(status['queue'],[])
+        self.assertEqual(sum(m['role']=='user' and m['text']==item['text'] for m in status['messages']),1)
+
+    def test_transaction_failure_never_reaches_the_provider(self):
+        item=self.paused_message();original_db=self.chat.db;failed=False
+        @contextmanager
+        def fail_first_write():
+            nonlocal failed
+            with original_db() as db:
+                before=db.total_changes
+                yield db
+                if not failed and db.total_changes>before:
+                    failed=True
+                    raise OSError('commit failed')
+        with patch.object(self.chat,'db',fail_first_write):
+            result=self.chat.queue_run('codex')
+        self.assertTrue(failed)
+        self.assertEqual(result['queue'],[item])
+        self.assertTrue(result['queue_paused'])
+        self.assertNotIn('codex',self.chat.running)
+        self.chat.queue_run('codex');self.started(2)
+        self.assertEqual(self.agent.calls,['active','queued instruction'])
 
     def test_the_queue_survives_a_server_restart_paused(self):
         self.chat.send('codex', 'work'); self.started(1)

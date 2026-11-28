@@ -203,16 +203,37 @@ class ChatService:
             self.paused.discard(name)
             return self._start(provider,text,images)
 
-    def _start(self,provider,text,images):
-        """Start a turn now (the caller holds the lock and has checked no turn runs)."""
+    def _start(self,provider,text,images,queue_id=None):
+        """Commit queue-to-transcript handoff before letting the worker run.
+
+        A failure to create/start the worker rolls back the transcript and queue
+        together. The worker waits for commit, so it cannot act on rolled-back input.
+        """
         name=provider.name
-        with self.lock,self.db() as db:
-            session=db.execute('SELECT session FROM conversations WHERE provider=?',(name,)).fetchone()[0]
-            db.execute("UPDATE conversations SET state='working',error=NULL WHERE provider=?",(name,))
-            db.execute('INSERT INTO messages(provider,role,text,created,images) VALUES(?,?,?,?,?)',(name,'user',text,time.time(),json.dumps(images)))
-            cancel=threading.Event();self.running[name]=cancel
-        thread=threading.Thread(target=self._turn,args=(provider,text,session,cancel,images),daemon=True)
-        thread.start();return self.status(name)
+        with self.lock:
+            cancel=threading.Event();ready=threading.Event();committed=False
+            def begin():
+                ready.wait()
+                if committed:self._turn(provider,text,session,cancel,images)
+            try:
+                with self.db() as db:
+                    session=db.execute('SELECT session FROM conversations WHERE provider=?',(name,)).fetchone()[0]
+                    db.execute("UPDATE conversations SET state='working',error=NULL WHERE provider=?",(name,))
+                    db.execute('INSERT INTO messages(provider,role,text,created,images) VALUES(?,?,?,?,?)',
+                               (name,'user',text,time.time(),json.dumps(images)))
+                    if queue_id is not None:
+                        if db.execute('DELETE FROM queue WHERE provider=? AND id=?',(name,queue_id)).rowcount!=1:
+                            raise ChatBusy('This queued message was already sent or removed')
+                    self.running[name]=cancel
+                    thread=threading.Thread(target=begin,daemon=True)
+                    thread.start()
+                committed=True
+            except Exception:
+                self.running.pop(name,None)
+                raise
+            finally:
+                ready.set()
+        return self.status(name)
 
     def _turn(self,provider,text,session,cancel,images=()):
         name=provider.name
@@ -251,9 +272,9 @@ class ChatService:
             with self.db() as db:
                 row=db.execute('SELECT * FROM queue WHERE provider=? ORDER BY priority DESC,id LIMIT 1',(name,)).fetchone()
                 if row is None:return
-                db.execute('DELETE FROM queue WHERE id=?',(row['id'],))
-            try:self._start(self.providers[name],row['text'],json.loads(row['images']))
+            try:self._start(self.providers[name],row['text'],json.loads(row['images']),queue_id=row['id'])
             except Exception as error:
+                self.paused.add(name)
                 with self.db() as db:
                     db.execute('UPDATE conversations SET state=?,error=? WHERE provider=?',('failed','Queued message could not start: '+str(error)[:3000],name))
 
@@ -320,6 +341,8 @@ class ChatService:
         self._provider(name)
         with self.lock,self.db() as db:
             if name in self.running:raise ChatBusy('Stop the active turn before starting a new conversation')
+            if db.execute('SELECT 1 FROM queue WHERE provider=? LIMIT 1',(name,)).fetchone():
+                raise ChatBusy('Run or remove queued messages before starting a new conversation')
             db.execute("UPDATE conversations SET session=NULL,state='idle',error=NULL WHERE provider=?",(name,))
             db.execute('INSERT INTO messages(provider,role,text,created) VALUES(?,?,?,?)',
                        (name,'activity','New conversation started; earlier messages are retained as history only.',time.time()))
