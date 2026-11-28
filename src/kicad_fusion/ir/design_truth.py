@@ -20,7 +20,7 @@ import shutil
 from .. import env
 from ..emit import footprint_library_worker
 from ..emit.linked_import import _run
-from ..review.kicad_package import PROJECT_SUFFIXES,PROJECT_TABLES,project_models
+from ..review.kicad_package import PROJECT_SUFFIXES,PROJECT_TABLES,project_models,external_models
 from ..review import build as delivery
 from ..review.schematic_revision import save,sha,props
 from .sexpr import parse,child,children,value,dumps,Node,Q
@@ -123,7 +123,9 @@ def capture(root,cfg):
     if sch.parent!=board.parent:raise ValueError('Ground truth requires one complete paired project')
     source=board.parent
     files=[p for p in source.rglob('*') if p.is_file() and (p.suffix in PROJECT_SUFFIXES or p.name in PROJECT_TABLES or p.name=='pad-projection.json')]
-    for name in project_models(source,[p for p in files if p.suffix in ('.kicad_pcb','.kicad_mod')]):
+    model_sources=[p for p in files if p.suffix in ('.kicad_pcb','.kicad_mod')]
+    outside=external_models(source,model_sources)
+    for name in project_models(source,model_sources):
         model=(source/name).resolve();model.relative_to(source)
         if not model.is_file():raise ValueError('Ground-truth model is missing')
         if model not in files:files.append(model)
@@ -197,6 +199,7 @@ def capture(root,cfg):
         save(receipt,dict(schema_version=1,id=identity,source_format='KiCad-native accepted design',native_engine_access='generated_working_copy_only',
              source_files=pins,board='project/'+board.name,schematic='project/'+sch.name,
              project='project/'+board.with_suffix('.kicad_pro').name,library_catalog='library-catalog.json',native=native_record,
+             external_models=outside,
              files={p.relative_to(folder).as_posix():sha(p) for p in folder.rglob('*') if p.is_file()}))
     if not receipt.exists():raise ValueError('Incomplete ground-truth revision; inspect diagnostics')
     bound=cfg['inputs'].get('ground_truth')

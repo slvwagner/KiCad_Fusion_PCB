@@ -50,16 +50,21 @@ def pads(package):
     for p in package:
         if p.tag not in ('smd', 'pad'):
             continue
-        keys = ('x', 'y', 'dx', 'dy', 'drill', 'diameter')
-        rows.append((p.tag, p.get('name'), tuple(round(float(p.get(k)), 3) if p.get(k) else None for k in keys)))
+        keys = ('x', 'y', 'dx', 'dy', 'drill', 'diameter', 'roundness')
+        # rotation, mirror, layer and shape are part of the pad too (a rotated or moved-to-bottom
+        # pad compared equal before); a pad's outline is point-symmetric, so rotation is mod 180
+        rot = p.get('rot', 'R0')
+        angle = round(float(rot.lstrip('MSR') or 0) % 180, 3)
+        shape = (p.get('layer', ''), p.get('shape', ''), 'M' in rot, angle)
+        rows.append((p.tag, p.get('name'), tuple(round(float(p.get(k)), 3) if p.get(k) else None for k in keys), shape))
     return sorted(rows, key=lambda r: (r[0], r[1] or ''))
 
 
 def _same(a, b):
     if len(a) != len(b):
         return False
-    for (ta, na, va), (tb, nb, vb) in zip(a, b):
-        if ta != tb or na != nb:
+    for (ta, na, va, sa), (tb, nb, vb, sb) in zip(a, b):
+        if ta != tb or na != nb or sa != sb:
             return False
         for x, y in zip(va, vb):
             if (x is None) != (y is None) or (x is not None and abs(x - y) > TOLERANCE_MM):

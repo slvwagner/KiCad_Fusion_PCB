@@ -46,6 +46,29 @@ class OwnerModelEdits(unittest.TestCase):  # 3D-1
         self.assertNotIn('(xyz 0 0 90)', self.board.read_text(encoding='utf-8'))
 
 
+class ModelPathsAndPads(unittest.TestCase):  # 3D-3, 3D-4
+    def test_every_project_model_path_form_is_captured_and_outside_ones_named(self):
+        from kicad_fusion.review.kicad_package import external_models, project_models
+        project = Path(tempfile.mkdtemp())
+        inside = (project / 'models' / 'c.step').as_posix()
+        board = project / 'b.kicad_pcb'
+        board.write_text('(kicad_pcb (footprint "a" (model "${KIPRJMOD}/models/a.step")) (footprint "b" (model "models/b.step"))'
+                         ' (footprint "c" (model "%s")) (footprint "d" (model "${KICAD10_3DMODEL_DIR}/R.step")))' % inside,
+                         encoding='utf-8')
+        self.assertEqual(project_models(project, [board]), ['models/a.step', 'models/b.step', 'models/c.step'])
+        self.assertEqual(external_models(project, [board]), ['${KICAD10_3DMODEL_DIR}/R.step'])
+
+    def test_a_rotated_or_moved_pad_is_another_package(self):
+        import xml.etree.ElementTree as ET
+        from kicad_fusion.emit.fusion_models3d import pads, _same
+        def package(extra=''):
+            return ET.fromstring('<package name="P"><smd name="1" x="0" y="0" dx="1" dy="0.5" layer="1" %s/></package>' % extra)
+        self.assertTrue(_same(pads(package()), pads(package('rot="R180"'))))      # point-symmetric pad
+        self.assertFalse(_same(pads(package()), pads(package('rot="R90"'))))
+        self.assertFalse(_same(pads(package()), pads(ET.fromstring(
+            '<package name="P"><smd name="1" x="0" y="0" dx="1" dy="0.5" layer="16"/></package>'))))
+
+
 class ReadbackCoverage(unittest.TestCase):  # GT3
     def test_a_read_back_refuses_files_it_cannot_apply_and_keeps_model_edits(self):
         from kicad_fusion.review import schematic_revision

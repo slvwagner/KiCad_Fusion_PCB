@@ -44,17 +44,50 @@ def identity_audit(board_path, project_dir):
     return audit(board_path, project_dir)
 
 
-_PROJECT_MODEL = re.compile(r'\(model\s+"\$\{KIPRJMOD\}/([^"]+)"')
+_MODEL = re.compile(r'\(model\s+"([^"]+)"')
+
+
+def _model_paths(files):
+    found = []
+    for path in files:
+        for text in _MODEL.findall(Path(path).read_text(encoding='utf-8', errors='replace')):
+            if text not in found:
+                found.append(text)
+    return found
+
+
+def _project_relative(project_dir, text):
+    """The project-relative path a model reference names, or None when it lies outside the
+    project: ``${KIPRJMOD}/x``, a plain relative ``x`` (KiCad resolves it from the project),
+    or an absolute path inside the project. Another ``${VAR}`` (a KiCad library) is outside."""
+    if text.startswith('${KIPRJMOD}/'):
+        return text[len('${KIPRJMOD}/'):]
+    if text.startswith('${'):
+        return None
+    path = Path(text)
+    if not path.is_absolute():
+        return path.as_posix()
+    try:
+        return path.resolve().relative_to(Path(project_dir).resolve()).as_posix()
+    except ValueError:
+        return None
 
 
 def project_models(project_dir, files):
-    """Project-relative paths of the ``${KIPRJMOD}`` 3D models ``files`` name."""
+    """Project-relative paths of the 3D models ``files`` name inside the project (every path
+    form KiCad accepts, not only ``${KIPRJMOD}``)."""
     found = []
-    for path in files:
-        for rel in _PROJECT_MODEL.findall(Path(path).read_text(encoding='utf-8', errors='replace')):
-            if rel not in found:
-                found.append(rel)
+    for text in _model_paths(files):
+        rel = _project_relative(project_dir, text)
+        if rel is not None and rel not in found:
+            found.append(rel)
     return found
+
+
+def external_models(project_dir, files):
+    """Model references ``files`` make outside the project (library variables, absolute paths
+    elsewhere): they cannot travel with it and are named, never silently dropped."""
+    return [text for text in _model_paths(files) if _project_relative(project_dir, text) is None]
 
 
 def build(root, project_dir, *, out_zip, doc_path, models_dir=None, source_id='',
