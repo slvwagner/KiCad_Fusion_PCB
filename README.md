@@ -1,5 +1,9 @@
 # KiCad_Fusion_routing
 
+Software versions start at **0.1.0**. Run `kfr --version` to identify the installed
+version. See the [changelog](CHANGELOG.md) and [versioning procedure](docs/versioning.md)
+for release history and how to create the next version.
+
 **A reusable engineering workspace where a human owner and AI agents develop an electronic product
 from requirements to a tested physical unit.** That is the vision of this repository and its
 **EPDP**, the Electronic Product Development Process.
