@@ -51,5 +51,18 @@ class Models3dTest(unittest.TestCase):
         self.assertIsNone(sch.find(".//part[@name='U2']").get('package3d_urn'))
 
 
+    def test_the_same_package_name_in_another_library_is_not_linked(self):
+        sch, brd = design()
+        other = ('<library name="M"><packages><package name="PKG"><smd name="1" x="0" y="0" dx="3" dy="3"/></package>'
+                 '</packages></library>')
+        brd.find('drawing/board/libraries').append(ET.fromstring(other))
+        brd.find('drawing/board/elements').append(ET.fromstring('<element name="U9" library="M" package="PKG"/>'))
+        report = apply(sch, brd, ET.fromstring(LIB))
+        self.assertEqual(brd.find(".//element[@name='U1']").get('package3d_urn'), 'urn:example:pkg?version=2')
+        self.assertIsNone(brd.find(".//element[@name='U9']").get('package3d_urn'))
+        self.assertIn('PKG', report['packages_with_different_pads'])
+        self.assertNotIn('U9', report['linked_elements'])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -93,7 +93,10 @@ def apply(schematic, board, managed):
     """Link 3D packages into ``schematic`` and ``board`` (both modified); return the report."""
     managed_packages = {p.get('name'): p for p in managed.findall('packages/package')}
     refs = references(managed)
+    # a link holds for one package of one library: the same package name in another library is
+    # another package (it may have other pads), so parts and elements are matched by both
     linked, differing, absent = {}, [], []
+    linked_in = {id(schematic): set(), id(board): set()}
     for doc, path in ((schematic, 'drawing/schematic/libraries/library'), (board, 'drawing/board/libraries/library')):
         for library in doc.findall(path):
             for package in library.findall('packages/package'):
@@ -115,6 +118,7 @@ def apply(schematic, board, managed):
                             copied.find('packageinstances').remove(inst)
                     holder.append(copied)
                 linked[name] = urn
+                linked_in[id(doc)].add((library.get('name'), library.get('urn', ''), name))
                 if doc is schematic:
                     for device in library.findall('devicesets/deviceset/devices/device'):
                         if device.get('package') != name:
@@ -136,13 +140,16 @@ def apply(schematic, board, managed):
                 device_package[(library.get('name'), deviceset.get('name'), device.get('name', ''))] = device.get('package')
     parts = []
     for part in schematic.findall('drawing/schematic/parts/part'):
-        urn = linked.get(device_package.get((part.get('library'), part.get('deviceset'), part.get('device', ''))))
+        package = device_package.get((part.get('library'), part.get('deviceset'), part.get('device', '')))
+        key = (part.get('library'), part.get('library_urn', ''), package)
+        urn = linked.get(package) if key in linked_in[id(schematic)] else None
         if urn:
             part.set('package3d_urn', urn)
             parts.append(part.get('name'))
     elements = []
     for element in board.findall('drawing/board/elements/element'):
-        urn = linked.get(element.get('package'))
+        key = (element.get('library'), element.get('library_urn', ''), element.get('package'))
+        urn = linked.get(key[2]) if key in linked_in[id(board)] else None
         if urn:
             element.set('package3d_urn', urn)
             elements.append(element.get('name'))
