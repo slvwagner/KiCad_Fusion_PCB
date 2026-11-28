@@ -122,11 +122,11 @@ class OrderReady(unittest.TestCase):
     def test_component_findings_block_order_ready(self):
         import test_procurement_package as tp
         from kicad_fusion.procurement import package
-        selection = {'supplier': 'S', 'sku': 'X1', 'unit_price_chf_net': '1.00'}
+        selection = {'supplier': 'S', 'sku': 'X1', 'unit_price_net': '1.00'}
         with tempfile.TemporaryDirectory() as tmp:
             board = Path(tmp) / 'board.kicad_pcb'
             board.write_text(tp.board_text(tp.fp('X1', value='V')), encoding='utf-8')
-            common = dict(release_id='TEST-1', boards=1, title='T', quantity_basis='baseline',
+            common = dict(release_id='TEST-1', boards=1, manufacturer={'currency': 'EUR', 'bom_template': 'jlcpcb'}, title='T', quantity_basis='baseline',
                           selections={'X1': selection}, engineering_ready=True, open_review_groups=0)
             clean = package.build(board, Path(tmp) / 'a', **common)
             flagged = package.build(board, Path(tmp) / 'b', component_findings={'X1': ['open question']}, **common)

@@ -379,6 +379,28 @@ class MarginLayer(unittest.TestCase):  # F5
         self.assertIsNone(kicad_layer('46', names))
 
 
+class ManufacturerProfile(unittest.TestCase):  # L14
+    ROW = {'References': 'X1', 'Quantity_per_board': 1, 'Board_quantity': 1, 'Required_quantity': 1,
+           'Spare_quantity': 0, 'Pack_multiple': 1, 'Order_quantity': 1, 'Supplier': 'S', 'Supplier_SKU': 'K'}
+
+    def test_currency_and_format_come_from_the_profile(self):
+        from kicad_fusion.procurement import package
+        self.assertEqual(package.manufacturer_profile({'currency': 'USD', 'bom_template': 'jlcpcb'})['bom_file'],
+                         'JLCPCB-BOM.csv')
+        for bad in (None, {'currency': 'usd', 'bom_template': 'jlcpcb'}, {'currency': 'USD', 'bom_template': 'other'}):
+            with self.assertRaises(ValueError):
+                package.manufacturer_profile(bad)
+
+    def test_a_price_in_another_currency_or_the_old_column_is_an_error(self):
+        from kicad_fusion.procurement import package
+        ok = package.validate_purchase([dict(self.ROW, Currency='USD', Unit_price_net='0.1')], currency='USD')
+        self.assertTrue(ok['consistent'], ok['errors'])
+        other = package.validate_purchase([dict(self.ROW, Currency='EUR', Unit_price_net='0.1')], currency='USD')
+        self.assertIn('profile currency', ' '.join(other['errors']))
+        old = package.validate_purchase([dict(self.ROW, Unit_price_CHF_net='0.1')], currency='USD')
+        self.assertIn('Old price column', ' '.join(old['errors']))
+
+
 class AssemblyExclusions(unittest.TestCase):  # L13
     def test_kicad_exclude_attributes_are_honoured(self):
         from kicad_fusion.procurement import bom, cpl

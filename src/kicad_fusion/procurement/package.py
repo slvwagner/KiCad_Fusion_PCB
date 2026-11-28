@@ -13,8 +13,11 @@ Laws carried verbatim (each asserted or written into the package):
   nonnegative; absent supplier codes stay blank, never guessed.
 - **Prices and stock are dated observations**, not reservations; this
   package ships NO stock or price claim at all (nothing was measured).
-- **Template columns are exact**, the JLCPCB BOM's four columns with the
-  template's own full-width header included.
+- **Template columns are exact**: the supplier parts-list format the
+  manufacturer profile names (``BOM_TEMPLATES``), header byte for byte -- the
+  JLCPCB one with its own full-width parentheses. The currency is the
+  profile's too; prices sit in ``Unit_price_net`` beside a ``Currency``
+  column, and a price in another currency is an error, never converted.
 - **The purchase plan carries explicit numbers, never formulas** — the
   reverse checker re-reads the written CSV and re-derives the order check;
   a mismatch refuses the package.
@@ -45,9 +48,30 @@ ORDER_COLUMNS = ['References', 'Value', 'Package', 'Manufacturer', 'CAD_MPN',
                  'Quantity_per_board', 'Board_quantity', 'Required_quantity',
                  'Selected_manufacturer', 'Selected_MPN', 'Spare_quantity',
                  'Pack_multiple', 'Order_quantity', 'Supplier', 'Supplier_SKU',
-                 'Unit_price_CHF_net']
+                 'Currency', 'Unit_price_net']
 
-BOM_COLUMNS = ['Comment', 'Designator', 'Footprint', 'JLCPCB Part #（optional）']
+#: Supplier parts-list formats by name: each upload template's exact header (kept byte for
+#: byte) and the file names written. A manufacturer profile names one; add a format here.
+BOM_TEMPLATES = {
+    'jlcpcb': dict(header='Comment,Designator,Footprint,JLCPCB Part #（optional）',
+                   bom_file='JLCPCB-BOM.csv', cpl_file='JLCPCB-CPL.csv'),
+}
+
+#: The column an earlier package format kept prices in; a plan still using it is refused.
+LEGACY_PRICE_COLUMN = 'Unit_price_CHF_net'
+
+
+def manufacturer_profile(profile):
+    """``{'currency': ISO 4217 code, 'bom_template': a BOM_TEMPLATES name}``, checked. Both
+    are the project's choice and stated by it; nothing is assumed."""
+    if not isinstance(profile, dict):
+        raise ValueError('A manufacturer profile (currency, bom_template) is required')
+    currency, template = profile.get('currency'), profile.get('bom_template')
+    if not (isinstance(currency, str) and len(currency) == 3 and currency.isalpha() and currency.isupper()):
+        raise ValueError('The manufacturer profile needs a currency code like EUR: %r' % (currency,))
+    if template not in BOM_TEMPLATES:
+        raise ValueError('Unknown parts-list format %r; known: %s' % (template, ', '.join(sorted(BOM_TEMPLATES))))
+    return dict(currency=currency, bom_template=template, **BOM_TEMPLATES[template])
 
 QUOTE_REGISTER_COLUMNS = ['release_id', 'cam_zip_sha256', 'supplier',
                           'quote_number', 'quote_revision', 'quote_date',
@@ -72,7 +96,7 @@ def _integer(value, name):
     return int(value)
 
 
-def validate_purchase(rows, bom=None, boards=None):
+def validate_purchase(rows, bom=None, boards=None, currency=None):
     """The purchase-plan check: structure, identity, quantities, coverage.
 
     Returns {'schema_version': 1, 'consistent', 'errors',
@@ -131,8 +155,14 @@ def validate_purchase(rows, bom=None, boards=None):
             errors.append('Order quantity must cover requirements plus '
                           'explicit spares, rounded to the pack multiple: %s'
                           % row.get('References'))
-        price_raw = row.get('Unit_price_CHF_net')
+        if LEGACY_PRICE_COLUMN in row:
+            errors.append('Old price column %s: prices go in Unit_price_net with a Currency: %s'
+                          % (LEGACY_PRICE_COLUMN, row.get('References')))
+        price_raw = row.get('Unit_price_net')
         if price_raw not in (None, ''):
+            if not row.get('Currency') or (currency and row.get('Currency') != currency):
+                errors.append('A quoted price must be in the profile currency %s: %s'
+                              % (currency or '(stated)', row.get('References')))
             if not row.get('Supplier_SKU'):
                 errors.append('A quoted price with no supplier selection: %s'
                               % row.get('References'))
@@ -159,7 +189,7 @@ def validate_purchase(rows, bom=None, boards=None):
             'spare_total': spare, 'order_total': order}
 
 
-def purchase_plan(groups, *, boards, spares=None, packs=None, packs_default=1):
+def purchase_plan(groups, *, boards, currency, spares=None, packs=None, packs_default=1):
     """One row per consolidated group; consolidated parts are a read-only
     summary edit here only."""
     rows = []
@@ -177,14 +207,14 @@ def purchase_plan(groups, *, boards, spares=None, packs=None, packs_default=1):
                      'Order_quantity': int(math.ceil((needed + spare) / pack))
                      * pack,
                      'Supplier': '', 'Supplier_SKU': '',
-                     'Unit_price_CHF_net': ''})
+                     'Currency': currency, 'Unit_price_net': ''})
     return sorted(rows, key=lambda r: r['References'])
 
 
-def jlcpcb_bom_csv(groups, selections=None):
-    # the template's exact header (the full-width parentheses are the
-    # template's own, kept byte for byte)
-    out = [BOM_CSV_HEADER]
+def supplier_bom_csv(groups, selections=None, template='jlcpcb'):
+    # the template's exact header (the JLCPCB one's full-width parentheses are
+    # the template's own, kept byte for byte)
+    out = [BOM_TEMPLATES[template]['header']]
     for g in groups:
         code = ((selections or {}).get(g['designators'], {}) or {}).get('sku', '')
         comment = g['comment'].replace('"', '""')
@@ -193,7 +223,6 @@ def jlcpcb_bom_csv(groups, selections=None):
     return '\r\n'.join(out) + '\r\n'
 
 
-BOM_CSV_HEADER = 'Comment,Designator,Footprint,JLCPCB Part #（optional）'
 
 
 def _csv_text(path, columns, rows):
@@ -207,7 +236,7 @@ def _csv_text(path, columns, rows):
     return text
 
 
-def build(board, out_dir, *, release_id, boards, title, quantity_basis,
+def build(board, out_dir, *, release_id, boards, title, quantity_basis, manufacturer,
           selections=None, engineering_ready=False, open_review_groups=0,
           component_findings=None):
     """Build the order package for one board; returns the build record.
@@ -217,19 +246,20 @@ def build(board, out_dir, *, release_id, boards, title, quantity_basis,
     False flags.  Nothing here orders anything.
     """
     selections = selections or {}
+    profile = manufacturer_profile(manufacturer)
     rows = bom_rows(board)
     refs, sides = bom_module.assembly_references(board)
     groups, bare, dnp = bom_module.groups(rows)
     placement = cpl_rows(board)
-    plan = purchase_plan(groups, boards=boards)
+    plan = purchase_plan(groups, boards=boards, currency=profile['currency'])
     for row in plan:
         sel = selections.get(row['References'], {}) or {}
         row.update({'Selected_manufacturer': sel.get('manufacturer', ''),
                     'Selected_MPN': sel.get('mpn', ''),
                     'Supplier': sel.get('supplier', ''),
                     'Supplier_SKU': sel.get('sku', ''),
-                    'Unit_price_CHF_net': sel.get('unit_price_chf_net', '')})
-    check = validate_purchase(plan, bom=rows, boards=boards)
+                    'Unit_price_net': sel.get('unit_price_net', '')})
+    check = validate_purchase(plan, bom=rows, boards=boards, currency=profile['currency'])
     order_ready = check['consistent'] and engineering_ready and \
         open_review_groups == 0 and not check['unresolved_selections'] and \
         not component_findings
@@ -237,9 +267,9 @@ def build(board, out_dir, *, release_id, boards, title, quantity_basis,
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     _csv_text(out / 'purchase-plan.csv', ORDER_COLUMNS, plan)
-    (out / 'JLCPCB-BOM.csv').write_text(jlcpcb_bom_csv(groups, selections),
+    (out / profile['bom_file']).write_text(supplier_bom_csv(groups, selections, profile['bom_template']),
                                         encoding='utf-8-sig')
-    (out / 'JLCPCB-CPL.csv').write_text(cpl_csv(placement), encoding='utf-8')
+    (out / profile['cpl_file']).write_text(cpl_csv(placement), encoding='utf-8')
     (out / 'quote-register.csv').write_text(
         ','.join(QUOTE_REGISTER_COLUMNS) + '\r\n', encoding='utf-8')
 
@@ -269,6 +299,8 @@ def build(board, out_dir, *, release_id, boards, title, quantity_basis,
         'do_not_populate': sorted(dnp),
         'references_match_CPL_and_purchase_plan': agreement,
         'quantity_basis': quantity_basis,
+        'currency': profile['currency'],
+        'bom_template': profile['bom_template'],
         'supplier_catalog_identity_verified': False,
         'supplier_upload_checked': False,
         'supplier_code_mapping': 'Only explicit selections; blank codes '

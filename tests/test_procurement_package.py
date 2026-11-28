@@ -14,6 +14,8 @@ from pathlib import Path
 
 from kicad_fusion.procurement import bom, cpl, package
 
+PROFILE = {'currency': 'EUR', 'bom_template': 'jlcpcb'}
+
 
 def fp(ref, *, value='', package='PKG:P', layer='F.Cu', rot=None, dnp=False,
        pads=True, np_only=False, count=1, mpn=None):
@@ -139,6 +141,7 @@ class PackageTests(unittest.TestCase):
         board.write_text(board_text(*elements), encoding='utf-8')
         kw.setdefault('title', 'Trial')
         kw.setdefault('boards', 1)
+        kw.setdefault('manufacturer', {'currency': 'EUR', 'bom_template': 'jlcpcb'})
         kw.setdefault('quantity_basis', 'per-board planning baseline')
         return package.build(board, self.tmp / 'pkg',
                              release_id='TEST-Q001', **kw)
@@ -157,7 +160,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(plan[0]['References'], 'J1,J2')
         self.assertEqual(plan[0]['Required_quantity'], '2')
         self.assertEqual(plan[0]['Order_quantity'], '2')
-        self.assertEqual(plan[0]['Unit_price_CHF_net'], '')  # unpriced, not zero
+        self.assertEqual(plan[0]['Unit_price_net'], '')  # unpriced, not zero
         bom_csv = (out / 'JLCPCB-BOM.csv').read_text(encoding='utf-8-sig')
         self.assertTrue(bom_csv.startswith(
             'Comment,Designator,Footprint,JLCPCB Part #（optional）'))
@@ -176,10 +179,10 @@ class PackageTests(unittest.TestCase):
         record = self.build_pkg(fp('J1', value='CONN4'), fp('J2', value='C'),
                                 selections={'J1': {'supplier': 'LCSC',
                                                    'sku': 'C1234',
-                                                   'unit_price_chf_net': '0.25'},
+                                                   'unit_price_net': '0.25'},
                                             'J2': {'supplier': 'LCSC',
                                                    'sku': 'C1234',
-                                                   'unit_price_chf_net': '0.25'}},
+                                                   'unit_price_net': '0.25'}},
                                 engineering_ready=True,
                                 open_review_groups=0)
         out = self.tmp / 'pkg'
@@ -187,7 +190,7 @@ class PackageTests(unittest.TestCase):
                                    .open(encoding='utf-8', newline='')))
         self.assertEqual([r['Supplier_SKU'] for r in plan],
                          ['C1234', 'C1234'])
-        self.assertEqual([r['Unit_price_CHF_net'] for r in plan],
+        self.assertEqual([r['Unit_price_net'] for r in plan],
                          ['0.25', '0.25'])
         # order_ready stays False only through the gates the caller left
         self.assertEqual(record['build_check']['consistent'], True)
@@ -197,7 +200,7 @@ class PackageTests(unittest.TestCase):
                                              'Quantity_per_board': 1,
                                              'Required_quantity': 1,
                                              'Order_quantity': 1,
-                                             'Unit_price_CHF_net': '1.5'}])
+                                             'Unit_price_net': '1.5'}])
         self.assertFalse(report['consistent'])
         self.assertIn('no supplier selection', ' '.join(report['errors']))
 
@@ -207,7 +210,7 @@ class PackageTests(unittest.TestCase):
                                              'Required_quantity': 1,
                                              'Order_quantity': 1,
                                              'Supplier_SKU': 'C1234',
-                                             'Unit_price_CHF_net': ''}])
+                                             'Unit_price_net': ''}])
         self.assertFalse(report['consistent'])
         self.assertIn('unknown, never zero', ' '.join(report['errors']))
 
@@ -250,7 +253,7 @@ class PackageTests(unittest.TestCase):
             fp('J2', value='CONN4', dnp=True)),
             encoding='utf-8')
         # DNP excluded from both sides: the agreement still holds
-        record = package.build(board, self.tmp / 'pkg2',
+        record = package.build(board, self.tmp / 'pkg2', manufacturer=PROFILE,
                                release_id='T-Q2', boards=1, title='T',
                                quantity_basis='basis')
         self.assertEqual(record['assembly_references'], 1)
@@ -260,7 +263,7 @@ class PackageTests(unittest.TestCase):
         board = self.tmp / 'dbl.kicad_pcb'
         board.write_text(board_text(
             fp('J1', value='B10B-PH-SM4-TBB10B-PH-SM4-TB')), encoding='utf-8')
-        package.build(board, self.tmp / 'pkg3', release_id='T-Q3', boards=1,
+        package.build(board, self.tmp / 'pkg3', release_id='T-Q3', boards=1, manufacturer=PROFILE,
                       title='T', quantity_basis='b')
         ver = json.loads((self.tmp / 'pkg3' /
                           'supplier-bom-verification.json').read_text(encoding='utf-8'))
