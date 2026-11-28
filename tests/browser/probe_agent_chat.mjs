@@ -30,6 +30,14 @@ try{
  const until=async expression=>{for(let i=0;i<100;i++){if(await ev(expression))return;await sleep(50);}throw Error('Timed out: '+expression);};
  await call('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/review.html`});
  await until('document.querySelector("#wb-chat-send") && !document.querySelector("#wb-chat-send").disabled');
+ // The review sidebar has no EPDP selection chip: use the public shared API.
+ await ev(`window.reviewComponentSelection={references:()=>['R1','C2']};document.querySelector('#wb-chat-message').value='Please inspect';document.querySelector('#wb-chat-selection').click()`);
+ assert.equal(await ev(`document.querySelector('#wb-chat-message').value`),'Please inspect\n[Selected on the page: components R1, C2]');
+ assert.equal(await ev('window.sent.length'),0,'Send selection only edits the draft');
+ await ev(`window.reviewComponentSelection={references:()=>[]};document.querySelector('#wb-chat-message').value='Keep this draft';document.querySelector('#wb-chat-selection').click()`);
+ assert.equal(await ev(`document.querySelector('#wb-chat-message').value`),'Keep this draft');
+ assert.equal(await ev(`document.querySelector('#wb-chat-status').textContent`),'Nothing is selected on the page');
+ await ev(`document.querySelector('#wb-chat-message').value=''`);
  assert.deepEqual(await ev(`['.wb-chat-md b','.wb-chat-md em','.wb-chat-md code','.wb-chat-md table','.wb-chat-md blockquote','.wb-chat-md a'].map(s=>!!document.querySelector(s))`),[true,true,true,true,true,true]);
  assert.equal(await ev('!!window.pwned'),false);
  if(process.argv[2]){const shot=await call('Page.captureScreenshot',{format:'png'});fs.writeFileSync(process.argv[2],Buffer.from(shot.data,'base64'));}
@@ -48,5 +56,5 @@ try{
  await until(`localStorage.getItem('fakeAgent')==='claude' && !document.querySelector('#wb-chat-send').disabled`);
  await call('Page.reload');await sleep(150);
  await until(`document.querySelector('#wb-chat-provider')?.value==='claude' && !document.querySelector('#wb-chat-send').disabled`);
- console.log('PASS: Markdown, screenshots, provider isolation, selected agent restored on reload');
+ console.log('PASS: selected components in draft, Markdown, screenshots, provider isolation, selected agent restored on reload');
 }finally{socket?.close();chrome.kill();await new Promise(r=>server.close(r));}

@@ -182,7 +182,7 @@
  function selectionText(){
   const parts=[];const chip=el('wb-selected-chip');
   if(chip&&!chip.hidden&&chip.textContent.trim())parts.push(chip.textContent.trim());
-  try{const refs=window.reviewComponentSelection?.get?.();if(refs&&refs.length)parts.push('components '+[...refs].join(', '));}catch{}
+  try{const refs=window.reviewComponentSelection?.references?.();if(refs&&refs.length)parts.push('components '+[...refs].join(', '));}catch{}
   const title=el('wb-inspector-selection')?.querySelector('.wb-inspector-title');
   if(title&&!parts.length)parts.push(title.textContent.trim());
   return parts.join(' · ');
