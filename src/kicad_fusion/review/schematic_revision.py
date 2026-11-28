@@ -605,6 +605,19 @@ def build(root, recipe_path, output):
         if sha(source_board) != source_report['board_sha256']:
             raise ValueError('Board revision output changed after its report')
         new_board.write_bytes(source_board.read_bytes())
+        # the 3D models the revised board names inside its project travel with it (a model
+        # revision adds them under models/); each is copied once and must not replace a
+        # different file of the same name
+        from .kicad_package import project_models
+        for rel in project_models(source_dir/'project', [source_board]):
+            src = (source_dir/'project'/rel).resolve(); src.relative_to((source_dir/'project').resolve())
+            dst = (project/rel).resolve(); dst.relative_to(project.resolve())
+            if not src.is_file():
+                raise ValueError('Board revision names a model it does not carry: '+rel)
+            if dst.exists():
+                if sha(dst) != sha(src): raise ValueError('Board revision model differs from the project file: '+rel)
+                continue
+            dst.parent.mkdir(parents=True, exist_ok=True); dst.write_bytes(src.read_bytes())
         board_source = dict(path=source_dir.relative_to(root).as_posix(), board_sha256=source_report['board_sha256'],
                             removed=source_report.get('removed', []), added=source_report.get('added', []))
         pins[str(source_dir/'board-revision-report.json')] = sha(source_dir/'board-revision-report.json')

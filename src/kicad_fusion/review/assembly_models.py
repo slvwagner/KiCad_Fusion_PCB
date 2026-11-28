@@ -161,7 +161,7 @@ def attach(board_path, source_step, output_report, missing_models=(), board_prod
     doc=TDocStd_Document(TCollection_ExtendedString('BinXCAF'))
     if not reader.Transfer(doc):raise ValueError('Cannot transfer source assembly')
     shapes=XCAFDoc_DocumentTool.ShapeTool_s(doc.Main());roots=TDF_LabelSequence();shapes.GetFreeShapes(roots)
-    models={};families={};missing=[];origins={};slabs=[]
+    models={};families={};missing=[];origins={};slabs=[];deltas={}
     def name(label):
         attr=TDataStd_Name();return attr.Get().ToExtString() if label.FindAttribute(TDataStd_Name.GetID_s(),attr) else ''
     def walk(label,parent):
@@ -172,10 +172,13 @@ def attach(board_path, source_step, output_report, missing_models=(), board_prod
             if not shape.IsNull():BRepBndLib.AddOptimal_s(shape,box,False,False)
             if not box.IsVoid():slabs.append(list(box.Get()))
         ref=name(label).rsplit(':',1)[-1]
+        if ref not in parts and 'UNK'+ref in parts and name(base)==parts['UNK'+ref]['family'].split(':')[-1]:
+            ref='UNK'+ref      # KiCad's EAGLE importer names part 9 UNK9; the package must match too
         if ref in parts:
             tr=world.Transformation();matrix=[[tr.Value(i,j) for j in range(1,5)] for i in range(1,4)]
             error=placement_error(parts[ref],matrix)
-            if error['origin_mm']>0.002 or error['rotation']>1e-6:raise ValueError('Source model placement differs: '+ref)
+            if error['rotation']>1e-6:raise ValueError('Source model placement differs: '+ref)
+            deltas[ref]=error['delta_step_mm']
             shape=shapes.GetShape_s(base)
             if shape.IsNull():missing.append(ref);return
             box=Bnd_Box();BRepBndLib.AddOptimal_s(shape,box,False,False)
@@ -199,6 +202,16 @@ def attach(board_path, source_step, output_report, missing_models=(), board_prod
             for i in range(1,sequence.Length()+1):walk(sequence.Value(i),world)
     for i in range(1,roots.Length()+1):walk(roots.Value(i),TopLoc_Location())
     if len(slabs)!=1:raise ValueError('Expected one source board solid')
+    # every part where the board puts it, up to one rigid shift of the whole board shared by all
+    # (review.step3d: a board moved as a whole after the export); anything else is refused
+    if deltas:
+        first=sorted(deltas)[0];shared=deltas[first]
+        for ref,(dx,dy) in sorted(deltas.items()):
+            if math.hypot(dx-shared[0],dy-shared[1])>0.002:
+                raise ValueError('Source model placement differs: %s is off by (%.4f, %.4f) mm, %s by (%.4f, %.4f) mm'
+                                 % (ref,dx,dy,first,shared[0],shared[1]))
+    else:
+        shared=[0.0,0.0]
     tree=parse(board_path.read_text(encoding='utf-8-sig'));records=[]
     for fp in children(tree,'footprint'):
         ref=next(str(p[2]) for p in children(fp,'property') if p[1]=='Reference')
@@ -227,7 +240,7 @@ def attach(board_path, source_step, output_report, missing_models=(), board_prod
         records.append(dict(reference=ref,path=path.relative_to(board_path.parent).as_posix(),sha256=hashlib.sha256(path.read_bytes()).hexdigest(),origin=origin))
     if hashlib.sha256(source_step.read_bytes()).hexdigest()!=source_sha:raise ValueError('Source STEP changed')
     board_path.write_text(dumps(tree)+'\n',encoding='utf-8')
-    report=dict(source_step_sha256=source_sha,models=records,missing_models=sorted(set(parts)-{r['reference'] for r in records}),
+    report=dict(source_step_sha256=source_sha,frame_offset_step_mm=shared if math.hypot(*shared)>0.002 else [0.0,0.0],models=records,missing_models=sorted(set(parts)-{r['reference'] for r in records}),
         source_board_thickness_mm=slabs[0][5]-slabs[0][2],kicad_board_thickness_mm=board_thickness,
         source_thickness_reconciliation='not_verified; source component standoff retained relative to KiCad board surface',enclosure_clearance='not_verified',board_sha256=hashlib.sha256(board_path.read_bytes()).hexdigest())
     Path(output_report).write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8');return report

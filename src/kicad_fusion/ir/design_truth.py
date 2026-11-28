@@ -250,3 +250,35 @@ def capture(root,cfg):
     for name,pin in report['files'].items():
         if sha(delivery.local(folder,name))!=pin:raise ValueError('Ground-truth revision changed: '+name)
     return folder,report
+
+
+def bind(root):
+    """Capture the review's current project as a ground-truth revision and record it in the
+    review (``ground_truth`` and ``library_catalog`` inputs), as the native export does after its
+    own capture. For a review that has no native export yet (a playground made from a Fusion
+    design): its revision then exists, and carries every model inside the project."""
+    root=Path(root).resolve();source=root/'review-source.json'
+    before=source.read_bytes();cfg=json.loads(before)
+    folder,report=capture(root,cfg)
+    if source.read_bytes()!=before:raise ValueError('Review source changed during capture')
+    cfg['inputs']['ground_truth']=delivery.record(root,folder/'ground-truth.json')
+    cfg['inputs']['library_catalog']=delivery.record(root,folder/'library-catalog.json')
+    delivery.atomic_json(source,cfg,expected=before)
+    models=[name for name in report['source_files'] if name.lower().endswith(('.step','.stp','.wrl'))]
+    return dict(id=report['id'],path=folder.relative_to(root).as_posix(),files=len(report['source_files']),
+                models=sorted(models),external_models=report.get('external_models',[]))
+
+
+def main(argv=None):
+    import argparse,sys
+    ap=argparse.ArgumentParser(description='Capture the review project as a ground-truth revision and bind it')
+    ap.add_argument('--root',required=True)
+    a=ap.parse_args(argv)
+    try:
+        print(json.dumps(bind(a.root),indent=2));return 0
+    except (ValueError,OSError,KeyError) as error:
+        print(json.dumps({'error':str(error)}),file=sys.stderr);return 2
+
+
+if __name__=='__main__':
+    raise SystemExit(main())
