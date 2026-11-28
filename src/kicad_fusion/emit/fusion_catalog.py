@@ -111,6 +111,10 @@ def consolidate(schematic,board,catalog):
     sch=schematic.find('drawing/schematic');pcb=board.find('drawing/board');lib=sch.find('libraries/library')
     refs={r['reference']:r for r in catalog.get('instances',[])}
     symbol_hints={r:row['symbol'].split(':')[-1] for r,row in refs.items()}
+    # the full library id (nickname:name) is the family's identity; the bare name is only its
+    # display name. Two libraries' same-named parts stay two device sets even when their
+    # definitions are equal -- merging them dropped the nickname (an alias needs its own rule)
+    source_ids={r:row['symbol'] for r,row in refs.items()}
     package_hints={}
     for ref,row in catalog.get('devices',{}).items():
         hint=row['footprint'].split(':')[-1]
@@ -133,7 +137,7 @@ def consolidate(schematic,board,catalog):
         for gate in ds.findall('gates/gate'):gate.set('symbol',symbol_map[gate.get('symbol')])
         family=copy.deepcopy(ds);family.attrib.pop('name',None);family.remove(family.find('devices'))
         base=symbol_hints.get(original.get('name'),ds.find('gates/gate').get('symbol'))
-        key=encode(dict(source_family=base,definition=equivalent(family)))
+        key=encode(dict(source_family=source_ids.get(original.get('name'),base),definition=equivalent(family)))
         if key not in family_groups:
             family_groups[key]=dict(definition=ds,base=base,variants={})
             ds.find('devices').clear()

@@ -75,6 +75,14 @@ class ReuseTests(unittest.TestCase):
         self.assertEqual(report['after']['packages'],1)
         self.assertEqual(report['after']['devicesets'],2)
 
+    def test_same_named_parts_of_two_libraries_stay_apart(self):  # LIB-3
+        sch,board,catalog=fixture()
+        catalog['instances'][0]['symbol']='VendorA:Resistor'
+        catalog['instances'][1]['symbol']='VendorB:Resistor'
+        report=consolidate(sch,board,catalog)
+        self.assertEqual(report['after']['devicesets'],2)
+        self.assertNotEqual(report['references']['R1']['deviceset'],report['references']['R2']['deviceset'])
+
     def test_primitive_order_and_straight_wire_direction_are_irrelevant(self):
         a=E.fromstring('<symbol><wire x1="0" y1="0" x2="1" y2="0" width=".1" layer="94"/><circle x="2" y="3" radius="1" width=".1" layer="94"/></symbol>')
         b=E.fromstring('<symbol><circle x="2" y="3" radius="1" width=".1" layer="94"/><wire x1="1" y1="0" x2="0" y2="0" width=".1" layer="94"/></symbol>')

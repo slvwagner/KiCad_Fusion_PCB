@@ -51,12 +51,24 @@ def merge_library(body, source_library):
                 dst.append(copy.deepcopy(node))
 
 
+def _package(body, element):
+    library = _library(body, element.get('library'), element.get('library_urn'))
+    if library is None:
+        return None
+    return next((p for p in library.findall('packages/package') if p.get('name') == element.get('package')), None)
+
+
 def compose(sources):
-    """``sources``: documents (``dict(sch=, brd=)``), newest first. Returns (composed, taken)."""
+    """``sources``: documents (``dict(sch=, brd=)``), newest first. Returns (composed, taken,
+    skipped). A part takes an earlier native identity only when that identity's package has the
+    same pads as the part's current one: matching by reference and device set alone switched a
+    part back to a historical variant and package. A part whose pads differ keeps its current
+    identity and is listed in ``skipped`` with the reason."""
+    from .fusion_models3d import pads, _same
     base = {k: copy.deepcopy(v) for k, v in sources[0].items()}
     bsch = base['sch'].find('drawing/schematic'); bbrd = base['brd'].find('drawing/board')
     elements = {e.get('name'): e for e in bbrd.findall('elements/element')}
-    taken = []
+    taken, skipped = [], []
     for part in list(bsch.findall('parts/part')):
         if not generated(part.get('library')):
             continue
@@ -71,6 +83,15 @@ def compose(sources):
             slib = _library(ssch, cand.get('library'), cand.get('library_urn'))
             if slib is None:
                 continue
+            if name in elements:
+                se = next((e for e in sbrd.findall('elements/element') if e.get('name') == other), None)
+                now, then = _package(bbrd, elements[name]), _package(sbrd, se) if se is not None else None
+                if now is None or then is None or not _same(pads(now), pads(then)):
+                    skipped.append(dict(part=name, library=cand.get('library'), deviceset=cand.get('deviceset'),
+                                        source_index=index,
+                                        reason='package pads differ from the current part' if now is not None and then is not None
+                                        else 'a package to compare is missing'))
+                    break
             merge_library(bsch, slib)
             new = copy.deepcopy(cand); new.set('name', name)
             if part.get('value') is not None:
@@ -97,4 +118,4 @@ def compose(sources):
                     e.append(a)
             taken.append(dict(part=name, library=cand.get('library'), deviceset=cand.get('deviceset'), source_index=index))
             break
-    return base, taken
+    return base, taken, skipped

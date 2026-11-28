@@ -92,7 +92,7 @@ class NativeTemplateTest(unittest.TestCase):
         from kicad_fusion.emit.fusion_native_template import compose
         newest = native_docs('CurrentDesign')
         earlier = native_docs('Vendor', urn='urn:x', gate='A', attrs='<attribute name="MPN" value="P-1" x="5" y="6"/>')
-        composed, taken = compose([newest, earlier])
+        composed, taken, _ = compose([newest, earlier])
         part = composed['sch'].find('drawing/schematic/parts/part')
         element = composed['brd'].find('drawing/board/elements/element')
         self.assertEqual((part.get('library'), part.get('library_urn')), ('Vendor', 'urn:x'))
@@ -102,9 +102,16 @@ class NativeTemplateTest(unittest.TestCase):
         names = [l.get('name') for l in composed['sch'].findall('drawing/schematic/libraries/library')]
         self.assertIn('Vendor', names)
 
+    def test_an_earlier_identity_with_other_pads_is_not_restored(self):  # LIB-2
+        from kicad_fusion.emit.fusion_native_template import compose
+        composed, taken, skipped = compose([native_docs('CurrentDesign'), native_docs('Vendor', urn='urn:x', x='3')])
+        self.assertEqual(taken, [])
+        self.assertEqual([(r['part'], r['reason']) for r in skipped], [('J1', 'package pads differ from the current part')])
+        self.assertEqual(composed['sch'].find('drawing/schematic/parts/part').get('library'), 'CurrentDesign')
+
     def test_a_native_identity_is_never_replaced_and_device_sets_must_match(self):
         from kicad_fusion.emit.fusion_native_template import compose
-        _, taken = compose([native_docs('Vendor', urn='urn:x'), native_docs('Other', urn='urn:y')])
+        _, taken, _ = compose([native_docs('Vendor', urn='urn:x'), native_docs('Other', urn='urn:y')])
         self.assertEqual(taken, [])
 
 

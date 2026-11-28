@@ -254,7 +254,9 @@ def compose_template(root, design):
             sources.append(documents(q))
         except (ValueError, OSError, KeyError):
             continue
-    native, taken = compose(sources)
+    native, taken, skipped = compose(sources)
+    # a skipped restoration is a part kept as it now is; it travels with the taken list
+    taken = [dict(row, restored=True) for row in taken] + [dict(row, restored=False) for row in skipped]
     folder = root / 'fusion' / 'returns'; folder.mkdir(parents=True, exist_ok=True)
     template = folder / ('template-' + sha(design)[:12] + '.f3z')
     if template.exists():
