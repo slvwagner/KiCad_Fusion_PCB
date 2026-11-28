@@ -319,3 +319,144 @@ def configured(root):
         providers.append(from_config(data['claude'],data.get('workspace'),root))
     if not providers:raise ValueError('Review chat configuration names no provider')
     return ChatService(store,providers,root)
+
+
+#: Where a machine keeps its chat launch settings, used to configure a new project's chat. The
+#: executables are facts about this machine, not about any project, so they live here and never
+#: in the repository; ``KFR_REVIEW_CHAT_TEMPLATE`` names another file.
+CHAT_TEMPLATE_ENV = 'KFR_REVIEW_CHAT_TEMPLATE'
+PLAYGROUND_PLACEHOLDER = '{playground}'
+
+
+def template_path():
+    named = os.environ.get(CHAT_TEMPLATE_ENV)
+    return Path(named) if named else Path.home() / '.kfr' / 'review-chat.json'
+
+
+def _check_configured(root):
+    """Validate the configuration by building the service, then release it at once: the service
+    holds the chat's lock file, which the server takes when it starts."""
+    service = configured(root)
+    if service is not None:
+        service.close()
+
+
+def _codex_home(root, data):
+    home = (Path(root) / data.get('codex_state', 'review/chat/codex')).resolve()
+    home.relative_to(Path(root).resolve())
+    return home
+
+
+def _codex_env(root, data):
+    home = _codex_home(root, data)
+    return dict(os.environ, CODEX_HOME=str(home), CODEX_SQLITE_HOME=str(home / 'sqlite'))
+
+
+#: The credential store the page's Codex uses (CodexProvider.argv): the login lives in the OS
+#: keyring, per project Codex home -- a new project starts signed out.
+CODEX_CREDENTIALS = ['-c', 'cli_auth_credentials_store="keyring"']
+
+
+def codex_login_status(root, data):
+    """``(signed_in, detail)`` for the project's own Codex home, asked of Codex itself."""
+    command = list(data['command']) + CODEX_CREDENTIALS + ['login', 'status']
+    try:
+        result = subprocess.run(command, env=_codex_env(root, data), capture_output=True, text=True,
+                                timeout=60, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return False, 'login status could not be read: %s' % error
+    text = (result.stdout + result.stderr).strip().splitlines()
+    detail = text[-1] if text else 'no answer'
+    return result.returncode == 0 and 'not logged in' not in detail.lower(), detail
+
+
+def login(root):
+    """Sign the project's own Codex home in (interactive: Codex opens the browser)."""
+    root = Path(root).resolve()
+    data = json.loads((root / 'review-chat.json').read_bytes())
+    command = list(data['command']) + CODEX_CREDENTIALS + ['login']
+    return subprocess.run(command, env=_codex_env(root, data)).returncode
+
+
+def readiness(root):
+    """``(ok, problems, providers)``: whether the project's page chat can start -- a valid
+    ``review-chat.json`` naming at least one provider whose executable exists."""
+    root = Path(root).resolve()
+    config = root / 'review-chat.json'
+    if not config.is_file():
+        return False, ['no review-chat.json in %s' % root], []
+    try:
+        data = json.loads(config.read_bytes())
+        _check_configured(root)
+    except (ValueError, OSError, KeyError, TypeError) as error:
+        if 'already owned by another server' not in str(error):
+            return False, ['review-chat.json cannot be used: %s' % error], []
+        owned = True
+    else:
+        owned = False
+    problems, providers = [], []
+    if owned:
+        problems.append('another review server already runs for this project (it owns the chat storage); '
+                        'stop it first, one server per project')
+    for name, command in (('codex', data.get('command')), ('claude', (data.get('claude') or {}).get('command'))):
+        if command is None:
+            continue
+        executable = Path(command[0]) if isinstance(command, list) and command else None
+        if executable is None or not executable.is_file():
+            problems.append('%s executable not found: %s' % (name, command[0] if command else command))
+            continue
+        if name == 'codex':
+            signed_in, detail = codex_login_status(root, data)
+            if not signed_in:
+                problems.append('Codex is not signed in for this project (%s); sign in once with: '
+                                'python -m kicad_fusion.review.codex_chat login --root %s' % (detail, root))
+                continue
+        providers.append(name)
+    if not providers:
+        problems.append('no chat provider can start')
+    return not problems, problems, providers if not owned else []
+
+
+def write_from_template(root):
+    """Write ``<root>/review-chat.json`` from the machine's chat template, when the project has
+    none: every ``{playground}`` in the template becomes this project's folder (so Claude's
+    ``allow_edits_in`` names exactly this project). Returns the outcome; an existing file is never
+    replaced, and no template is a reported outcome, not a guess."""
+    root = Path(root).resolve()
+    target = root / 'review-chat.json'
+    if target.exists():
+        return dict(written=False, reason='the project already has a review-chat.json')
+    template = template_path()
+    if not template.is_file():
+        return dict(written=False, reason='no chat template at %s (or set %s); the page chat stays off until one exists'
+                    % (template, CHAT_TEMPLATE_ENV))
+    text = template.read_text(encoding='utf-8').replace(PLAYGROUND_PLACEHOLDER, root.as_posix())
+    data = json.loads(text)
+    if (data.get('claude') or {}).get('fork_from'):
+        raise ValueError('the chat template names a fork_from session; a template is for every project, not one session')
+    scratch = target.with_name(target.name + '.tmp')
+    scratch.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+    try:
+        scratch.replace(target)
+        _check_configured(root)
+    except (ValueError, OSError):
+        target.unlink(missing_ok=True)
+        raise
+    return dict(written=True, template=str(template))
+
+
+def main(argv=None):
+    import argparse, sys
+    ap = argparse.ArgumentParser(description='Page chat: check whether it can start, or sign Codex in for a project')
+    ap.add_argument('action', choices=('status', 'login'))
+    ap.add_argument('--root', required=True)
+    a = ap.parse_args(argv)
+    if a.action == 'login':
+        return login(a.root)
+    ready, problems, providers = readiness(a.root)
+    print(json.dumps(dict(ready=ready, providers=providers, problems=problems), indent=2))
+    return 0 if ready else 6
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

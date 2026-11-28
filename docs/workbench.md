@@ -201,6 +201,18 @@ the user-visible transcript and provider-native resumable state:
 | Playground `review/chat.sqlite3` | Durable chat messages, current provider session IDs, turn state and failures. |
 | Playground `review/chat/codex/` | Codex-native sessions, SQLite state, logs and runtime data for this project. |
 | Machine credential store | Authentication credentials, separate from transferable project data. |
+| Machine `~/.kfr/review-chat.json` (or `KFR_REVIEW_CHAT_TEMPLATE`) | The chat template: this machine's executables and repository. `workbench bind` writes a project's `review-chat.json` from it when the project has none, with every `{playground}` replaced by the project folder (Claude's `allow_edits_in`). It names no session (`fork_from` is refused). |
+
+**The chat starts every time, or `serve` says why.** A review with the EPDP page is refused by
+`kfr review serve` (exit `2`, with the reason and the fix) when its chat cannot start: no
+`review-chat.json`, a provider executable that does not exist, Codex not signed in for the
+project, or another server already running for the project. The page's Codex keeps its login in
+the OS keyring per project Codex home, so a new project starts signed out: sign it in once with
+`python -m kicad_fusion.review.codex_chat login --root <playground>` (`... status --root` reports
+what the chat still lacks). `--allow-no-chat` serves it anyway, deliberately. The server takes its port
+exclusively: a second server on the same port fails instead of silently sharing it (measured on
+Windows, where address reuse let two servers bind one port and the older one, started without
+chat, answered every request).
 
 The default paths are data-relative and configurable. `codex_chat.configured`
 resolves both transcript and native-state paths beneath the supplied playground

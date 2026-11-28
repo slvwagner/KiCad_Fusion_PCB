@@ -772,6 +772,17 @@ def make_server(files, port=8770, task_store=None, chat_service=None):
                 return self.reply(400, json.dumps({'error': str(error)}).encode(), 'application/json')
 
     class ReviewServer(ThreadingHTTPServer):
+        # One server per port. HTTPServer allows address reuse, and on Windows that lets a second
+        # server bind a port already in use and silently share it (measured: two review servers
+        # on one port, the older one -- started without chat -- answering every request).
+        allow_reuse_address = False
+
+        def server_bind(self):
+            import socket
+            if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            super().server_bind()
+
         def server_close(self):
             try:super().server_close()
             finally:

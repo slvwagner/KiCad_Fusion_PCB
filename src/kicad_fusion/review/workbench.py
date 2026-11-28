@@ -580,6 +580,12 @@ def bind(root, specification=None, sheet=None, source='review-source.json', deci
                                 if 'decision_sheet' in report else None)
     result['first_questions'] = (report['decision_sheet']['first_questions']
                                  if 'decision_sheet' in report else None)
+    # The page is built around its chat: a project without a chat configuration gets one from the
+    # machine's template here, and the result says whether the chat can start
+    from .codex_chat import readiness, write_from_template
+    written = write_from_template(root)
+    ready, problems, providers = readiness(root)
+    result['chat'] = dict(written, ready=ready, providers=providers, problems=problems)
     return result
 
 

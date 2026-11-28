@@ -652,6 +652,8 @@ def build_parser():
         if name == 'serve':
             sub.add_argument('--port', type=int, default=8770)
             sub.add_argument('--mode', choices=('board', 'review'), default='review')
+            sub.add_argument('--allow-no-chat', action='store_true',
+                             help='serve an EPDP review although its page chat cannot start')
         sub.set_defaults(handler=_review)
     from .review import board3d as review_board3d
     sub = review_kinds.add_parser(
@@ -1141,8 +1143,25 @@ def _review(args):
         except (OSError, ValueError) as error:
             print(json.dumps({'error': str(error)}), file=sys.stderr)
             return 2
+        # The EPDP page is built around its chat: a review that has the page and no chat that can
+        # start is refused here, with the reason, instead of serving a page that says "not connected"
+        if (policy.get('page') or {}).get('workbench') and not args.allow_no_chat:
+            from .review.codex_chat import readiness, template_path
+            ready, problems, _providers = readiness(root)
+            if not ready:
+                print(json.dumps({'error': 'the EPDP page chat cannot start: ' + '; '.join(problems),
+                                  'fix': 'python -m kicad_fusion.review.workbench bind --root <playground> writes '
+                                         'review-chat.json from %s; or serve with --allow-no-chat' % template_path()}),
+                      file=sys.stderr)
+                return 2
         store = TaskStore(root / '.tools/review/tasks.sqlite3')
-        with review_server.make_server(files, args.port, store) as server:
+        try:
+            server_cm = review_server.make_server(files, args.port, store)
+        except OSError as error:
+            print(json.dumps({'error': 'port %d is in use (another review server?): %s' % (args.port, error)}),
+                  file=sys.stderr)
+            return 2
+        with server_cm as server:
             print(json.dumps({'url': f'http://127.0.0.1:{server.server_port}/', **files.health}),
                   flush=True)
             server.serve_forever()
