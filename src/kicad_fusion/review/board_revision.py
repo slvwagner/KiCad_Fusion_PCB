@@ -422,15 +422,24 @@ def build(root, revision, plan_path, output):
     canonical={n.get('name'):terminals[p.get('ref')][p.get('pin')]
                for n in xml.findall('nets/net') for p in n.findall('node') if p.get('ref') in components}
     tree=parse(board.read_text(encoding='utf-8-sig')); existing={str(p[2]) for fp in children(tree,'footprint') for p in children(fp,'property') if p[1]=='Reference'}
+    # the worker sets every board part's value and pad nets from the schematic: an importer-named
+    # board part (UNK9 for schematic symbol 9) takes those of its symbol under its board name
+    comps={c.get('ref'):c for c in xml.findall('components/comp')
+           if not any(p.get('name') == 'exclude_from_board' for p in c.findall('property'))}
+    for board_ref in sorted(r for r in existing if r.startswith('UNK') and r[3:] in comps and r not in comps and r[3:] not in existing):
+        symbol=board_ref[3:]
+        components.pop(symbol, None)
+        terminals.pop(symbol, None)
+        components[board_ref]=dict(value=comps[symbol].findtext('value'),footprint=comps[symbol].findtext('footprint') or '',
+                                   datasheet=comps[symbol].findtext('datasheet') or '',schematic_reference=symbol)
+        for n in children(child(native,'nets'),'net'):
+            for node in children(n,'node'):
+                if str(value(node,'ref'))==symbol:terminals.setdefault(board_ref,{})[str(value(node,'pin'))]=str(value(n,'name'))
     if set(components)-existing != set(recipe['placements']):raise ValueError('Every added footprint needs a placement')
     removals=list(recipe.get('removals',[]))
     if set(removals)-existing:raise ValueError('Declared removal not on the board: '+', '.join(sorted(set(removals)-existing)))
     if set(removals)&set(components):raise ValueError('Declared removal is still in the schematic: '+', '.join(sorted(set(removals)&set(components))))
     leftover=existing-set(components)-set(removals)-{r for r in existing if not r or r.startswith('U$') or r.startswith('#')}
-    # KiCad's EAGLE importer writes a reference with no letter prefix ("4") as "UNK4" on the board
-    # (``fusion_bindings.native_name``); such a part is the schematic's, footprint field or not
-    schematic_refs={c.get('ref') for c in xml.findall('components/comp')}
-    leftover={r for r in leftover if not (r.startswith('UNK') and r[3:] in schematic_refs)}
     if leftover:raise ValueError('Board parts absent from the schematic and not declared as removals: '+', '.join(sorted(leftover)))
     additions={}
     for ref,placement in recipe['placements'].items():
@@ -446,16 +455,6 @@ def build(root, revision, plan_path, output):
                 child(pad,'drill')[1]=str(settings['drill_mm'])
                 child(pad,'size')[1:]=[str(settings['diameter_mm'])]*2
             path.write_text(dumps(fp)+'\n',encoding='utf-8')
-    # the worker sets every board part's value and pad nets from the schematic: an importer-named
-    # board part (UNK9 for schematic symbol 9) takes those of its symbol under its board name
-    comps={c.get('ref'):c for c in xml.findall('components/comp')}
-    for board_ref in sorted(r for r in existing if r.startswith('UNK') and r[3:] in comps and r not in components):
-        symbol=board_ref[3:]
-        components[board_ref]=dict(value=comps[symbol].findtext('value'),footprint=comps[symbol].findtext('footprint') or '',
-                                   datasheet=comps[symbol].findtext('datasheet') or '',schematic_reference=symbol)
-        for n in children(child(native,'nets'),'net'):
-            for node in children(n,'node'):
-                if str(value(node,'ref'))==symbol:terminals.setdefault(board_ref,{})[str(value(node,'pin'))]=str(value(n,'name'))
     cfg=dict(board=str(board),version=env.kicad_version(),components=components,terminals=terminals,
         net_renames={old:canonical.get(new,new) for old,new in recipe['net_renames'].items()},additions=additions,removals=removals,
         cut_margin_mm=recipe.get('cut_margin_mm',0),result=str(output/'mutation.json'))

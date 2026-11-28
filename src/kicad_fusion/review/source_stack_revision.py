@@ -8,12 +8,12 @@ revision: a schematic revision with no change, a board revision folder whose boa
 in its stack (``stack_board``: no net re-derived, no copper touched, DRC without refill), and the
 publication -- checked and recorded like every other revision.
 
-The owner's rule this carries out (2026-11-28): the Fusion layer stack must be preserved. A
-fabricator's confirmation of that stack is a separate fact and stays ``not_verified``.
+The source stack is preserved. A fabricator's confirmation of that stack is a
+separate fact and stays ``not_verified``; no owner approval is inferred.
 
     python -m kicad_fusion.review.source_stack_revision --root ROOT --design input/DESIGN.f3z [--id NAME] [--publish]
 
-Exit codes: 0 built (and published with --publish), 2 refused or failed.
+Exit codes: 0 verified, 5 findings, 6 not verified, 2 refused or failed.
 """
 import argparse
 import json
@@ -52,14 +52,15 @@ def stack_board(root, revision, design, output):
     text, record = board_thickness.with_source_stack(board.read_text(encoding='utf-8'), source_board)
     board.write_text(text, encoding='utf-8')
     record['design'] = dict(path=Path(design).resolve().relative_to(Path(root).resolve()).as_posix(), sha256=sha(design))
-    _run([env.kicad_cli(), 'pcb', 'drc', '--schematic-parity', '--format', 'json', '--severity-all',
+    drc_exit = _run([env.kicad_cli(), 'pcb', 'drc', '--schematic-parity', '--format', 'json', '--severity-all',
           '--exit-code-violations', '-o', output / 'drc.json', board], output / 'drc.log')
     if pro.read_bytes() != original_project:
         pro.write_bytes(original_project)
     report = dict(input_revision=str(Path(revision).resolve()), board_sha256=sha(board), board_sha256_before=sha_bytes(before),
                   project_rules_unchanged=sha(pro) == sha(Path(revision) / 'project' / pro.name),
                   added=[], removed=[], unconnected=boards.unconnected_count(board), routing='unchanged',
-                  fusion='not_verified', source_stack=record, drc=gate.parse_drc_report(output / 'drc.json'))
+                  fusion='not_verified', fabrication='not_verified', source_stack=record,
+                  drc_exit_code=drc_exit, drc=gate.parse_drc_report(output / 'drc.json'))
     if not report['project_rules_unchanged']:
         raise ValueError('Project rules changed')
     (output / 'source-stack.json').write_text(json.dumps(record, indent=2), encoding='utf-8')
@@ -86,8 +87,7 @@ def run(root, design, name=None, publish=False):
     name = name or 'stack-' + time.strftime('%Y%m%d-%H%M%S')
     work = root / 'revisions' / name
     work.mkdir(parents=True, exist_ok=False)
-    engineering = dict(decision='The Fusion layer stack is the design\'s and is preserved (owner, 2026-11-28)',
-                       change='board layer stack and thickness from %s sha256 %s' % (rel, sha(design)),
+    engineering = dict(change='board layer stack and thickness from %s sha256 %s' % (rel, sha(design)),
                        not_verified='fabricator confirmation of the stack')
     recipe = dict(id=name, review_title='Layer stack from %s' % design.name,
                   source=dict(path='review-source.json', sha256=sha(root / 'review-source.json')),
@@ -101,6 +101,7 @@ def run(root, design, name=None, publish=False):
     board_out = (work / 'board').relative_to(root)
     report = dict(id=name, design=dict(path=rel, sha256=sha(design)),
                   board=stack_board(root, built, design, root / board_out))
+    report['exit_code'] = result_code(report)
     recipe['board_from_revision'] = board_out.as_posix()
     recipe_path.write_text(json.dumps(recipe, indent=2), encoding='utf-8')
     if publish:
@@ -109,6 +110,19 @@ def run(root, design, name=None, publish=False):
         report['publication'] = schematic_revision.publish(root, out.relative_to(root))
     (work / 'source-stack-report.json').write_text(json.dumps(report, indent=2, default=str), encoding='utf-8')
     return report
+
+
+def result_code(report):
+    """Preserve native findings and distinguish an artifact from verified output."""
+    board = report['board']
+    drc = board.get('drc', {})
+    if (board.get('drc_exit_code') == 5 or drc.get('violations')
+            or drc.get('unconnected_items') or drc.get('schematic_parity')):
+        return 5
+    if (board.get('drc_exit_code') != 0 or not drc.get('ok')
+            or board.get('fusion') != 'verified' or board.get('fabrication') != 'verified'):
+        return 6
+    return 0
 
 
 def main(argv=None):
@@ -121,7 +135,7 @@ def main(argv=None):
     except (ValueError, OSError, KeyError) as error:
         print(json.dumps({'error': str(error)})); return 2
     print(json.dumps(report, indent=2, default=str))
-    return 0
+    return result_code(report)
 
 
 if __name__ == '__main__':

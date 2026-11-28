@@ -280,11 +280,8 @@ def calibrate_transform(model, converter):
             wanted_kicad = [(wx, -wy) for wx, wy in wanted]
             points = [(float(pin.get('x')), float(pin.get('y'))) for pin in pins]
 
-            # EAGLE writes the angle as `R<deg>`, `MR<deg>`, or -- when it sees no need
-            # for the `R` -- `M<deg>`. Stripping the literals `MR` and `R` leaves `M180`
-            # for the last form and the float() raised. Take the digits instead.
-            digits = ''.join(ch for ch in rot if ch.isdigit())
-            theta = float(digits or 0) % 360
+            # Strip rotation flags, preserving the sign and fractional degrees.
+            theta = float(rot.translate(str.maketrans('', '', 'SMR')) or 0) % 360
             mirrored = 'M' in rot
             # EAGLE's mirror is a reflection about the vertical axis followed by the
             # rotation; in KiCad's rotate-then-mirror-x frame that is a half turn plus
@@ -346,9 +343,9 @@ def calibrate_transform(model, converter):
     for sheet in model.sheets:
         for instance in sheet.findall('instances/instance'):
             rot = instance.get('rot', 'R0')
-            if rot in rule:
+            if rot in samples:
                 continue
-            theta = float(''.join(ch for ch in rot if ch.isdigit()) or 0) % 360
+            theta = float(rot.translate(str.maketrans('', '', 'SMR')) or 0) % 360
             rule[rot] = ((180 + theta) % 360, 'x') if 'M' in rot else (theta, None)
             unmeasured[rot] = unmeasured.get(rot, 0) + 1
 

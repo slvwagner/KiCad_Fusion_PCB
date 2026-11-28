@@ -224,3 +224,22 @@ node tests/browser/probe_schematic_review.mjs <loopback-url> <evidence-directory
 The browser check includes filled-symbol contrast in both themes. KiCad's pale
 symbol background receives an explicit dark palette entry; light mode retains
 the original artwork colors.
+
+## Importing a source layer stack
+
+`python -m kicad_fusion.review.source_stack_revision --root <playground>
+--design <source.f3z> [--publish]` creates a revision using the source stack without
+changing routing or project rules. Its recipe records the source hash and the
+operation performed; it does not invent an owner decision or approval date.
+Engineering decisions remain project data.
+
+The report preserves the native DRC exit code. The command returns `5` for DRC
+findings (including unconnected items and schematic parity), `6` when verification
+is incomplete, and `2` for tooling failure. Creating or publishing the artifact
+does not imply verification: Fusion and fabricator confirmation remain explicitly
+`not_verified`.
+
+Board revision placement checks resolve imported reference aliases before deciding
+which footprints are new. Retained aliases receive the schematic's value and
+native pad nets. A symbol excluded from the board cannot be retained through an
+alias; removing its existing footprint requires an explicit removal in the recipe.
