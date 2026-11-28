@@ -613,6 +613,39 @@ def pad_marks(board, wanted, origin):
     return marks
 
 
+def keepout_view_rows(root, origin):
+    """Rule-area boundaries and restrictions, never copper or saved fill islands."""
+    from html import escape
+    stack = [str(n[1]) for n in (_child(root, 'layers') or [])[1:]
+             if isinstance(n, list) and len(n) > 1 and str(n[1]) in COPPER]
+    areas = [(z, None) for z in children(root, 'zone')]
+    areas += [(z, fp) for fp in board_features.footprints(root) for z in children(fp['node'], 'zone')]
+    rows = []
+    for zone, fp in areas:
+        rules = _child(zone, 'keepout')
+        if rules is None:
+            continue
+        layer = _child(zone, 'layer') or _child(zone, 'layers') or [None]
+        layers = [str(v) for v in layer[1:]]
+        layers = [l for l in stack if l in layers or '*.Cu' in layers or ('F&B.Cu' in layers and l in ('F.Cu','B.Cu'))]
+        d = ''
+        for poly in children(zone, 'polygon'):
+            pts = [_xy(v) for v in children(_child(poly, 'pts') or [], 'xy')]
+            if fp:
+                pts = [_board_pt(fp['x'], fp['y'], fp['rotation'], *pt) for pt in pts]
+            pts = [(x-origin[0], y-origin[1]) for x,y in pts]
+            if len(pts) >= 3:
+                d += 'M' + 'L'.join('%.3f %.3f' % pt for pt in pts) + 'Z'
+        if not d:
+            continue
+        restrictions = {str(n[0]): str(n[1]) for n in rules[1:] if isinstance(n,list) and len(n)>1}
+        description = 'Keepout area: ' + ', '.join(k + ': ' + v.replace('_', ' ') for k,v in restrictions.items())
+        rows.append(dict(id='keepout-%d' % len(rows), layers=layers, restrictions=restrictions,
+                         reference=fp['reference'] if fp else None,
+                         svg='<path d="%s" fill="none" stroke="#d68bd6" stroke-width=".15" stroke-dasharray=".6 .4"><title>%s</title></path>' % (d,escape(description))))
+    return rows
+
+
 def board_view_blob(board, *, body_projections=None, body_layer_fallback=None):
     """Parsed board tree (or path to .kicad_pcb) -> ready-to-embed DATA dict."""
     root = sexpr_parse(Path(board).read_text(encoding='utf-8')) \
@@ -823,6 +856,8 @@ def board_view_blob(board, *, body_projections=None, body_layer_fallback=None):
     pours = []
     pour_area = {}
     for i, zone in enumerate(children(root, 'zone')):
+        if _child(zone, 'keepout') is not None:
+            continue
         net_child = _child(zone, 'net_name') or _child(zone, 'net')
         net = net_child[1] if net_child else '?'
         layer_node = _child(zone, 'layer') or _child(zone, 'layers')
@@ -962,6 +997,7 @@ def board_view_blob(board, *, body_projections=None, body_layer_fallback=None):
         'schema_version': 1,
         'width': width, 'height': height, 'fit_view': [-3, -3, width + 6, height + 6],
         'components': parts, 'routes': routes, 'pours': pours,
+        'keepouts': keepout_view_rows(root, (x0, y0)),
         # largest poured area first (the board's planes), then by name: read from the board
         'pour_order': sorted(pour_area, key=lambda n: (-round(pour_area[n], 3), n)),
         'faces': {'top': face_svg('top'), 'bottom': face_svg('bottom')},
@@ -982,7 +1018,8 @@ def board_view_blob(board, *, body_projections=None, body_layer_fallback=None):
                      'via_tenting': 'the engine stores per-via tenting outside the board file; '
                                     'annuli are shown for every via per the artwork convention '
                                     '(sibling parity), tented vias not discriminated'},
-            'pours': {'source': 'saved zone fills (filled_polygon) exactly as stored'},
+            'pours': {'source': 'copper zones only; saved fills or the unfilled zone boundary; rule areas excluded'},
+            'keepouts': {'source': 'board and footprint rule-area boundaries with native restrictions; not copper'},
             'graphics': {'source': 'graphics drawn on the outer copper layers and their mask '
                                    'layers, in footprints and on the board, with their own '
                                    'stroke width and fill; text on copper is not drawn',

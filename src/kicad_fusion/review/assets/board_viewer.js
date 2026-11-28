@@ -10,10 +10,10 @@ $('overview').setAttribute('viewBox',DATA.fit_view.join(' '));
 // A circle on the outline layer is a hole in the board that no drill file lists:
 // it gets its own entry beside the drilled holes, only when the board has one.
 const hasCutouts = (DATA.cutouts || []).length > 0;
-const visible = new Map([['outline', true], ['mask', true], ['mask-openings', false], ['bodies', true], ['silk', true], ['holes', true], ...(hasCutouts ? [['cutouts', true]] : []), ['references', false], ...DATA.routes.map(r => [r.id, false])]);
-const names = {outline:'Board outline',mask: 'Copper pads / vias', 'mask-openings': 'Solder-mask edges', bodies: 'Component bodies', silk: 'Silkscreen', holes: 'Drilled holes', cutouts: 'Outline cut-outs (not drills)', references: 'Reference labels', ...Object.fromEntries(DATA.routes.map(r => [r.id, r.label + ' traces']))};
+const visible = new Map([['outline', true], ['mask', true], ['mask-openings', false], ['bodies', true], ['silk', true], ['holes', true], ...(hasCutouts ? [['cutouts', true]] : []), ['references', false], ...((DATA.keepouts||[]).length ? [['keepouts', false]] : []), ...DATA.routes.map(r => [r.id, false])]);
+const names = {keepouts:'Keepout areas',outline:'Board outline',mask: 'Copper pads / vias', 'mask-openings': 'Solder-mask edges', bodies: 'Component bodies', silk: 'Silkscreen', holes: 'Drilled holes', cutouts: 'Outline cut-outs (not drills)', references: 'Reference labels', ...Object.fromEntries(DATA.routes.map(r => [r.id, r.label + ' traces']))};
 // What the two hole entries mean, as a tooltip on the entry itself: the legend below the list can be out of sight.
-const layerHints = {holes: 'Drilled holes: pad drills, slots and vias, as a drill file lists them', cutouts: 'Cut-out in the outline, not a drill: it is in no drill file'};
+const layerHints = {keepouts:'Dashed rule-area boundaries: restrictions on tracks, vias, pads, copper pours or footprints; not copper',holes: 'Drilled holes: pad drills, slots and vias, as a drill file lists them', cutouts: 'Cut-out in the outline, not a drill: it is in no drill file'};
 const selectedPours = new Set();
 // the board data orders pours by poured area (its planes first); no net names are assumed here
 const pourOrder = Array.isArray(DATA.pour_order) ? DATA.pour_order : [];
@@ -59,6 +59,10 @@ function updateLayers() {
         // body otherwise erases its own pads before face opacity is applied.
         g.querySelector('[data-layer="bodies"]').style.opacity = $('xray').checked ? '.45' : '1';
     });
+    projection.querySelectorAll('[data-keepout-id]').forEach(g=>{
+        const area=(DATA.keepouts||[]).find(k=>k.id===g.dataset.keepoutId);
+        g.style.display=area && (area.layers.includes(side==='top'?'F.Cu':'B.Cu') || $('xray').checked) ? '' : 'none';
+    });
     const activePours=DATA.pours.filter(p=>selectedPours.has(p.net)&&($('pour-layer').value==='all'||p.layer===$('pour-layer').value));
     projection.querySelectorAll('[data-pour-id]').forEach(g=>{
         g.style.display=activePours.some(p=>p.id===g.dataset.pourId)?'':'none';
@@ -84,7 +88,7 @@ function show(s, keepView = false) {
     projection.setAttribute('transform', side === 'top' ? 'translate(0 0)' : `translate(${DATA.width} 0) scale(-1 1)`);
     const stack=side==='top'?[...DATA.routes].reverse():DATA.routes;
     const copper=stack.map(r=>DATA.pours.filter(p=>p.layer===r.layer).map(p=>`<g data-pour-id="${p.id}" pointer-events="none">${p.svg}</g>`).join('')+`<g data-layer="${r.id}">${r.svg}</g>`).join('');
-    projection.innerHTML = '<g class="board-surface" pointer-events="none">'+DATA.substrate+'</g>'+DATA.faces[opposite] + copper + DATA.faces[side] + '<g data-layer="outline" pointer-events="none">'+DATA.outline+'</g><g id="component-hover" fill="none" stroke="#ffb52e" stroke-width=".12" pointer-events="none"/><g id="selection" fill="none" stroke="#ffb52e" stroke-width=".12" pointer-events="none"/>';
+    projection.innerHTML = '<g class="board-surface" pointer-events="none">'+DATA.substrate+'</g>'+DATA.faces[opposite] + copper + DATA.faces[side] + '<g data-layer="outline" pointer-events="none">'+DATA.outline+'</g><g data-layer="keepouts" pointer-events="none">'+(DATA.keepouts||[]).map(k=>`<g data-keepout-id="${k.id}">${k.svg}</g>`).join('')+'</g><g id="component-hover" fill="none" stroke="#ffb52e" stroke-width=".12" pointer-events="none"/><g id="selection" fill="none" stroke="#ffb52e" stroke-width=".12" pointer-events="none"/>';
     $('top').setAttribute('aria-pressed', String(side === 'top')); $('bottom').setAttribute('aria-pressed', String(side === 'bottom'));
     // Reference overlays read normally from the currently selected assembly side.
     projection.querySelectorAll('.reference').forEach(t => t.setAttribute('transform', `translate(${t.dataset.x} ${t.dataset.y}) scale(${side === 'bottom' ? -1 : 1} 1)`));

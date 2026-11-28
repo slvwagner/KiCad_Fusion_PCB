@@ -259,3 +259,12 @@ already hash-bound by the baseline; newly introduced models require a manifest.
 Both source and copied model paths are checked again at the end of the build,
 and STEP/STP/WRL files are included in the output manifest. A later model edit
 therefore invalidates the revision evidence rather than silently replacing it.
+
+## Keepouts in the board review
+
+The copper-pour selector lists electrical copper zones only. Rule areas carry
+restrictions, not net membership, and are excluded from pour counts and saved
+island counts. The separate **Keepout areas** layer draws dashed, unfilled
+boundaries; it starts hidden and follows the selected face and X-ray setting.
+Board and footprint rule areas retain their native layers and restrictions.
+This display operation does not change the CAD, copper fills or routing rules.

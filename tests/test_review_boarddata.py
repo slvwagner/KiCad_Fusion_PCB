@@ -67,6 +67,31 @@ class BoardDataTests(unittest.TestCase):
     def setUp(self):
         self.data = boarddata.board_view_blob(sexpr.parse(BOARD))
 
+    def test_keepouts_are_not_pours_and_keep_their_rules(self):
+        tree=sexpr.parse(BOARD)
+        zone=sexpr.parse('(zone (layers "F.Cu" "B.Cu") (keepout (vias not_allowed) (copperpour allowed)) (polygon (pts (xy 12 22) (xy 14 22) (xy 14 24))))')
+        tree.append(zone)
+        before=sexpr.dumps(tree)
+        data=boarddata.board_view_blob(tree)
+        self.assertEqual([p['net'] for p in data['pours']], ['GND'])
+        self.assertEqual(data['pour_order'], ['GND'])
+        self.assertEqual(len(data['keepouts']), 1)
+        area=data['keepouts'][0]
+        self.assertEqual(area['layers'], ['F.Cu','B.Cu'])
+        self.assertEqual(area['restrictions'], {'vias':'not_allowed','copperpour':'allowed'})
+        self.assertIn('M2.000 2.000',area['svg'])
+        self.assertIn('fill="none"',area['svg'])
+        self.assertEqual(sexpr.dumps(tree),before)
+
+    def test_footprint_keepout_uses_placed_coordinates_and_all_copper_layers(self):
+        tree=sexpr.parse(BOARD)
+        fp=sexpr.children(tree,'footprint')[0]
+        fp.append(sexpr.parse('(zone (layers "*.Cu") (keepout (tracks not_allowed)) (polygon (pts (xy 1 0) (xy 2 0) (xy 2 1))))'))
+        area=boarddata.board_view_blob(tree)['keepouts'][0]
+        self.assertEqual(area['reference'],'U9')
+        self.assertEqual(area['layers'],['F.Cu','B.Cu'])
+        self.assertIn('M20.000 19.000',area['svg'])
+
     def test_dimensions_are_board_origin(self):
         self.assertEqual(self.data['width'], 80)
         self.assertEqual(self.data['height'], 50)
