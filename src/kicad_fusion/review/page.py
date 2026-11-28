@@ -568,6 +568,16 @@ def scope_note():
     return tuple(' '.join(html.unescape(part.group(1)).split()) for part in (title, note))
 
 
+def _with_chat(page):
+    """``page`` with the shared agent chat panel, its style and script before the closing body."""
+    before, closing, after = page.rpartition('</body>')
+    if not closing:
+        raise ValueError('Review page has no closing body')
+    block = ('<style>' + _load('agent_chat.css') + '\n' + _load('agent_chat_review.css') + '</style>\n'
+             + _load('agent_chat.html') + '<script>' + _load('agent_chat.js') + '</script>\n')
+    return before + block + closing + after
+
+
 def write(root, prep, data, alias_names=(), workbench_href=None):
     template = _load('release_review.html')
     if workbench_href:
@@ -670,6 +680,10 @@ def write(root, prep, data, alias_names=(), workbench_href=None):
         before,closing,after=page.rpartition('</body>')
         if not closing:raise ValueError('Review page has no closing body')
         page=before+selection_html(data['component_selection'])+closing+after
+    if workbench_href:
+        # the review page of an EPDP project carries the same agent chat as the EPDP page: one
+        # panel (agent_chat.html/.js/.css), here as a sidebar on the right edge
+        page = _with_chat(page)
     out = prep / 'review.html'
     out.write_text(page, encoding='utf-8')
     for alias in alias_names:

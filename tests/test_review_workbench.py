@@ -209,7 +209,7 @@ class WorkbenchBuildTests(Project):
         self.assertEqual(direct.primary_review['review_id'], findings_id)
         self.assertLessEqual(set(direct.reviews), set(files.reviews))
 
-    def test_review_page_differs_by_exactly_one_anchor(self):
+    def test_review_page_differs_by_one_anchor_and_the_chat_panel(self):
         self.prepare()
         _, plain = self.build()
         before = (plain / 'review.html').read_text(encoding='utf-8')
@@ -219,7 +219,11 @@ class WorkbenchBuildTests(Project):
         anchor = '<a href="workbench.html" title="Electronic Product Development Process">EPDP</a>'
         self.assertEqual(after.count(anchor), 1)
         self.assertNotEqual(plain, bound)
-        self.assertEqual(self.without_identity(after.replace(anchor, '')), self.without_identity(before))
+        # an EPDP project's review page also carries the shared agent chat (owner, 2026-11-28)
+        from kicad_fusion.review import page as review_page
+        chat = review_page._with_chat('</body>')[:-len('</body>')]
+        self.assertEqual(after.count(chat), 1)
+        self.assertEqual(self.without_identity(after.replace(anchor, '').replace(chat, '')), self.without_identity(before))
 
     def without_identity(self, text):
         """The page text minus what a new input legitimately changes: the review

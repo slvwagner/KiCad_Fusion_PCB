@@ -198,7 +198,7 @@
  select.onchange=()=>{drafts.set(selected,input.value);selected=select.value;input.value=drafts.get(selected)||'';drawAttachments();lastHistory='';history.replaceChildren();busy=false;status.textContent='Connecting…';controls();action('select');};
  const modeSelect=el('wb-chat-mode');if(modeSelect)modeSelect.onchange=()=>action('mode',{mode:modeSelect.value});
  stop.onclick=()=>action('stop');fresh.onclick=()=>action('new');
- el('wb-chat-toggle').onclick=()=>{const app=panel.closest('.wb-app'),open=app.dataset.chatOpen!=='true';app.dataset.chatOpen=String(open);el('wb-chat-toggle').textContent=open?'Close chat':'Chat';el('wb-chat-toggle').setAttribute('aria-expanded',String(open));};
+ el('wb-chat-toggle').onclick=()=>{const app=panel.closest('.wb-app')||document.body,open=app.dataset.chatOpen!=='true';app.dataset.chatOpen=String(open);el('wb-chat-toggle').textContent=open?'Close chat':'Chat';el('wb-chat-toggle').setAttribute('aria-expanded',String(open));};
  // faster while a turn runs, so text and permission requests appear promptly
  let timer=null;const schedule=()=>{clearTimeout(timer);timer=setTimeout(async()=>{if(!requestPending&&!stale)await read();schedule();},busy?600:1500);};
  read();schedule();

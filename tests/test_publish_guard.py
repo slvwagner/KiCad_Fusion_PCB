@@ -68,8 +68,10 @@ class PublishGuardTest(unittest.TestCase):
         self.assertTrue(publish_guard.check(self.project, self.repo)[0])
 
     def test_the_page_template_never_carries_the_old_chat_placeholder(self):
-        html = (ASSETS / 'workbench.html').read_text(encoding='utf-8')
+        # the chat panel is one shared markup (agent_chat.html), placed by both pages
+        html = (ASSETS / 'workbench.html').read_text(encoding='utf-8') + (ASSETS / 'agent_chat.html').read_text(encoding='utf-8')
         self.assertNotIn(OLD_PLACEHOLDER, html)
+        self.assertIn('/*__WB_CHAT_LINE__*/', (ASSETS / 'workbench.html').read_text(encoding='utf-8'))
         self.assertIn('id="wb-chat-provider"', html)
 
 

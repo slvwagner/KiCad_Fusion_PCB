@@ -8,7 +8,7 @@ import path from 'node:path';
 import http from 'node:http';
 import {spawn} from 'node:child_process';
 const assets='src/kicad_fusion/review/assets/';
-const panel=fs.readFileSync(assets+'workbench.html','utf8').match(/<aside class="wb-chat"[\s\S]*?<\/aside>/)[0];
+const panel=fs.readFileSync(assets+'agent_chat.html','utf8').match(/<aside class="wb-chat"[\s\S]*?<\/aside>/)[0];
 const script=fs.readFileSync(assets+'agent_chat.js','utf8');
 const css=fs.readFileSync(assets+'agent_chat.css','utf8');
 const markdown='# Heading\n\n**Bold** and *italic* and `code` [safe](https://example.com)\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n> Quote\n\n```\n<img src=x onerror="window.pwned=true">\n```\n\n<script>window.pwned=true</script>';

@@ -97,9 +97,11 @@ BOARD_ASSETS_MARKER = '/*__WB_BOARD_ASSETS_LINE__*/'
 VIEWS3D_MARKER = '/*__WB_VIEWS3D_LINE__*/'
 SELECTION_MARKER = '/*__WB_SELECTION_LINE__*/'
 SCRIPT_MARKER = '/*__WB_SCRIPT_LINE__*/'
+# the agent chat panel: one markup shared with the review page (assets/agent_chat.html)
+CHAT_MARKER = '/*__WB_CHAT_LINE__*/'
 MARKERS = (BASE_CSS_MARKER, BOARD_CSS_MARKER, SHELL_CSS_MARKER, SCHEMATIC_MARKER,
            SCOPE_MARKER, BOARD_MARKER, GUARD_MARKER, BLOBS_MARKER, DATA_MARKER, BOARD_ASSETS_MARKER,
-           VIEWS3D_MARKER, SELECTION_MARKER, SCRIPT_MARKER)
+           VIEWS3D_MARKER, SELECTION_MARKER, SCRIPT_MARKER, CHAT_MARKER)
 
 NO_SCHEMATIC = '<p class="wb-empty">No schematic evidence is bound to this review.</p>'
 NO_BOARD = '<p class="wb-empty">No board is bound to this review.</p>'
@@ -359,6 +361,7 @@ def write(root, prep, data, blob):
                          if has_board else ''),
         SELECTION_MARKER: selection_html(payload) if payload else '',
         SCRIPT_MARKER: page._load('workbench.js')+'\n'+page._load('agent_chat.js'),
+        CHAT_MARKER: page._load('agent_chat.html'),
     }
     # One pass over the template's own lines: a marker is a whole line of the
     # template, so text inside a substituted fragment is never read as one.

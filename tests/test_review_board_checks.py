@@ -310,7 +310,7 @@ class PageAssetTests(unittest.TestCase):
     def test_the_chat_pane_says_when_an_agent_is_not_connected(self):
         # The placeholder was replaced by the live chat (agent_chat.js); an agent the
         # server does not offer must still be labelled as not connected, never hidden.
-        html = (self.ASSETS / 'workbench.html').read_text(encoding='utf-8')
+        html = (self.ASSETS / 'agent_chat.html').read_text(encoding='utf-8')     # the shared chat panel
         script = (self.ASSETS / 'agent_chat.js').read_text(encoding='utf-8')
         self.assertIn('Claude (not connected)', html)
         self.assertIn('<div id="wb-chat-status" role="status">Connecting…</div>', html)

@@ -48,8 +48,9 @@ its target and then moved over it. Measured on a volume with no free space: the
 first version wrote in place and left a pinned policy of zero bytes.
 
 A project that did not opt in gets no `workbench.html` and no link. An opted-in
-`review.html` differs by one navigation link, *EPDP*; the server only serves
-pages linked from the entry page.
+`review.html` differs by one navigation link, *EPDP*, and by the agent chat: the same
+panel as on the EPDP page (`agent_chat.html`, `.js`, `.css`), as a sidebar opened from
+the *Chat* tab on the right edge. The server only serves pages linked from the entry page.
 
 The schematic pane needs schematic evidence
 (`python -m kicad_fusion.review.schematic`, see schematic-review.md). Without
