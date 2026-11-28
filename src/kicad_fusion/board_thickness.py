@@ -75,12 +75,13 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from .ir.eagle_compat import EagleCompatError, _copper_stack
-from .ir.sexpr import Node, SExprError, atoms, child, children, parse
+from .ir.sexpr import Node, Q, SExprError, atoms, child, children, parse
 
 __all__ = ['BoardThicknessError', 'ThicknessFinding', 'ENGINE_DEFAULT_MM',
            'THICKNESS_MIN_MM', 'THICKNESS_MAX_MM', 'thickness_mm', 'accepted_range_mm',
            'iso_date',
            'declaration', 'read', 'source_stack', 'import_statement',
+           'source_stackup', 'with_source_stack',
            'set_thickness', 'check', 'bind', 'engine_outer_allowance_mm',
            'format_mm']
 
@@ -678,6 +679,150 @@ def import_statement(written_mm, source):
                 'changes only by a recorded decision (python -m '
                 'kicad_fusion.board_thickness set)',
     }
+
+
+# -- carrying a source stack over ---------------------------------------------
+
+#: Source surface-finish types and the name KiCad's stackup gives the same finish.
+_KICAD_FINISH = {'hasl-leadfree': 'HAL lead-free', 'hasl': 'HAL SnPb', 'enig': 'ENIG',
+                 'enepig': 'ENEPIG', 'osp': 'OSP', 'immersion silver': 'Immersion silver',
+                 'immersion tin': 'Immersion tin', 'immersion gold': 'Immersion gold',
+                 'hard gold': 'Hard gold'}
+
+
+def _number(material, *names):
+    for name in names:
+        text = material.get(name) if material is not None else None
+        if text:
+            try:
+                return float(text)
+            except ValueError:
+                continue
+    return None
+
+
+def _electrical(node, material, first, second):
+    epsilon = _number(material, *first)
+    loss = _number(material, *second)
+    if epsilon is not None:
+        node.append(Node(['epsilon_r', _fmt(epsilon)]))
+    if loss is not None:
+        node.append(Node(['loss_tangent', _fmt(loss)]))
+
+
+def source_stackup(xml_bytes, copper_names, board_layers=()):
+    """A KiCad ``(stackup ...)`` built layer for layer from a source's layer stack table.
+
+    ``copper_names`` are the board's copper layers top to bottom (``F.Cu``, ``In1.Cu`` ..,
+    ``B.Cu``); the table's signal layers map onto them by position. Its cores and prepregs
+    become ``dielectric N`` with thickness, material, permittivity and loss; its masks
+    ``F.Mask``/``B.Mask`` (the side is where they sit: before the first or after the last
+    copper layer); its silk screens the silk layers; its surface finish the stack's
+    ``copper_finish``. ``board_layers`` adds the paste layers the board has, where KiCad
+    writes them. Returns ``(Node, report)``. A table that is missing or unreadable, or whose
+    copper count differs from the board's, raises -- nothing is filled in.
+    """
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as error:
+        raise BoardThicknessError(f'source is not parseable as XML: {error}') from None
+    element = root.find('drawing/board/designrules/layerstackup')
+    table = _table_stack(element)
+    if table['status'] != 'computed':
+        raise BoardThicknessError('the source layer stack table cannot be carried over: %s'
+                                  % table.get('reason', table['status']))
+    layers = element.findall('layerdef')
+    kinds = [_TABLE_KINDS.get((layer.get('type') or '').lower()) for layer in layers]
+    copper_rows = [i for i, kind in enumerate(kinds) if kind == 'copper']
+    if len(copper_rows) != len(copper_names):
+        raise BoardThicknessError('the source stack has %d copper layers, the board %d'
+                                  % (len(copper_rows), len(copper_names)))
+    first = copper_rows[0]
+    rows, finishes, dielectric, copper_index = [], set(), 0, 0
+    paste = {'F.Paste': 'F.Paste' in board_layers, 'B.Paste': 'B.Paste' in board_layers}
+    for index, (layer, kind) in enumerate(zip(layers, kinds)):
+        material = layer.find('material')
+        thickness = _length_mm(material.get('thickness')) if material is not None else None
+        name = material.get('name') if material is not None else None
+        top = index < first
+        face, word = ('F', 'Top') if top else ('B', 'Bottom')
+        if kind == 'silk_screen':
+            rows.append(Node(['layer', Q(face + '.SilkS'), Node(['type', Q(word + ' Silk Screen')])]))
+        elif kind == 'solder_mask':
+            if top and paste['F.Paste']:
+                rows.append(Node(['layer', Q('F.Paste'), Node(['type', Q('Top Solder Paste')])]))
+                paste['F.Paste'] = False
+            node = Node(['layer', Q(face + '.Mask'), Node(['type', Q(word + ' Solder Mask')])])
+            if thickness is not None:
+                node.append(Node(['thickness', _fmt(thickness)]))
+            if name:
+                node.append(Node(['material', Q(name)]))
+            _electrical(node, material, ('dielectric_constant', 'dielectric_constant_1g'),
+                        ('dissipation_factor', 'dissipation_factor_1g'))
+            rows.append(node)
+            if not top and paste['B.Paste']:
+                rows.append(Node(['layer', Q('B.Paste'), Node(['type', Q('Bottom Solder Paste')])]))
+                paste['B.Paste'] = False
+        elif kind == 'surface_finish':
+            finishes.add((material.get('type') or '').lower() if material is not None else '')
+        elif kind == 'copper':
+            rows.append(Node(['layer', Q(copper_names[copper_index]), Node(['type', Q('copper')]),
+                              Node(['thickness', _fmt(thickness)])]))
+            copper_index += 1
+        elif kind == 'dielectric':
+            dielectric += 1
+            prepreg = (layer.get('type') or '').lower() == 'prepreg'
+            node = Node(['layer', Q('dielectric %d' % dielectric), Node(['type', Q('prepreg' if prepreg else 'core')]),
+                         Node(['thickness', _fmt(thickness)])])
+            if name:
+                node.append(Node(['material', Q(name)]))
+            _electrical(node, material, ('dielectric_constant_1g', 'dielectric_constant'),
+                        ('dissipation_factor_1g', 'dissipation_factor'))
+            rows.append(node)
+    finishes.discard('')
+    if len(finishes) > 1:
+        raise BoardThicknessError('the source stack names two surface finishes: %s' % sorted(finishes))
+    finish = next(iter(finishes), None)
+    kicad_finish = _KICAD_FINISH.get(finish) if finish else 'None'
+    if kicad_finish is None:
+        raise BoardThicknessError('surface finish %r has no KiCad name here (_KICAD_FINISH)' % finish)
+    stack = Node(['stackup', *rows, Node(['copper_finish', Q(kicad_finish)]),
+                  Node(['dielectric_constraints', 'no'])])
+    report = dict(source_table=table, copper_layers=list(copper_names), dielectric_layers=dielectric,
+                  copper_finish=kicad_finish, source_finish=finish,
+                  not_carried=['silk screen colour and process', 'surface finish thickness (KiCad has none)'])
+    return stack, report
+
+
+def with_source_stack(board_text, xml_bytes):
+    """``(new board text, report)``: the board with the source's layer stack as its detailed
+    stackup, and its general thickness set to that stack's sum by the engine's rule (copper +
+    dielectric + solder mask), so the two agree. A stackup the board had is replaced."""
+    from .ir.sexpr import dumps
+    tree = parse(board_text)
+    names = [str(row[1]) for row in child(tree, 'layers')[1:] if isinstance(row, list) and len(row) > 1]
+    copper = [n for n in names if n.endswith('.Cu')]
+    copper = ([n for n in copper if n == 'F.Cu'] + [n for n in copper if n not in ('F.Cu', 'B.Cu')]
+              + [n for n in copper if n == 'B.Cu'])
+    stack, report = source_stackup(xml_bytes, copper, names)
+    setup = child(tree, 'setup')
+    if setup is None:
+        raise BoardThicknessError('the board has no (setup ...) section to carry a stackup')
+    for old in [c for c in setup[1:] if isinstance(c, list) and c and c[0] == 'stackup']:
+        setup.remove(old)
+    setup.insert(1, stack)
+    total = read(dumps(tree))['stackup']['sum_mm']
+    general = child(tree, 'general')
+    leaf = child(general, 'thickness') if general is not None else None
+    if leaf is None:
+        raise BoardThicknessError('the board has no (general (thickness ...)) to set')
+    leaf[1] = _fmt(total)
+    text = dumps(tree) + '\n'
+    after = read(text)
+    if not after['consistent']:
+        raise BoardThicknessError('the board stack and its general thickness disagree after the change')
+    report.update(kicad_thickness_mm=after['general_mm'], kicad_stack_by_kind_mm=after['stackup']['by_kind_mm'])
+    return text, report
 
 
 # -- setting it, with a record -------------------------------------------------

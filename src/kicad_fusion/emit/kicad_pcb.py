@@ -120,7 +120,23 @@ def import_board(brd_path, output, cli=None):
         raise BoardImportError(
             f'the board with rebuilt pours does not load: {problem}')
 
-    thickness = _thickness_statement(brd_path, output)
+    # The source's own layer stack is the design's (the owner's rule, 2026-11-28: "the Fusion
+    # layer stack must be preserved"): written into the board layer for layer, and the board
+    # thickness follows from it. A source without a readable stack table keeps the engine's
+    # default, and the statement says so.
+    stack_applied = None
+    source_table = board_thickness.source_stack(brd_path.read_bytes())['layer_stack_table']
+    if source_table['status'] == 'computed':
+        try:
+            text, stack_applied = board_thickness.with_source_stack(
+                output.read_text(encoding='utf-8'), brd_path.read_bytes())
+        except board_thickness.BoardThicknessError as error:
+            raise BoardImportError(f'the source layer stack could not be carried over: {error}') from None
+        io.write_bytes(output, text.encode('utf-8'))
+        problem = _board_load_problem(output)
+        if problem:
+            raise BoardImportError(f'the board with the source layer stack does not load: {problem}')
+    thickness = _thickness_statement(brd_path, output, stack_applied)
 
     return {
         'board_thickness': thickness,
@@ -141,12 +157,13 @@ def import_board(brd_path, output, cli=None):
     }
 
 
-def _thickness_statement(brd_path, output):
+def _thickness_statement(brd_path, output, stack_applied=None):
     """What the importer wrote for the board thickness, beside what the source says.
 
-    The importer does not read the source's layer stack: the board it writes
-    carries the engine default whatever the source states.  That is not repaired
-    here -- a thickness changes only by a recorded decision -- but it is said,
+    KiCad's importer does not read the source's layer stack and writes the engine
+    default; when the source has a readable stack table, that stack is written into
+    the board before this statement (``board_thickness.with_source_stack``) and the
+    statement says so. Without one the default stays, and it is said,
     in the returned report and in ``<board>.import-thickness.json`` beside the
     board, so the default cannot be read later as a fact about the design.  The
     source is the document as it was handed in, not the normalized intermediate.
@@ -157,6 +174,16 @@ def _thickness_statement(brd_path, output):
     except board_thickness.BoardThicknessError as error:
         raise BoardImportError(f'board thickness could not be read: {error}') from None
     statement = board_thickness.import_statement(written, source)
+    if stack_applied is not None:
+        table = source['layer_stack_table']
+        statement.update(
+            board_carries='the source layer stack, layer for layer',
+            status='source layer stack applied: copper + dielectric %s mm; KiCad thickness %s mm '
+                   '(with solder mask)' % (board_thickness.format_mm(table['sum_mm']),
+                                           board_thickness.format_mm(stack_applied['kicad_thickness_mm'])),
+            source_sum_applied_to_board=True, source_stack_applied=stack_applied,
+            note="the source layer stack is the design's and is carried over as it stands; a "
+                 "fabricator's confirmation of it is a separate fact (verified: false)")
     statement['source_sha256'] = evidence.digest(brd_path)
     statement['board_sha256_at_import'] = evidence.digest(output)
     io.write_json(output.with_name(output.stem + '.import-thickness.json'), statement)

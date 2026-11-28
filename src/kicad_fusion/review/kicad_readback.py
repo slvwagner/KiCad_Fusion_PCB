@@ -50,8 +50,16 @@ def workspaces(root):
         info = json.loads(marker.read_bytes())
         base = marker.parent
         project = base / info['project']
-        archive = next((p for p in root.glob('fusion-exports/*/Current-KiCad-project.zip')
-                        if sha(p) == info['archive_sha256']), None)
+        # the package the review binds first (a playground keeps it under deliveries/), then
+        # the export and revision packages by hash
+        source = root / 'review-source.json'
+        bound = json.loads(source.read_bytes()).get('inputs', {}).get('kicad_package') if source.is_file() else None
+        archive = None
+        if bound and bound.get('sha256') == info['archive_sha256']:
+            candidate = delivery.local(root, bound['path'])
+            archive = candidate if candidate.is_file() and sha(candidate) == info['archive_sha256'] else None
+        archive = archive or next((p for p in root.glob('fusion-exports/*/Current-KiCad-project.zip')
+                                   if sha(p) == info['archive_sha256']), None)
         if archive is None:
             for p in root.glob('revisions/*/KiCad-project.zip'):
                 if sha(p) == info['archive_sha256']:
@@ -84,12 +92,17 @@ def run(root, name=None, publish=False):
     name = name or 'kr-' + time.strftime('%Y%m%d-%H%M%S')
     folder = root / 'evidence' / ('readback-' + name)
     receipt, report = intake.capture(row['archive'], row['workspace'], folder)
-    prev = json.loads(delivery.require_record(root, cfg['inputs']['schematic_revision_plan']).read_bytes())
     schematic = delivery.require_record(root, cfg['inputs']['schematic'])
+    # the baseline sheet: the previous revision's, or -- on a review with no revision yet (a fresh
+    # playground) -- the bound root schematic; the read-back replaces the saved files either way
+    if cfg['inputs'].get('schematic_revision_plan'):
+        sheet = json.loads(delivery.require_record(root, cfg['inputs']['schematic_revision_plan']).read_bytes())['sheet']
+    else:
+        sheet = schematic.name
     recipe = dict(id=name, review_title='KiCad read-back %s' % row.get('saved'),
                   source=dict(path='review-source.json', sha256=sha(root / 'review-source.json')),
-                  expected_version=env.kicad_version(), sheet=prev['sheet'],
-                  sheet_sha256=sha(schematic.parent / prev['sheet']), parts=[], terminal_moves=[],
+                  expected_version=env.kicad_version(), sheet=sheet,
+                  sheet_sha256=sha(schematic.parent / sheet), parts=[], terminal_moves=[],
                   net_prefix='', connector_contract={}, project_from_readback=folder.relative_to(root).as_posix(),
                   engineering=dict(decision='Owner KiCad edits read back automatically',
                                    change='saved files: ' + ', '.join(report['files'][i]['path'] for i in range(len(report['files']))),

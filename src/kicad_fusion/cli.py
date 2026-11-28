@@ -120,10 +120,12 @@ def _convert(args):
         print(f'board      thickness '
               f'{"none" if written_mm is None else str(written_mm) + " mm"} written by '
               f'the importer ({thickness["board_carries"]}); {thickness["status"]}'
-              + (f' ({thickness["source_sum_basis"]}, not applied)'
-                 if thickness['source_sum_basis'] else '')
-              + '; not_verified until a person sets it '
-                '(python -m kicad_fusion.board_thickness set)')
+              + ((f' ({thickness["source_sum_basis"]}, not applied)'
+                  if thickness['source_sum_basis'] else '')
+                 + '; not_verified until a person sets it '
+                   '(python -m kicad_fusion.board_thickness set)'
+                 if not thickness.get('source_stack_applied') else
+                 '; fabricator confirmation not_verified'))
 
         # An import that cannot be read back has not produced a usable board.
         problem = _board_load_problem(board['output_board'])

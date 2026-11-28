@@ -423,6 +423,10 @@ def merge_revision_library(library_path, selected):
 
 def add_parts(tree, recipe, project, index):
     """Copy the selected library definitions and footprints into a portable project."""
+    if not recipe.get('parts'):
+        # nothing to add; the sheet may hold no symbol to take a context from (a root sheet
+        # that only references child sheets, as a read-back revision's baseline can be)
+        return {}
     seed = recipe['id']; lib = child(tree, 'lib_symbols')
     context = children(tree, 'symbol')[0]
     context_project = child(child(context, 'instances'), 'project')

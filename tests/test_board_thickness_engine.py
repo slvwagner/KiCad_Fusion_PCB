@@ -116,23 +116,34 @@ class ImporterDefaultTest(_Engine):
         self.assertEqual(statement['written_by_importer_mm'], bt.ENGINE_DEFAULT_MM)
         self.assertIs(statement['verified'], False)
 
-    def test_the_importer_does_not_read_either_source_statement(self):
-        # 0.536 mm by the legacy parameters, 0.77 mm by the table: the board
-        # carries neither, and the report says which sum the source gives.
-        for name, basis, total in (('legacy', 'legacy design-rule parameters', 0.536),
-                                   ('table', 'layer stack table', 0.77)):
-            with self.subTest(name=name):
-                self.assertEqual(self._written(name)['general_mm'], bt.ENGINE_DEFAULT_MM)
-                statement = self.reports[name]['board_thickness']
-                self.assertEqual(statement['status'], 'source stack sum %s mm' % total)
-                self.assertEqual(statement['source_sum_basis'], basis)
-                self.assertEqual(statement['board_carries'], 'engine default')
-                self.assertIs(statement['source_sum_applied_to_board'], False)
-                self.assertIs(statement['verified'], False)
-        self.assertIs(self.reports['table']['board_thickness']['source_statements_agree'], False)
+    def test_the_legacy_parameters_alone_are_not_applied(self):
+        # 0.536 mm by the legacy parameters: the board keeps the engine default, and the report
+        # says which sum the source gives. Only a per-layer stack table is carried over.
+        self.assertEqual(self._written('legacy')['general_mm'], bt.ENGINE_DEFAULT_MM)
+        statement = self.reports['legacy']['board_thickness']
+        self.assertEqual(statement['status'], 'source stack sum 0.536 mm')
+        self.assertEqual(statement['source_sum_basis'], 'legacy design-rule parameters')
+        self.assertEqual(statement['board_carries'], 'engine default')
+        self.assertIs(statement['source_sum_applied_to_board'], False)
+        self.assertIs(statement['verified'], False)
 
-    def test_the_importer_writes_no_detailed_stack(self):
-        for name in self.reports:
+    def test_a_source_layer_stack_table_is_carried_over(self):
+        # The owner's rule (2026-11-28): the source's layer stack is the design's. The table
+        # (0.77 mm copper + dielectric) lands in the board layer for layer, and the board
+        # thickness is that stack's sum by the engine's rule (with solder mask).
+        declared = self._written('table')
+        self.assertIsNotNone(declared['stackup'])
+        self.assertTrue(declared['consistent'])
+        by_kind = declared['stackup']['by_kind_mm']
+        self.assertAlmostEqual(by_kind['copper'] + by_kind['dielectric'], 0.77, places=6)
+        statement = self.reports['table']['board_thickness']
+        self.assertEqual(statement['board_carries'], 'the source layer stack, layer for layer')
+        self.assertIs(statement['source_sum_applied_to_board'], True)
+        self.assertIs(statement['verified'], False)
+        self.assertIs(statement['source_statements_agree'], False)
+
+    def test_no_detailed_stack_without_a_source_table(self):
+        for name in ('silent', 'legacy'):
             self.assertIsNone(self._written(name)['stackup'], name)
 
     def test_the_statement_is_written_beside_the_board_and_bound_to_the_source(self):

@@ -122,6 +122,10 @@ def repair(board_path, netlist_path, project_dir, output):
         node = parse(text[pos:end])
         if node[0] == 'footprint':
             ref = _properties(node).get('Reference')
+            if ref not in expected and ref and ref.startswith('UNK') and ref[3:] in expected:
+                # KiCad's EAGLE importer names schematic symbol "9" "UNK9" on the board
+                # (``fusion_bindings.native_name``): the same part, linked to its symbol
+                ref = ref[3:]
             if ref not in expected or ref in seen:
                 raise ValueError('Board/netlist reference coverage differs')
             seen.add(ref)

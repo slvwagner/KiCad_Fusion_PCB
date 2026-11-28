@@ -11,7 +11,8 @@ revised board (``emit.fusion_routing_return``: same parts and outline required; 
 unmapped layers and airwires are findings in ``routing-return.json``); zones are refilled
 by the DRC run and the refilled board is the reported one.
 """
-from ..ir.sexpr import footprint_reference
+# No package-relative import at module level: the KiCad worker runs this file as a script
+# (``python -I board_revision.py --worker``), where ``..`` has no parent package.
 import argparse
 import hashlib
 import json
@@ -426,6 +427,10 @@ def build(root, revision, plan_path, output):
     if set(removals)-existing:raise ValueError('Declared removal not on the board: '+', '.join(sorted(set(removals)-existing)))
     if set(removals)&set(components):raise ValueError('Declared removal is still in the schematic: '+', '.join(sorted(set(removals)&set(components))))
     leftover=existing-set(components)-set(removals)-{r for r in existing if not r or r.startswith('U$') or r.startswith('#')}
+    # KiCad's EAGLE importer writes a reference with no letter prefix ("4") as "UNK4" on the board
+    # (``fusion_bindings.native_name``); such a part is the schematic's, footprint field or not
+    schematic_refs={c.get('ref') for c in xml.findall('components/comp')}
+    leftover={r for r in leftover if not (r.startswith('UNK') and r[3:] in schematic_refs)}
     if leftover:raise ValueError('Board parts absent from the schematic and not declared as removals: '+', '.join(sorted(leftover)))
     additions={}
     for ref,placement in recipe['placements'].items():
@@ -441,6 +446,16 @@ def build(root, revision, plan_path, output):
                 child(pad,'drill')[1]=str(settings['drill_mm'])
                 child(pad,'size')[1:]=[str(settings['diameter_mm'])]*2
             path.write_text(dumps(fp)+'\n',encoding='utf-8')
+    # the worker sets every board part's value and pad nets from the schematic: an importer-named
+    # board part (UNK9 for schematic symbol 9) takes those of its symbol under its board name
+    comps={c.get('ref'):c for c in xml.findall('components/comp')}
+    for board_ref in sorted(r for r in existing if r.startswith('UNK') and r[3:] in comps and r not in components):
+        symbol=board_ref[3:]
+        components[board_ref]=dict(value=comps[symbol].findtext('value'),footprint=comps[symbol].findtext('footprint') or '',
+                                   datasheet=comps[symbol].findtext('datasheet') or '',schematic_reference=symbol)
+        for n in children(child(native,'nets'),'net'):
+            for node in children(n,'node'):
+                if str(value(node,'ref'))==symbol:terminals.setdefault(board_ref,{})[str(value(node,'pin'))]=str(value(n,'name'))
     cfg=dict(board=str(board),version=env.kicad_version(),components=components,terminals=terminals,
         net_renames={old:canonical.get(new,new) for old,new in recipe['net_renames'].items()},additions=additions,removals=removals,
         cut_margin_mm=recipe.get('cut_margin_mm',0),result=str(output/'mutation.json'))
@@ -468,6 +483,7 @@ def build(root, revision, plan_path, output):
     if recipe.get('locks'):
         # Declared placement locks ({reference: true|false}): a part fixed by a mechanical
         # constraint is written ``(locked yes)``; the Fusion export carries it as locked="yes".
+        from ..ir.sexpr import footprint_reference
         tree=parse(board.read_text(encoding='utf-8'))
         fps={footprint_reference(fp):fp for fp in children(tree,'footprint')}
         unknown=set(recipe['locks'])-set(fps)
