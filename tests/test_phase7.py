@@ -124,6 +124,23 @@ class EveryFusionChange(unittest.TestCase):  # GT1
         self.assertEqual(unapplied_changes(swapped, self.model()), [])
 
 
+class PublicationIsAtomic(unittest.TestCase):  # GT4
+    def test_the_source_and_export_config_come_back_when_publication_fails(self):
+        from kicad_fusion.review.fusion_readback import restored_on_failure
+        root = Path(tempfile.mkdtemp())
+        config = root / 'export.json'; config.write_text('{"v": 1}', encoding='utf-8')
+        source = root / 'review-source.json'
+        source.write_text(json.dumps({'inputs': {'fusion_export_config': {'path': 'export.json',
+                                                                          'sha256': _sha(config.read_bytes())}}}),
+                          encoding='utf-8')
+        before = source.read_bytes(), config.read_bytes()
+        with self.assertRaises(RuntimeError):
+            with restored_on_failure(root):
+                config.write_text('{"v": 2}', encoding='utf-8'); source.write_text('{}', encoding='utf-8')
+                raise RuntimeError('final build failed')
+        self.assertEqual((source.read_bytes(), config.read_bytes()), before)
+
+
 class ReadbackCoverage(unittest.TestCase):  # GT3
     def test_a_read_back_refuses_files_it_cannot_apply_and_keeps_model_edits(self):
         from kicad_fusion.review import schematic_revision

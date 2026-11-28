@@ -47,6 +47,7 @@ transfer, 6 done but the return's ancestry is not verified (no export id to comp
 """
 import argparse
 from collections import defaultdict
+import contextlib
 import hashlib
 import json
 from pathlib import Path
@@ -465,15 +466,40 @@ def run(root, design, name=None, publish=False, library=None, refresh_copper=Fal
         trial = p['work'] / 'trial'
         schematic_revision.build(root, recipe_path, trial.relative_to(root))
         sch = next((trial / 'project').glob('*.kicad_sch'))
-        report['native_library'] = refresh_native_library(root, design, template, native, taken, sch, library)
-        recipe['source'] = dict(path='review-source.json', sha256=sha(root / 'review-source.json'))
-        recipe_path.write_text(json.dumps(recipe, indent=2), encoding='utf-8')
-        out = p['work'] / 'published'
-        schematic_revision.build(root, recipe_path, out.relative_to(root))
-        report['publication'] = schematic_revision.publish(root, out.relative_to(root))
+        # the rebinding rewrites the review source and the export config before the final build;
+        # if anything after it fails, both are put back byte for byte, so the source never runs
+        # ahead of the published review (GT4)
+        with restored_on_failure(root):
+            report['native_library'] = refresh_native_library(root, design, template, native, taken, sch, library)
+            recipe['source'] = dict(path='review-source.json', sha256=sha(root / 'review-source.json'))
+            recipe_path.write_text(json.dumps(recipe, indent=2), encoding='utf-8')
+            out = p['work'] / 'published'
+            schematic_revision.build(root, recipe_path, out.relative_to(root))
+            report['publication'] = schematic_revision.publish(root, out.relative_to(root))
     save = p['work'] / 'readback-report.json'
     save.write_text(json.dumps(report, indent=2, default=str), encoding='utf-8')
     return report
+
+
+@contextlib.contextmanager
+def restored_on_failure(root):
+    """Keep the bytes of ``review-source.json`` and the Fusion export config it names; restore
+    both if the block raises (the export config is found through the source as it was)."""
+    root = Path(root)
+    source = root / 'review-source.json'
+    before = source.read_bytes()
+    cfg = json.loads(before)
+    kept = {source: before}
+    record = cfg.get('inputs', {}).get('fusion_export_config')
+    if record:
+        config = delivery.require_record(root, record)
+        kept[config] = config.read_bytes()
+    try:
+        yield
+    except BaseException:
+        for path, data in kept.items():
+            path.write_bytes(data)
+        raise
 
 
 def rerun_board_checks(root, cfg, board_dir, name):
