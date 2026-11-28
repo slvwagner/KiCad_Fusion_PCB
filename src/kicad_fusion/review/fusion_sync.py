@@ -191,6 +191,7 @@ def generate(root,cfg,config,output):
     package_doc,_=kicad_package.build(root,board.parent,out_zip=(output/'Current-KiCad-project.zip').relative_to(root),
         doc_path=(output/'kicad-review.json').relative_to(root),source_id=cfg['review_id'],fusion_source=target,
         ground_truth=dict(id=truth['id'],sha256=sha(truth_folder/'ground-truth.json')))
+    from .model_identity import bindings as model_bindings
     report=dict(schema_version=1,inputs=pins,board_sha256=sha(board),schematic_sha256=sha(sch),
         native_archive_sha256=sha(target),native_documents_current=True,board=pcb_report,schematic=sch_report,
         native_archive=exchange,forward_import=imported,copper=copper,pads=pads,schematic_forward_parity=parity,
@@ -200,6 +201,8 @@ def generate(root,cfg,config,output):
         library_catalog=delivery.record(root,truth_folder/'library-catalog.json'),
         fusion_library=dict(library_report,sha256=sha(output/'CurrentDesign.lbr')),
         fusion_consistency=consistency,
+        # per part: what each side binds as its 3D model; equivalence stays not_verified (3D-5)
+        models3d_bindings=model_bindings(board,brd),
         library_reuse=sharing,
         kicad_package=package_doc['archive'],
         fusion_refill='not_verified',fusion_rules='not_verified',

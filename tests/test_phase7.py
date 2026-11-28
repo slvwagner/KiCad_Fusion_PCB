@@ -194,6 +194,27 @@ class LibraryAuthority(unittest.TestCase):  # LIB-1
         self.assertTrue('"Other"' in table and '"Lib"' in table and '"Gen"' in table, table)
 
 
+class ModelBindings(unittest.TestCase):  # 3D-5, 3D-6
+    def test_each_side_s_model_is_stated_and_equivalence_is_not_claimed(self):
+        import xml.etree.ElementTree as ET
+        from kicad_fusion.review.model_identity import bindings, closure
+        project = Path(tempfile.mkdtemp())
+        (project / 'models').mkdir(); (project / 'models' / 'a.step').write_bytes(b'body')
+        board = project / 'b.kicad_pcb'
+        board.write_text('(kicad_pcb (footprint "x" (property "Reference" "X1") (model "${KIPRJMOD}/models/a.step" '
+                         '(offset (xyz 0 0 1)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 90))))'
+                         ' (footprint "y" (property "Reference" "X2") (model "${KIPRJMOD}/models/gone.step")))',
+                         encoding='utf-8')
+        brd = ET.fromstring('<eagle><drawing><board><elements><element name="X1" package3d_urn="urn:p"/>'
+                            '<element name="X3" package3d_urn="urn:q"/></elements></board></drawing></eagle>')
+        rows = bindings(board, brd)
+        self.assertEqual({r: v['status'] for r, v in rows.items()}, {'X1': 'both', 'X2': 'kicad_only', 'X3': 'fusion_only'})
+        self.assertEqual(rows['X1']['kicad'][0]['sha256'], _sha(b'body'))
+        self.assertEqual(rows['X1']['kicad'][0]['rotate'], [0, 0, 90])
+        self.assertTrue(all(v['equivalence'] == 'not_verified' for v in rows.values()))
+        self.assertEqual(closure(board), dict(missing=['models/gone.step'], external=[], complete=False))
+
+
 class ReadbackCoverage(unittest.TestCase):  # GT3
     def test_a_read_back_refuses_files_it_cannot_apply_and_keeps_model_edits(self):
         from kicad_fusion.review import schematic_revision

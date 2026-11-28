@@ -53,6 +53,10 @@ def check(root):
     recorded = truth.get('source_files') or {}
     differences = sorted({name for name in now.keys() | recorded.keys() if now.get(name) != recorded.get(name)})
     report['kicad'] = dict(equal=all(kicad.values()) and not differences, files=kicad, project_differences=differences)
+    # 3D: the copy's models are all there (closure) and their bytes and transforms are part of the
+    # project comparison above; the assembled geometry is not compared by anything here (3D-6)
+    from .model_identity import closure
+    report['models3d'] = dict(closure=closure(copy / truth['board']), assembled_geometry='not_verified')
     native = truth.get('native')
     if not native:
         report['fusion'] = dict(status='not_verified', reason='this revision carries no Fusion-side inputs (native/)')
