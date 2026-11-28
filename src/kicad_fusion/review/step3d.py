@@ -51,7 +51,8 @@ def placement_error(part, matrix):
     angle = math.radians(part['rotation']); c,s = math.cos(angle),math.sin(angle)
     sign = -1 if part['side']=='bottom' else 1
     expected = [[c,-s*sign,0],[s,c*sign,0],[0,0,sign]]
-    return {'origin_mm': math.hypot(matrix[0][3]-part['position'][0],matrix[1][3]+part['position'][1]),
+    dx,dy=matrix[0][3]-part['position'][0],matrix[1][3]+part['position'][1]
+    return {'origin_mm': math.hypot(dx,dy), 'delta_step_mm': [dx,dy],
             'rotation': max(abs(matrix[i][j]-expected[i][j]) for i in range(3) for j in range(3))}
 
 
@@ -74,7 +75,7 @@ def _node_matrix(node):
     return m
 
 
-def prepare_glb(source, target, occurrences, board_label):
+def prepare_glb(source, target, occurrences, board_label, offset_step_mm=(0.0, 0.0)):
     """Preserve geometry while naming occurrences and reflecting into review coordinates."""
     document, raw = read(source);doc=copy.deepcopy(document);binary=bytearray(raw)
     if doc.get('animations') or doc.get('skins'):
@@ -127,6 +128,11 @@ def prepare_glb(source, target, occurrences, board_label):
         for c in node.get('children',[]):walk(c,matrix)
     for n in doc['scenes'][doc.get('scene',0)]['nodes']:walk(n,_identity())
     root=len(nodes);nodes.append({'name':'Source STEP assembly','children':selected})
+    if any(offset_step_mm):
+        # one rigid shift of the whole assembly into the board's frame (see inspect_and_export):
+        # STEP x -> GLB x, STEP y -> GLB z after the Y-up conversion and the Z reflection
+        m=_identity();m[12]=-offset_step_mm[0]/1000;m[14]=-offset_step_mm[1]/1000
+        nodes[root]['matrix']=m
     doc['scenes']=[{'nodes':[root]}];doc['scene']=0
     _write_glb(target,doc,binary)
     return sorted(found)
@@ -210,11 +216,15 @@ def inspect_and_export(step, board, output, board_product=DEFAULT_BOARD_PRODUCT)
         box=None if bounds.IsVoid() else list(bounds.Get())
         if product==board_product and box:slabs.append({'name':label_name,'bounds':box})
         ref=label_name.rsplit(':',1)[-1]
+        if ref not in parts and 'UNK'+ref in parts and product==parts['UNK'+ref]['family'].split(':')[-1]:
+            # KiCad's EAGLE importer names part 9 UNK9 on the board; the occurrence must also be
+            # that part's package (the board's own layers, e.g. 1-copper:1, end in :1 as well)
+            ref='UNK'+ref
         if ref in parts:
             if ref in rows:raise ValueError('Ambiguous STEP occurrence: '+ref)
             t=world.Transformation();matrix=[[t.Value(i,j) for j in range(1,5)] for i in range(1,4)]
             error=placement_error(parts[ref],matrix)
-            if error['origin_mm']>PLACEMENT_TOLERANCE_MM or error['rotation']>ROTATION_TOLERANCE:
+            if error['rotation']>ROTATION_TOLERANCE:
                 raise ValueError('STEP placement differs from PCB: '+ref+' '+json.dumps(error))
             occurrences[label_name]=ref
             rows[ref]=dict(parts[ref],step_occurrence=label_name,step_product=product,bounds_step_mm=box,
@@ -233,6 +243,32 @@ def inspect_and_export(step, board, output, board_product=DEFAULT_BOARD_PRODUCT)
             for i in range(1,children_.Length()+1):walk(children_.Value(i),world,depth+1)
     for i in range(1,roots.Length()+1):walk(roots.Value(i),TopLoc_Location(),0)
     if set(rows)!=set(parts):raise ValueError('STEP references differ from PCB: '+str(sorted(set(parts)-set(rows))))
+    # Every part must sit where the board puts it. One rigid shift of the whole board between the
+    # two frames is allowed (a board moved as a whole in KiCad after the export: measured, every
+    # part off by the same vector) -- but only when every part shows the same shift within the
+    # placement tolerance; it is applied to the 3D scene and reported. Any other offset refuses.
+    deltas={ref:row['placement_error']['delta_step_mm'] for ref,row in rows.items()}
+    first=sorted(deltas)[0];offset=deltas[first]
+    for ref,(dx,dy) in sorted(deltas.items()):
+        if math.hypot(dx-offset[0],dy-offset[1])>PLACEMENT_TOLERANCE_MM:
+            raise ValueError('STEP placement differs from PCB: %s is off by (%.4f, %.4f) mm, %s by (%.4f, %.4f) mm'
+                             % (ref,dx,dy,first,offset[0],offset[1]))
+    if math.hypot(*offset)<=PLACEMENT_TOLERANCE_MM:offset=[0.0,0.0]
+    for row in rows.values():
+        row['placement_error']['origin_mm']=math.hypot(row['placement_error']['delta_step_mm'][0]-offset[0],
+                                                       row['placement_error']['delta_step_mm'][1]-offset[1])
+        row['footprint_pivot_glb']=[row['footprint_pivot_glb'][0]-offset[0]/1000,row['footprint_pivot_glb'][1],
+                                    row['footprint_pivot_glb'][2]-offset[1]/1000]
+        # everything a row states in STEP coordinates moves into the board's frame with it, so the
+        # page reads bounds and body outlines where the board has the part
+        if any(offset):
+            row['transform_step'][0][3]-=offset[0];row['transform_step'][1][3]-=offset[1]
+            if row['bounds_step_mm']:
+                b=row['bounds_step_mm'];row['bounds_step_mm']=[b[0]-offset[0],b[1]-offset[1],b[2],b[3]-offset[0],b[4]-offset[1],b[5]]
+            if row.get('body_outline_step_mm'):
+                row['body_outline_step_mm']=[[[x-offset[0],y-offset[1]] for x,y in ring] for ring in row['body_outline_step_mm']]
+    if any(offset):
+        b=slabs[0]['bounds'];slabs[0]['bounds']=[b[0]-offset[0],b[1]-offset[1],b[2],b[3]-offset[0],b[4]-offset[1],b[5]]
     if len(slabs)!=1:raise ValueError('Expected one STEP board product: '+board_product)
     output=Path(output);output.mkdir(parents=True,exist_ok=True)
     for i in range(1,roots.Length()+1):
@@ -242,7 +278,7 @@ def inspect_and_export(step, board, output, board_product=DEFAULT_BOARD_PRODUCT)
     converter=writer.ChangeCoordinateSystemConverter();converter.SetInputCoordinateSystem(RWMesh_CoordinateSystem_Zup)
     converter.SetOutputCoordinateSystem(RWMesh_CoordinateSystem_Yup);converter.SetInputLengthUnit(0.001);converter.SetOutputLengthUnit(1.)
     if not writer.Perform(doc,TColStd_IndexedDataMapOfStringString(),Message_ProgressRange()):raise ValueError('STEP GLB export failed')
-    rendered=prepare_glb(raw,output/'assembly.glb',occurrences,slabs[0]['name'])
+    rendered=prepare_glb(raw,output/'assembly.glb',occurrences,slabs[0]['name'],offset)
     expected={r for r,p in rows.items() if p['bounds_step_mm']}
     if set(rendered)!=expected:raise ValueError('STEP GLB component coverage differs from the assembly')
     mesh_bounds=glb_component_bounds(output/'assembly.glb',expected)
@@ -252,10 +288,18 @@ def inspect_and_export(step, board, output, board_product=DEFAULT_BOARD_PRODUCT)
         if error>MESH_BOUNDS_TOLERANCE_MM:raise ValueError('STEP mesh bounds differ from source: '+ref+' '+str(error)+' mm')
         rows[ref]['bounds_glb']=mesh_bounds[ref];rows[ref]['mesh_bounds_error_mm']=error
     source_thickness=slabs[0]['bounds'][5]-slabs[0]['bounds'][2]
+    # The STEP board slab is the body between the outer copper layers (Fusion writes copper and
+    # mask as separate products); KiCad's thickness counts outer copper and mask too. So the slab
+    # is compared with KiCad's body, not its total (board_thickness.engine_outer_allowance_mm).
+    from .. import board_thickness
+    allowance=board_thickness.engine_outer_allowance_mm(board_thickness.read(board)) if thickness is not None else None
+    body=thickness-allowance if allowance is not None else None
     return {'rows':list(rows.values()),'board_bounds_step_mm':slabs[0]['bounds'],
             'step_thickness_mm':source_thickness,'kicad_thickness_mm':thickness,
-            'thickness_matches':thickness is not None and abs(thickness-source_thickness)<THICKNESS_TOLERANCE_MM,
-            'rendered_references':rendered,'scope':'Source STEP geometry; PCB reference origins and rotations verified. Model qualification and electrical checks remain separate.'}
+            'kicad_body_mm':body,'kicad_outer_allowance_mm':allowance,
+            'thickness_matches':body is not None and abs(body-source_thickness)<THICKNESS_TOLERANCE_MM,
+            'rendered_references':rendered,'frame_offset_step_mm':offset,
+            'scope':'Source STEP geometry; PCB reference origins and rotations verified (one rigid frame offset allowed, applied and reported). Model qualification and electrical checks remain separate.'}
 
 
 def build(root, step, out, board_product=DEFAULT_BOARD_PRODUCT):
@@ -276,7 +320,7 @@ def build(root, step, out, board_product=DEFAULT_BOARD_PRODUCT):
                          'passed' if proof['thickness_matches'] else 'findings'),model_qualification='not_verified')
     save(out/'alignment.json',proof)
     rec=lambda p:{'path':p.relative_to(root).as_posix(),'sha256':sha(p)}
-    warning='' if proof['thickness_matches'] else ' STEP board thickness %.4g mm differs from KiCad %.4g mm.'%(proof['step_thickness_mm'],proof['kicad_thickness_mm'] or 0)
+    warning='' if proof['thickness_matches'] else ' STEP board body %.4g mm differs from the KiCad board body %.4g mm (thickness %.4g mm less outer copper and mask).'%(proof['step_thickness_mm'],proof['kicad_body_mm'] or 0,proof['kicad_thickness_mm'] or 0)
     if proof['kicad_thickness_mm'] is None:warning=' KiCad board thickness is unavailable; thickness comparison is not_verified.'
     document={'schema_version':1,'board_sha256':board_pin,'source_kind':'step_assembly','source_step':rec(copied),
               'engine':'OpenCascade STEPCAFControl / RWGltf','rows':proof['rows'],'views':[],
@@ -285,7 +329,7 @@ def build(root, step, out, board_product=DEFAULT_BOARD_PRODUCT):
               'status':proof['status'],'alignment':rec(out/'alignment.json')}
     if 'views3d' in source['inputs']:
         previous=json.loads(require_record(root,source['inputs']['views3d']).read_bytes())
-        if previous.get('board_sha256')==board_pin and previous.get('source_step',{}).get('sha256')==step_pin:
+        if previous.get('board_sha256')==board_pin and previous.get('source_step',{}).get('sha256')==step_pin                 and previous.get('status')==document['status']:
             # Same source and board: retain explicit scope notes such as copper
             # predating an electrical repair when refreshing display geometry.
             note=previous.get('model',{}).get('note')
