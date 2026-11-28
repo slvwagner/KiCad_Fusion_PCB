@@ -141,6 +141,30 @@ class PublicationIsAtomic(unittest.TestCase):  # GT4
         self.assertEqual((source.read_bytes(), config.read_bytes()), before)
 
 
+class RevisionCarriesItsPolicy(unittest.TestCase):  # GT5, GT6
+    def test_the_export_config_is_archived_and_part_of_the_identity(self):
+        from kicad_fusion.ir.design_truth import native_inputs, store_native
+        root = Path(tempfile.mkdtemp())
+        config = root / 'export.json'; config.write_text('{"return_policy": {"layers": {}}}', encoding='utf-8')
+        cfg = {'inputs': {'fusion_export_config': {'path': 'export.json', 'sha256': _sha(config.read_bytes())}}}
+        found = native_inputs(root, cfg)
+        self.assertEqual(found['export_config']['sha256'], _sha(config.read_bytes()))
+        folder = root / 'rev'; folder.mkdir()
+        record = store_native(root, folder, found)
+        self.assertEqual(record['export_config'], 'native/export-config.json')
+        self.assertEqual((folder / record['export_config']).read_bytes(), config.read_bytes())
+
+    def test_every_project_file_is_in_the_compared_set(self):
+        from kicad_fusion.ir.design_truth import project_files
+        project = Path(tempfile.mkdtemp())
+        for name in ('a.kicad_pro', 'a.kicad_sch', 'child.kicad_sch', 'a.kicad_pcb', 'a.kicad_dru', 'fp-lib-table'):
+            (project / name).write_text('(x)', encoding='utf-8')
+        names = {p.name for p in project_files(project)}
+        self.assertTrue({'child.kicad_sch', 'a.kicad_dru', 'fp-lib-table'} <= names, names)
+        source = inspect.getsource(__import__('kicad_fusion.review.truth_regenerate', fromlist=['check']).check)
+        self.assertIn('project_differences', source)
+
+
 class ReadbackCoverage(unittest.TestCase):  # GT3
     def test_a_read_back_refuses_files_it_cannot_apply_and_keeps_model_edits(self):
         from kicad_fusion.review import schematic_revision

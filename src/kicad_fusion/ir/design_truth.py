@@ -102,6 +102,10 @@ def native_inputs(root,cfg):
     config=json.loads(delivery.require_record(root,cfg['inputs']['fusion_export_config']).read_bytes())
     found={role:dict(path=delivery.require_record(root,config[role]),sha256=config[role]['sha256']) for role,_ in NATIVE_ROLES if config.get(role)}
     if config.get('standalone_library'):found['standalone_library']=config['standalone_library']
+    # the export policy itself (layers, rules, output choices) defines the Fusion output too: it is
+    # archived with the revision and part of its identity (GT5)
+    found['export_config']=dict(path=delivery.require_record(root,cfg['inputs']['fusion_export_config']),
+                                sha256=cfg['inputs']['fusion_export_config']['sha256'])
     return found
 
 
@@ -115,21 +119,32 @@ def store_native(root,folder,native):
             if sha(out/name)!=native[role]['sha256']:raise ValueError('Native input changed during capture: '+role)
             record[role]='native/'+name
     if 'standalone_library' in native:record['standalone_library']=native['standalone_library']
+    if 'export_config' in native:
+        shutil.copyfile(native['export_config']['path'],out/'export-config.json')
+        if sha(out/'export-config.json')!=native['export_config']['sha256']:raise ValueError('Export config changed during capture')
+        record['export_config']='native/export-config.json'
     return record
+
+
+def project_files(source):
+    """Every file of a KiCad project that defines the design (project files, library tables and
+    the 3D models inside the project), the set a revision pins and regeneration compares."""
+    source=Path(source)
+    files=[p for p in source.rglob('*') if p.is_file() and (p.suffix in PROJECT_SUFFIXES or p.name in PROJECT_TABLES or p.name=='pad-projection.json')]
+    for name in project_models(source,[p for p in files if p.suffix in ('.kicad_pcb','.kicad_mod')]):
+        model=(source/name).resolve();model.relative_to(source)
+        if not model.is_file():raise ValueError('Ground-truth model is missing')
+        if model not in files:files.append(model)
+    return sorted(files)
 
 
 def capture(root,cfg):
     root=Path(root).resolve();board=delivery.require_record(root,cfg['inputs']['board']);sch=delivery.require_record(root,cfg['inputs']['schematic'])
     if sch.parent!=board.parent:raise ValueError('Ground truth requires one complete paired project')
     source=board.parent
-    files=[p for p in source.rglob('*') if p.is_file() and (p.suffix in PROJECT_SUFFIXES or p.name in PROJECT_TABLES or p.name=='pad-projection.json')]
-    model_sources=[p for p in files if p.suffix in ('.kicad_pcb','.kicad_mod')]
-    outside=external_models(source,model_sources)
-    for name in project_models(source,model_sources):
-        model=(source/name).resolve();model.relative_to(source)
-        if not model.is_file():raise ValueError('Ground-truth model is missing')
-        if model not in files:files.append(model)
-    pins={p.relative_to(source).as_posix():sha(p) for p in sorted(files)}
+    files=project_files(source)
+    outside=external_models(source,[p for p in files if p.suffix in ('.kicad_pcb','.kicad_mod')])
+    pins={p.relative_to(source).as_posix():sha(p) for p in files}
     native_in=native_inputs(root,cfg)
     identity=hashlib.sha256(delivery.encode(dict(files=pins,native={k:v['sha256'] for k,v in native_in.items() if isinstance(v,dict)},
         tool=sha(Path(__file__)),worker=sha(Path(footprint_library_worker.__file__)),engine=env.kicad_version()))).hexdigest()
