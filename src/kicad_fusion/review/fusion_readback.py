@@ -21,8 +21,8 @@ hand-written one would be:
   identity (managed library, Fusion standard library) from the newest earlier return that has
   one. The export is bound to that template (``refresh_native_library``: library binding
   registry, generated library named as the standalone one), so the owner's parts stay in his
-  libraries without a manual swap; a newer ``.flbr`` beside the returned file (or ``--library``)
-  becomes the managed library. The ground-truth revision stores these inputs (``ir.design_truth``).
+  libraries without a manual swap; the ``.flbr`` beside the returned file (or ``--library``)
+  becomes the managed library -- several beside it, none named, is refused. The ground-truth revision stores these inputs (``ir.design_truth``).
 - **Placement locks**: a part locked or unlocked in Fusion is locked or unlocked on the KiCad
   board (``board_revision`` ``locks``); the export writes KiCad locks back as ``locked="yes"``.
 - **Pads from the owner's library**: where a native package's pads differ from the KiCad
@@ -42,7 +42,8 @@ converter fix, never for an owner change (it replaces copper edited in KiCad sin
         [--library MANAGED.flbr] [--refresh-copper]
 
 Exit codes: 0 published (or nothing to do), 5 published with findings in the copper
-transfer, 2 refused or failed (nothing published).
+transfer, 6 done but the return's ancestry is not verified (no export id to compare,
+``review.fusion_ancestry``), 2 refused or failed (nothing published; a stale return is refused).
 """
 import argparse
 from collections import defaultdict
@@ -173,6 +174,10 @@ def plan(root, design, name):
     project = schematic.parent
     sheet = project / previous_plan['sheet']
     bundle = delivery.require_record(root, cfg['inputs']['fusion_bundle'])
+    # a return made from an older export would undo newer accepted work: refused (GT2)
+    from .fusion_ancestry import check as check_ancestry
+    from ..roundtrip.workflow import documents
+    ancestry = check_ancestry(documents(design), documents(bundle))
     owner, exported = native_model(design), native_model(bundle)
     if owner['elements'].keys() != exported['elements'].keys() and \
             {k for k in owner['elements'] if not k.startswith('U$') and not k.isdigit()} != \
@@ -226,8 +231,19 @@ def plan(root, design, name):
                    for p in geo['labels']]
         junctions += [list(p) for p in sorted(geo['junctions'])]
     copper_changed = owner['copper'] != exported['copper']
-    return dict(cfg=cfg, root=root, work=work, sheet=sheet, previous_plan=previous_plan, moves=moves, redraw=sorted(redraw),
+    return dict(cfg=cfg, root=root, work=work, sheet=sheet, previous_plan=previous_plan, moves=moves, redraw=sorted(redraw), ancestry=ancestry,
                 removals=removals, paths=paths, labels=labels, junctions=junctions, copper_changed=copper_changed)
+
+
+def sole_library(design):
+    """The managed library (``.flbr``) beside a returned design: the only one, or ``None``.
+    Several are refused -- the newest by file time is not an identity (LIB-4); name one with
+    ``--library``."""
+    beside = sorted(Path(design).parent.glob('*.flbr'))
+    if len(beside) > 1:
+        raise ValueError('Several managed libraries beside the returned design (%s); name one with --library'
+                         % ', '.join(p.name for p in beside))
+    return beside[0] if beside else None
 
 
 def native_library_current(root, design, library=None):
@@ -246,8 +262,9 @@ def compose_template(root, design):
     from ..emit.fusion import repack
     from ..emit.fusion_native_template import compose
     from ..roundtrip.workflow import documents
-    earlier = sorted((q for q in (root / 'intake').rglob('*.f3z') if q.resolve() != design.resolve()),
-                     key=lambda q: q.stat().st_mtime, reverse=True)
+    # sorted by path, not by file time: a part whose earlier returns disagree is refused in
+    # ``compose`` rather than decided by which file happens to be newer (LIB-4)
+    earlier = sorted(q for q in (root / 'intake').rglob('*.f3z') if q.resolve() != design.resolve())
     sources = [documents(design)]
     for q in earlier:
         try:
@@ -326,8 +343,7 @@ def refresh_native_library(root, design, template, native, taken, project_schema
     if len(names) > 1 and 'CurrentDesign' in names:
         config['standalone_library'] = 'CurrentDesign'
     if library is None:
-        beside = sorted(design.parent.glob('*.flbr'), key=lambda q: q.stat().st_mtime)
-        library = beside[-1] if beside else None
+        library = sole_library(design)
     if library is not None:
         config['models3d_library'] = rec(Path(library))
     config_path.write_text(json.dumps(config, indent=1) + chr(10), encoding='utf-8')
@@ -356,7 +372,7 @@ def run(root, design, name=None, publish=False, library=None, refresh_copper=Fal
         # The converter changed (not the owner's file): carry the returned copper over again.
         p['copper_changed'] = True
     if not p['moves'] and not p['redraw'] and not p['copper_changed'] and not library_stale and not pads and not locks:
-        return dict(changed=False, reason='the returned design equals the current review')
+        return dict(changed=False, reason='the returned design equals the current review', ancestry=p['ancestry'])
     rel = design.relative_to(root).as_posix()
     recipe = dict(id=name, review_title='Fusion read-back %s' % design.name,
                   source=dict(path='review-source.json', sha256=sha(root / 'review-source.json')),
@@ -375,7 +391,8 @@ def run(root, design, name=None, publish=False, library=None, refresh_copper=Fal
     built = p['work'] / 'schematic'
     schematic_revision.build(root, recipe_path, built.relative_to(root))
     report = dict(id=name, design=dict(path=rel, sha256=digest), terminal_moves=len(p['moves']),
-                  redrawn_nets=p['redraw'], copper_changed=p['copper_changed'], native_pad_changes=pads, lock_changes=locks)
+                  redrawn_nets=p['redraw'], copper_changed=p['copper_changed'], native_pad_changes=pads, lock_changes=locks,
+                  ancestry=p['ancestry'])
     if p['moves'] or p['copper_changed'] or pads or locks:
         cfg = json.loads((root / 'review-source.json').read_bytes())
         layers = json.loads(delivery.require_record(root, cfg['inputs']['fusion_export_config']).read_bytes())['return_policy']['layers']
@@ -447,12 +464,14 @@ def main(argv=None):
     ap.add_argument('--root', required=True); ap.add_argument('--design', required=True)
     ap.add_argument('--id'); ap.add_argument('--publish', action='store_true')
     ap.add_argument('--refresh-copper', action='store_true', help='copy the returned copper again even if it is unchanged (after a converter fix)')
-    ap.add_argument('--library', help='a managed Fusion library (.flbr) to bind; default: the newest one beside the design')
+    ap.add_argument('--library', help='a managed Fusion library (.flbr) to bind; default: the only one beside the design')
     a = ap.parse_args(argv)
     try:
         report = run(a.root, a.design, a.id, a.publish, a.library, a.refresh_copper)
         print(json.dumps(report, indent=2, default=str))
-        return 5 if report.get('copper_findings') else 0
+        if report.get('copper_findings'):
+            return 5
+        return 6 if (report.get('ancestry') or {}).get('status') == 'not_verified' else 0
     except (ValueError, OSError, KeyError) as error:
         print(json.dumps({'error': str(error)}))
         return 2

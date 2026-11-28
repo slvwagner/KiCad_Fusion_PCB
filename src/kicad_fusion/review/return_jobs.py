@@ -56,7 +56,8 @@ class ReturnJobs:
                 design = newest(self.root, '*.f3z')
                 if design is None:
                     raise ValueError('No returned Fusion file (*.f3z) in the inbox; drop it into the page chat first')
-                library = max((p for p in design.parent.glob('*.flbr')), key=lambda p: p.stat().st_mtime, default=None)
+                from .fusion_readback import sole_library
+                library = sole_library(design)        # several beside it: refused, never the newest
                 command += ['--design', str(design)] + (['--library', str(library)] if library else [])
                 source = dict(design=design.relative_to(self.root).as_posix(), sha256=sha(design),
                               library=library.relative_to(self.root).as_posix() if library else None)

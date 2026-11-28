@@ -111,6 +111,24 @@ class NativeTemplateTest(unittest.TestCase):
         element = composed['brd'].find('drawing/board/elements/element')
         self.assertEqual({a.get('name'): a.get('value') for a in element.findall('attribute')}, {'MPN': 'NEW-2', 'VENDOR': 'V'})
 
+    def test_disagreeing_earlier_returns_are_refused_not_ordered(self):  # LIB-4
+        from kicad_fusion.emit.fusion_native_template import compose
+        composed, taken, skipped = compose([native_docs('CurrentDesign'), native_docs('Vendor', urn='urn:x'),
+                                            native_docs('Other', urn='urn:y')])
+        self.assertEqual(taken, [])
+        self.assertIn('different native identities', skipped[0]['reason'])
+
+    def test_several_libraries_beside_a_return_are_refused(self):  # LIB-4
+        import tempfile
+        from pathlib import Path
+        from kicad_fusion.review.fusion_readback import sole_library
+        folder = Path(tempfile.mkdtemp()); design = folder / 'r.f3z'; design.write_bytes(b'')
+        self.assertIsNone(sole_library(design))
+        (folder / 'a.flbr').write_bytes(b''); self.assertEqual(sole_library(design).name, 'a.flbr')
+        (folder / 'b.flbr').write_bytes(b'')
+        with self.assertRaisesRegex(ValueError, 'Several managed libraries'):
+            sole_library(design)
+
     def test_an_earlier_identity_with_other_pads_is_not_restored(self):  # LIB-2
         from kicad_fusion.emit.fusion_native_template import compose
         composed, taken, skipped = compose([native_docs('CurrentDesign'), native_docs('Vendor', urn='urn:x', x='3')])

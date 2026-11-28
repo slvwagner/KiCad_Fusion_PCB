@@ -73,6 +73,20 @@ def compose(sources):
         if not generated(part.get('library')):
             continue
         name = part.get('name')
+        # every earlier return that names a native identity for this part must name the same
+        # one; otherwise which one wins would depend on the order the files were found in (LIB-4)
+        identities = set()
+        for src in sources[1:]:
+            sparts = {p.get('name'): p for p in src['sch'].find('drawing/schematic').findall('parts/part')}
+            other = native_name(name, sparts) or next((n for n in sparts if native_name(n, {name})), None)
+            cand = sparts.get(other) if other else None
+            if cand is not None and not generated(cand.get('library')) and cand.get('deviceset') == part.get('deviceset'):
+                identities.add(tuple(cand.get(k, '') for k in ('library', 'library_urn', 'deviceset', 'device')))
+        if len(identities) > 1:
+            skipped.append(dict(part=name, deviceset=part.get('deviceset'),
+                                reason='earlier returns name different native identities: '
+                                       + '; '.join(':'.join(i[:1] + i[3:]) for i in sorted(identities))))
+            continue
         for index, src in enumerate(sources[1:], 1):
             ssch = src['sch'].find('drawing/schematic'); sbrd = src['brd'].find('drawing/board')
             sparts = {p.get('name'): p for p in ssch.findall('parts/part')}

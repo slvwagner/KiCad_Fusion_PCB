@@ -69,6 +69,36 @@ class ModelPathsAndPads(unittest.TestCase):  # 3D-3, 3D-4
             '<package name="P"><smd name="1" x="0" y="0" dx="1" dy="0.5" layer="16"/></package>'))))
 
 
+class ReturnAncestry(unittest.TestCase):  # GT2
+    @staticmethod
+    def docs():
+        import xml.etree.ElementTree as ET
+        return dict(sch=ET.fromstring('<eagle><drawing><schematic><libraries/><parts/></schematic></drawing></eagle>'),
+                    brd=ET.fromstring('<eagle><drawing><board><libraries/><elements/></board></drawing></eagle>'))
+
+    def test_a_stale_return_is_refused_and_an_unstamped_one_is_not_verified(self):
+        from kicad_fusion.review import fusion_ancestry as fa
+        exported, returned = self.docs(), self.docs()
+        self.assertEqual(fa.check(returned, exported)['status'], 'not_verified')
+        for doc in exported.values():
+            fa.stamp(doc, 'rev-new')
+        for doc in returned.values():
+            fa.stamp(doc, 'rev-new')
+        self.assertEqual(fa.check(returned, exported)['status'], 'descendant')
+        for doc in returned.values():
+            fa.stamp(doc, 'rev-old')
+        with self.assertRaisesRegex(ValueError, 'stale return'):
+            fa.check(returned, exported)
+
+    def test_the_attribute_sits_where_the_format_puts_it(self):
+        from kicad_fusion.review import fusion_ancestry as fa
+        docs = self.docs()
+        fa.stamp(docs['sch'], 'r'); fa.stamp(docs['sch'], 'r')               # restamping replaces
+        body = docs['sch'].find('drawing/schematic')
+        self.assertEqual([c.tag for c in body], ['libraries', 'attributes', 'parts'])
+        self.assertEqual(len(body.findall('attributes/attribute')), 1)
+
+
 class ReadbackCoverage(unittest.TestCase):  # GT3
     def test_a_read_back_refuses_files_it_cannot_apply_and_keeps_model_edits(self):
         from kicad_fusion.review import schematic_revision

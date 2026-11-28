@@ -154,6 +154,9 @@ def generate(root,cfg,config,output):
     from ..verify.fusion_consistency import require as require_consistent
     consistency=require_consistent(schematic,brd,'the native export',reference=original['brd'])
     library_report=fusion_library.build(schematic,brd,output/'CurrentDesign.lbr',native.get('standalone_library',config.get('standalone_library')))
+    # the export names the ground-truth revision it comes from, so a return can be bound to it (GT2)
+    from .fusion_ancestry import stamp as stamp_ancestry
+    for doc in (schematic,brd):stamp_ancestry(doc,truth['id'])
     for filename,doc in [('current.brd',brd),('current.sch',schematic)]:
         (output/filename).write_bytes(ET.tostring(doc,encoding='utf-8',xml_declaration=True))
     # Verify actual native pinrefs/contactrefs, not counters supplied by writers.
