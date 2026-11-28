@@ -165,6 +165,14 @@ class RevisionCarriesItsPolicy(unittest.TestCase):  # GT5, GT6
         self.assertIn('project_differences', source)
 
 
+class OneSheetOnly(unittest.TestCase):  # GT7
+    def test_a_multi_sheet_return_with_drawing_changes_is_refused(self):
+        from kicad_fusion.review import fusion_readback
+        source = inspect.getsource(fusion_readback.plan)
+        self.assertIn("max(owner.get('sheets', 1), exported.get('sheets', 1)) > 1", source)
+        self.assertIn("sheets=len(sch.findall('drawing/schematic/sheets/sheet'))", inspect.getsource(fusion_readback.native_model))
+
+
 class ReadbackCoverage(unittest.TestCase):  # GT3
     def test_a_read_back_refuses_files_it_cannot_apply_and_keeps_model_edits(self):
         from kicad_fusion.review import schematic_revision

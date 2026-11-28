@@ -31,7 +31,9 @@ hand-written one would be:
 - **Checks and publication**: board checks bound to the review (fiducials, holes) are run
   again on the new board with their recorded rules; then the revision is published.
 
-Not supported, refused with the reason: parts added or removed, board placements moved,
+Not supported, refused with the reason: connection or drawing changes in a schematic of more
+than one sheet (one sheet is written), values or attributes changed without a library swap,
+connections removed, parts added or removed, board placements moved,
 schematic symbols moved (the owner's wires would not land on the KiCad pins), outline changed
 (``fusion_return`` / ``board_revision`` placements are the tools for those).
 
@@ -127,7 +129,7 @@ def native_model(design):
                                         identity=tuple(e.get(k) or '' for k in ('library', 'library_urn', 'package')))
                     for e in board.find('elements')}
     return dict(terminals=terminals, drawing=drawing, copper=copper, elements=elements, outline=outline, symbols=symbols,
-                parts=parts, element_data=element_data)
+                parts=parts, element_data=element_data, sheets=len(sch.findall('drawing/schematic/sheets/sheet')))
 
 
 def unapplied_changes(owner, exported):
@@ -252,6 +254,12 @@ def plan(root, design, name):
     redraw |= {net for net, geo in owner['drawing'].items()
                if geo['wires'] != exported['drawing'].get(net, {}).get('wires', set())}
     redraw = {n for n in redraw if owner['drawing'].get(n, {}).get('wires')}
+    if (moves or redraw) and max(owner.get('sheets', 1), exported.get('sheets', 1)) > 1:
+        # the drawing is collected across every Fusion sheet but written onto one KiCad sheet
+        # (``previous_plan['sheet']``); there is no general multi-sheet update yet (GT7)
+        raise ValueError('The returned schematic has %d sheets; connection and drawing changes are read back onto '
+                         'one sheet only, so a multi-sheet return is refused -- nothing was applied'
+                         % max(owner.get('sheets', 1), exported.get('sheets', 1)))
     old_names = {_short(current[t]) for t in changed_terms}
     tree = parse(sheet.read_text(encoding='utf-8'))
     pins = pin_map(tree, {t[0] for t in current})
