@@ -140,8 +140,8 @@
     <p class="wb-chat-help">Each agent has its own saved conversation. Paste, drop or attach screenshots (up to four, 8 MB each). Ctrl/⌘+Enter sends. Separate from the editor chat.</p>
     <div id="wb-chat-status" role="status">Connecting…</div>
     <div id="wb-chat-history" role="log" aria-label="Agent conversation" aria-live="polite"></div>
-    <form id="wb-chat-form"><label for="wb-chat-message">Message</label><textarea id="wb-chat-message" maxlength="32000" disabled></textarea>
-      <div class="wb-chat-actions"><button id="wb-chat-send" type="submit" disabled>Send</button><button id="wb-chat-stop" type="button" disabled>Stop</button><button id="wb-chat-new" type="button" disabled>New conversation</button><button id="wb-chat-attach" type="button" disabled title="Attach files; you can also drop them on the conversation">Attach file</button><button id="wb-chat-selection" type="button" disabled title="Add what is selected on the page to the message">Send selection</button><input id="wb-chat-file" type="file" multiple hidden></div>
+    <form id="wb-chat-form"><div id="wb-chat-queue" class="wb-chat-queue" hidden aria-live="polite"></div><label for="wb-chat-message">Message</label><textarea id="wb-chat-message" maxlength="32000" disabled></textarea>
+      <div class="wb-chat-actions"><button id="wb-chat-send" type="submit" disabled>Send</button><button id="wb-chat-enqueue" type="button" hidden disabled title="Send when the current turn ends (Ctrl/Cmd+Enter while the agent works)">Queue</button><button id="wb-chat-stop" type="button" disabled>Stop</button><button id="wb-chat-new" type="button" disabled>New conversation</button><button id="wb-chat-attach" type="button" disabled title="Attach files; you can also drop them on the conversation">Attach file</button><button id="wb-chat-selection" type="button" disabled title="Add what is selected on the page to the message">Send selection</button><input id="wb-chat-file" type="file" multiple hidden></div>
       <div id="wb-chat-attachments"></div>
     </form>
   </div>

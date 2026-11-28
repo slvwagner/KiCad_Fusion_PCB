@@ -262,6 +262,15 @@ This machine's result is not a guarantee that MXC is available on another machin
 Recheck project/provider isolation, persistence, cancellation and HTTP request
 boundaries with `PYTHONPATH=src python -m unittest tests.test_codex_chat`.
 
+**Queue and send now.** While an agent works, a message can wait in that agent's queue
+(*Queue*, or Ctrl/Cmd+Enter) or go at once (*Send now*: the current turn stops and the
+message is sent next, ahead of the queue). Queued messages are sent in order as each turn
+ends; each can be removed before it is sent. *Stop* also pauses the queue until *Run queue*
+or the next message. The queue is kept in the project's chat database (`queue` table), so it
+survives a reload and a server restart; a restarted server holds it paused instead of
+sending on its own. API: `send` takes `delivery` `queue` or `now` (without it a busy agent
+refuses, as before), `queue-remove` takes the queued `id`, `queue-run` resumes.
+
 **Claude provider** (`review/claude_chat.py`). An optional `claude` block in
 `review-chat.json` (`command` argv, `workspace`, `permission_mode` one of
 `default` / `acceptEdits` / `plan`, optional `fork_from`, optional `model`) adds Claude

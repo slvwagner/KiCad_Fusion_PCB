@@ -18,3 +18,9 @@
 .wb-chat-streaming{opacity:.85}#wb-chat.wb-chat-drop #wb-chat-history{outline:2px dashed var(--accent)}.wb-chat-attached{font-size:11px;color:var(--muted)}
 .wb-chat-image{display:flex;align-items:center;gap:6px;margin:5px 0}.wb-chat-image img{max-width:100px;max-height:70px;object-fit:contain}.wb-chat-image button{white-space:normal;overflow-wrap:anywhere;font-size:11px}
 .wb-chat-table{max-width:100%;overflow:auto;margin:6px 0}.wb-chat-md table{border-collapse:collapse}.wb-chat-md th,.wb-chat-md td{border:1px solid var(--line);padding:4px 7px;text-align:left}.wb-chat-md blockquote{border-left:3px solid var(--line);margin:6px 0;padding-left:8px;color:var(--muted)}.wb-chat-md a{color:var(--accent)}
+
+/* queued messages: wait for the current turn to end, removable one by one */
+.wb-chat-queue{border:1px solid rgba(212,160,42,.55);border-radius:6px;padding:6px 8px;margin:0 0 6px;background:rgba(212,160,42,.08)}
+.wb-chat-queue-head{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:4px}
+.wb-chat-queued{display:flex;gap:6px;align-items:flex-start;justify-content:space-between;padding:2px 0;border-top:1px solid rgba(255,255,255,.06)}
+.wb-chat-queued-text{white-space:pre-wrap;word-break:break-word;flex:1}

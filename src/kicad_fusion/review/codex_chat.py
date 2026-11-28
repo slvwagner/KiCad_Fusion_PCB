@@ -114,6 +114,8 @@ class ChatService:
         self.path=Path(path).resolve();self.path.parent.mkdir(parents=True,exist_ok=True)
         self.project_root=Path(project_root).resolve() if project_root else self.path.parent
         self.providers={p.name:p for p in providers};self.lock=threading.RLock();self.running={};self.pending={};self.partial={}
+        # queued messages run one after another as each turn ends; a reviewer's Stop pauses that
+        self.paused=set(self.providers)
         if len(self.providers)!=len(providers):raise ValueError('Duplicate chat provider')
         self._owner=open(str(self.path)+'.lock','a+b');self._owner.seek(0)
         try:
@@ -130,6 +132,7 @@ class ChatService:
             db.execute('CREATE TABLE IF NOT EXISTS conversations(provider TEXT PRIMARY KEY, session TEXT, state TEXT NOT NULL, error TEXT)')
             db.execute('CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY, value TEXT NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, provider TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, created REAL NOT NULL)')
+            db.execute("CREATE TABLE IF NOT EXISTS queue(id INTEGER PRIMARY KEY, provider TEXT NOT NULL, text TEXT NOT NULL, images TEXT NOT NULL DEFAULT '[]', priority INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL)")
             if 'images' not in {r[1] for r in db.execute('PRAGMA table_info(messages)')}:
                 db.execute("ALTER TABLE messages ADD COLUMN images TEXT NOT NULL DEFAULT '[]'")
             db.execute("UPDATE conversations SET state='interrupted',error='Previous server stopped during this turn; inspect the transcript before sending again' WHERE state='working'")
@@ -154,7 +157,12 @@ class ChatService:
         with self.lock:
             pending=[dict(item['public']) for item in self.pending.get(name,{}).values()]
             partial=self.partial.get(name,'')
+        with self.lock,self.db() as db:
+            queued=[dict(id=r['id'],text=r['text'],images=json.loads(r['images']),first=bool(r['priority']))
+                    for r in db.execute('SELECT * FROM queue WHERE provider=? ORDER BY priority DESC,id',(name,))]
+        with self.lock:paused=name in self.paused and bool(queued) and name not in self.running
         return dict(row,title=provider.title,messages=[dict(dict(r),images=json.loads(r['images'])) for r in reversed(rows)],pending=pending,partial=partial,
+                    queue=queued,queue_paused=paused,
                     sandbox='requested: '+getattr(provider,'sandbox','provider-managed'),separate_conversation=True,
                     mode=getattr(provider,'permission_mode',None),modes=dict(getattr(provider,'modes',{}) or {}))
 
@@ -171,16 +179,34 @@ class ChatService:
             db.execute("INSERT OR REPLACE INTO preferences VALUES('selected_provider',?)",(name,))
         return self.status(name)
 
-    def send(self,name,text,images=None):
+    def send(self,name,text,images=None,delivery=None):
+        """Send ``text`` to the agent. While it works: ``delivery='queue'`` adds the message to
+        its queue (sent when the turn ends, in order); ``'now'`` puts it first and stops the
+        current turn, so it is sent next; nothing (the earlier API) refuses with ChatBusy."""
         provider=self._provider(name)
+        if delivery not in (None,'queue','now'):raise ValueError('Delivery is queue or now')
         from .chat_images import resolve_images
         images=[] if images is None else images
         paths=resolve_images(self.project_root,images)
         if paths and not getattr(provider,'supports_images',False):raise ValueError('This provider does not support screenshot input')
         if paths and isinstance(text,str) and not text.strip():text='Please review the attached screenshot(s).'
         if not isinstance(text,str) or not text.strip() or len(text)>32000:raise ValueError('Message must contain 1 to 32000 characters')
+        with self.lock:
+            if name in self.running:
+                if delivery is None:raise ChatBusy('This agent is still working; wait or stop the turn')
+                with self.db() as db:
+                    db.execute('INSERT INTO queue(provider,text,images,priority,created) VALUES(?,?,?,?,?)',
+                               (name,text,json.dumps(images),1 if delivery=='now' else 0,time.time()))
+                self.paused.discard(name)
+                if delivery=='now':self.running[name].set()
+                return self.status(name)
+            self.paused.discard(name)
+            return self._start(provider,text,images)
+
+    def _start(self,provider,text,images):
+        """Start a turn now (the caller holds the lock and has checked no turn runs)."""
+        name=provider.name
         with self.lock,self.db() as db:
-            if name in self.running:raise ChatBusy('This agent is still working; wait or stop the turn')
             session=db.execute('SELECT session FROM conversations WHERE provider=?',(name,)).fetchone()[0]
             db.execute("UPDATE conversations SET state='working',error=NULL WHERE provider=?",(name,))
             db.execute('INSERT INTO messages(provider,role,text,created,images) VALUES(?,?,?,?,?)',(name,'user',text,time.time(),json.dumps(images)))
@@ -216,6 +242,34 @@ class ChatService:
             with self.lock:
                 self.running.pop(name,None);self.partial.pop(name,None)
                 for item in self.pending.pop(name,{}).values():item['answer']={'decision':'deny'};item['event'].set()
+            self._dispatch(name)
+
+    def _dispatch(self,name):
+        """Start the next queued message when the agent is idle and its queue is not paused."""
+        with self.lock:
+            if name in self.running or name in self.paused:return
+            with self.db() as db:
+                row=db.execute('SELECT * FROM queue WHERE provider=? ORDER BY priority DESC,id LIMIT 1',(name,)).fetchone()
+                if row is None:return
+                db.execute('DELETE FROM queue WHERE id=?',(row['id'],))
+            try:self._start(self.providers[name],row['text'],json.loads(row['images']))
+            except Exception as error:
+                with self.db() as db:
+                    db.execute('UPDATE conversations SET state=?,error=? WHERE provider=?',('failed','Queued message could not start: '+str(error)[:3000],name))
+
+    def queue_remove(self,name,item):
+        self._provider(name)
+        with self.lock,self.db() as db:
+            if db.execute('DELETE FROM queue WHERE provider=? AND id=?',(name,int(item))).rowcount!=1:
+                raise ChatBusy('This queued message was already sent or removed')
+        return self.status(name)
+
+    def queue_run(self,name):
+        """Resume a paused queue: the next message starts when the agent is idle."""
+        self._provider(name)
+        with self.lock:self.paused.discard(name)
+        self._dispatch(name)
+        return self.status(name)
 
     def _ask(self,name,public,cancel):
         """Block the provider's turn until the reviewer answers a permission request on the page."""
@@ -258,6 +312,7 @@ class ChatService:
     def stop(self,name):
         self._provider(name)
         with self.lock:
+            self.paused.add(name)          # a reviewer's Stop also holds the queue
             if name in self.running:self.running[name].set()
         return self.status(name)
 
@@ -272,6 +327,8 @@ class ChatService:
 
     def close(self):
         with self.lock:
+            # a closing server sends nothing more: queued messages stay for the next start
+            self.paused.update(self.providers)
             for cancel in self.running.values():cancel.set()
         deadline=time.monotonic()+8
         while self.running and time.monotonic()<deadline:time.sleep(.05)

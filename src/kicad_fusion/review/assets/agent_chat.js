@@ -6,12 +6,16 @@
  const el=id=>document.getElementById(id),panel=el('wb-chat');if(!panel)return;
  const select=el('wb-chat-provider'),input=el('wb-chat-message'),send=el('wb-chat-send'),stop=el('wb-chat-stop'),fresh=el('wb-chat-new'),status=el('wb-chat-status'),history=el('wb-chat-history');
  const attach=el('wb-chat-attach'),fileInput=el('wb-chat-file'),selectionButton=el('wb-chat-selection'),attachments=el('wb-chat-attachments');
+ const enqueue=el('wb-chat-enqueue'),queueBox=el('wb-chat-queue');
  const page=decodeURIComponent(location.pathname).replace(/^\//,'');
  let token='',pageHash='',providers=[],busy=false,stale=false,lastHistory='',requestPending=false,initialized=false;
  select.disabled=true;
  const drafts=new Map(),imageDrafts=new Map();let selected=select.value,uploading=0;
  const draftImages=provider=>imageDrafts.get(provider)||[];
- function controls(){const available=providers.some(p=>p.id===select.value);send.disabled=!available||busy||stale||requestPending||uploading>0;stop.disabled=!available||!busy||stale;fresh.disabled=!available||busy||stale||requestPending;input.disabled=!available||stale||requestPending;
+ function controls(){const available=providers.some(p=>p.id===select.value);send.disabled=!available||stale||requestPending||uploading>0;
+  // while the agent works a message can wait in its queue, or go now (the current turn stops first)
+  send.textContent=busy?'Send now':'Send';send.title=busy?'Stop the current turn and send this message next':'';
+  if(enqueue){enqueue.hidden=!busy;enqueue.disabled=send.disabled;}stop.disabled=!available||!busy||stale;fresh.disabled=!available||busy||stale||requestPending;input.disabled=!available||stale||requestPending;
   select.disabled=!initialized||requestPending||stale;
   if(attach)attach.disabled=!available||stale;if(selectionButton)selectionButton.disabled=!available||stale;}
  const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -71,6 +75,7 @@
    const want=Object.entries(modes).map(([k,v])=>k+'='+v).join('|');
    if(modeSelect.dataset.options!==want){modeSelect.replaceChildren(...Object.entries(modes).map(([k,v])=>new Option(v,k)));modeSelect.dataset.options=want;}
    if(document.activeElement!==modeSelect&&conversation.mode)modeSelect.value=conversation.mode;}
+  drawQueue(conversation);
   const signature=JSON.stringify([conversation.messages,conversation.partial,conversation.pending]);
   if(signature===lastHistory)return;lastHistory=signature;
   const pinned=history.scrollHeight-history.scrollTop-history.clientHeight<60;
@@ -110,16 +115,30 @@
   if(!response.ok)throw Error(result.error||'Chat request failed');
   return result;
  }
- async function action(kind,extra){
+ async function action(kind,extra,delivery){
   const provider=select.value;requestPending=true;controls();
   try{
    const data={provider,page,page_sha256:pageHash};
-   if(kind==='send'){data.message=extra;data.images=draftImages(provider).map(({path,sha256})=>({path,sha256}));}else if(extra&&typeof extra==='object')Object.assign(data,extra);
+   if(kind==='send'){data.message=extra;data.images=draftImages(provider).map(({path,sha256})=>({path,sha256}));if(delivery)data.delivery=delivery;}else if(extra&&typeof extra==='object')Object.assign(data,extra);
    const result=await post(kind,data);
    if(kind==='send'){drafts.set(provider,'');for(const image of draftImages(provider))URL.revokeObjectURL(image.preview);imageDrafts.delete(provider);if(select.value===provider){input.value='';drawAttachments();}}
    if(select.value===provider)render(result);
   }catch(error){status.textContent=error.message;}
   finally{requestPending=false;controls();}
+ }
+ function drawQueue(conversation){
+  if(!queueBox)return;const items=conversation.queue||[];
+  const signature=JSON.stringify([items,conversation.queue_paused]);if(queueBox.dataset.signature===signature)return;queueBox.dataset.signature=signature;
+  queueBox.hidden=!items.length;queueBox.replaceChildren();if(!items.length)return;
+  const head=node('div',null,'wb-chat-queue-head');
+  head.append(node('strong',items.length+' queued'+(conversation.queue_paused?' · paused after Stop':' · sent when the current turn ends')));
+  if(conversation.queue_paused){const run=node('button','Run queue');run.type='button';run.onclick=()=>action('queue-run');head.append(run);}
+  queueBox.append(head);
+  items.forEach((item,index)=>{const row=node('div',null,'wb-chat-queued');
+   row.append(node('span',(index+1)+'. '+(item.first?'next: ':'')+item.text.slice(0,240)+(item.text.length>240?'…':''),'wb-chat-queued-text'));
+   if((item.images||[]).length)row.append(node('span',' ('+item.images.length+' screenshot'+(item.images.length>1?'s':'')+')'));
+   const remove=node('button','Remove');remove.type='button';remove.title='Take this message out of the queue';remove.onclick=()=>action('queue-remove',{id:item.id});
+   row.append(remove);queueBox.append(row);});
  }
  function drawAttachments(){
   if(!attachments)return;attachments.replaceChildren();
@@ -170,8 +189,12 @@
  }
  if(selectionButton)selectionButton.onclick=()=>{const text=selectionText();if(!text){status.textContent='Nothing is selected on the page';return;}
   input.value=(input.value.trim()?input.value.replace(/\s+$/,'')+'\n':'')+'[Selected on the page: '+text+']';input.focus();};
- el('wb-chat-form').onsubmit=event=>{event.preventDefault();if((input.value.trim()||draftImages(select.value).length)&&!send.disabled)action('send',input.value);};
- input.onkeydown=event=>{if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();el('wb-chat-form').requestSubmit();}};
+ const hasDraft=()=>input.value.trim()||draftImages(select.value).length;
+ // Send: at once when the agent is idle; while it works, "Send now" stops the turn and sends next
+ el('wb-chat-form').onsubmit=event=>{event.preventDefault();if(hasDraft()&&!send.disabled)action('send',input.value,busy?'now':null);};
+ if(enqueue)enqueue.onclick=()=>{if(hasDraft()&&!enqueue.disabled)action('send',input.value,'queue');};
+ // Ctrl/Cmd+Enter sends when idle and queues while the agent works
+ input.onkeydown=event=>{if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();if(busy&&enqueue)enqueue.click();else el('wb-chat-form').requestSubmit();}};
  select.onchange=()=>{drafts.set(selected,input.value);selected=select.value;input.value=drafts.get(selected)||'';drawAttachments();lastHistory='';history.replaceChildren();busy=false;status.textContent='Connecting…';controls();action('select');};
  const modeSelect=el('wb-chat-mode');if(modeSelect)modeSelect.onchange=()=>action('mode',{mode:modeSelect.value});
  stop.onclick=()=>action('stop');fresh.onclick=()=>action('new');

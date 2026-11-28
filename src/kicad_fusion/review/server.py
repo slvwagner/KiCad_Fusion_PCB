@@ -681,6 +681,7 @@ def make_server(files, port=8770, task_store=None, chat_service=None, *, allow_n
                                  '/api/tasks/instructions', '/api/kicad/open', '/api/kicad/job', '/api/review-checklist',
                                  '/api/agent-chat/send','/api/agent-chat/stop','/api/agent-chat/new','/api/agent-chat/permission',
                                  '/api/agent-chat/upload','/api/agent-chat/mode','/api/agent-chat/select',
+                                 '/api/agent-chat/queue-remove','/api/agent-chat/queue-run',
                                  '/api/returns/fusion','/api/returns/kicad'):
                 return self.reply(404, b'Unknown operation')
             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
@@ -696,6 +697,8 @@ def make_server(files, port=8770, task_store=None, chat_service=None, *, allow_n
                     if chat is None:return self.reply(503,b'Chat is not configured')
                     fields={'provider','page','page_sha256'}|({'message'} if operation.endswith('/send') else set())
                     if operation.endswith('/send') and isinstance(data,dict) and 'images' in data:fields|={'images'}
+                    if operation.endswith('/send') and isinstance(data,dict) and 'delivery' in data:fields|={'delivery'}
+                    if operation.endswith('/queue-remove'):fields|={'id'}
                     if operation.endswith('/upload'):fields|={'name','data'}
                     if operation.endswith('/mode'):fields|={'mode'}
                     if operation.endswith('/permission'):
@@ -705,7 +708,9 @@ def make_server(files, port=8770, task_store=None, chat_service=None, *, allow_n
                     if data['page'] not in files.health['page_hashes'] or data['page_sha256']!=files.health['page_hashes'][data['page']]:
                         return self.reply(409,b'Review changed; reload the page')
                     try:
-                        if operation.endswith('/send'):result=chat.send(data['provider'],data['message'],data.get('images'))
+                        if operation.endswith('/send'):result=chat.send(data['provider'],data['message'],data.get('images'),data.get('delivery'))
+                        elif operation.endswith('/queue-remove'):result=chat.queue_remove(data['provider'],data['id'])
+                        elif operation.endswith('/queue-run'):result=chat.queue_run(data['provider'])
                         elif operation.endswith('/select'):result=chat.select_provider(data['provider'])
                         elif operation.endswith('/stop'):result=chat.stop(data['provider'])
                         elif operation.endswith('/mode'):result=chat.set_mode(data['provider'],data['mode'])
