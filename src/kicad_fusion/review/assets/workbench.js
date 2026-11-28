@@ -668,7 +668,7 @@
   hashInto('wb-hash-sheet',data.hashes.decision_sheet);hashInto('wb-hash-findings',data.hashes.findings_review);
   hashInto('wb-hash-decisions',data.hashes.decision_record);hashInto('wb-hash-statements',data.hashes.owner_statements);hashInto('wb-hash-modelcheck',data.hashes.model_check);
   if(!decisions)hashInto('wb-hash-decisions-pane','');
-  if(typeof DATA!=='undefined'&&DATA&&DATA.components)by('wb-board-facts').textContent=DATA.components.length+' references'+(DATA.width&&DATA.height?' · '+DATA.width+' x '+DATA.height+' mm':'');
+  if(typeof DATA!=='undefined'&&DATA&&DATA.components)by('wb-board-facts').textContent=DATA.components.length+' references'+(DATA.width&&DATA.height?' · '+(+Number(DATA.width).toFixed(3))+' x '+(+Number(DATA.height).toFixed(3))+' mm':'');
   const server=by('wb-status-server'),page=by('wb-hash-page');
   if(location.protocol==='file:'){server.textContent='opened as a file: open it from the review server for live 3D, tasks and the page hash';return;}
   fetch('/health',{cache:'no-store'}).then(response=>{if(!response.ok)throw Error('unavailable');return response.json();}).then(health=>{
