@@ -28,6 +28,9 @@ from . import build as delivery
 from .playground import copy_electronics, project_entrypoints
 
 
+#: Saved files a read-back revision applies; any other changed file blocks it (GT3).
+READBACK_APPLIED_SUFFIXES = ('.kicad_sch', '.kicad_pcb', '.kicad_pro')
+
 def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -628,9 +631,16 @@ def build(root, recipe_path, output):
         receipt, rb_report, *_ = intake.verify_intake(folder)
         if rb_report['baseline_board_sha256'] != sha(board.parent/new_board.name):
             raise ValueError('Read-back was made from another board')
+        # every saved change is applied or the read-back is refused: a library, model, rule or
+        # table file this cannot apply would otherwise be skipped while the rest is accepted
+        unsupported = [row['path'] for row in rb_report['files']
+                       if Path(row['path']).suffix not in READBACK_APPLIED_SUFFIXES]
+        if unsupported:
+            raise ValueError('Read-back has saved changes this revision cannot apply (libraries, models, '
+                             'rules or other project files); reconcile them first, nothing was applied: '
+                             + ', '.join(sorted(unsupported)))
         replaced = []
         for row in rb_report['files']:
-            if Path(row['path']).suffix not in ('.kicad_sch', '.kicad_pcb', '.kicad_pro'): continue
             src = (folder/'saved'/row['path']).resolve(); src.relative_to(folder.resolve())
             if sha(src) != row['after_sha256']: raise ValueError('Read-back file changed: '+row['path'])
             dst = delivery.local(project, row['path']); dst.write_bytes(src.read_bytes()); replaced.append(row['path'])
@@ -640,7 +650,13 @@ def build(root, recipe_path, output):
     models_record = None
     if recipe.get('model_links'):
         from .model_links import link
-        models_record = link(new_board, delivery.local(root, recipe['model_links']), root)
+        # on a read-back the saved board is the owner's: a model it carries that differs from the
+        # map is an edit, kept and refused here rather than overwritten with the map's old entry
+        models_record = link(new_board, delivery.local(root, recipe['model_links']), root,
+                             keep_edits=bool(readback_record))
+        if models_record.get('conflicts'):
+            raise ValueError('Owner 3D model edits differ from the model map (%s); accept them into the map '
+                             'or revert them, nothing was overwritten' % ', '.join(c['reference'] for c in models_record['conflicts']))
     _run([env.kicad_cli(), 'sch', 'export', 'netlist', '--format', 'kicadxml', '-o', output/'after.xml', new_sch], output/'after-netlist.log')
     after = terminal_multiset(output/'after.xml')
     if readback_record:
