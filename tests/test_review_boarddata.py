@@ -132,8 +132,8 @@ class BoardDataTests(unittest.TestCase):
         self.assertEqual(pour['net'], 'GND')
         self.assertEqual(pour['layer'], 'F.Cu')
         self.assertIn('M2.000 2.000L78.000 2.000L78.000 48.000L2.000 48.000Z', pour['svg'])
-        # no net is coloured by its name: the colour comes from the palette
-        self.assertIn(pour['color'], boarddata.POUR_PALETTE)
+        # a pour is drawn in its copper layer's colour, like the tracks on that layer
+        self.assertEqual(pour['color'], boarddata.LAYER_COLORS['F.Cu'])
         self.assertEqual(self.data['pour_order'], ['GND'])
 
     def test_empty_board_refused(self):

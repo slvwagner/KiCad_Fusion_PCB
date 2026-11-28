@@ -47,7 +47,6 @@ COPPER = ('F.Cu', *('In%d.Cu' % i for i in range(1, 31)), 'B.Cu')
 _INNER_COLORS = ('#e0b13c', '#6adecf', '#7fb5ff', '#c084fc', '#f08bb4', '#9ad65b', '#f2a65a', '#5fb3f2')
 LAYER_COLORS = {'F.Cu': '#e8503a', 'B.Cu': '#57c96b',
                 **{'In%d.Cu' % i: _INNER_COLORS[(i - 1) % len(_INNER_COLORS)] for i in range(1, 31)}}
-POUR_PALETTE = ['#4c8df6', '#e8563a', '#3fbf7f', '#d4a02a', '#8a63d9', '#3ab5b5', '#e866a8']
 SILK = '#e8eef2'
 # The artwork palette, measured from the sibling release's rendered top face
 # (2026-10-31, pixel census: #153b2d 55.9%, #374d44 20.3%, #000 11.5%,
@@ -876,7 +875,9 @@ def board_view_blob(board, *, body_projections=None, body_layer_fallback=None):
             pour_area[net] = pour_area.get(net, 0.0) + abs(area)
         if not d:
             continue
-        color = POUR_PALETTE[sum(net.encode()) % len(POUR_PALETTE)]
+        # a pour is copper on its layer and is drawn in that layer's copper colour, like the
+        # tracks and pads beside it (owner, 2026-11-28); no colour is chosen per net
+        color = LAYER_COLORS.get(layer, '#9aaaba')
         pours.append({'id': 'pour-%d' % i, 'net': net, 'layer': layer,
                       'label': layer_label(layer, user_names),
                       'color': color,
