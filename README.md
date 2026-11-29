@@ -2,7 +2,8 @@
 
 The current development version is **0.2.0**. Run `kfr --version` to identify the installed
 version. See the [changelog](CHANGELOG.md) and [versioning procedure](docs/versioning.md)
-for release history and how to create the next version.
+for release history and how to create the next version. Every release requires a
+[generalisation review](docs/generalisation-review.md) of the code and built distribution.
 
 **A reusable engineering workspace where a human owner and AI agents develop an electronic product
 from requirements to a tested physical unit.** That is the vision of this repository and its

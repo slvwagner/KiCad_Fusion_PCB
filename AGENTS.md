@@ -156,6 +156,16 @@ This rule belongs *here* rather than in a skill: `AGENTS.md` is read first and s
 are loaded on demand, so a rule kept only in a skill is one an agent may never see. That
 is exactly how the commit rule came to be broken.
 
+## Software release generalisation review
+
+Before preparing a software release tag or publication, complete
+[the generalisation review](docs/generalisation-review.md) against the candidate
+and its built distribution, and record the result under `docs/releases/`.
+A passing unit suite does not replace this review. Unresolved findings block
+release; missing required evidence remains `not_verified`. Project-specific audit
+evidence stays in its playground. Commit, tag and publication still each require
+explicit authorization.
+
 ## Reference review feature preservation
 
 The selected reference review is a behavioral contract, not only a visual theme.

@@ -35,15 +35,19 @@ Describe observable behavior, fixes and any migration requirements.
    Check that the wheel's version agrees with the CLI. Record failures and
    skipped optional checks honestly; run the applicable optional checks for the
    change. Do not call a failed or unverified check a pass.
-4. Review the diff and commit the release preparation when explicitly authorized.
-5. With a clean tracked working tree and explicit authorization to tag, create an
+4. Complete the mandatory [generalisation review](generalisation-review.md) for
+   the candidate and built distribution. Record findings, skipped checks and
+   evidence under `docs/releases/`. Resolve blockers and obtain the release
+   owner's review before tagging; a passing unit suite is not a substitute.
+5. Review the diff and commit the release preparation when explicitly authorized.
+6. With a clean tracked working tree and explicit authorization to tag, create an
    annotated tag on that release commit. For the first release:
 
    ```powershell
    git tag -a v0.1.0 -m "Release 0.1.0"
    ```
 
-6. Push the commit and tag only when explicitly authorized. Never move an existing
+7. Push the commit and tag only when explicitly authorized. Never move an existing
    release tag; corrections receive a new version.
 
 For an editable checkout, record `git rev-parse HEAD` and `git status --short`
