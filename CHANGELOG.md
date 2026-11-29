@@ -7,7 +7,8 @@ retained without assigning retrospective release numbers.
 ## 0.2.0 — unreleased
 
 Release blocked pending full qualification (owner decision 2026-11-29; see
-`docs/releases/generalisation-0.2.0-review.md`). Changes since 0.1.0:
+`docs/releases/generalisation-0.2.0-review.md`; candidate `c21c32d` reviewed in
+`docs/releases/generalisation-0.2.0-c21c32d.md`). Changes since 0.1.0:
 
 ### Fusion to KiCad conversion
 
@@ -74,6 +75,9 @@ Release blocked pending full qualification (owner decision 2026-11-29; see
   the toolchain and registry snapshots; the schematic converter is adopted into the
   package and no longer imports from `vendor/`.
 - Software releases require a generalisation review (`docs/generalisation-review.md`).
+- `python -m kicad_fusion.review.live_terms --root <playground> --out <file>` proposes
+  the local live-name list from playgrounds (every net name included); the list stays
+  outside the repository. The scan matches short terms as whole tokens.
 
 ### Migration notes
 
