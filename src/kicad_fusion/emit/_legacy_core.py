@@ -469,9 +469,11 @@ def symbol_graphics(items, depth, stats, gate_offset=(0.0, 0.0)):
                 mm(float(c.get('x2', '0')) + gate_offset[0]),
                 mm(float(c.get('y2', '0')) + gate_offset[1])))
         elif tag == 'circle':
+            # EAGLE/Fusion name the attribute ``radius`` (``r`` read 0 for every circle: a
+            # fiducial's disc and a hole's ring became dots of radius 0)
             out.append('%s(circle (center %s %s) (radius %s)' % (
                 ind(depth), mm(float(c.get('x', '0')) + gate_offset[0]),
-                mm(float(c.get('y', '0')) + gate_offset[1]), mm(c.get('r', '0'))))
+                mm(float(c.get('y', '0')) + gate_offset[1]), mm(c.get('radius', c.get('r', '0')))))
         elif tag == 'wire':
             out.append('%s(polyline (pts (xy %s %s) (xy %s %s))' % (
                 ind(depth),
@@ -487,9 +489,13 @@ def symbol_graphics(items, depth, stats, gate_offset=(0.0, 0.0)):
             out.append('%s(polyline (pts %s)' % (ind(depth), body))
         else:
             raise AssertionError('Unsupported symbol graphic: ' + tag)
+        # an EAGLE circle of width 0 is a filled disc (a fiducial's symbol); with a width it is a ring.
+        # A symbol library fills with `outline` (the stroke colour): KiCad refuses to load a library
+        # holding `(fill (type solid))` (measured with kicad-cli sym export, KiCad 10)
+        filled = c.get('style', '') == 'filled' or (tag == 'circle' and float(c.get('width', '0') or 0) == 0)
         out[-1] += '\n%s(stroke (width %s) (type default))\n%s(fill (type %s))\n%s)' % (
             ind(depth + 1), mm(c.get('width', '0')),
-            ind(depth + 1), 'solid' if c.get('style', '') == 'filled' else 'none',
+            ind(depth + 1), 'outline' if filled else 'none',
             ind(depth))
     return out
 

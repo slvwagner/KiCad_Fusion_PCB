@@ -953,3 +953,9 @@ frame graphics resolve their library from the source sheet.
 | `vendor/legacy/kicad_schematic_export.py` | `src/kicad_fusion/emit/_legacy_core.py` | `6738bb909cd017ce218c38b0533176be68c5a30a6e249742573fc5579318173f` |
 | `vendor/legacy/schematic_geometry.py` | `src/kicad_fusion/emit/_legacy_geometry.py` | `b3f64a929b9b7f31681d65dc0ee8fc44a6af69b817484ac54ff3a0682b17da7d` |
 | `vendor/legacy/validate_kicad_hierarchy.py` | `src/kicad_fusion/emit/_legacy_hierarchy.py` | `30aa7f0215e1bc3b4ac2aee2e47f8ee2881a38cf6b0dc26bca92c9012c9621dc` |
+
+Changed after adoption (2026-11-29): `_legacy_core.py` reads a symbol circle's radius from
+EAGLE's `radius` attribute (it read `r`, which made every circle radius 0) and writes a
+circle of width 0 filled, as EAGLE draws it; filled shapes use KiCad's `outline` fill, since a
+symbol library holding `(fill (type solid))` does not load in KiCad 10. The frozen source keeps
+the original.
