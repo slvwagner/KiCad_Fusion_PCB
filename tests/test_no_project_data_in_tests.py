@@ -23,6 +23,8 @@ TERMS = Path(os.environ['KFR_PROJECT_TERMS_FILE']) if os.environ.get('KFR_PROJEC
 SUFFIXES = ('.py', '.mjs', '.js')
 # a drive or home path into project data or a user's folders; a program install path
 # (the browser default, C:/Program Files/...) is a machine fact, not project data
+#: Terms shorter than this must stand alone as a token to count as a hit.
+SHORT_TERM = 4
 PROJECT_PATH = re.compile(r'''[A-Za-z]:[\\/]+(?:Projects|Users)[\\/]|["'](?:/home|/Users)/''')
 # test_doctrine_generic carries such a path deliberately, as the example its rule refuses
 ALLOWED = {('test_doctrine_generic.py', 'runs from')}
@@ -51,10 +53,15 @@ class NoProjectData(unittest.TestCase):
             self.skipTest('no tests/local-project-terms.txt: the local live-name check did not run')
         terms = [t.strip() for t in TERMS.read_text(encoding='utf-8').splitlines()
                  if t.strip() and not t.startswith('#')]
+        # a short term (a net such as ``S+``) would be found inside every longer word, so it
+        # must stand alone; a longer term is found anywhere, as before
+        short = {t: re.compile(r'(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])' % re.escape(t))
+                 for t in terms if len(t) < SHORT_TERM}
         found = []
         for path in files(ROOT / 'src', TESTS):
             text = path.read_text(encoding='utf-8', errors='replace')
-            found += ['%s: %s' % (path.relative_to(ROOT), term) for term in terms if term in text]
+            found += ['%s: %s' % (path.relative_to(ROOT), term) for term in terms
+                      if (short[term].search(text) if term in short else term in text)]
         self.assertEqual(found, [], 'live project names:\n' + '\n'.join(found))
 
 

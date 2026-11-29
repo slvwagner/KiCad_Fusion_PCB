@@ -94,7 +94,7 @@ class BoardView(unittest.TestCase):  # F4, P2
     def test_the_viewer_names_no_net(self):
         js = (Path(__file__).resolve().parents[1] / 'src' / 'kicad_fusion' / 'review' / 'assets'
               / 'board_viewer.js').read_text(encoding='utf-8')
-        for name in ('+3V3', '+5V', '+48V', 'VCORE'):
+        for name in ('+3V3', '+5V', '+48V', 'EXAMPLE_RAIL'):
             self.assertNotIn(name, js)
 
 

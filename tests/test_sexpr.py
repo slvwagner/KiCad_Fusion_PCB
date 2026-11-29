@@ -32,8 +32,8 @@ class ParseTest(unittest.TestCase):
 
     def test_escaped_quote_inside_a_value(self):
         # The case the old seventeen-line parser could not handle.
-        node = parse(r'(property "Value" "10k 1% \"A\"")')
-        self.assertEqual(node[2], '10k 1% "A"')
+        node = parse(r'(property "Value" "47k 2% \"A\"")')
+        self.assertEqual(node[2], '47k 2% "A"')
 
     def test_escaped_backslash_and_newline(self):
         node = parse(r'(t "a\\b\nc")')

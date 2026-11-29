@@ -86,7 +86,7 @@ class FindingTests(HolesCase):
         self.assertIn('not decided here', finding['statement'])
 
     def test_a_cutout_with_a_wrong_name_raises_both_findings(self):
-        code, report = holes.check(self.board(fb.cutout_hole('H1', 10, 10, 1.6, name='D1.8HOLE')))
+        code, report = holes.check(self.board(fb.cutout_hole('H1', 10, 10, 1.6, name='D2.6HOLE')))
         self.assertEqual((code, self.kinds(report)),
                          (5, ['cutout_without_drill', 'diameter_contradicts_name']))
         self.assertEqual([finding['id'] for finding in report['findings']], ['HOLE-01', 'HOLE-02'])
@@ -106,8 +106,8 @@ class FindingTests(HolesCase):
 
     def test_a_thread_size_is_not_read_as_a_diameter(self):
         self.assertEqual(holes.stated_diameters('MountingHole_3.2mm_M3_Pad'), [3.2])
-        self.assertEqual(holes.stated_diameters('D1.8HOLE'), [1.8])
-        self.assertEqual(holes.stated_diameters('1.8MM_HOLE'), [1.8])
+        self.assertEqual(holes.stated_diameters('D2.6HOLE'), [2.6])
+        self.assertEqual(holes.stated_diameters('2.2MM_HOLE'), [2.2])
         self.assertEqual(holes.stated_diameters('HOLE_M3'), [])
         self.assertEqual(holes.stated_diameters('CHIP_2PAD'), [])
 
@@ -139,7 +139,7 @@ class CommandTests(HolesCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_the_board_is_never_changed_and_the_report_goes_where_it_is_sent(self):
-        board = self.board(fb.cutout_hole('H1', 10, 10, 1.6, name='D1.8HOLE'))
+        board = self.board(fb.cutout_hole('H1', 10, 10, 1.6, name='D2.6HOLE'))
         before = board.read_bytes()
         target = self.dir / 'holes.json'
         code, out, _err = self.run_main(board, '--out', target)

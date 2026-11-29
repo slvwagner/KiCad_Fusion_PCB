@@ -21,7 +21,7 @@ grouping is derived, never assumed identical.
 
 The comment law: the Comment is the exact CAD MPN when present, otherwise
 the full CAD value; a value string that is its own double (``a + a``,
-measured on the import: "B10B-PH-SM4-TBB10B-PH-SM4-TB") is de-duplicated
+measured on the import: "CONN-10P-SM-ACONN-10P-SM-A") is de-duplicated
 for the comment and the doubling is RECORDED — a silent rename is the
 failure the import-name-suffix law forbids in the other direction.
 """

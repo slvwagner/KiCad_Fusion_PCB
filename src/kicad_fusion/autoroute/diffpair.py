@@ -42,7 +42,7 @@ def partner(name):
 
     Scanning from the end, digits and underscores are skipped; the first other
     character must be ``+``/``-`` or ``P``/``N`` and is swapped -- so
-    ``USB_DP1`` pairs with ``USB_DN1`` and ``D+_1`` with ``D-_1``.
+    ``LINK_DP1`` pairs with ``LINK_DN1`` and ``D+_1`` with ``D-_1``.
     """
     swap = {'+': '-', '-': '+', 'P': 'N', 'N': 'P'}
     for i in range(len(name) - 1, -1, -1):

@@ -30,7 +30,7 @@ class ReaderTests(unittest.TestCase):
         self.board.write_text(fb.board(
             fb.part('R1', 20, 10, 'top'), fb.part('R2', 20, 10, 'bottom'),
             *[fb.fiducial_graphic('F%d' % n, x, y) for n, (x, y) in enumerate(((3, 3), (37, 3), (3, 17)), 1)],
-            fb.cutout_hole('H1', 30, 15, 1.6, name='D1.8HOLE')), encoding='utf-8')
+            fb.cutout_hole('H1', 30, 15, 1.6, name='D2.2HOLE')), encoding='utf-8')
         self.sha = hashlib.sha256(self.board.read_bytes()).hexdigest()
         self.rules = fiducials.rules_from(3, 1.0, 2.0, 0.5, SOURCE)
 
@@ -82,7 +82,7 @@ class ReaderTests(unittest.TestCase):
                           for f in model['features']], [('outline_cutout', 1.6, 'H1', False)])
         self.assertEqual([f['kind'] for f in model['findings']],
                          ['cutout_without_drill', 'diameter_contradicts_name'])
-        self.assertIn('1.8 mm', model['findings'][1]['detail'])
+        self.assertIn('2.2 mm', model['findings'][1]['detail'])
         self.assertIn('1.6 mm', model['findings'][1]['detail'])
 
     def test_a_report_for_another_board_is_refused(self):

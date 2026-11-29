@@ -29,7 +29,7 @@ class NativeNameTest(unittest.TestCase):
 
     def test_pin_and_net_names(self):
         self.assertEqual([_pin('P$3'), _pin('P12'), _pin('MP1'), _pin('7')], ['3', '12', 'MP1', '7'])
-        self.assertEqual(_short('/Sheet 1/E+'), 'E+')
+        self.assertEqual(_short('/Sheet 1/SENSE+'), 'SENSE+')
 
 
 class SheetGroupsTest(unittest.TestCase):

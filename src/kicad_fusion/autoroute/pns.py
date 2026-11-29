@@ -1223,7 +1223,7 @@ def _use_layers(board, profile):
 def _net_tag(net):
     """A folder-safe, *unique* name for a net.
 
-    Stripping punctuation alone made DT3_ENC_B- and DT3_ENC_B+ the same tag,
+    Stripping punctuation alone made SIG_B- and SIG_B+ the same tag,
     so the second net's work landed on the first net's files (measured:
     SameFileError at the end of a 19-minute run).  Polarity is spelled out.
     """

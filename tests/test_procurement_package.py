@@ -47,7 +47,7 @@ class BomTests(unittest.TestCase):
     def test_rows_populate_dnp_and_bare_pcb(self):
         data = bom.bom_rows(self.write(board(
             fp('J1', value='CONN_4P_EXAMPLE', rot=0),
-            fp('U1', value='1.5MM_FID1.5MM_FID', np_only=True),
+            fp('U1', value='1.2MM_MARK1.2MM_MARK', np_only=True),
         )))
         self.assertEqual(len(data), 2)
         by_ref = {r['ref']: r for r in data}
@@ -61,10 +61,10 @@ class BomTests(unittest.TestCase):
 
     def test_doubled_value_recorded_and_deduplicated(self):
         data = bom.bom_rows(self.write(board(
-            fp('J1', value='B10B-PH-SM4-TBB10B-PH-SM4-TB'))))
-        self.assertEqual(data[0]['doubling'], 'B10B-PH-SM4-TB')
+            fp('J1', value='CONN-10P-SM-ACONN-10P-SM-A'))))
+        self.assertEqual(data[0]['doubling'], 'CONN-10P-SM-A')
         grouped = bom.groups(data)[0]
-        self.assertEqual(grouped[0]['comment'], 'B10B-PH-SM4-TB')
+        self.assertEqual(grouped[0]['comment'], 'CONN-10P-SM-A')
         self.assertEqual(grouped[0]['value_deduplicated_refs'], ['J1'])
 
     def test_undoubled_value_passes_through(self):
@@ -77,16 +77,16 @@ class BomTests(unittest.TestCase):
         self.assertEqual(bom.comment_of(data[0]), 'M-1')
 
     def test_property_value_is_the_second_atom_not_the_last_child(self):
-        # measured live: '(property "Value" "5499786-1_TE" (at ...) (effects
+        # measured live: '(property "Value" "2299001-1_EXAMPLE" (at ...) (effects
         # ...))' — a later-child read pulled the effects node into the Comment
         text = ('(footprint "PKG:P" (layer "F.Cu") (at 50 40)\n'
                 '(property "Reference" "J3")\n'
-                '(property "Value" "5499786-1_TE_CONNECTIVITY" (at 0 0 90)'
+                '(property "Value" "2299001-1_EXAMPLE_VENDOR" (at 0 0 90)'
                 ' (effects (font (size 1.1684 1.1684) (thickness 0.1016))))\n'
                 '(pad "1" thru_hole circle (at 0 0) (size 1.2 1.2)'
                 ' (drill 0.8) (layers "*.Cu" "*.Mask") (net "SIG"))\n)\n')
         data = bom.bom_rows(self.write(board(text)))
-        self.assertEqual(data[0]['value'], '5499786-1_TE_CONNECTIVITY')
+        self.assertEqual(data[0]['value'], '2299001-1_EXAMPLE_VENDOR')
 
     def test_groups_consolidate_by_comment_footprint_side(self):
         data = bom.bom_rows(self.write(board(
@@ -262,7 +262,7 @@ class PackageTests(unittest.TestCase):
     def test_doubled_values_carried_to_the_verification(self):
         board = self.tmp / 'dbl.kicad_pcb'
         board.write_text(board_text(
-            fp('J1', value='B10B-PH-SM4-TBB10B-PH-SM4-TB')), encoding='utf-8')
+            fp('J1', value='CONN-10P-SM-ACONN-10P-SM-A')), encoding='utf-8')
         package.build(board, self.tmp / 'pkg3', release_id='T-Q3', boards=1, manufacturer=PROFILE,
                       title='T', quantity_basis='b')
         ver = json.loads((self.tmp / 'pkg3' /

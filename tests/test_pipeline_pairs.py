@@ -66,9 +66,9 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(pipeline.plan({}), {'pairs': [], 'jobs': None, 'match': None, 'protected': []})
 
     def test_a_good_profile_names_each_pair_once(self):
-        todo = pipeline.plan({'diff_pairs': {'nets': ['A+', 'USB_DN1'], 'jobs': 2},
+        todo = pipeline.plan({'diff_pairs': {'nets': ['A+', 'LINK_DN1'], 'jobs': 2},
                               'length_match': {'max_skew_mm': 0.1, 'max_coupled_span_mm': 4}})
-        self.assertEqual(todo['pairs'], [('A+', 'A-'), ('USB_DN1', 'USB_DP1')])
+        self.assertEqual(todo['pairs'], [('A+', 'A-'), ('LINK_DN1', 'LINK_DP1')])
         self.assertEqual((todo['jobs'], todo['match']['max_skew_mm']), (2, 0.1))
 
     def test_bad_combinations_stop_before_any_step(self):

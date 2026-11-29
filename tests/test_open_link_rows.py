@@ -15,8 +15,8 @@ def tearDownModule():
     pns._LAYERS.reset(_TOKEN)
 
 DRC = {'unconnected_items': [
-    {'items': [{'description': 'PTH pad 4 [DT3_MOT-U] of J3', 'pos': {'x': 60.47, 'y': -10.89}},
-               {'description': 'Pad 9 [DT3_MOT-U] of J2 on B.Cu', 'pos': {'x': 113.0, 'y': -41.5}}]},
+    {'items': [{'description': 'PTH pad 4 [PHASE-U] of J3', 'pos': {'x': 60.47, 'y': -10.89}},
+               {'description': 'Pad 9 [PHASE-U] of J2 on B.Cu', 'pos': {'x': 113.0, 'y': -41.5}}]},
     {'items': [{'description': 'PTH pad 2 [+24V] of J7', 'pos': {'x': 124.12, 'y': -23.65}},
                {'description': 'Track [+24V] on B.Cu, length 1.5115 mm', 'pos': {'x': 127.5, 'y': -26.59}}]},
     {'items': [{'description': 'Zone [GND] on B.Cu, priority 0', 'pos': {'x': -1, 'y': 1}},
@@ -29,12 +29,12 @@ DRC = {'unconnected_items': [
 class LinkRowTests(unittest.TestCase):
     def test_maze_takes_every_same_net_pair_but_not_zone_islands(self):
         rows = links._open_rows(DRC)
-        self.assertEqual([r['net'] for r in rows], ['DT3_MOT-U', '+24V', 'A'])
+        self.assertEqual([r['net'] for r in rows], ['PHASE-U', '+24V', 'A'])
         self.assertEqual(rows[1]['ends'][1]['description'][:5], 'Track')
 
     def test_pns_takes_pad_pairs_with_their_shared_layers(self):
         rows = pns._pad_rows(DRC)
-        self.assertEqual([r['net'] for r in rows], ['DT3_MOT-U', 'A'])
+        self.assertEqual([r['net'] for r in rows], ['PHASE-U', 'A'])
         first = rows[0]
         # A through-hole pad reaches both faces; the SMD end fixes the layer.
         self.assertEqual(first['layers'], ['B.Cu'])

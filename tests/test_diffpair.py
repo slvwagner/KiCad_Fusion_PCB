@@ -14,11 +14,11 @@ class PartnerTests(unittest.TestCase):
     def test_kicad_suffixes(self):
         self.assertEqual(diffpair.partner('ENC_B+'), 'ENC_B-')
         self.assertEqual(diffpair.partner('ENC_B-'), 'ENC_B+')
-        self.assertEqual(diffpair.partner('USB_DP'), 'USB_DN')
+        self.assertEqual(diffpair.partner('LINK_DP'), 'LINK_DN')
         self.assertIsNone(diffpair.partner('GND'))
 
     def test_trailing_digits_and_underscores_are_skipped_as_kicad_does(self):
-        self.assertEqual(diffpair.partner('USB_DP1'), 'USB_DN1')
+        self.assertEqual(diffpair.partner('LINK_DP1'), 'LINK_DN1')
         self.assertEqual(diffpair.partner('LVDS_N0'), 'LVDS_P0')
         self.assertEqual(diffpair.partner('D+_1'), 'D-_1')
         self.assertIsNone(diffpair.partner('NET_12'))      # T is not a polarity

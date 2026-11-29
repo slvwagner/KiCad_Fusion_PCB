@@ -504,7 +504,7 @@ def symbol_graphics(items, depth, stats, gate_offset=(0.0, 0.0)):
 
 # EAGLE labels attach to their net but the stored anchor may sit a display
 # offset away from the wire (census 2026-10-05: 17 labels at 1.27 mm, one at
-# 3.81 mm, one dangling 10.16 mm: sheet-2 MOTOR1_OUT1). KiCad connects a
+# 3.81 mm, one dangling 10.16 mm: a sheet-2 output net). KiCad connects a
 # label only where its anchor lies on a wire.
 LABEL_SNAP_MAX = 25.4                  # sanity bound, not the connection test
 
@@ -997,7 +997,7 @@ def emit_sheet(model, index, project_dir, rule, stats, standalone=True, page=1):
     # least one label (synthetic at a deterministic wire/pin endpoint);
     # cross-sheet nets become global labels. EAGLE labels whose stored
     # anchor has no usable on-wire landing (detached display labels, e.g.
-    # the 63 mm MCU_WATCHDOG_KICK xref on sheet 5) become plain texts;
+    # a 63 mm xref on sheet 5) become plain texts;
     # the synthetic label still names their net.
     labels_by_net, detached_labels = {}, []
     for netname, x, y, rot, xref in labels:

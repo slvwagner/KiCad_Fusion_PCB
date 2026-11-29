@@ -5,7 +5,7 @@ all s-expressions.  This is a *real* parser rather than the seventeen-line one
 in the source project, which left quoted strings quoted and made every caller
 call ``.strip('"')``.  That is adequate for a netlist or a file fingerprint but
 not for the symbol resolver, which must read values like
-``(property "Value" "10k 1% \\"A\\"")`` and names containing newlines.
+``(property "Value" "47k 2% \\"A\\"")`` and names containing newlines.
 
 The tree model is a :class:`Node` -- a ``list`` subclass whose first element is
 the tag -- holding nested :class:`Node` objects and ``str`` leaves.  A leaf that

@@ -238,8 +238,8 @@ def convert(project, template, out_dir, name=None, bundle=False):
     forward = work / 'forward' / (name + '.kicad_pcb'); forward.parent.mkdir()
     imported = import_board(out_dir / (name + '.brd'), forward)
     src_pads, src_copper = _pad_nets(board_path.read_text(encoding='utf-8-sig'))
-    # the board was written with native net names (``net_map``: a sheet path such as ``/E+`` becomes
-    # ``E+``); the source is compared under the same names, so only a real difference remains
+    # the board was written with native net names (``net_map``: a sheet path such as ``/SENSE+`` becomes
+    # ``SENSE+``); the source is compared under the same names, so only a real difference remains
     src_pads = Counter({(r, n, net_map.get(net, net)): k for (r, n, net), k in src_pads.items()})
     back_pads, back_copper = _pad_nets(forward.read_text(encoding='utf-8'))
     # repeated pad numbers were written under unique names (fusion_board ``mechanical_pad_aliases``)

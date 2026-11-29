@@ -88,7 +88,7 @@ class HolesError(ValueError):
 
 
 def stated_diameters(text):
-    """Diameters a name states, in millimetres: ``D1.8HOLE`` and ``1.8MM_HOLE`` give 1.8."""
+    """Diameters a name states, in millimetres: ``D2.2HOLE`` and ``2.2MM_HOLE`` give 2.2."""
     found = []
     for part in re.split(r'[_\s/:-]+', str(text or '')):
         for match in _STATED.finditer(part):

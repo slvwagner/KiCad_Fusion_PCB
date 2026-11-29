@@ -19,7 +19,7 @@ BOARD = '''(kicad_pcb
 		(property "Reference" "R1"
 			(at 0 0 0)
 		)
-		(property "Value" "10k 1%"
+		(property "Value" "47k 2%"
 			(at 0 0 0)
 		)
 		(pad "1" smd roundrect
@@ -84,7 +84,7 @@ class BoardComponentsTest(unittest.TestCase):
     def test_reads_reference_footprint_and_value(self):
         found = board_components(self.board)
         self.assertEqual(found['R1']['footprint'], 'RESC1005X40')
-        self.assertEqual(found['R1']['value'], '10k 1%')
+        self.assertEqual(found['R1']['value'], '47k 2%')
         self.assertEqual(found['U1']['footprint'], 'SOIC8')
 
     def test_records_only_pads_that_are_actually_on_a_named_net(self):
