@@ -93,16 +93,28 @@ def verify_pads(source,forward,template,board_report,projection,policy):
     left=frame(semantic_board(projection.read_text()),template,policy)
     right=frame(semantic_board(forward.read_text()),template,policy)
     aliases={a['reference']+'.'+a['native_pad']:a['reference']+'.'+a['kicad_pad'] for a in board_report['mechanical_pad_aliases']}
-    def normalized(path,ctx,alias):
+    # KiCad gives all-digit EAGLE references an UNK prefix on import. Only
+    # accept that alias for a known native element and when the imported board
+    # retained neither the original label nor another element with the alias.
+    native_refs = {element.get('name') for element in template.findall('drawing/board/elements/element')}
+    forward_pads = _run_worker('pads',forward)['pads']
+    forward_refs = {pad['label'].partition('.')[0] for pad in forward_pads}
+    imported_refs = {'UNK'+ref: ref for ref in native_refs
+                     if ref.isdecimal() and ref not in forward_refs and 'UNK'+ref not in native_refs}
+
+    def normalized(path,ctx,pads,alias,reference_alias):
         rows={}
-        for pad in _run_worker('pads',path)['pads']:
+        for pad in pads:
             if path==source and pad['label'] in {a['reference']+'.' for a in board_report['paste_only_apertures']}:continue
-            key=alias.get(pad['label'],pad['label']);p=dict(pad)
+            ref, separator, number = pad['label'].partition('.')
+            label = reference_alias.get(ref, ref) + separator + number
+            key=alias.get(label,label);p=dict(pad)
             p['x']-=ctx['dx'];p['y']=ctx['dy']-p['y']
             p['box']=[p['box'][0]-ctx['dx'],ctx['dy']-p['box'][3],p['box'][2]-ctx['dx'],ctx['dy']-p['box'][1]]
             rows.setdefault(key,[]).append(p)
         return rows
-    a,b=normalized(source,left,{}),normalized(forward,right,aliases)
+    a = normalized(source,left,_run_worker('pads',source)['pads'],{},{})
+    b = normalized(forward,right,forward_pads,aliases,imported_refs)
     if a.keys()!=b.keys():raise ValueError('Forward imported pad identities differ')
     for key in a:
         x,y=sorted(a[key],key=lambda p:(p['x'],p['y'])),sorted(b[key],key=lambda p:(p['x'],p['y']))

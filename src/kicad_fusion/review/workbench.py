@@ -81,7 +81,8 @@ ROLES = {'specification': ('specification_role', SPECIFICATION_ROLE),
          'model_map': ('model_map_role', MODEL_MAP_ROLE),
          'model_check': ('model_check_role', MODEL_CHECK_ROLE),
          'fiducial_check': ('fiducial_check_role', FIDUCIAL_CHECK_ROLE),
-         'holes_check': ('holes_check_role', HOLES_CHECK_ROLE)}
+         'holes_check': ('holes_check_role', HOLES_CHECK_ROLE),
+         'verification': ('verification_role', 'requirement_verification')}
 PAGE_NAME = 'workbench.html'
 
 BASE_CSS_MARKER = '/*__WB_BASE_CSS_LINE__*/'
@@ -230,6 +231,65 @@ def _references(data):
     return [name for name in dict.fromkeys(names) if name and name not in ('None', '?')]
 
 
+def _verification(text):
+    """Read scoped requirement assessments prepared from delivered evidence."""
+    record = json.loads(text)
+    if not isinstance(record, dict) or record.get('schema_version') != 1:
+        raise ValueError('Invalid requirement verification schema')
+    rows = record.get('rows')
+    if not isinstance(rows, dict) or not rows:
+        raise ValueError('Requirement verification needs rows keyed by requirement ID')
+    for row in rows.values():
+        if (not isinstance(row, dict) or row.get('verdict') not in ('pass', 'fail', 'not_verified')
+                or any(not isinstance(row.get(key), str) or not row[key].strip()
+                       for key in ('summary', 'evidence_role', 'evidence_sha256'))):
+            raise ValueError('Invalid requirement verification row')
+    return record
+
+
+def _assessment_evidence(evidence, inputs, board_sha256, specification_sha256):
+    """An input pin alone is not verification: require a supported, current report."""
+    if evidence.get('sha256') in (board_sha256, specification_sha256):
+        raise ValueError('Requirement verification needs independent check evidence, not design/specification input')
+    text = _bound_text(evidence)
+    try:
+        document = json.loads(text)
+    except ValueError as error:
+        raise ValueError('Requirement verification evidence is not a supported check report') from error
+    if not isinstance(document, dict):
+        raise ValueError('Requirement verification evidence is not a supported check report')
+    if document.get('kind') in board_checks.KINDS:
+        board_checks.read(text, source=Path(evidence['path']).name, board_sha256=board_sha256)
+    elif (isinstance(document.get('parts'), list) and isinstance(document.get('model_map'), dict)
+          and isinstance(document.get('board'), dict)):
+        model_map = inputs.get(MODEL_MAP_ROLE)
+        if not model_map:
+            raise ValueError('Model assessment evidence requires a bound model map')
+        _bound_text(model_map)
+        if (document.get('model_map') or {}).get('sha256') != model_map['sha256']:
+            raise ValueError('Model assessment evidence has no matching model-map hash')
+        model_status.read_check(text, source=Path(evidence['path']).name,
+                                board_sha256=board_sha256, map_sha256=model_map['sha256'])
+    else:
+        raise ValueError('Requirement verification evidence is not a supported check report')
+
+
+def _apply_verification(spec, record, inputs, board_sha256, specification_sha256):
+    if (not board_sha256 or record.get('board_sha256') != board_sha256
+            or record.get('specification_sha256') != specification_sha256):
+        raise ValueError('Requirement verification board or specification hash mismatch')
+    standing = {row['id']: row for row in spec['rows'] if row['superseded'] is None}
+    for ident, result in record['rows'].items():
+        evidence = inputs.get(result['evidence_role']) or {}
+        if ident not in standing or evidence.get('sha256') != result['evidence_sha256']:
+            raise ValueError('Missing requirement or matching evidence for ' + ident)
+        _assessment_evidence(evidence, inputs, board_sha256, specification_sha256)
+        row = standing[ident]
+        row['verdict'] = result['verdict']
+        row['assessment'] = dict(result, evidence_name=Path(evidence['path']).name)
+    spec['counts']['verdict'] = project_spec._count(list(standing.values()), 'verdict')
+
+
 def model(context_inputs, policy, data):
     """The workbench blob, built only from delivered, hash-checked copies.
 
@@ -258,8 +318,12 @@ def model(context_inputs, policy, data):
         blob['hashes']['findings_review'] = data['findings_review'].get('review_id', '')
     references = _references(data)
     rec = _role(context_inputs, policy, 'specification_role')
+    verification = _role(context_inputs, policy, 'verification_role')
     if rec is not None:
         spec = project_spec.read(_bound_text(rec), source=rec['name'])
+        if verification:
+            _apply_verification(spec, _verification(_bound_text(verification)), context_inputs,
+                                blob['hashes']['board'], rec['sha256'])
         named = requirement_links.named_elements(spec['rows'], references)
         for row in spec['rows']:
             row['named'] = named[row['id']]
@@ -399,6 +463,8 @@ def _check_file(name, path, contract):
         return {'requirements': len(spec['rows']), 'revision': spec['revision'],
                 'open_rows': spec['open_rows'], 'superseded_rows': spec['superseded_rows'],
                 'reader_notes': len(spec['notes'])}
+    if name == 'verification':
+        return {'requirements': len(_verification(text)['rows'])}
     if name == 'decision_sheet':
         return {'first_questions': len(decision_sheet.first_questions(text, source=path.name)),
                 'answered': len(decision_sheet.answered(text, source=path.name)['rows'])}
@@ -496,7 +562,7 @@ def _register_checks(policy, names, report):
 
 def bind(root, specification=None, sheet=None, source='review-source.json', decisions=None,
          statements=None, model_map=None, model_check=None, fiducial_check=None,
-         holes_check=None, gate_checks=False):
+         holes_check=None, gate_checks=False, verification=None, clear_verification=False):
     """Declare the workbench's files as hash-pinned inputs; see the module docstring.
 
     Every named file is read once, the way the page will read it, before
@@ -513,9 +579,12 @@ def bind(root, specification=None, sheet=None, source='review-source.json', deci
     contract = json.loads(contract_path.read_bytes())
     given = {'specification': specification, 'decision_sheet': sheet, 'decisions': decisions,
              'statements': statements, 'model_map': model_map, 'model_check': model_check,
-             'fiducial_check': fiducial_check, 'holes_check': holes_check}
+             'fiducial_check': fiducial_check, 'holes_check': holes_check,
+             'verification': verification}
     given = {name: value for name, value in given.items() if value}
-    if not given:
+    if verification and clear_verification:
+        raise ValueError('Bind verification or clear it, not both')
+    if not given and not clear_verification:
         raise ValueError('Nothing to bind: name at least one file')
     if 'specification' not in given and SPECIFICATION_ROLE not in contract.get('inputs', {}):
         raise ValueError('No project specification is bound yet: name one with --specification')
@@ -566,6 +635,20 @@ def bind(root, specification=None, sheet=None, source='review-source.json', deci
         if contract.get('missing_inputs'):
             contract['missing_inputs'] = [m for m in contract['missing_inputs'] if not str(m).startswith(role + ': ')]
         report[name] = entry
+    cleared_verification = None
+    if clear_verification:
+        role = page_policy.pop('verification_role', None)
+        if role:
+            cleared_verification = contract['inputs'].pop(role, None)
+    if page_policy.get('verification_role'):
+        candidate_inputs = {role: dict(entry, path=local(root, entry['path']))
+                            for role, entry in contract['inputs'].items()}
+        spec_rec = _role(candidate_inputs, policy, 'specification_role')
+        spec = project_spec.read(_bound_text(spec_rec), source=spec_rec['name'])
+        verification_rec = _role(candidate_inputs, policy, 'verification_role')
+        _apply_verification(spec, _verification(_bound_text(verification_rec)),
+                            candidate_inputs, candidate_inputs['board']['sha256'],
+                            spec_rec['sha256'])
     registered = _register_checks(policy, gated, report) if gate_checks else None
     encode = lambda value: (json.dumps(value, indent=2, ensure_ascii=False) + '\n').encode('utf-8')
     policy_bytes = encode(policy)
@@ -578,6 +661,7 @@ def bind(root, specification=None, sheet=None, source='review-source.json', deci
     ready, problems, providers = readiness(root)
     _replace_both(((policy_path, policy_bytes), (contract_path, encode(contract))))
     result = {'bound': report, 'policy': contract['policy']}
+    if clear_verification: result['cleared_verification'] = cleared_verification
     if registered is not None:
         result['checks_registered'], result['gate_added'] = registered
     # the keys the first version of this command reported, kept for its callers
@@ -615,6 +699,10 @@ def main(argv=None):
                               'the root')
     binding.add_argument('--holes-check',
                          help='the holes check report JSON (verify.holes), relative to the root')
+    assessments = binding.add_mutually_exclusive_group()
+    assessments.add_argument('--verification', help='requirement assessment JSON, relative to the root')
+    assessments.add_argument('--clear-verification', action='store_true',
+                             help='unbind requirement assessments; rows return to not_verified')
     binding.add_argument('--gate-checks', action='store_true',
                          help='also register the board check reports named here as review '
                               'checks, so their result counts in kfr review status (changes '
@@ -627,7 +715,8 @@ def main(argv=None):
                       decisions=args.decisions, statements=args.statements,
                       model_map=args.model_map, model_check=args.model_check,
                       fiducial_check=args.fiducial_check, holes_check=args.holes_check,
-                      gate_checks=args.gate_checks)
+                      gate_checks=args.gate_checks, verification=args.verification,
+                      clear_verification=args.clear_verification)
     except (OSError, ValueError, KeyError) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         return 2

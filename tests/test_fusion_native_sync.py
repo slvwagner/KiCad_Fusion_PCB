@@ -45,10 +45,20 @@ class NativeGeometryTests(unittest.TestCase):
         with self.assertRaises(ValueError):sync.authorized_rules(tree,[update])
 
     def test_current_and_historical_downloads_are_distinct(self):
-        rows=[dict(role=r,name='design.f3z',href='design.f3z',sha256='a'*64) for r in ('fusion_bundle','baseline_archive')]
+        rows = [dict(role=role, name=name, href=name, sha256='a'*64) for role, name in (
+            ('fusion_bundle', 'design.f3z'),
+            ('baseline_archive', 'baseline.f3z'),
+            ('fusion_round_trip_candidate_archive', 'candidate.f3z'),
+            ('fusion_round_trip_candidate_library', 'candidate.lbr'),
+            ('fusion_source_archive', 'source.f3z'),
+        )]
         output=page._downloads_html(rows)
         self.assertIn('Current Fusion design',output)
-        self.assertIn('Historical Fusion archive — not the current design',output)
+        self.assertEqual(output.count('Historical Fusion archive — not the current design'), 1)
+        self.assertIn('<strong>Fusion round-trip candidate — F3Z</strong>', output)
+        self.assertIn('<strong>Fusion round-trip candidate — LBR</strong>', output)
+        self.assertIn('<section id="original-source-downloads">', output)
+        self.assertIn('<strong>Original Fusion source — F3Z</strong>', output)
 
 
 class NativeSyncCacheTests(unittest.TestCase):

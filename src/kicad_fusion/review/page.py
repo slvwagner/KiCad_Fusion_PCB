@@ -152,6 +152,8 @@ def _downloads_html(downloads):
         return '<p class="muted">No files declared for this review.</p>'
     names={'fusion_bundle':'Current Fusion design — F3Z bundle', 'fusion_sync_report':'Current Fusion export verification and limitations',
            'fusion_library':'Current shared library — Fusion LBR', 'ground_truth':'Ground-truth revision manifest', 'library_catalog':'Ground-truth library catalog',
+           'fusion_round_trip_candidate_archive':'Fusion round-trip candidate — F3Z',
+           'fusion_round_trip_candidate_library':'Fusion round-trip candidate — LBR',
            'fusion_library_reuse':'Shared Fusion devices and instance mappings',
            'fusion_import_project':'Alternative KiCad import package — ZIP, not F3Z',
            'historical_fusion_import_project':'Historical import workaround — not the current project',
@@ -172,7 +174,9 @@ def _downloads_html(downloads):
         links=[]
         for d in items:
             label=names.get(d['role'],d['role'].replace('_',' ').capitalize())
-            if Path(d['name']).suffix.lower()=='.f3z' and d['role']!='fusion_bundle':
+            if (Path(d['name']).suffix.lower()=='.f3z'
+                    and d['role'] not in ('fusion_bundle', 'fusion_round_trip_candidate_archive',
+                                          'fusion_source_archive')):
                 label='Historical Fusion archive — not the current design ('+label+')'
             links.append(f'<div class="review-download"><strong>{_esc(label)}</strong><br>'
                          f'<a download data-sha256="{_esc(d["sha256"])}" href="{_esc(d["href"])}">'

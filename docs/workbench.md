@@ -119,9 +119,19 @@ it the pane says so and the board still takes selections.
   the agent, `D` a derived or recovered row. A row with `source.decided` carries
   the mark *your decision* (`owner`) or *your decision on recommendation*
   (`owner-on-recommendation`); `source.wording: agent` is said in the inspector.
-  Filters by origin and status. The headline counts the rows that are **not
-  verified**; no verification record is bound, so that is every row that still
-  stands.
+  Filters by origin and status. The headline shows the counts of unverified,
+  passed and failed rows. An optional `bind --verification <assessment.json>`
+  pins a scoped assessment against the exact board and specification. The JSON
+  record has `schema_version: 1`, `board_sha256`, `specification_sha256`,
+  and a `rows` object keyed by requirement ID. Each result names its `verdict`
+  (`pass`, `fail`, or `not_verified`), `summary`, `evidence_role` and
+  `evidence_sha256`. The evidence must be a declared input with that hash and a supported current-board
+  report: holes, fiducials or model-fit (with the matching bound model map).
+  Specifications, planning documents and raw design inputs cannot verify themselves;
+  unsupported report formats are refused. Evidence bytes and report board bindings
+  are rechecked, not just the assessment's declaration.
+  The requirement inspector shows the result and evidence pin. An assessment
+  covers the stated requirement, while the source report keeps its own verdict.
 - **Superseded rows** (`status: superseded`) are shown struck through with a
   button to the row in `superseded_by`, the reason and the status they had
   before. They are not open requirements: the headline total leaves them out
@@ -462,3 +472,12 @@ Codex's home and database controls are described in the
 [official configuration reference](https://developers.openai.com/codex/config-reference/).
 The directory links are this repository's storage arrangement, not an undocumented
 Codex cache-path setting.
+
+Requirement assessments are validated on every bind while retained, including
+specification-only and evidence-only changes. A stale assessment refuses the bind
+before source or policy changes are written. Supply a matching `--verification`
+in the same call, or explicitly use `--clear-verification` to remove the assessment
+binding and return its requirements to `not_verified`. The clear operation reports
+the prior binding and does not delete the evidence file. It cannot be combined
+with `--verification`. Report validation establishes evidence identity and integrity;
+a scoped assessment still requires substantive review of what the evidence proves.

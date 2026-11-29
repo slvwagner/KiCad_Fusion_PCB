@@ -211,7 +211,11 @@
   definition(list,'Origin',row.origin+(row.origin_class==='owner'?' (stated by the owner)':row.origin_class==='agent'?' (proposed by the agent)':''));
   if(row.decided){const value=make('dd','');value.append(mark(row.decided,row.decided_text));list.append(make('dt','','Decided'),value);}
   if(row.wording)definition(list,'Wording',row.wording==='agent'?'the fact or decision is yours; the sentence was written by the agent':row.wording);
-  definition(list,'Verdict',row.superseded?'none: a superseded row is not an open requirement':'not verified: no verification record is bound');
+  definition(list,'Verdict',row.superseded?'Superseded':row.verdict.replace('_',' '));
+  if(row.assessment){
+   definition(list,'Result',row.assessment.summary);
+   definition(list,'Evidence',row.assessment.evidence_name+' · SHA-256 '+row.assessment.evidence_sha256);
+  }
   definition(list,'Priority',row.priority);definition(list,'Kind',row.kind);definition(list,'Rationale',row.rationale);
   for(const item of row.criteria)definition(list,'Check '+[item.method,item.stage].filter(Boolean).join(' · '),item.criterion);
   nodes.push(list);
@@ -388,6 +392,8 @@
   by('wb-spec-facts').textContent=(spec.draft?'draft · ':'')+'revision '+spec.revision+' · '+spec.name;
   by('wb-headline-count').textContent=String(spec.headline.not_verified);
   by('wb-headline-total').textContent='of '+spec.headline.total;
+  const verdicts=Object.fromEntries(spec.counts.verdict.map(item=>[item.name,item.count]));
+  by('wb-headline-text').textContent='Not verified · '+(verdicts.pass||0)+' passed · '+(verdicts.fail||0)+' failed';
   const headlineChip=by('wb-headline-chip');headlineChip.hidden=false;
   headlineChip.textContent=spec.headline.not_verified+' of '+spec.headline.total+' not verified';
   if(spec.headline.superseded){
@@ -428,7 +434,12 @@
      const successor=button('wb-successor','→ '+row.superseded.by,event=>{event.stopPropagation();selectRequirement(row.superseded.by,true);});
      successor.title='Superseded by '+row.superseded.by+(row.superseded.known?'':' (not a row of this file)');successor.disabled=!row.superseded.known;stateBox.append(successor);
     }else stateBox.append(make('span','wb-muted','no successor named'));
-   }else stateBox.append(make('span','wb-state',row.status),make('span','wb-chip wb-chip-nv','not verified'));
+   }else{
+    const unverified=row.verdict==='not_verified';
+    const verdict=make('span','wb-chip'+(unverified?' wb-chip-nv':''),row.verdict.replace('_',' '));
+    if(row.assessment)verdict.title=row.assessment.summary;
+    stateBox.append(make('span','wb-state',row.status),verdict);
+   }
    node.append(origin,make('span','wb-row-id',row.id),text,stateBox);
    node.onclick=()=>selectRequirement(row.id,false);
    node.ondblclick=()=>{state.inspector=true;apply();};

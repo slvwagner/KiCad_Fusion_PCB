@@ -143,12 +143,12 @@ class Inputs(Project):
         (self.root / 'spec/check.json').write_text(json.dumps(check_result(
             board_sha or self.board_sha(), build_mod.sha(self.root / 'spec/map.json'))), encoding='utf-8')
 
-    def bind_all(self):
+    def bind_all(self, **options):
         return workbench.bind(self.root, 'spec/spec.yaml', 'spec/sheet.md', decisions='spec/record.md',
                               statements='spec/later.md', model_map='spec/map.json',
                               model_check='spec/check.json',
                               fiducial_check='spec/fiducials.json',
-                              holes_check='spec/holes.json')
+                              holes_check='spec/holes.json', **options)
 
     def build(self):
         result = build_mod.build(self.root, 'review-source.json')
@@ -173,7 +173,19 @@ class BoundInputsTests(Inputs):
 
     def test_every_role_is_a_declared_hash_bound_input_and_reports_its_binding(self):
         self.prepare()
-        report = self.bind_all()['bound']
+        assessment = {
+            'schema_version': 1,
+            'board_sha256': self.board_sha(),
+            'specification_sha256': build_mod.sha(self.root / 'spec/spec.yaml'),
+            'rows': {'REQ-001': {
+                'verdict': 'fail', 'summary': 'The measured feature differs.',
+                'evidence_role': 'holes_check',
+                'evidence_sha256': build_mod.sha(self.root / 'spec/holes.json'),
+            }},
+        }
+        path = self.root / 'spec/verification.json'
+        path.write_text(json.dumps(assessment), encoding='utf-8')
+        report = self.bind_all(verification='spec/verification.json')['bound']
         contract = json.loads((self.root / 'review-source.json').read_bytes())
         policy = self.policy()
         for name, (key, role) in workbench.ROLES.items():
@@ -189,6 +201,16 @@ class BoundInputsTests(Inputs):
         self.assertEqual((report['model_check']['parts'], report['model_check']['mismatches']), (1, 1))
         self.assertEqual(report['specification']['superseded_rows'], 1)
         blob, prep = self.blob()
+        spec = blob['specification']
+        self.assertEqual(spec['headline']['not_verified'], 1)
+        self.assertEqual(spec['counts']['verdict'], [{'name':'fail','count':1}, {'name':'not_verified','count':1}])
+        self.assertEqual(spec['rows'][0]['assessment']['summary'], 'The measured feature differs.')
+        assessment['board_sha256'] = '0' * 64
+        path.write_text(json.dumps(assessment), encoding='utf-8')
+        before = self.files()
+        with self.assertRaisesRegex(ValueError, 'board or specification hash mismatch'):
+            self.bind_all(verification='spec/verification.json')
+        self.assertEqual(self.files(), before)
         for key, role in (('decision_record', workbench.DECISION_RECORD_ROLE),
                           ('owner_statements', workbench.OWNER_STATEMENTS_ROLE),
                           ('model_map', workbench.MODEL_MAP_ROLE),
