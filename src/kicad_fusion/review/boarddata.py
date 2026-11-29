@@ -629,9 +629,11 @@ def keepout_view_rows(root, origin):
         layers = [l for l in stack if l in layers or '*.Cu' in layers or ('F&B.Cu' in layers and l in ('F.Cu','B.Cu'))]
         d = ''
         for poly in children(zone, 'polygon'):
+            # A zone's outline is in BOARD coordinates even inside a footprint (unlike its pads
+            # and graphics): no footprint offset or rotation. Adding them drew every footprint
+            # rule area at twice its footprint's position (docs/findings.md, footprint-private
+            # keepouts; autoroute/maze.py reads them the same way).
             pts = [_xy(v) for v in children(_child(poly, 'pts') or [], 'xy')]
-            if fp:
-                pts = [_board_pt(fp['x'], fp['y'], fp['rotation'], *pt) for pt in pts]
             pts = [(x-origin[0], y-origin[1]) for x,y in pts]
             if len(pts) >= 3:
                 d += 'M' + 'L'.join('%.3f %.3f' % pt for pt in pts) + 'Z'

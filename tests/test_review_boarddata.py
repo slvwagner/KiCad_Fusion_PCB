@@ -84,9 +84,12 @@ class BoardDataTests(unittest.TestCase):
         self.assertEqual(sexpr.dumps(tree),before)
 
     def test_footprint_keepout_uses_placed_coordinates_and_all_copper_layers(self):
+        # KiCad writes a footprint's zone outline in BOARD coordinates, already placed (measured
+        # on imported boards: the outline is centred on the footprint's own position); the page
+        # draws it there and does not move it by the footprint's position again
         tree=sexpr.parse(BOARD)
         fp=sexpr.children(tree,'footprint')[0]
-        fp.append(sexpr.parse('(zone (layers "*.Cu") (keepout (tracks not_allowed)) (polygon (pts (xy 1 0) (xy 2 0) (xy 2 1))))'))
+        fp.append(sexpr.parse('(zone (layers "*.Cu") (keepout (tracks not_allowed)) (polygon (pts (xy 30 39) (xy 31 39) (xy 31 40))))'))
         area=boarddata.board_view_blob(tree)['keepouts'][0]
         self.assertEqual(area['reference'],'U9')
         self.assertEqual(area['layers'],['F.Cu','B.Cu'])
