@@ -18,4 +18,4 @@ where = ["src"]
 version = {attr = "kicad_fusion.__version__"}
 
 [tool.setuptools.package-data]
-kicad_fusion = ["py.typed", "product_ledger.json", "rule_profiles.json", "schematic_defaults.json", "review/assets/*"]
+kicad_fusion = ["py.typed", "product_ledger.json", "rule_profiles.json", "schematic_defaults.json", "review/assets/*", "review/assets/viewer3d/*", "resources/*"]

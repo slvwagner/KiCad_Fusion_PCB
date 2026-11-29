@@ -470,7 +470,7 @@ def _gate_fab(args):
     registry = None
     # the repository's own registry by default, wherever the command runs from; a missing
     # registry is a tooling failure, never a silent run without failure-mode mapping
-    registry_path = Path(args.registry) if args.registry else         Path(__file__).resolve().parents[2] / 'checks' / 'registry.yaml'
+    registry_path = Path(args.registry) if args.registry else Path(__file__).resolve().parent / 'resources' / 'registry.yaml'
     if not registry_path.is_file():
         print(f'kfr gate: registry not found: {registry_path}', file=sys.stderr)
         return EXIT_TOOLING

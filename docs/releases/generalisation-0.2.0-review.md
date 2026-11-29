@@ -4,7 +4,7 @@ Date: 2026-11-28. Reviewer: Codex. Candidate:
 `7252b68f4ce834f8ccccb5d33099f6b3fad899f2`, version `0.2.0`, clean tracked
 working tree at inspection. This is a review record, not release authorization.
 
-**Decision: blocked.** The checkout has useful generalisation guards, but the
+**Original decision: blocked.** The checkout has useful generalisation guards, but the
 built distribution and runtime-state boundary have unresolved findings. No tag
 or publication was performed. The documentation added by this review is outside
 the inspected candidate and must be included in the final release review.
@@ -91,3 +91,58 @@ candidate and its built artifact, and complete the missing release-scope evidenc
 The [generalisation procedure](../generalisation-review.md) is required for this
 and subsequent software releases. These findings are not automatically waived by
 a passing unit suite or by committing this report.
+
+## Remediation evidence — 2026-11-29
+
+The three concrete findings above have been addressed in the working tree:
+
+- **GR-001:** wheel package data now includes the full nested viewer resource tree.
+  The installed-artifact test compares every asset byte, including source records
+  and licenses; it passes.
+- **GR-002:** the converter, geometry helper and hierarchy validator are adopted
+  into the package with provenance, package-relative imports and neutral defaults.
+  Normal conversion imports nothing from the frozen archive. Toolchain and
+  fabrication-registry snapshots ship with the wheel; tests require exact byte
+  agreement with their canonical repository files. Installed tool caches use a
+  machine directory, not the Python installation. An isolated wheel successfully
+  converts a neutral schematic without the checkout.
+- **GR-003:** native chat data remains in the playground while a separate machine
+  runtime owns tooling. The new runtime was signed in through the native CLI;
+  existing credentials were not copied. The sampled project's old tooling was
+  archived and its copies verified before retirement. Its data-only audit now
+  passes, and all native data-directory links resolve into the project. Detailed
+  migration evidence and recovery-archive hash are retained with that project.
+
+Validation: full suite **2,521 tests, OK, 120 skipped**; six native KiCad converter
+checks passed. Final focused tests (installed artifact, runtime boundary and
+literal/doctrine guards): **17 passed**. The installed-artifact test is explicitly
+enabled with `KFR_RELEASE_WHEEL`, not silently counted as an optional skip.
+
+Remediated wheel SHA256: `c9abe7c90d5f946308a0f22ebc649688aab45710baef1b014af9ce996a209d02`.
+This artifact was built from an uncommitted working tree. It is engineering
+evidence, not a tagged release. The final clean candidate must be rebuilt and
+reviewed, and the cross-platform/full-provider qualification and live-term scan
+listed above remain **not_verified**. Fixing these findings does not authorize
+release or turn those missing checks into passes.
+
+## Owner release decision — 2026-11-29
+
+The owner explicitly chose **wait for full qualification**, declining a
+Windows-only preview with reduced scope. Release 0.2.0 remains **blocked**; no
+release tag or publication is authorized until that qualification is complete.
+
+Outstanding evidence includes:
+
+- A final clean candidate and rebuilt wheel, with its exact hashes and complete
+  release notes; the current remediation artifacts came from a working tree.
+- Native KiCad/Fusion intake and regeneration checks covering the claimed CAD,
+  library and 3D preservation, including documented unsupported cases.
+- Cross-platform execution evidence for the declared supported platforms.
+- A two-project end-to-end isolation matrix covering native sessions, chat queues,
+  attachments, design updates and output publication.
+- The external live-project-term scan, which was previously skipped.
+- Review and disposition of other known open findings relevant to release scope.
+
+Do not substitute passing synthetic tests, the sampled playground migration or
+Windows-only checks for this evidence. The three corrected generalisation
+findings do not by themselves establish full release readiness.

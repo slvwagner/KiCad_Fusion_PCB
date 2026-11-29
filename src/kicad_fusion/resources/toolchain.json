@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "note": "External tools, owned by this checkout: fetched from the official upstream release into .tools/toolchain/ and hash-checked before every run. Never taken from another project's checkout.",
+  "assets": {
+    "freerouting_jar": {
+      "version": "2.5.0",
+      "url": "https://github.com/freerouting/freerouting/releases/download/v2.5.0/freerouting-2.5.0.jar",
+      "sha256": "f6f51bb02245e8e717f9359bd260cc9c5c0b1bc0acc8b7cb2cd5b8ffeb5de3c7",
+      "install": "freerouting-2.5.0/freerouting-2.5.0.jar"
+    },
+    "java": {
+      "version": "Temurin 25.0.5+8 JRE, windows x64",
+      "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5%2B8/OpenJDK25U-jre_x64_windows_hotspot_25.0.5_8.zip",
+      "sha256": "da78d54a2fcdbba1e92d5e3f07dd30236f96297891c4a21a781c3f38f5c0beae",
+      "unpack": "temurin-jre-25.0.5_8",
+      "install": "temurin-jre-25.0.5_8/jdk-25.0.5+8-jre/bin/java.exe",
+      "install_sha256": "f961fb8db73c7c546821bc6d30fdaa8ce2458da460a5e75e2c39189cd107e6ba"
+    },
+    "ocp_bindings": {
+      "version": "cadquery-ocp-novtk 7.9.3.1 (OpenCascade 7.9.3 Python bindings, built without VTK), CPython 3.11, windows x64",
+      "url": "https://files.pythonhosted.org/packages/49/79/ae9a2a491c20fd4e45de6989382b35e14e107c7a862f049cf804e70e7001/cadquery_ocp_novtk-7.9.3.1-cp311-cp311-win_amd64.whl",
+      "sha256": "cbd88d73f779fc3c6c0c151c63d0ffee3c73d740c6af9f41299606c14c20854b",
+      "unpack": "cadquery-ocp-novtk-7.9.3.1-cp311-win_amd64",
+      "install": "cadquery-ocp-novtk-7.9.3.1-cp311-win_amd64/cadquery_ocp_novtk-7.9.3.1.dist-info/RECORD",
+      "install_sha256": "cc11598a3fb83cf7ac9ebb69a0c527348494578df74ece02cf7fd45d8df0c553",
+      "tree": "wheel-record",
+      "python": "cp311",
+      "platform": "win_amd64",
+      "note": "pinned 2026-11-20; sha256 is the digest PyPI publishes for this file. One wheel is the whole dependency: the novtk build needs no vtk, and its declared cadquery-ocp-proxy requirement is a version-tracking package with no code that importing OCP uses (measured: STEP read, mesh, XCAF and glTF writer all import from this tree alone). install is the wheel's own RECORD; every file it names is re-hashed before OCP is imported."
+    },
+    "kicad_source": {
+      "scope": "wsl",
+      "version": "KiCad 10.0.6 source, for the native push-and-shove adapter (native/pns)",
+      "url": "https://codeload.github.com/KiCad/kicad-source-mirror/tar.gz/refs/tags/10.0.6",
+      "sha256": "8b236345688d4f2a3d37a9ba8ab4efb4ce6651da40f40b835966df40fd17014c"
+    },
+    "swigwin": {
+      "scope": "windows-native-build",
+      "version": "SWIG 4.3.1 for Windows (swigwin), build tool for the native PNS adapter (KiCad requires SWIG >= 4.0)",
+      "url": "https://downloads.sourceforge.net/project/swig/swigwin/swigwin-4.3.1/swigwin-4.3.1.zip",
+      "sha256": "7ea5197c557af20b2f7780ffcfe803bbe0e2009f5846874112aea37e5f693417",
+      "note": "pinned on first download 2026-11-20; SourceForge publishes no checksum to compare against",
+      "install": "swigwin-4.3.1/swig.exe"
+    },
+    "pns_route_probe": {
+      "scope": "wsl",
+      "version": "native/pns adapter built against kicad_source by autoroute.pns build (Ubuntu-24.04)",
+      "install": "/home/slvwagner/.cache/kfr-pns-10.0.6/build/qa/tools/pns/pns_route_probe",
+      "sha256": "5f8d8456601ad54e00eae66697392f73fce20daa6bbed509f2f57b6a51ce6be8",
+      "note": "rebuilt 2026-11-20 from the same adapter source as pns_route_probe_windows (route, diff_pair, tune); recorded trials spot-checked on this sha256"
+    },
+    "pns_route_probe_windows": {
+      "scope": "windows-native",
+      "version": "native/pns adapter built against kicad_source on Windows by autoroute.pns_windows (VS 2026, x64-windows)",
+      "install": "build/qa/tools/pns/pns_route_probe.exe",
+      "install_root": "KFR_NATIVE_ROOT",
+      "sha256": "9d15f0054cfb4d922bd052d38e45575bf08529716ac1dc7a78ce25eaffdeeffd",
+      "note": "equivalence 2026-11-20 on this sha256: 24/24 recorded WSL trials replayed with the same exit code and the same new-copper multiset (pns_windows.equivalence)"
+    },
+    "kfr_native_ops_windows": {
+      "scope": "windows-native",
+      "version": "native/ops (zone fill; candidate check \"judge\") built against kicad_source on Windows by autoroute.pns_windows, linked to the real pcbnew objects",
+      "install": "build/qa/tools/pcbnew_tools/kfr_native_ops.exe",
+      "install_root": "KFR_NATIVE_ROOT",
+      "sha256": "a6e90b382e69d6c62c0a77ec01f27b99c73437f1d3eac18046170a49a5893cd2",
+      "note": "measured 2026-11-20 on this sha256: fill identical to kicad-cli --refill-zones --save-board (3/3 and 229/229 polygons); candidate check identical to the gates' three engine calls on 28/28 routed candidates (native_ops.judge_corpus)"
+    }
+  }
+}

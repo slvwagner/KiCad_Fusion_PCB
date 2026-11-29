@@ -50,7 +50,7 @@ class Readiness(unittest.TestCase):
             self.assertEqual(data['claude']['allow_edits_in'], [root.resolve().as_posix()])
             import subprocess
             signed = subprocess.CompletedProcess([], 0, stdout='Logged in using ChatGPT', stderr='')
-            with mock.patch.object(codex_chat.subprocess, 'run', return_value=signed):
+            with mock.patch('kicad_fusion.review.chat_runtime.prepare',return_value=root/'runtime-test'), mock.patch.object(codex_chat.subprocess, 'run', return_value=signed):
                 ready, problems, providers = codex_chat.readiness(root)
             self.assertTrue(ready, problems)
             self.assertEqual(providers, ['codex', 'claude'])
@@ -93,7 +93,7 @@ class StartupRegressions(unittest.TestCase):
             data={'schema_version':1,'workspace':str(workspace),'command':['./agent.exe']}
             (root/'review-chat.json').write_text(json.dumps(data))
             reply=subprocess.CompletedProcess([],0,stdout='Logged in',stderr='')
-            with mock.patch.object(codex_chat.subprocess,'run',return_value=reply) as run:
+            with mock.patch('kicad_fusion.review.chat_runtime.prepare',return_value=root/'runtime-test'), mock.patch.object(codex_chat.subprocess,'run',return_value=reply) as run:
                 self.assertTrue(codex_chat.codex_login_status(root,data)[0])
                 self.assertEqual(run.call_args.kwargs['cwd'],str(workspace))
                 self.assertEqual(codex_chat.login(root),0)
@@ -181,15 +181,16 @@ class CodexSignIn(unittest.TestCase):
         (root / 'review-chat.json').write_text(json.dumps({
             'schema_version': 1, 'workspace': str(root), 'command': [fake_executable(root, 'codex.exe')]}), encoding='utf-8')
         answer = subprocess.CompletedProcess([], 1, stdout='Not logged in' + chr(10), stderr='')
-        with mock.patch.object(codex_chat.subprocess, 'run', return_value=answer) as run:
+        with mock.patch('kicad_fusion.review.chat_runtime.prepare',return_value=root/'runtime-test'), mock.patch.object(codex_chat.subprocess, 'run', return_value=answer) as run:
             ready, problems, providers = codex_chat.readiness(root)
         self.assertFalse(ready)
         self.assertTrue(any('Codex is not signed in for this project' in p and 'codex_chat login' in p for p in problems), problems)
         called = run.call_args
         self.assertIn('cli_auth_credentials_store="keyring"', called.args[0])
-        self.assertTrue(called.kwargs['env']['CODEX_HOME'].endswith(str(Path('review/chat/codex'))))
+        self.assertEqual(called.kwargs['env']['CODEX_HOME'],str(root/'runtime-test'))
+        self.assertTrue(called.kwargs['env']['CODEX_SQLITE_HOME'].endswith(str(Path('review/chat/codex/sqlite'))))
         signed = subprocess.CompletedProcess([], 0, stdout='Logged in using ChatGPT' + chr(10), stderr='')
-        with mock.patch.object(codex_chat.subprocess, 'run', return_value=signed):
+        with mock.patch('kicad_fusion.review.chat_runtime.prepare',return_value=root/'runtime-test'), mock.patch.object(codex_chat.subprocess, 'run', return_value=signed):
             self.assertEqual(codex_chat.readiness(root)[2], ['codex'])
 
 

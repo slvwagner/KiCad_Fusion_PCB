@@ -1,0 +1,244 @@
+# Machine-readable failure modes.
+#
+# Every entry names a failure the pipeline can produce, the runnable detector that
+# catches it, the specific value that detector reports (``match``), and the gate
+# clause that owns it.  A finding produced by the gate is matched back here by
+# ``(clause, type)``; an entry whose ``detector`` is not one of the runnable
+# detectors in ``src/kicad_fusion/fab/gate.py`` is a bug, and that is a test, not
+# a convention -- see ``tests/test_fab.py``.
+#
+# The registry is data, so it stays out of ``src/``; nothing here can change an
+# exit code by itself.  It exists so "a named failure mode with no detector" and
+# "a finding with no name" are both visible rather than both silent.
+
+failure_modes:
+
+  # ---- Resolution (clause F0_resolve, detector: resolve_kind) ----------------
+  - id: no_such_symbol
+    description: The spec names a symbol that is not installed in any library.
+    detector: resolve_kind
+    match: no-such-symbol
+    clause: F0_resolve
+
+  - id: mpn_not_mapped
+    description: The spec names a part by MPN and the project MPN map has no entry.
+    detector: resolve_kind
+    match: mpn-not-mapped
+    clause: F0_resolve
+
+  - id: ambiguous_hint
+    description: A search hint matched more than one symbol equally well.
+    detector: resolve_kind
+    match: ambiguous-hint
+    clause: F0_resolve
+
+  - id: hint_found_nothing
+    description: A search hint matched no symbol in the corpus.
+    detector: resolve_kind
+    match: hint-found-nothing
+    clause: F0_resolve
+
+  - id: no_selector
+    description: A component has no symbol, mpn or hint to identify it by.
+    detector: resolve_kind
+    match: no-selector
+    clause: F0_resolve
+
+  - id: no_such_footprint
+    description: The spec names a footprint that is not installed.
+    detector: resolve_kind
+    match: no-such-footprint
+    clause: F0_resolve
+
+  - id: pin_without_pad
+    description: A symbol pin has no matching footprint pad; the part cannot be soldered.
+    detector: resolve_kind
+    match: pin-without-pad
+    clause: F0_resolve
+
+  - id: pin_ambiguous
+    description: A terminal token matches more than one pin of the part.
+    detector: resolve_kind
+    match: pin-ambiguous
+    clause: F0_resolve
+
+  - id: no_such_pin
+    description: A terminal token matches no pin of the resolved part.
+    detector: resolve_kind
+    match: no-such-pin
+    clause: F0_resolve
+
+  # ---- Netlist parity (clause F1_netlist_parity) -----------------------------
+  - id: netlist_mismatch
+    description: KiCad's own netlist disagrees with the spec's intended connectivity.
+    detector: netlist_mismatch
+    match: netlist_mismatch
+    clause: F1_netlist_parity
+
+  # ---- ERC (clause F2_erc, detector: erc_type) -------------------------------
+  - id: power_pin_not_driven
+    description: A power-input pin sits on a net nothing drives.
+    detector: erc_type
+    match: power_pin_not_driven
+    clause: F2_erc
+
+  - id: ground_pin_not_ground
+    description: A ground pin sits on a net KiCad does not recognise as ground.
+    detector: erc_type
+    match: ground_pin_not_ground
+    clause: F2_erc
+
+  - id: pin_to_pin
+    description: Two pins of the same electrical type are connected together.
+    detector: erc_type
+    match: pin_to_pin
+    clause: F2_erc
+
+  - id: unconnected_wire_endpoint
+    description: A wire ends without reaching a pin or another wire.
+    detector: erc_type
+    match: unconnected_wire_endpoint
+    clause: F2_erc
+
+  - id: endpoint_off_grid
+    description: A symbol or wire endpoint is off the connection grid.
+    detector: erc_type
+    match: endpoint_off_grid
+    clause: F2_erc
+
+  - id: lib_symbol_mismatch
+    description: An embedded symbol differs from its library's copy.
+    detector: erc_type
+    match: lib_symbol_mismatch
+    clause: F2_erc
+
+  - id: lib_footprint_mismatch
+    description: A footprint differs from its library's copy.
+    detector: erc_type
+    match: lib_footprint_mismatch
+    clause: F2_erc
+
+  # ---- DRC (clause F3_drc, detector: drc_type) -------------------------------
+  - id: clearance_violation
+    description: Two copper items are closer than the design rule allows.
+    detector: drc_type
+    match: clearance
+    clause: F3_drc
+
+  - id: unconnected_board_items
+    description: A board net has an unconnected item (ratline left unrouted).
+    detector: drc_type
+    match: unconnected_items
+    clause: F3_drc
+
+  - id: silk_over_copper
+    description: Silkscreen overlaps exposed copper.
+    detector: drc_type
+    match: silk_over_copper
+    clause: F3_drc
+
+  - id: missing_courtyard
+    description: A footprint has no courtyard defined.
+    detector: drc_type
+    match: missing_courtyard
+    clause: F3_drc
+
+  - id: track_not_centered_on_via
+    description: A track endpoint does not centre on its via.
+    detector: drc_type
+    match: track_not_centered_on_via
+    clause: F3_drc
+
+  - id: footprint_type_mismatch
+    description: A footprint's component type disagrees with its pads.
+    detector: drc_type
+    match: footprint_type_mismatch
+    clause: F3_drc
+
+  # ---- Board-level clauses ----------------------------------------------------
+  - id: unfilled_zone
+    description: A copper zone has no filled polygon (a stale pour).
+    detector: unfilled_zone
+    match: unfilled_zone
+    clause: F4_fills
+
+  - id: export_incomplete
+    description: The fabrication export set is missing a required file.
+    detector: export_incomplete
+    match: export_incomplete
+    clause: F5_exports
+
+  - id: outline_open
+    description: The Edge.Cuts outline does not close.
+    detector: outline_open
+    match: outline_open
+    clause: F6_outline
+
+  - id: drill_unclassified
+    description: A drilled hole is neither plated nor non-plated.
+    detector: drill_unclassified
+    match: drill_unclassified
+    clause: F7_drill
+
+  - id: pnp_mismatch
+    description: The pick-and-place rows do not equal the placed references.
+    detector: pnp_mismatch
+    match: pnp_mismatch
+    clause: F8_pnp
+
+  - id: fabnotes_missing
+    description: The fabrication notes file is absent or empty.
+    detector: fabnotes_missing
+    match: fabnotes_missing
+    clause: F9_fabnotes
+
+  - id: board_thickness_mismatch
+    description: The board carries another thickness than the spec states, or its stack sums to another total than its own general thickness.
+    detector: board_thickness_mismatch
+    match: board_thickness_mismatch
+    clause: F11_board_thickness
+
+  # ---- Doctrine (clause R0_rule_set) -----------------------------------------
+  - id: rule_relaxed
+    description: A clearance, hole size, netclass or severity was relaxed between runs.
+    detector: rule_relaxed
+    match: rule_relaxed
+    clause: R0_rule_set
+
+# ---- Evidence quality --------------------------------------------------------
+#
+# The rows above judge a board.  These judge the claims made *about* work --
+# the ways a tool can report a check it never ran.  Each was found by
+# re-deriving a sibling toolchain's claims by hand (2026-10-23).  The detectors
+# are the static checks in ``src/kicad_fusion/audit.py``, not the design ones
+# in ``fab.gate``, and there is no gate clause: a finding of this kind fails
+# evidence, not the board, so it belongs to a review, not an exit code.
+#
+# Recorded without rows, because no honest machine detector exists yet -- a
+# heuristic would cry wolf: the wrong-state screen (a pre-filter testing the
+# original while the mutator tests the copy), the synthetic-anchor fallback
+# (a "connected" route ending on a constructed point), and a decision record
+# not bound to the evidence at decision time.  The gap stays visible here
+# instead of silent.
+
+evidence_failure_modes:
+
+  - id: copied_assertion
+    description: A verification re-prints digests or a passed-count from another record instead of hashing bytes itself.
+    detector: copied_assertion
+    match: digest-or-verdict quoted with no hashing in the file
+
+  - id: unasserted_string_surgery
+    description: A generator edits source by chained str.replace without asserting each replacement matched.
+    detector: unasserted_string_surgery
+    match: a replace sequence with no count assertion
+
+  - id: sort_without_threshold
+    description: Candidates are ranked and the first taken as accepted, with no floor on the criterion.
+    detector: sort_without_threshold
+    match: best-of-rank accepted with no threshold
+
+  - id: report_artifact_drift
+    description: A report quotes a hash bytes no longer match, or vouches for a file newer than itself.
+    detector: report_artifact_drift
+    match: unverifiable, mismatched or stale hash binding

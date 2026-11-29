@@ -200,7 +200,8 @@ the user-visible transcript and provider-native resumable state:
 | Repository `tests/` and `docs/` | Reusable verification and setup/behavior documentation. |
 | Playground `review-chat.json` | Project-specific launch settings: working repository, installed executable argv, permission mode and relative data locations. |
 | Playground `review/chat.sqlite3` | Durable chat messages, current provider session IDs, turn state and failures. |
-| Playground `review/chat/codex/` | Codex-native sessions, SQLite state, logs and runtime data for this project. |
+| Playground `review/chat/codex/` | Codex-native sessions, SQLite state and logs for this project. |
+| Machine `~/.kfr/codex-runtime/<project-key>/` | Isolated Codex home for plugins, system skills and other runtime tooling; override its parent with `KFR_CODEX_RUNTIME_HOME`. |
 | Machine credential store | Authentication credentials, separate from transferable project data. |
 | Machine `~/.kfr/review-chat.json` (or `KFR_REVIEW_CHAT_TEMPLATE`) | The chat template: this machine's executables and repository. `workbench bind` writes a project's `review-chat.json` from it when the project has none, with every `{playground}` replaced by the project folder (Claude's `allow_edits_in`). It names no session (`fork_from` is refused). |
 
@@ -208,7 +209,7 @@ the user-visible transcript and provider-native resumable state:
 `kfr review serve` (exit `2`, with the reason and the fix) when its chat cannot start: no
 `review-chat.json`, a provider executable that does not exist, Codex not signed in for the
 project, or another server already running for the project. The page's Codex keeps its login in
-the OS keyring per project Codex home, so a new project starts signed out: sign it in once with
+the OS keyring per isolated machine-side Codex home, so a new project starts signed out: sign it in once with
 `python -m kicad_fusion.review.codex_chat login --root <playground>` (`... status --root` reports
 what the chat still lacks). `--allow-no-chat` serves it anyway, deliberately. The server takes its port
 exclusively: a second server on the same port fails instead of silently sharing it (measured on
@@ -219,7 +220,7 @@ The default paths are data-relative and configurable. `codex_chat.configured`
 resolves both transcript and native-state paths beneath the supplied playground
 root and refuses paths that escape it, including resolved links. The provider's
 working directory is independently configured as the code repository. It passes
-a project-local `CODEX_HOME`, `CODEX_SQLITE_HOME`, `sqlite_home` and `log_dir` to
+a machine-side `CODEX_HOME` and project-local `CODEX_SQLITE_HOME`, `sqlite_home` and `log_dir` to
 the child process; it never changes the editor's global environment or implicitly
 resumes its current conversation. Credentials use the OS keyring; no login cache
 is copied into the playground. A fresh project profile may need a separate login.
@@ -432,3 +433,32 @@ boundary. If a queued worker cannot start, its message stays queued and the queu
 pauses for an explicit retry. Queue removal and transcript insertion are committed
 together before the worker can run; a failed startup leaves no phantom running turn
 or duplicate user message.
+
+## Migrating older Codex cache layouts
+
+The runtime home links its session, archived-session, SQLite, log and thread-lock
+directories inward to project data. The project contains no outward tooling links.
+This preserves raw native history as well as the page transcript; a renamed or
+relocated project state path produces a distinct machine runtime. Runtime roots
+inside the project are refused. Directory links are checked on each launch.
+
+Existing homes are not silently renamed and credentials are never copied. Sign
+in to the new home with the command above, then stop the project's review server
+only after its turns and queue are idle. Run:
+
+```powershell
+python -m kicad_fusion.review.codex_chat migrate-runtime --root <playground> --archive <new-archive-outside-project.zip>
+python -m kicad_fusion.project_data audit --root <playground>
+```
+
+Migration takes the chat-storage lock, requires native sign-in to succeed, archives
+the old executable/plugin files and verifies their machine-side copies before
+retiring them. It refuses unrelated tooling in the project or conflicting cached
+bytes. Native session files, databases and old credential files remain untouched.
+Restart the server after migration. The recovery archive and hash are retained
+outside the project; no audit exclusions are introduced.
+
+Codex's home and database controls are described in the
+[official configuration reference](https://developers.openai.com/codex/config-reference/).
+The directory links are this repository's storage arrangement, not an undocumented
+Codex cache-path setting.

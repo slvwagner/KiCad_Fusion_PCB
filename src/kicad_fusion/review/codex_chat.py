@@ -55,10 +55,14 @@ class CodexProvider:
         for path in images:args+=['--image',str(path)]
         return args+['--json','--color','never','-'] if not session else args+['--json','-']
 
+    def runtime_environment(self):
+        from .chat_runtime import environment
+        return environment(self.state_home, self.project_root)
+
     def run(self,message,session,emit,cancel,images=()):
         options=dict(cwd=self.workspace,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                      stderr=subprocess.PIPE,text=True,encoding='utf-8',errors='replace',shell=False,
-                     env=dict(os.environ,CODEX_HOME=str(self.state_home),CODEX_SQLITE_HOME=str(self.state_home/'sqlite')))
+                     env=self.runtime_environment())
         if os.name=='nt':options['creationflags']=subprocess.CREATE_NO_WINDOW
         proc=subprocess.Popen(self.argv(session,images),**options)
         errors=[];completed=False;found=session;failure=None
@@ -430,7 +434,8 @@ def _codex_home(root, data):
 
 def _codex_env(root, data):
     home = _codex_home(root, data)
-    return dict(os.environ, CODEX_HOME=str(home), CODEX_SQLITE_HOME=str(home / 'sqlite'))
+    from .chat_runtime import environment
+    return environment(home, root)
 
 
 #: The credential store the page's Codex uses (CodexProvider.argv): the login lives in the OS
@@ -534,9 +539,16 @@ def write_from_template(root):
 def main(argv=None):
     import argparse, sys
     ap = argparse.ArgumentParser(description='Page chat: check whether it can start, or sign Codex in for a project')
-    ap.add_argument('action', choices=('status', 'login'))
+    ap.add_argument('action', choices=('status', 'login', 'migrate-runtime'))
     ap.add_argument('--root', required=True)
+    ap.add_argument('--archive', help='New recovery archive outside the project for migrate-runtime')
     a = ap.parse_args(argv)
+    if a.action == 'migrate-runtime':
+        if not a.archive: ap.error('migrate-runtime requires --archive')
+        from .chat_runtime import migrate
+        try: print(json.dumps(migrate(a.root, a.archive), indent=2)); return 0
+        except (ValueError, OSError) as error:
+            print(json.dumps({'error': str(error)}), file=sys.stderr); return 2
     if a.action == 'login':
         return login(a.root)
     ready, problems, providers = readiness(a.root)

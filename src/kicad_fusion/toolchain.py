@@ -36,12 +36,15 @@ class ToolchainError(RuntimeError):
 
 
 def _record():
-    path = Path(os.environ.get('KFR_TOOLCHAIN_RECORD') or REPO / 'toolchain.json')
+    default = REPO / 'toolchain.json'
+    if not default.is_file(): default = Path(__file__).parent / 'resources' / 'toolchain.json'
+    path = Path(os.environ.get('KFR_TOOLCHAIN_RECORD') or default)
     return json.loads(path.read_text(encoding='utf-8'))['assets']
 
 
 def _home():
-    return Path(os.environ.get('KFR_TOOLCHAIN_HOME') or REPO / '.tools' / 'toolchain')
+    default = REPO / '.tools' / 'toolchain' if (REPO / 'pyproject.toml').is_file() else Path.home() / '.kfr' / 'toolchain'
+    return Path(os.environ.get('KFR_TOOLCHAIN_HOME') or default)
 
 
 def sha(path):

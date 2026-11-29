@@ -1,15 +1,9 @@
 """Convert an EAGLE/Fusion schematic to a KiCad project.
 
-This module is the **single sanctioned touchpoint** between ``src/`` and
-``vendor/``.  The converter in ``vendor/legacy/`` is a working, proven program --
-it reverse-engineers the KiCad 9 sheet grammar and reached per-sheet netlist
-parity on the design family we care about -- so it is vendored verbatim rather
-than rewritten.  Rewriting 1,500 lines of empirically-derived grammar rules would
-be a research project, and every rule in there was paid for by a failed load.
-
-Everything else in ``src/`` must stay independent of it.  If a second module ever
-needs the vendored code, add the capability here instead of importing vendor
-directly, so the coupling stays countable.
+The converter implementation is packaged alongside this adapter. Its adoption
+record is in the repository provenance ledger; no runtime import uses that archive.
+An explicit KFR_LEGACY_DIR override remains available for externally supplied
+converters, but is not needed by a normal checkout or installed wheel.
 
 Two properties of the vendored module shape this adapter:
 
@@ -372,16 +366,16 @@ def calibrate_transform(model, converter):
 
 
 def legacy_directory():
-    """Locate the vendored converter directory.
+    """Locate the packaged converter directory, or an explicit external override.
 
     Overridable with ``KFR_LEGACY_DIR`` so an installed copy can point at the
-    checkout; otherwise resolved relative to this file.
+    external implementation; the normal implementation ships beside this file.
     """
     override = os.environ.get('KFR_LEGACY_DIR')
     if override:
         directory = Path(override)
     else:
-        directory = Path(__file__).resolve().parents[3] / 'vendor' / 'legacy'
+        return Path(__file__).resolve().parent
     if not (directory / 'kicad_schematic_export.py').is_file():
         raise LegacyError(
             f'no vendored converter at {directory}. Set KFR_LEGACY_DIR to the '
@@ -391,18 +385,17 @@ def legacy_directory():
 
 @functools.lru_cache(maxsize=1)
 def _converter():
-    """Import the vendored converter once and apply the extensions it lacks.
+    """Load the packaged implementation and apply adapter extensions once.
 
-    Importing it inserts its own directory on ``sys.path`` so its sibling
-    ``schematic_geometry`` resolves.  That is a side effect we accept in exchange
-    for not editing vendored code -- a local edit would break the provenance hash
-    in ``vendor/PROVENANCE.md``, which is the only thing making the copy
-    checkable.
+    Only an explicit external override adds an import search path; the normal
+    implementation and hierarchy validator use package-relative imports.
     """
-    directory = str(legacy_directory())
-    if directory not in sys.path:
-        sys.path.insert(0, directory)
-    import kicad_schematic_export
+    if os.environ.get('KFR_LEGACY_DIR'):
+        directory = str(legacy_directory())
+        if directory not in sys.path: sys.path.insert(0, directory)
+        import kicad_schematic_export
+    else:
+        from . import _legacy_core as kicad_schematic_export
     _extend_symbol_graphics(kicad_schematic_export)
     _explicit_supply_pins(kicad_schematic_export)
     _pin_label_visibility(kicad_schematic_export)
@@ -741,7 +734,7 @@ def convert_schematic(schematic, outdir, project_name, component_map=None):
 
     # The vendored validator proves the instance paths and page numbers KiCad
     # needs; a wrong page record makes KiCad silently renumber on open.
-    from validate_kicad_hierarchy import validate
+    from ._legacy_hierarchy import validate
     validate(outdir / (project_name + '.kicad_sch'))
 
     report = {

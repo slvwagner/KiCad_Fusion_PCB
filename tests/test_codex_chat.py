@@ -161,10 +161,10 @@ class ChatTests(unittest.TestCase):
         provider=CodexProvider(['codex'],self.root,state_home=home)
         events=[]
         with patch.dict(os.environ,{'CODEX_HOME':'host-profile','CODEX_SQLITE_HOME':'host-index'}):
-            with patch('kicad_fusion.review.codex_chat.subprocess.Popen',return_value=Process()) as spawn:
+            with patch('kicad_fusion.review.chat_runtime.prepare',return_value=self.root/'machine-runtime'), patch('kicad_fusion.review.codex_chat.subprocess.Popen',return_value=Process()) as spawn:
                 self.assertEqual(provider.run('hello',None,lambda *x:events.append(x),threading.Event()),session)
                 child=spawn.call_args.kwargs
-                self.assertEqual(child['env']['CODEX_HOME'],str(home))
+                self.assertEqual(child['env']['CODEX_HOME'],str(self.root/'machine-runtime'))
                 self.assertEqual(child['env']['CODEX_SQLITE_HOME'],str(home/'sqlite'))
                 self.assertFalse(child['shell'])
             self.assertEqual(os.environ['CODEX_HOME'],'host-profile')

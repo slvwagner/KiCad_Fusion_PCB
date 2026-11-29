@@ -940,3 +940,16 @@ used as given, is not hash-checked, and `kicad_fusion.ocp.describe()` reports it
 such. The interpreter that runs the STEP code is the system CPython 3.11 on Windows
 x64 (KiCad's bundled interpreter is also 3.11); for any other interpreter the record
 says which tags it was built for and the STEP clause is `not_verified` (exit 6).
+
+## Packaged converter adoption (2026-11-29)
+
+The following frozen files were adopted into the runtime package. The archive is
+unchanged and no longer required for normal execution. Project defaults and the
+standalone project-specific CLI were removed; imports are package-relative, and
+frame graphics resolve their library from the source sheet.
+
+| Frozen source | Packaged destination | Frozen SHA256 |
+|---|---|---|
+| `vendor/legacy/kicad_schematic_export.py` | `src/kicad_fusion/emit/_legacy_core.py` | `6738bb909cd017ce218c38b0533176be68c5a30a6e249742573fc5579318173f` |
+| `vendor/legacy/schematic_geometry.py` | `src/kicad_fusion/emit/_legacy_geometry.py` | `b3f64a929b9b7f31681d65dc0ee8fc44a6af69b817484ac54ff3a0682b17da7d` |
+| `vendor/legacy/validate_kicad_hierarchy.py` | `src/kicad_fusion/emit/_legacy_hierarchy.py` | `30aa7f0215e1bc3b4ac2aee2e47f8ee2881a38cf6b0dc26bca92c9012c9621dc` |

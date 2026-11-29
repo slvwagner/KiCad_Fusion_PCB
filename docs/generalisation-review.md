@@ -67,6 +67,16 @@ archive procedure in [data-only projects](data-only-projects.md). Runtime caches
 are not automatically exempt from the boundary merely because a provider created
 them. Do not relocate authentication or conversation state blindly.
 
+Run the installed-artifact regression explicitly (a normal suite skips it unless
+an artifact is supplied):
+
+```powershell
+$env:KFR_RELEASE_WHEEL = '<absolute-path-to-built-wheel>'
+python -m unittest tests.test_release_installation
+```
+
+This compares every packaged asset byte, checks canonical policy snapshots and
+converts a neutral schematic from an extracted wheel outside the checkout.
 Inspect the wheel with `python -m zipfile -l <wheel>`. Compare the complete resource
 file set with the tracked resources, including `review/assets/viewer3d/`; verify
 bytes, not just totals. Install the wheel with `python -m pip install --no-deps
