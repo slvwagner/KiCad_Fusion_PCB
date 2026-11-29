@@ -2,6 +2,16 @@
 import assert from 'node:assert/strict';
 
 export async function checkBoardControls({send,ev}){
+ // Section anchors must clear the measured sticky header, without changing board framing.
+ const anchor=await ev(`!!document.querySelector('#review-navigation a[href="#board-view"]')`);
+ if(anchor){
+  const before=await ev('view.slice()');
+  await ev(`document.querySelector('#review-navigation a[href="#board-view"]').click()`);
+  await ev(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))).then(()=>true)`);
+  const geometry=await ev(`(()=>{const h=document.getElementById('review-header').getBoundingClientRect(),b=document.getElementById('board-view').getBoundingClientRect();return {headerBottom:h.bottom,boardTop:b.top};})()`);
+  assert.ok(geometry.boardTop>=geometry.headerBottom,'Board review section must clear the header: '+JSON.stringify(geometry));
+  assert.deepEqual(await ev('view.slice()'),before,'section navigation preserves board zoom and pan');
+ }
  await ev(`document.getElementById('board-face-controls').scrollIntoView({block:'center'})`);
  await ev(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))).then(()=>true)`);
  const click=async(id,fraction=.5)=>{
