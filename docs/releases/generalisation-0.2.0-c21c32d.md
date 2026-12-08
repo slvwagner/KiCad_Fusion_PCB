@@ -68,7 +68,8 @@ evidence is still missing, so it is **not_verified** rather than passed:
 - **Native Fusion round trip.** Neither Fusion intake nor regeneration was run against
   this candidate; it needs the owner's Fusion session.
 - **Native two-project end-to-end matrix.** Native KiCad sessions, real agent turns,
-  attachments, design updates and publication across two projects have not been run.
+
+attachments, design updates and publication across two projects have not been run.
 - **Browser feature check beyond the automated tests.** The 58 browser tests ran and
   passed. A hands-on pass through every review and EPDP control has not been done for
   this candidate, including empty and failure states.
