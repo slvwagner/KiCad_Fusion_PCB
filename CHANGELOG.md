@@ -66,6 +66,17 @@ Release blocked pending full qualification (owner decision 2026-11-29; see
   project); `--allow-no-chat` overrides. The server takes its port exclusively.
 - `python -m kicad_fusion.review.codex_chat status|login --root <playground>` reports
   what the chat lacks and signs a project's Codex in.
+- Local Ollama models join the page chat as agents (`ollama` block of `review-chat.json`,
+  one agent per model): chat only, with no file or command access; the conversation is
+  kept in the project and a thinking model shows its progress. `readiness` reports a
+  daemon that does not answer and models that are not installed.
+- Hermes Agent joins the page chat over ACP (`hermes` block of `review-chat.json`, one
+  agent per model), so a local model can read, edit and run commands: Hermes's permission
+  requests appear on the page (Allow once / Deny), Stop cancels the turn, the session is
+  continued between messages and the mode selector offers Hermes's modes.
+  `python -m kicad_fusion.review.hermes_chat probe` lists the models Hermes offers. On
+  Windows, Hermes up to at least 0.19.0 needs its Git Bash probe started with
+  `stdin=DEVNULL`, or its first file or shell tool hangs under ACP.
 - Codex runtime tooling lives on the machine (`~/.kfr/codex-runtime/`); conversation
   data stays in the project.
 

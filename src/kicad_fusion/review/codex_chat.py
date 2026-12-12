@@ -392,7 +392,7 @@ def configured(root):
     root=Path(root).resolve();config=root/'review-chat.json'
     if not config.exists():return None
     data=json.loads(config.read_bytes())
-    if set(data)-{'schema_version','workspace','command','sandbox','storage','codex_state','claude','windows_sandbox'} or data.get('schema_version')!=1:
+    if set(data)-{'schema_version','workspace','command','sandbox','storage','codex_state','claude','ollama','hermes','windows_sandbox'} or data.get('schema_version')!=1:
         raise ValueError('Invalid review chat configuration')
     store=(root/data.get('storage','review/chat.sqlite3')).resolve();store.relative_to(root)
     providers=[]
@@ -402,6 +402,12 @@ def configured(root):
     if 'claude' in data:
         from .claude_chat import from_config
         providers.append(from_config(data['claude'],data.get('workspace'),root))
+    if 'ollama' in data:
+        from .ollama_chat import from_config as ollama_providers
+        providers.extend(ollama_providers(data['ollama'],root))
+    if 'hermes' in data:
+        from .hermes_chat import from_config as hermes_providers
+        providers.extend(hermes_providers(data['hermes'],data.get('workspace'),root))
     if not providers:raise ValueError('Review chat configuration names no provider')
     return ChatService(store,providers,root)
 
@@ -503,6 +509,16 @@ def readiness(root):
                                 'python -m kicad_fusion.review.codex_chat login --root %s' % (detail, root))
                 continue
         providers.append(name)
+    if 'ollama' in data:
+        from . import ollama_chat
+        ready, missing = ollama_chat.readiness(data['ollama'])
+        providers += ready
+        problems += missing
+    if 'hermes' in data:
+        from . import hermes_chat
+        ready, missing = hermes_chat.readiness(data['hermes'], data.get('workspace'))
+        providers += ready
+        problems += missing
     if not providers:
         problems.append('no chat provider can start')
     return not problems, problems, providers if not owned else []
